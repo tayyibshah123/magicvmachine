@@ -777,6 +777,8 @@ const Game = {
         });
         attachButtonEvent('btn-reroll', () => this.rerollDice());
         attachButtonEvent('btn-end-turn', () => this.endTurn());
+        this._bindCombatButtonTouch(d.getElementById('btn-reroll'));
+        this._bindCombatButtonTouch(d.getElementById('btn-end-turn'));
         const handleSettings = (e) => {
             if (this.currentState === STATE.TUTORIAL_COMBAT) {
                 ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2, "COMPLETE TUTORIAL FIRST!", "#ff0000");
@@ -14392,8 +14394,7 @@ updateHexBreach(dt) {
         this.freeRerollUsedThisTurn = false;
         this.turnCount = 0;
         this.runStats = this.runStats || { turns: 0, totalDamage: 0, highestHit: 0, kills: 0, rerollsUsed: 0, perfectQTEs: 0, damageTaken: 0, synergies: [] };
-        // Reset turn count for the new room so the cellkey-shard reroll
-        // grant fires on this room's turn 1 too.
+        // Keep tutorial turns out of the following campaign's run stats.
         this.runStats.turns = 0;
 
         // Build the enemy directly. Tier 1, non-elite. The Enemy
@@ -16227,8 +16228,7 @@ async startTurn() {
         // bonus reroll on TURN 1 of each combat (the first time a turn
         // resolves after combat start). Applied as a stack bump only on
         // the inaugural turn so the relic doesn't trivialise late-game.
-        if (this.player && this.player.hasRelic && this.player.hasRelic('cellkey_shard')
-            && (this.runStats ? this.runStats.turns === 0 : true)) {
+        if (this.turnCount === 1 && this.player.hasRelic('cellkey_shard')) {
             rerollStacks += 1;
         }
 
@@ -26076,6 +26076,47 @@ drawEffects() {
         if (endlessBtn) {
             endlessBtn.classList.toggle('hidden', this._campaignFinale?.stage !== 'victory' || !this._campaignFinale.endless);
         }
+    },
+
+    _bindCombatButtonTouch(button) {
+        if (!button) return;
+        let press = null;
+        let release = null;
+        button.addEventListener('pointerdown', event => {
+            if (!event.isPrimary) return;
+            press = null;
+            release = null;
+            if (event.pointerType !== 'touch' || button.disabled) return;
+            press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        });
+        button.addEventListener('pointermove', event => {
+            if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12) {
+                press.moved = true;
+            }
+        });
+        button.addEventListener('pointercancel', event => {
+            if (press?.id === event.pointerId) press = null;
+        });
+        button.addEventListener('pointerup', event => {
+            if (event.pointerType !== 'touch' || press?.id !== event.pointerId) return;
+            const moved = press.moved || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12;
+            press = null;
+            release = { time: event.timeStamp, x: event.clientX, y: event.clientY };
+            const target = document.elementFromPoint(event.clientX, event.clientY);
+            if (moved || button.disabled || this.dragState?.active || !button.contains(target)) return;
+            // Some mobile taps finish without generating a compatibility click.
+            // Invoke the current action here, including after a lesson resumes.
+            button.onclick?.(event);
+        });
+        button.addEventListener('click', event => {
+            if (!release || event.timeStamp - release.time > 700) return;
+            const compatibilityClick = event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents;
+            const legacyClick = !event.pointerType && event.detail > 0
+                && Math.hypot(event.clientX - release.x, event.clientY - release.y) <= 2;
+            if (!compatibilityClick && !legacyClick) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }, true);
     },
 
 	restoreCombatButtons() {

@@ -120,6 +120,24 @@ describe('combat lifecycle cancellation', () => {
         expect(Game.rollDice).not.toHaveBeenCalled();
     });
 
+    it('grants the Cellkey Shard reroll on turn one of every encounter', async () => {
+        Game.player.relics = [{ id: 'cellkey_shard' }];
+        Game.runStats = { turns: 8 };
+        Game.turnCount = 0;
+
+        await Game.startTurn();
+        expect(Game.rerolls).toBe(3);
+        await Game.startTurn();
+        expect(Game.rerolls).toBe(2);
+
+        Game.turnCount = 0;
+        Game._combatGen++;
+        Game.enemy = makeEnemy();
+        await Game.startTurn();
+        expect(Game.runStats.turns).toBe(11);
+        expect(Game.rerolls).toBe(3);
+    });
+
     it('rejects End Turn before combat has prepared its opening hand', async () => {
         Game.turnCount = 0;
         Game.dicePool = [];

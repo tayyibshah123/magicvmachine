@@ -117,7 +117,34 @@ for (const width of [360, 390]) {
       const turn = await readState(page);
       return turn.canEndTurn && !turn.locked && !turn.paused && !turn.running && !turn.depth && !turn.qte;
     }).toBe(true);
-    await page.getByRole('button', { name: 'End turn', exact: true }).tap();
+    const endTurn = page.getByRole('button', { name: 'End turn', exact: true });
+    await page.evaluate(suppressCompatibilityClick => {
+      const original = Game.endTurn;
+      window.__endTurnCalls = 0;
+      Game.endTurn = function () {
+        window.__endTurnCalls++;
+        return original.call(this);
+      };
+      if (suppressCompatibilityClick) {
+        // Reproduce a native touch sequence that ends without a click.
+        document.addEventListener('click', event => {
+          if (event.target.closest?.('#btn-end-turn')) event.stopImmediatePropagation();
+        }, true);
+      }
+    }, width === 390);
+    if (width === 390) {
+      const bounds = await endTurn.boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      const contact = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+      try {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [contact] });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+      } finally {
+        await cdp.detach();
+      }
+      expect(await page.evaluate(() => window.__endTurnCalls)).toBe(0);
+    }
+    await endTurn.tap();
     await expect(page.locator('#phase-banner')).toHaveClass(/active/);
     const phasePlacement = await page.evaluate(() => {
       const box = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
@@ -132,6 +159,8 @@ for (const width of [360, 390]) {
     const phasePath = testInfo.outputPath('lesson-phase-' + width + '.png');
     await page.screenshot({ path: phasePath });
     await testInfo.attach('lesson-phase-' + width, { path: phasePath, contentType: 'image/png' });
+    await expect(coach).toContainText('Use ATTACK on the drone');
+    expect(await page.evaluate(() => window.__endTurnCalls)).toBe(1);
   });
 }
 

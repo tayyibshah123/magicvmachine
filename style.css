@@ -5022,6 +5022,9 @@ body.reduced-motion .intel-crawl-scanlines {
     width: 100%;
     height: 0;
 }
+.control-bar button {
+    touch-action: none;
+}
 /* Reroll + End Turn flank the dice crescent — bottom strip is reserved for
    the class ability widget. */
 .reroll-wrapper {
