@@ -24,7 +24,7 @@
  *                           orbiting motes / radial spark bursts / core
  *       .db-ops             3-cell readout (last · sparks · files)
  *       .db-console         RESUME (with A·S·CLASS subtext) · DEPLOY
- *       .db-cluster         5 instrument tabs
+ *       .db-cluster         4 instrument tabs
  *       .db-footer          streak · version
  *
  * MOTION
@@ -1000,7 +1000,7 @@
  * 10. INSTRUMENT DOCK — 5 minimal tabs
  * ────────────────────────────────────────────────────────── */
 .menu-v2.dropbay .db-cluster {
-    display: grid; grid-template-columns: repeat(5, 1fr);
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 1cqw;
     padding-top: 0.2cqh;
 }
@@ -1164,7 +1164,6 @@
 .menu-v2.dropbay.screen.active .db-cluster .db-tab:nth-child(2) { animation-delay: 620ms; }
 .menu-v2.dropbay.screen.active .db-cluster .db-tab:nth-child(3) { animation-delay: 680ms; }
 .menu-v2.dropbay.screen.active .db-cluster .db-tab:nth-child(4) { animation-delay: 740ms; }
-.menu-v2.dropbay.screen.active .db-cluster .db-tab:nth-child(5) { animation-delay: 800ms; }
 
 @keyframes db-stagger-in {
     from { opacity: 0; transform: translateY(18px); filter: blur(2px); }

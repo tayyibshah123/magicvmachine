@@ -138,6 +138,7 @@ export const ClassAbility = {
 
     startCombat() {
         if (!Game || !Game.player) return;
+        if (Game._stagedOnboarding) { this.endCombat(); return; }
         classId = Game.player.classId || null;
         state = _defaultState(classId);
         if (!state) { hide(); return; } // unknown class — no widget

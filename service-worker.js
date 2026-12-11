@@ -6,7 +6,7 @@
 // worker context that can't import ES modules, so the version string is
 // duplicated by design. Old caches are deleted on activate.
 const CACHE_PREFIX = 'mvm-stable-shell-v';
-const CACHE_NAME = 'mvm-stable-shell-v1-9-58';
+const CACHE_NAME = 'mvm-stable-shell-v1-10-0';
 const SCOPE = new URL(self.registration.scope);
 const ACTIVE_CACHE = SCOPE.pathname + '|' + CACHE_NAME;
 const SHELL_ASSETS = [
@@ -56,6 +56,7 @@ const SHELL_ASSETS = [
     './src/services/loading.js',
     './src/services/share.js',
     './src/services/gauntlet-preset.js',
+    './src/services/first-launch.js',
     './src/services/streak.js',
     './src/services/boss-minion-roster.js',
     './src/services/achievements.js',
@@ -220,8 +221,8 @@ self.addEventListener('fetch', event => {
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
     if (!url.pathname.startsWith(SCOPE.pathname)) return;
-    // The nested Guided edition owns its own worker and offline shell.
-    if (url.pathname.slice(SCOPE.pathname.length).startsWith('guided/')) return;
+    // Old Guided URLs are handled by the retirement worker or the server redirect.
+    if (/^guided(?:\/|$)/.test(url.pathname.slice(SCOPE.pathname.length))) return;
 
     // Network-first for code/markup so dev iteration isn't blocked by stale
     // caches; cache acts only as an offline fallback.

@@ -19,7 +19,7 @@
 // This keeps cloud integration a one-day swap instead of a refactor.
 
 const PREFIX = 'mvm_';
-import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS } from '../constants.js';
+import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_UPGRADES } from '../constants.js';
 import { validRunRules } from './run-rules.js';
 const RECOVERY_KEY = 'mvm_import_recovery_v1';
 const rewardIds = new Set([...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS].map(item => item.id));
@@ -57,7 +57,7 @@ function validate(blob) {
             try { save = JSON.parse(value); } catch (_) { return false; }
             if (!plain(save) || !plain(save.player) || typeof save.player.classId !== 'string'
                 || !PLAYER_CLASSES.some(cls => cls.id === save.player.classId)
-                || (save.v !== undefined && (!Number.isInteger(save.v) || save.v < 1 || save.v > 5))
+                || (save.v !== undefined && (!Number.isInteger(save.v) || save.v < 1 || save.v > 6))
                 || !Number.isFinite(save.player.hp) || save.player.hp < 0
                 || !Number.isFinite(save.player.maxHp) || save.player.maxHp <= 0
                 || (save.player.relics !== undefined && (!Array.isArray(save.player.relics)
@@ -71,6 +71,18 @@ function validate(blob) {
             const nodeIds = new Set(save.map.nodes.map(node => node.id));
             if (nodeIds.size !== save.map.nodes.length || !nodeIds.has(save.currentIdx || 'start')
                 || !save.map.nodes.every(node => node.connections.every(id => nodeIds.has(id)))) return false;
+            const checkpoint = save.checkpoint;
+            if (checkpoint != null && (!plain(checkpoint) || !['combat', 'instance'].includes(checkpoint.kind)
+                || !nodeIds.has(checkpoint.nodeId) || checkpoint.nodeId !== save.currentIdx
+                || !(checkpoint.kind === 'combat' ? ['combat', 'elite', 'boss'] : ['shop', 'rest', 'event', 'pact']).includes(checkpoint.type)
+                || (checkpoint.enemyName !== undefined && typeof checkpoint.enemyName !== 'string')
+                || (checkpoint.eventTitle != null && typeof checkpoint.eventTitle !== 'string'))) return false;
+            if (checkpoint?.shop && (!plain(checkpoint.shop) || !Array.isArray(checkpoint.shop.stock)
+                || checkpoint.shop.stock.length > 12 || checkpoint.shop.stock.some(item =>
+                    !plain(item) || !['item', 'upgrade'].includes(item.type)
+                    || !Number.isFinite(item.cost) || item.cost < 0
+                    || (item.type === 'upgrade' ? !Object.hasOwn(DICE_UPGRADES, item.key)
+                        : !['repair', 'hp_up', 'mana_up', 'nano_shield', 'crit_lens', 'spike_armor', 'minion_core', 'mana_syphon'].includes(item.id))))) return false;
             const pending = save.pendingReward;
             if (save.runRules != null && !validRunRules(save.runRules)) return false;
             if (pending && (!plain(pending) || pending.v !== 1 || !['offered', 'committed'].includes(pending.status)
@@ -119,6 +131,10 @@ function _scheduleFlush() {
 }
 
 export const SaveSync = {
+    isValidSave(data) {
+        try { return validate({ version: 1, data: { save_v1__A: JSON.stringify(data) } }); }
+        catch (_) { return false; }
+    },
     lastImportError: '',
     recoverImport() {
         let raw;

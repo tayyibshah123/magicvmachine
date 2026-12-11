@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="description" content="Magic v Machine. A Cyber-Roguelite. Infiltrate the Silicon Empire.">
     <meta property="og:type" content="website">
-    <meta property="og:title" content="Magic v Machine | Stable Edition">
+    <meta property="og:title" content="Magic v Machine">
     <meta property="og:description" content="Roll your hand, read enemy intent and time your strikes in this cyberpunk dice roguelite.">
     <meta property="og:url" content="https://tayyibshah123.github.io/magicvmachine/">
     <meta property="og:image" content="https://tayyibshah123.github.io/magicvmachine/src/assets/share-preview.png">
@@ -60,8 +60,7 @@
     <link rel="stylesheet" href="src/styles/menu.css">
     <!-- Phase 4 — settings + secondary modals re-skin. Overlay-style
          restyle of the existing legacy markup so JS handlers stay
-         untouched. Targets #modal-settings, #modal-glossary, the
-         save-slot modal, and the sanctuary NPC modal. -->
+         untouched. Targets Settings, Glossary and the Sanctuary NPC modal. -->
     <link rel="stylesheet" href="src/styles/settings.css">
     <!-- Snap-pivot — Marvel Snap visual language. Hexagonal motifs,
          chamfered angular plates, metallic gradients with white
@@ -152,7 +151,7 @@
                  cqmin) so the layout renders identically on mobile and
                  desktop. Decorative layers are kept minimal so the brand
                  moment is clean, not cluttered. -->
-            <div id="intro-overlay" class="intro-v2" role="button" tabindex="0" aria-label="Tap to continue">
+            <div id="intro-overlay" class="intro-v2">
                 <!-- Layered backgrounds — all use container-percent dimensions
                      so they track the container box identically across sizes. -->
                 <div class="introv2-bg"></div>
@@ -163,21 +162,12 @@
                 <!-- Centered brand block -->
                 <div class="introv2-center">
                     <div class="introv2-pulse" aria-hidden="true"></div>
-                    <!-- Boot sequence — three short status lines that type in
-                         before the title appears. Sells the "system is
-                         coming online" framing in the half-second before
-                         the brand reveal. Pure CSS keyframes; no JS. -->
-                    <div class="introv2-boot" aria-hidden="true">
-                        <div class="introv2-boot-line introv2-boot-1">&gt; INITIATING SECURE CHANNEL...</div>
-                        <div class="introv2-boot-line introv2-boot-2">&gt; PANOPTICON WATCHDOG: BYPASSED</div>
-                        <div class="introv2-boot-line introv2-boot-3">&gt; CONNECTION ESTABLISHED</div>
-                    </div>
                     <div class="introv2-brand">
                         <span class="introv2-sub-top">// SYSTEM BOOT</span>
                         <h1 class="introv2-title">
-                            <span class="introv2-word introv2-word-1">MAGIC</span>
+                            <span class="introv2-word">MAGIC</span>
                             <span class="introv2-vs" aria-hidden="true">v</span>
-                            <span class="introv2-word introv2-word-2">MACHINE</span>
+                            <span class="introv2-word">MACHINE</span>
                         </h1>
                         <div class="introv2-divider" aria-hidden="true">
                             <span class="introv2-divider-line"></span>
@@ -186,14 +176,8 @@
                         </div>
                         <div class="introv2-tagline">A CYBER ROGUELITE</div>
                     </div>
-                    <div class="introv2-tap" aria-live="polite">
-                        <span class="introv2-tap-bracket">[</span>
-                        <span class="introv2-tap-text">TAP TO CONTINUE</span>
-                        <span class="introv2-tap-bracket">]</span>
-                    </div>
+                    <button id="btn-intro-continue" class="btn primary" type="button">Learn to play</button>
                 </div>
-
-                <button id="btn-intro-continue" class="btn primary" hidden>CONTINUE RUN</button>
 
                 <!-- Corner tech brackets — pure CSS, scale via cqmin so they
                      stay the same visual weight on any device. -->
@@ -257,7 +241,7 @@
 </div>
 
             <!-- Main Menu -->
-            <div id="screen-start" class="screen active menu-v2 dropbay">
+            <div id="screen-start" class="screen hidden menu-v2 dropbay">
                 <!-- Ambient backdrop — single full-bleed canvas-grade
                      parallax. Replaces the legacy 7-element chrome
                      (lattice / scans / radar / glyphs / hud-tags) which
@@ -460,11 +444,6 @@
                             <span class="icon" aria-hidden="true">▤</span>
                             <span class="ttl">INTEL<span id="btn-intel-count" class="db-tab-count"></span></span>
                         </button>
-                        <button id="btn-save-slots" class="db-tab feature-locked-hidden" aria-label="Save slots — switch between A · B · C">
-                            <span class="pip" aria-hidden="true"></span>
-                            <span class="icon" aria-hidden="true">⊟</span>
-                            <span class="ttl">SAVES</span>
-                        </button>
                         <button id="btn-menu-tutorial" class="db-tab" aria-label="Tutorial — practice combat without committing to a run">
                             <span class="pip" aria-hidden="true"></span>
                             <span class="icon" aria-hidden="true">▶</span>
@@ -480,19 +459,6 @@
                         <span class="db-version">ALPHA V1</span>
                     </div>
                     </div><!-- /db-bottom-block -->
-                </div>
-
-                <!-- Save Slot picker — modal (kept). Lives outside the
-                     db-shell because it's a full-frame overlay. -->
-                <div id="save-slot-modal" class="save-slot-modal hidden" role="dialog" aria-modal="true" aria-labelledby="save-slot-title-h">
-                    <div class="save-slot-panel glass-panel">
-                        <h3 id="save-slot-title-h" class="save-slot-title neon-text-gold">SAVE SLOTS</h3>
-                        <p class="save-slot-sub">Each slot stores its own run. Switch slots to keep multiple games going.</p>
-                        <div id="save-slot-list" class="save-slot-list"></div>
-                        <div class="save-slot-actions">
-                            <button id="btn-save-slot-close" class="btn primary">DONE</button>
-                        </div>
-                    </div>
                 </div>
             </div>
 
@@ -1308,12 +1274,12 @@
                                 <label for="chk-local-diagnostics">Optional local diagnostics <span class="setting-hint">(stored on this device; nothing sent automatically)</span></label>
                                 <input type="checkbox" id="chk-local-diagnostics">
                             </div>
-                            <div class="setting-row setting-action">
+                            <div id="reset-progress-row" class="setting-row setting-action">
                                 <label>Reset all progress</label>
                                 <button id="btn-reset-progress" class="btn-inline btn-reset">RESET</button>
                             </div>
                             <div id="reset-progress-confirm" class="setting-confirm hidden">
-                                <p>This will erase <strong>all</strong> saves, meta upgrades, fragments, lore, settings, and reload. This cannot be undone.</p>
+                                <p>Erase your campaign, tutorial progress, upgrades and settings from this browser.</p>
                                 <div class="setting-confirm-actions">
                                     <button id="btn-reset-cancel" class="btn-inline btn-ghost">Cancel</button>
                                     <button id="btn-reset-confirm" class="btn-inline btn-danger-solid">Erase everything</button>
@@ -1394,7 +1360,7 @@
                     <button id="btn-quit" class="btn secondary">SAVE AND RETURN</button>
                     <p class="run-exit-help">Return to the menu with this run saved. In combat, resume restarts the encounter.</p>
                     <button id="btn-abandon-run" class="btn danger">ABANDON RUN</button>
-                    <p class="run-exit-help">Delete this run in the active save slot. Sparks and permanent progress stay banked.</p>
+                    <p class="run-exit-help">Delete this campaign. Sparks and permanent upgrades stay banked.</p>
                 </div>
             </div>
         </div>
