@@ -210,10 +210,15 @@ for (const width of [360, 390]) {
         twist: Game._challengeTwist.id
       }));
       expect(setup).toEqual({ classId: 'tactician', bosses: 5, difficulty: 'operator', ascension: 0, twist: 'fortified' });
-      await page.waitForFunction(() => !document.querySelector('.map-node-abs.available.node-entering'));
+      const route = ['.map-node-abs.current', '.map-node-abs.available[data-type="pact"]'];
+      // Measure the targets after their entrance transforms have settled.
+      await page.waitForFunction(selectors => selectors.every(selector => {
+        const node = document.querySelector(selector);
+        return node && !node.classList.contains('node-entering') && !node.getAnimations().some(animation =>
+          animation.transitionProperty === 'transform' && animation.playState !== 'finished');
+      }), route);
       if (screenshot) {
-        await captureActions(page, testInfo, 'gauntlet-route-' + width,
-          ['.map-node-abs.current', '.map-node-abs.available[data-type="pact"]']);
+        await captureActions(page, testInfo, 'gauntlet-route-' + width, route);
       }
       await tap(page, '.map-node-abs.available[data-type="pact"]');
       await tap(page, '#pact-options .pact-card');

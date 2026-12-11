@@ -178,6 +178,21 @@ describe('browser service-worker lifecycle', () => {
         expect(reload).not.toHaveBeenCalled();
     });
 
+    it('keeps playing and retries when a background update fetch fails', async () => {
+        await loadBootstrap({ version: 'current build' });
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+        registration.update.mockRejectedValueOnce(new TypeError('Worker script fetch failed'));
+
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(registration.update).toHaveBeenCalledTimes(1);
+        expect(document.getElementById('sw-update-banner').classList.contains('hidden')).toBe(true);
+        expect(reload).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(registration.update).toHaveBeenCalledTimes(2);
+        expect(reload).not.toHaveBeenCalled();
+    });
+
     it('checks for updates only while the document is visible', async () => {
         vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
         await loadBootstrap({ version: 'previous build' });

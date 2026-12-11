@@ -232,9 +232,10 @@ if ('serviceWorker' in navigator) {
             // updates until the next cold launch. Skipped while the
             // tab is hidden so a backgrounded PWA doesn't keep
             // pinging the server (mobile battery / data usage).
-            setInterval(() => {
+            setInterval(async () => {
                 if (document.visibilityState !== 'visible') return;
-                try { reg.update(); } catch (_) {}
+                // A failed network check leaves the installed game playable.
+                try { await reg.update(); } catch (_) {}
             }, 60000);
         }).catch(err => {
             console.warn('Service worker registration failed:', err);
