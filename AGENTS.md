@@ -152,16 +152,14 @@ session re-discover them.
    a fixed wall-clock delay cannot cover low frame rates or pauses.
    After awaits, verify combat generation, state and entity identity.
 
-11. **Keep the editions independent.** The first import in `main.js`
-    installs the edition's storage view before game modules execute.
-    Stable retains the existing `mvm_*` keys; Guided uses its own
-    namespace. Always use the installed Storage API, including imports,
-    exports and resets. Never bypass it through native backing storage.
-    Service-worker cache cleanup must be restricted to its own edition
-    and URL scope. Keep `APP_EDITION`, `APP_CACHE_PREFIX`, worker constants
-    and the PWA identity consistent when preparing an edition.
+11. **Preserve the campaign and its checkpoints.** Use the installed Storage
+    API. Keep the existing game keys and PWA identity. A refresh restores the
+    saved location. An unfinished encounter restarts from its entry checkpoint,
+    and a settled reward keeps its original offer and payout.
+    The old Guided path redirects to the game. Its retirement worker owns only
+    its original scope and cache. Keep historical release refs intact.
 
-12. **Share links point to the matching edition.** Keep static preview metadata
+12. **Share links point to the current game.** Keep static preview metadata
     aligned with the public play URLs. Versioned encounter links replay an
     isolated attempt. Capture terminal run data before clearing currency,
     changing modes or consuming the achievement highlight.
@@ -178,13 +176,11 @@ game defects. Do not skip or weaken checks to make a release green.
 variant when changing fixtures or test organisation. A deployment retry
 can reuse results if the tested source has not changed.
 
-The approved two-edition release uses `npm run check:editions -- --stable
-PATH --guided PATH`. It verifies independent saves, updates and cold offline
-launches in one browser profile. Keep Stable source on `main`, Guided source
-on `codex/guided-v1.11.0`, and publish the validated dual bundle on `gh-pages`.
-Never commit `release-site/` or `www/` to a source branch. Reused evidence must
-match the full source fingerprint. Preserve the frozen v1.9.55 and
-v1.9.56 refs when publishing later fixes.
+Publish the validated browser bundle to `gh-pages`.
+Run `node scripts/package-release.mjs PATH_TO_SUMMARY` with passing comprehensive
+evidence for the current source fingerprint and browser bundle. An old Guided
+installation and old links redirect to the public game. Never commit
+`release-site/` or `www/` to a source branch. Preserve the historical tags.
 
 Every shippable change does these in one commit, in this order:
 

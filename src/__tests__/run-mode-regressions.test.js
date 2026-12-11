@@ -99,6 +99,9 @@ describe('run modifier lifecycle', () => {
         player.currentHp = 17;
         player.relics = [{ id: 'nano_shield' }];
         Game.customRunModifiers = new Set(['no_rest', 'extra_reroll', 'starter_kit', 'hard_heart']);
+        Game.map = { currentIdx: 'start', nodes: [
+            { id: 'start', type: 'start', status: 'completed', connections: [] }
+        ] };
         Game.saveGame();
         const addRelic = vi.spyOn(Player.prototype, 'addRelic');
         vi.spyOn(Game, 'renderMap').mockImplementation(() => {});

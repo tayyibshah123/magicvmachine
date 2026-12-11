@@ -36,8 +36,7 @@ export const test = base.extend({
         }));
         const checkpoint = await page.evaluate(() => {
           try {
-            const slot = localStorage.getItem('mvm_active_slot') || 'A';
-            return localStorage.getItem('mvm_save_v1__' + slot);
+            return window.Game?._readSaveRaw() || null;
           } catch { return null; }
         });
         await testInfo.attach('final-state', { body: JSON.stringify(state, null, 2), contentType: 'application/json' });

@@ -98,6 +98,20 @@ export const Hints = {
     _active: false,
     _root: null,
 
+    suspend() {
+        this._suspended = true;
+        if (this._dismissTimer) clearTimeout(this._dismissTimer);
+        if (this._closeTimer) clearTimeout(this._closeTimer);
+        this._dismissTimer = this._closeTimer = null;
+        if (this._activeId && !this._queue.includes(this._activeId)) this._queue.unshift(this._activeId);
+        this._activeId = null;
+        this._active = this._closing = false;
+        this._root?.classList.remove('open');
+        this._root?.classList.add('hidden');
+    },
+
+    release() { this._suspended = false; },
+
     init() {
         this._seen = readSeen();
         try {
@@ -118,7 +132,7 @@ export const Hints = {
 
     _canShow() {
         const game = typeof window !== 'undefined' && window.Game;
-        return !document.hidden && !(game && game.tutorialHintsEnabled === false)
+        return !this._suspended && !document.hidden && !(game && game.tutorialHintsEnabled === false)
             && !document.body.classList.contains('breakout-active')
             && !document.getElementById('intro-overlay')
             && !document.getElementById('onboarding-overlay');
@@ -214,7 +228,8 @@ export const Hints = {
         this._activeId = null;
         this._persistPending();
         this._root.classList.remove('open');
-        setTimeout(() => {
+        this._closeTimer = setTimeout(() => {
+            this._closeTimer = null;
             this._root.classList.add('hidden');
             this._closing = false;
             this._active = false;

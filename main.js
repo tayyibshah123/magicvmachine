@@ -82,7 +82,8 @@ function showConsentWhenReady() {
     if (readConsent() !== null) return;
     const start = () => {
         consentController = createConsentController({ read: readConsent, write: writeConsent,
-            render: showConsentBanner, getState: () => Game.currentState });
+            render: showConsentBanner,
+            getState: () => Game.hasFirstLaunchCheckpoint?.() ? STATE.BOOT : Game.currentState });
         consentController.start();
     };
     if (document.readyState === 'loading') {
@@ -201,6 +202,12 @@ if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
         navigator.serviceWorker.register('./service-worker.js').then(reg => {
             OfflineAudio.start(reg);
+            // An existing Guided installation needs its own retirement update.
+            const retiredScope = new URL('guided/', import.meta.url).href;
+            navigator.serviceWorker.getRegistration?.(retiredScope).then(retired => {
+                if (retired?.scope === retiredScope) return retired.update();
+            }).catch(() => {});
+
             // updatefound fires when a new SW is being installed.
             reg.addEventListener('updatefound', () => {
                 const newWorker = reg.installing;

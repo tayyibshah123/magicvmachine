@@ -5,7 +5,22 @@ quarter. Replaces AUDIT_2026-05.md, SESSION_NOTES_2026-05.md,
 WEEKLY_ROADMAP.md, and PRODUCTION_ROADMAP.md, all of which are now
 in `docs/archive/`.
 
-## Stable v1.9.58 and Guided v1.11.0
+## Magic v Machine v1.10.0
+
+First launch goes directly from the splash into a short Tactician tutorial.
+The lessons introduce attack, defence and End Turn, timing, rerolls, Mana
+and allies. The campaign starts after training. Repeat the lessons from the
+menu without spending campaign currency or replacing a checkpoint.
+
+One campaign resumes after the splash. Unfinished combat restarts from
+the encounter entry, and completed nodes and settled rewards keep their
+progress. Existing profiles can adopt an earlier checkpoint; the game
+keeps the legacy slot data during the transition.
+
+Guided has been retired from the public site. Old Guided links lead to
+Magic v Machine. Its published version remains in Git history.
+
+## Previous Stable v1.9.58 and Guided v1.11.0
 
 Both editions share the final run result with an edition-specific play link.
 The share panel supports copying the link and saving a result image.

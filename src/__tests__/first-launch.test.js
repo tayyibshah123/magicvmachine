@@ -1,0 +1,237 @@
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { Game } from '../game.js';
+import { STATE } from '../constants.js';
+import { FirstLaunch } from '../services/first-launch.js';
+import { Breakout } from '../services/breakout.js';
+import { Onboarding } from '../services/onboarding.js';
+import { Hints } from '../services/hints.js';
+import { Unlocks } from '../services/unlocks.js';
+import { createEditionStorage, beginPracticeStorage } from '../services/edition-storage.js';
+import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
+import { mountGamePage } from './helpers/browser-events.js';
+
+const KEY = 'mvm_first_launch_v1';
+let backing;
+let scopeDescriptor;
+let localDescriptor;
+let sessionDescriptor;
+
+function storage() {
+    const values = new Map();
+    return { get length() { return values.size; }, key: index => [...values.keys()][index] ?? null,
+        getItem: key => values.get(String(key)) ?? null,
+        setItem: (key, value) => values.set(String(key), String(value)),
+        removeItem: key => values.delete(String(key)), clear: () => values.clear() };
+}
+
+beforeEach(() => {
+    setupCombatFixture({ state: STATE.MENU, profiles: ['cosmetics', 'ui', 'renderer'] });
+    Game.canvas = mountGamePage();
+    window.Game = Game;
+    vi.stubGlobal('requestAnimationFrame', fn => setTimeout(fn, 0));
+    vi.spyOn(Game, '_startMenuPulse').mockImplementation(() => {});
+    scopeDescriptor = Object.getOwnPropertyDescriptor(window, '__MVM_PROFILE_SCOPE__');
+    localDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    sessionDescriptor = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+    backing = storage();
+    const local = createEditionStorage(backing, 'stable');
+    const session = createEditionStorage(storage(), 'stable');
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: local });
+    Object.defineProperty(window, 'sessionStorage', { configurable: true, value: session });
+    Object.defineProperty(window, '__MVM_PROFILE_SCOPE__', { configurable: true, value: {
+        beginPractice: () => beginPracticeStorage(local, session)
+    } });
+    Object.assign(Breakout, { _active: false, _staged: false, _room: null, _advancing: false });
+    Object.assign(Hints, { _seen: null, _queue: [], _active: false, _activeId: null,
+        _closing: false, _root: null, _dismissTimer: null, _closeTimer: null, _suspended: false });
+    Object.assign(Unlocks, { _state: null, _pending: [], _announcing: null, _announcementsSuspended: false });
+});
+
+afterEach(() => {
+    if (FirstLaunch.active) FirstLaunch.exit();
+    Breakout.cancelStaged();
+    if (Hints._visibilityHandler) document.removeEventListener('visibilitychange', Hints._visibilityHandler);
+    Hints._visibilityHandler = null;
+    Hints.suspend();
+    Hints.release();
+    Unlocks.suspendAnnouncements();
+    Unlocks.releaseAnnouncements();
+    Object.defineProperty(window, 'localStorage', localDescriptor);
+    Object.defineProperty(window, 'sessionStorage', sessionDescriptor);
+    if (scopeDescriptor) Object.defineProperty(window, '__MVM_PROFILE_SCOPE__', scopeDescriptor);
+    else delete window.__MVM_PROFILE_SCOPE__;
+    delete window.Game;
+    vi.unstubAllGlobals();
+    teardownCombatFixture();
+});
+
+describe('first-launch eligibility and durable room checkpoints', () => {
+    it('teaches a fresh player before class selection and preserves veteran entry', () => {
+        expect(Game.shouldStartFirstLaunchTutorial()).toBe(true);
+        for (const key of ['mvm_onboarding_done', 'mvm_breakout_done', 'mvm_first_run_done', 'mvm_runs_started']) {
+            localStorage.setItem(key, '1');
+            expect(Game.shouldStartFirstLaunchTutorial(), key).toBe(false);
+            localStorage.removeItem(key);
+        }
+        const save = vi.spyOn(Game, '_readSaveRaw').mockReturnValue('existing checkpoint');
+        expect(Game.shouldStartFirstLaunchTutorial()).toBe(false);
+        expect(Game.hasFirstLaunchCheckpoint()).toBe(false);
+        save.mockRestore();
+        localStorage.setItem(KEY, '{broken');
+        expect(Game.hasFirstLaunchCheckpoint()).toBe(false);
+    });
+
+    it('restores the actual course from its lesson checkpoint with a fresh Tactician hand', () => {
+        localStorage.setItem(KEY, JSON.stringify({ v: 1, roomIndex: 4, roomId: 'mana-and-skill' }));
+        expect(Game.hasFirstLaunchCheckpoint()).toBe(true);
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        expect(Game.currentState).toBe(STATE.BREAKOUT);
+        expect(Game.player.classId).toBe('tactician');
+        expect(Game.player.mana).toBe(0);
+        expect(Game.dicePool.map(die => die.type)).toEqual(['TAC_MANA', 'TAC_MANA', 'EARTHQUAKE']);
+        expect(Breakout.getProgress()).toEqual({ v: 1, roomIndex: 4, roomId: 'mana-and-skill' });
+        expect(document.getElementById('first-launch-coach').textContent).toContain('MANA');
+    });
+
+    it('persists only the lesson while training profile writes and runtime changes remain disposable', () => {
+        localStorage.setItem('mvm_sparks', '200');
+        Game.metaUpgrades = ['owned-meta'];
+        Game.runStats = { turns: 12, nested: { kills: 9 } };
+        const priorPlayer = Game.player;
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        localStorage.setItem('mvm_sparks', '999');
+        localStorage.setItem('mvm_achievements', '["fake-training-win"]');
+        Game.runStats = { turns: 900 };
+        const progress = { v: 1, roomIndex: 2, roomId: 'optional-timing' };
+        Game._firstLaunchProgress = progress;
+        Game._saveFirstLaunchLesson();
+        expect(backing.getItem('mvm_sparks')).toBe('200');
+        expect(backing.getItem('mvm_achievements')).toBeNull();
+        expect(JSON.parse(backing.getItem(KEY))).toEqual(progress);
+        expect(Game._exitFirstLaunchTutorial()).toBe(true);
+        expect(Game.player).toBe(priorPlayer);
+        expect(Game.metaUpgrades).toEqual(['owned-meta']);
+        expect(Game.runStats).toEqual({ turns: 12, nested: { kills: 9 } });
+        expect(localStorage.getItem('mvm_sparks')).toBe('200');
+        expect(Game._firstLaunchSession).toBeFalsy();
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        expect(Breakout.currentRoomIdx()).toBe(2);
+    });
+});
+
+describe('course completion and replay isolation', () => {
+    it('hands the actual completed course to real Tactician campaign creation and saving', () => {
+        vi.spyOn(Game, 'renderMap').mockImplementation(() => {});
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        FirstLaunch.finish();
+        expect(Game.currentState).toBe(STATE.MAP);
+        expect(Game.player.classId).toBe('tactician');
+        expect(Game.sector).toBe(1);
+        expect(Game._firstLaunchSession).toBeFalsy();
+        expect(Game._practiceSession).toBeFalsy();
+        expect(Onboarding.isComplete()).toBe(true);
+        expect(localStorage.getItem(KEY)).toBeNull();
+        const save = JSON.parse(Game._readSaveRaw());
+        expect(save.player.classId).toBe('tactician');
+        expect(save.sector).toBe(1);
+        expect(localStorage.getItem('mvm_runs_started')).toBe('1');
+    });
+
+    it('restores profile before creating one real campaign and clears progress only after its save succeeds', () => {
+        Game.metaUpgrades = ['retained-meta'];
+        const select = vi.spyOn(Game, 'selectClass').mockImplementation(config => {
+            expect(Game._practiceSession).toBeFalsy();
+            expect(Game._firstLaunchSession).toBeFalsy();
+            expect(Game.metaUpgrades).toEqual(['retained-meta']);
+            expect(config.id).toBe('tactician');
+            localStorage.setItem(Game._saveKey(), JSON.stringify({
+                v: 6, sector: 1, currentIdx: 'start',
+                map: { nodes: [{ id: 'start', type: 'start', connections: [] }] },
+                player: { classId: 'tactician', hp: 30, maxHp: 30 }
+            }));
+        });
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        FirstLaunch.finish();
+        FirstLaunch.finish();
+        expect(select).toHaveBeenCalledTimes(1);
+        expect(Onboarding.isComplete()).toBe(true);
+        expect(localStorage.getItem('mvm_breakout_done')).toBe('1');
+        expect(localStorage.getItem(KEY)).toBeNull();
+    });
+
+    it('retains a completed lesson for retry if the first campaign cannot be saved', () => {
+        const select = vi.spyOn(Game, 'selectClass').mockImplementation(() => localStorage.setItem('mvm_first_run_done', '1'));
+        Game.startFirstLaunchTutorial();
+        FirstLaunch.finish();
+        expect(Onboarding.isComplete()).toBe(false);
+        expect(localStorage.getItem('mvm_first_run_done')).toBeNull();
+        expect(localStorage.getItem('mvm_breakout_done')).toBeNull();
+        expect(FirstLaunch.readProgress().complete).toBe(true);
+        expect(Game.hasFirstLaunchCheckpoint()).toBe(true);
+        Game.currentState = STATE.MENU;
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        expect(select).toHaveBeenCalledTimes(2);
+        expect(FirstLaunch.active).toBe(false);
+    });
+
+    it.each(['cancel', 'complete'])('leaves an existing campaign and profile unchanged on replay %s', outcome => {
+        localStorage.setItem('mvm_save_v1__A', '{"existing":"campaign"}');
+        localStorage.setItem('mvm_sparks', '123');
+        Onboarding.markComplete();
+        Game._runRules = { v: 1, ascension: 20, difficulty: 'ascendant', corruption: 5,
+            newcomer: false, disabledMeta: [], origin: 'selected' };
+        Game._customHotHandsDmg = 3;
+        const before = JSON.stringify([...Array(backing.length)].map((_, index) => [backing.key(index), backing.getItem(backing.key(index))]));
+        const select = vi.spyOn(Game, 'selectClass');
+        const player = Game.player;
+        expect(Game.startMenuTutorial()).toBe(true);
+        expect(Game._getRunAscension()).toBe(0);
+        expect(Game._getRunDifficultyTier()).toBe('operator');
+        expect(Game._customHotHandsDmg).toBe(0);
+        localStorage.setItem('mvm_save_v1__A', 'training must not replace campaign');
+        localStorage.setItem('mvm_sparks', '999');
+        Game._saveFirstLaunchLesson();
+        if (outcome === 'complete') FirstLaunch.finish(); else Game._exitFirstLaunchTutorial();
+        expect(select).not.toHaveBeenCalled();
+        expect(Game.player).toBe(player);
+        expect(Game._getRunAscension()).toBe(20);
+        expect(Game._customHotHandsDmg).toBe(3);
+        expect(Game.currentState).toBe(STATE.MENU);
+        expect(JSON.stringify([...Array(backing.length)].map((_, index) => [backing.key(index), backing.getItem(backing.key(index))]))).toBe(before);
+    });
+});
+
+describe('one explicit coaching action', () => {
+    it('uses explicit Continue without consuming unrelated taps or live timing input', () => {
+        Game.startFirstLaunchTutorial();
+        const next = vi.fn();
+        Game._renderFirstLaunchLesson({ title: 'One step', story: 'Keep your attack.', action: 'Tap CONTINUE when ready.', canContinue: true, onContinue: next });
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        expect(next).not.toHaveBeenCalled();
+        Game.qte.active = true;
+        document.getElementById('first-launch-continue').click();
+        expect(next).not.toHaveBeenCalled();
+        Game.qte.active = false;
+        document.getElementById('first-launch-continue').click();
+        document.getElementById('first-launch-continue').click();
+        expect(next).toHaveBeenCalledTimes(1);
+        Game._firstLaunchWrongDrop({ target: 'CELL LOCK at the top', dieName: 'ATTACK' });
+        expect(document.querySelector('.first-launch-feedback').textContent).toBe('Drag ATTACK onto CELL LOCK at the top.');
+    });
+
+    it('suppresses queued hints and menu unlock announcements without acknowledging them', () => {
+        localStorage.setItem('mvm_hints_pending_v1', '["first_qte"]');
+        localStorage.setItem('mvm_unlock_announcements_v1', '["daily"]');
+        Game.startFirstLaunchTutorial();
+        Hints.trigger('first_qte');
+        Unlocks.applyMenuVisibility();
+        expect(document.querySelector('.hint-toast.open')).toBeNull();
+        expect(document.querySelector('.just-unlocked')).toBeNull();
+        Game._exitFirstLaunchTutorial();
+        expect(localStorage.getItem('mvm_hints_seen')).toBeNull();
+        expect(Hints._queue).toEqual(['first_qte']);
+        expect(Unlocks._pending).toEqual(['daily']);
+        expect(Hints._suspended).toBe(false);
+        expect(Unlocks._announcementsSuspended).toBe(false);
+    });
+});

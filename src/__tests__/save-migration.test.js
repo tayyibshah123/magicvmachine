@@ -6,10 +6,19 @@ import { describe, it, expect } from 'vitest';
 import { LEGACY_V1_SAVE, V2_SAVE, saveFixture } from './helpers/save-fixtures.js';
 
 describe('save schema migration', () => {
+    it('migrates schema5 saves to a map checkpoint without inventing an encounter start', async () => {
+        const { Game } = await import('../game.js');
+        const old = saveFixture(V2_SAVE, { v: 5, pendingReward: null, runRules: null });
+        const migrated = Game._migrateSave(old);
+        expect(migrated.v).toBe(6);
+        expect(migrated.checkpoint).toBeNull();
+        expect(migrated.player).toEqual(old.player);
+        expect(old).not.toHaveProperty('checkpoint');
+    });
     it('adds an empty reward receipt to v3 checkpoints without inventing a free reward', async () => {
         const { Game } = await import('../game.js');
         const source = { v: 3, sector: 2, player: { classId: 'tactician', hp: 17, maxHp: 30, relics: [] } };
-        expect(Game._migrateSave(source)).toEqual({ ...source, v: 5, pendingReward: null, runRules: null });
+        expect(Game._migrateSave(source)).toEqual({ ...source, v: Game.SAVE_SCHEMA_VERSION, pendingReward: null, runRules: null, checkpoint: null });
         expect(source).not.toHaveProperty('pendingReward');
     });
     it('migrates a pre-versioning (no `v`) save to current schema', async () => {

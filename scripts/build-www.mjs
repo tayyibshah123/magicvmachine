@@ -14,7 +14,7 @@
 import {
     rmSync, mkdirSync, cpSync, existsSync,
     readdirSync, statSync, copyFileSync,
-    readFileSync, writeFileSync
+    readFileSync, writeFileSync, realpathSync as fsRealpath
 } from 'node:fs';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,9 +82,12 @@ function pruneRecursive(dir) {
     }
 }
 
+if (existsSync(OUT) && fsRealpath(OUT) !== OUT) throw Error('Build output must be inside the checkout');
 console.log('build-www: cleaning', OUT);
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
+
+if (!STRIP_OGG_IF_M4A_PRESENT) cpSync(join(ROOT, 'publication', 'guided'), join(OUT, 'guided'), { recursive: true });
 
 let copiedFiles = 0;
 for (const f of COPY_FILES) {

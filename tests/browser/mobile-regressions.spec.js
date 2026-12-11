@@ -101,19 +101,48 @@ test('native save and return preserves a combat checkpoint and abandon requires 
   expect(await page.evaluate(() => Game._readSaveRaw())).toBeNull();
 });
 
+test('reset from a live run returns to a clean first launch', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (localStorage.getItem('qa_reset_seeded')) return;
+    localStorage.setItem('qa_reset_seeded', '1');
+    localStorage.setItem('mvm_onboarding_done', '1');
+    localStorage.setItem('mvm_first_run_done', '1');
+    localStorage.setItem('mvm_analytics_consent', 'granted');
+  });
+  await openGame(page);
+  await configureEncounter(page, { classId: 'tactician', hp: 28 });
+  await page.evaluate(() => {
+    Game.saveGame();
+    localStorage.setItem('mvm_sparks', '9');
+    localStorage.setItem('mvm_save_v1__B', 'old checkpoint');
+    localStorage.setItem('mvm_first_launch_v1', JSON.stringify({ v: 1, roomIndex: 0, roomId: 'first-attack' }));
+    sessionStorage.setItem('mvm_test_temporary', 'old session');
+  });
+  await tap(page, '#btn-settings');
+  await tap(page, '.settings-tab[data-tab="gameplay"]');
+  await tap(page, '#btn-reset-progress');
+  await tap(page, '#btn-reset-confirm');
+  await page.waitForFunction(() => window.Game?.canvas && document.getElementById('btn-intro-continue')?.textContent === 'Learn to play');
+  expect(await page.evaluate(() => ({
+    save: Game._readSaveRaw(), legacy: localStorage.getItem('mvm_save_v1__B'),
+    lesson: localStorage.getItem('mvm_first_launch_v1'), wallet: localStorage.getItem('mvm_sparks'),
+    temporary: sessionStorage.getItem('mvm_test_temporary')
+  }))).toEqual({ save: null, legacy: null, lesson: null, wallet: null, temporary: null });
+  await tap(page, '#btn-intro-continue');
+  await expect(page.locator('#first-launch-coach')).toContainText('ATTACK');
+});
+
 test('a pending reward cold-resumes with the same offer and can only be collected once', async ({ page }) => {
   await openGame(page, { returning: true });
   await configureEncounter(page, { classId: 'tactician' });
   const before = await page.evaluate(() => {
-    Game._rewardContext = { encounterType: 'normal', killName: 'Browser checkpoint' };
+    Game._rewardContext = { encounterType: 'combat', killName: 'Browser checkpoint' };
     Game.generateRewards({ prepareOnly: true });
-    Game.saveGame();
+    if (!Game.saveGame() || !Game.hasCampaignSave()) throw new Error('Reward fixture did not produce a valid campaign checkpoint');
     return structuredClone(Game.pendingReward);
   });
   await page.reload();
   await page.waitForFunction(() => window.Game?.canvas);
-  await tap(page, '#intro-overlay');
-  await tap(page, '#btn-load-save');
   await expect(page.locator('#screen-reward')).toBeVisible();
   expect(await page.evaluate(() => Game.pendingReward)).toEqual(before);
   await tap(page, '.reward-card');
@@ -122,8 +151,6 @@ test('a pending reward cold-resumes with the same offer and can only be collecte
     relics: Game.player.relics.map(r => r.id), hp: Game.player.currentHp }));
   await page.reload();
   await page.waitForFunction(() => window.Game?.canvas);
-  await tap(page, '#intro-overlay');
-  await tap(page, '#btn-load-save');
   await expect(page.locator('#screen-map')).toBeVisible();
   expect(await page.evaluate(() => ({ receipt: Game.pendingReward,
     relics: Game.player.relics.map(r => r.id), hp: Game.player.currentHp }))).toEqual(after);
@@ -132,8 +159,13 @@ test('a pending reward cold-resumes with the same offer and can only be collecte
 test('a lethal native class-widget attack settles HP before its full visual and victory', async ({ page }) => {
   await openGame(page, { returning: true });
   await configureEncounter(page, { classId: 'arcanist', enemyHp: 5 });
-  await page.waitForFunction(() => document.querySelector('#class-ability-widget .ca-glyph[data-idx="0"]')?.classList.contains('active'));
-  await page.locator('#class-ability-widget [data-action="arc-tap"]').tap();
+  const fire = '#class-ability-widget .ca-glyph[data-idx="0"].active';
+  const wheel = await page.locator('#class-ability-widget [data-action="arc-tap"]').boundingBox();
+  expect(wheel).not.toBeNull();
+  // Wait for the start of a full Fire window before sending a native touch.
+  await page.waitForFunction(selector => !document.querySelector(selector), fire);
+  await page.waitForFunction(selector => !!document.querySelector(selector), fire);
+  await page.touchscreen.tap(wheel.x + wheel.width / 2, wheel.y + wheel.height / 2);
   await expect.poll(() => page.evaluate(() => Game.enemy.currentHp)).toBe(0);
   expect(await page.evaluate(() => ({ state: Game.currentState,
     lightning: Game.effects.some(e => e.type === 'lightning') }))).toEqual({ state: STATE.COMBAT, lightning: true });

@@ -8,17 +8,14 @@ Purely cosmetic menu improvements are standard features and must not
 require Sparks or a separate upgrade. Glitch Overlay and Drift Echo are
 part of the normal menu title styling.
 
-## Independent editions
+## Campaign and practice saves
 
-The Stable and Guided editions share a hosting origin but keep independent
-profiles, saves, settings, imports, resets and offline caches. `main.js`
-must import `edition-storage.js` before any game module. Stable keeps the
-established game keys in place, avoiding a quota-consuming copy of existing
-profiles. Guided uses a separate namespace. Use the installed Storage API;
-do not access its native backing stores from gameplay code. Each worker
-owns only its edition's scoped cache family and must never intercept a
-nested edition's resources. Keep edition metadata and PWA identities in
-sync with their source versions. Both editions retain the ALPHA V1 stamp.
+The game keeps one active campaign using its existing storage namespace.
+Use the installed Storage API for all game, import and reset code. A launch
+recovers the current lesson or saved campaign. Temporary practice and shared
+gauntlet attempts have isolated storage. The retired Guided path carries a
+redirect and a worker that cleans only its own cache. Old release tags keep
+the archived Guided source.
 
 ## Testing procedure
 
@@ -44,15 +41,10 @@ its real callers and its rendered browser behaviour.
   at 360px and 390px. Pair visibility checks with measured content separation
   and reachable tap targets. Keep image paths and bounds in the browser evidence.
 
-For the Stable and Guided release pair, use `npm run check:editions --
---stable PATH --guided PATH`. It checks both source trees, packages only
-their validated web bundles, and tests both editions in one browser profile.
-Evidence may be reused only when its source fingerprint matches. The final
-check also rejects source edits made while checks were running. Publish the
-generated `release-site/` contents on `gh-pages`, with Stable at the root and
-Guided in `guided/`. Source branches remain separate; generated output is
-never committed to the source branches. Verify both public URLs after Pages
-finishes its deployment.
+After the comprehensive gate passes, run `node scripts/package-release.mjs
+PATH_TO_SUMMARY`. Packaging requires the same tested source and web bundle.
+Publish `release-site/` on `gh-pages`. Check the live campaign and the
+retired link after deployment.
 
 Use `npm run build:www` for browser publication and `npm run build:native`
 for the compact wrapper. Browser output must retain Vorbis and AAC files;

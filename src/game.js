@@ -32,6 +32,7 @@ import { SaveSync } from './services/save-sync.js';
 import { RetiredUpgrades } from './services/retired-upgrades.js';
 import { makeRunRules, validRunRules } from './services/run-rules.js';
 import { Onboarding } from './services/onboarding.js';
+import { FirstLaunch } from './services/first-launch.js';
 import { ClassBriefing } from './services/class-briefing.js';
 import { Perf } from './services/perf.js';
 import { FpsHud } from './services/fps-hud.js';
@@ -475,105 +476,30 @@ const Game = {
             window.addEventListener(ev, unlockAudio, { once: false, passive: true })
         );
 
-        // Intro splash — tap-to-continue overlay. Fades out, starts music, reveals main menu.
         const intro = document.getElementById('intro-overlay');
         if (intro && this._sharedGauntlet) {
             this._renderGauntletIntro(intro);
         } else if (intro) {
-            // (Daily-seed preview element was removed during the intro declutter;
-            // the population code that lived here is gone with it.)
-            const dismissIntro = (resume = false) => {
+            const resumeCampaign = this.shouldAutoResumeCampaign();
+            const isNewPlayer = this.shouldStartFirstLaunchTutorial();
+            const resumeLesson = isNewPlayer && this.hasFirstLaunchCheckpoint();
+            const action = document.getElementById('btn-intro-continue');
+            action.textContent = resumeCampaign ? 'Resume run' : resumeLesson ? 'Resume lesson' : isNewPlayer ? 'Learn to play' : 'Continue';
+            const dismissIntro = () => {
                 if (intro.dataset.dismissed) return;
                 intro.dataset.dismissed = '1';
-                AudioMgr.init();
-                AudioMgr.startMusic();
-
-                // Reveal the main menu underneath and seed the button glitch-in
-                // state — buttons stay hidden until .menu-entering is removed,
-                // which happens after the intro has fully faded out.
-                const startEl = document.getElementById('screen-start');
-                if (startEl) {
-                    startEl.classList.remove('hidden');
-                    startEl.classList.add('active');
-                    startEl.classList.add('menu-entering');
-                }
-
                 intro.classList.add('intro-fade');
-                setTimeout(() => {
-                    intro.remove();
-                    if (startEl) {
-                        requestAnimationFrame(() => {
-                            requestAnimationFrame(() => {
-                                startEl.classList.remove('menu-entering');
-                            });
-                        });
-                    }
-                }, 620);
+                setTimeout(() => intro.remove(), 400);
 
-                if (resume) {
-                    this.loadGame();
-                    return;
-                }
-
-                // First-launch onboarding (§1.1). Skipped on subsequent launches.
-                if (!Onboarding.isComplete()) {
-                    Onboarding.run({
-                        onFinished: () => {
-                            // Don't trust that the menu is still visible — on
-                            // iOS Safari/Brave the screen-start's .active flag
-                            // sometimes gets lost behind the onboarding overlay
-                            // and SKIP leaves the player looking at a black
-                            // page. Force a MENU transition so there's always
-                            // something to fall back to.
-                            if (this.currentState !== STATE.MENU) {
-                                this.changeState(STATE.MENU);
-                            } else {
-                                // Already MENU — just make sure screen-start
-                                // is actually active and visible.
-                                const el = document.getElementById('screen-start');
-                                if (el) {
-                                    el.classList.remove('hidden');
-                                    el.classList.add('active');
-                                }
-                            }
-                        },
-                        onStartClassic: () => {
-                            this._skipClassicPrologue = true;
-                            this.tutorialAutoRun = false;
-                            this.goToCharSelect();
-                        },
-                        onStartTutorial: () => {
-                            // Ensure the tutorial auto-runs after class selection.
-                            try { localStorage.removeItem('mvm_first_run_done'); } catch (e) {}
-                            this.tutorialAutoRun = true;
-                            // Take the player into character select so they
-                            // pick a class; the tutorial fires automatically
-                            // from there via the first-run path in selectClass().
-                            this.goToCharSelect && this.goToCharSelect();
-                        }
-                    });
-                }
+                if (resumeCampaign && this.loadGame()) return;
+                if (isNewPlayer && this.startFirstLaunchTutorial()) return;
+                if (this.currentState === STATE.BOOT) this.changeState(STATE.MENU);
             };
-            const resumeButton = document.getElementById('btn-intro-continue');
-            if (this._readSaveRaw() && resumeButton) {
-                intro.removeAttribute('role');
-                resumeButton.hidden = false;
-                resumeButton.addEventListener('click', () => dismissIntro(true));
-            }
-            intro.addEventListener('click', (e) => {
-                if (e.target !== resumeButton) dismissIntro();
-            });
-            intro.addEventListener('touchstart', (e) => {
-                if (e.target === resumeButton) return;
-                e.preventDefault();
-                dismissIntro();
-            }, { passive: false });
-            intro.addEventListener('keydown', (e) => {
-                if (e.target === intro && (e.key === 'Enter' || e.key === ' ')) {
-                    e.preventDefault();
-                    dismissIntro();
-                }
-            });
+
+            // A real button supplies keyboard/touch activation. The cover
+            // also accepts a tap while its launch animation is playing.
+            intro.addEventListener('click', dismissIntro);
+            if (resumeCampaign || resumeLesson) setTimeout(dismissIntro, 850);
         }
 
         this.bindEvents();
@@ -597,7 +523,7 @@ const Game = {
         this._MinionClass = Minion;
         this._EnemyClass = Enemy;
         this._PlayerClass = Player;
-        this.changeState(STATE.MENU);
+        if (!intro) this.changeState(STATE.MENU);
         // Process login streak. The streak service grants any milestone
         // Sparks itself (via Game.grantSparks). The legacy bonusFragments
         // value used to drop into techFragments here, but fragments are
@@ -672,8 +598,6 @@ const Game = {
 
         // --- BUTTON BINDINGS ---
         attachButtonEvent('btn-load-save', () => this.loadGame());
-        attachButtonEvent('btn-save-slots', () => this._openSaveSlotPicker());
-        attachButtonEvent('btn-save-slot-close', () => this._closeSaveSlotPicker());
         attachButtonEvent('btn-resume', () => d.getElementById('modal-settings').classList.add('hidden'));
         // v1.8.5 — settings-side Copy Diag button. Lets the user dump
         // mid-run from any state (combat, map, sanctuary), not just on
@@ -697,6 +621,7 @@ const Game = {
         attachButtonEvent('btn-hex-exit', () => this.changeState(STATE.INTEL));
         if (!Game._origRandom) Game._origRandom = Math.random;
         attachButtonEvent('btn-start', () => {
+            if (this.shouldStartFirstLaunchTutorial() && this.startFirstLaunchTutorial()) return;
             // Audit F7 — when a save exists, the first tap warns that
             // pressing again will discard it. Second tap proceeds. Stops
             // the player from accidentally trashing their in-progress run
@@ -718,7 +643,7 @@ const Game = {
             }
             this._initiateConfirm = false;
             clearTimeout(this._initiateConfirmTimer);
-            if (haveSave) this._newRunConsent = { slot: this._activeSlot(), raw: this._readSaveRaw() };
+            if (haveSave) this._newRunConsent = { raw: this._readSaveRaw() };
             const startLabelEl = document.getElementById('btn-start-label');
             if (startLabelEl) startLabelEl.textContent = 'INITIATE RUN';
             const startWarnEl = document.getElementById('btn-start-warn');
@@ -2246,7 +2171,17 @@ startDrag(e, die, el) {
     _canSelectDie(die) {
         // Locking a useful die is free, even when its eventual reroll will
         // cost HP or use a class token. Only rerollDice commits that cost.
-        return !!die && !die.used;
+        return !!die && !die.used && (this.currentState !== STATE.BREAKOUT || Breakout.allowsFeature('reroll'));
+    },
+
+    _firstLaunchDropCorrection(die) {
+        if (!this._stagedOnboarding || !die) return;
+        const data = DICE_TYPES[die.type];
+        const slot = this._dieSlot(die.type);
+        const target = this._isAttackSlot(die.type) ? this.enemy.name + ' at the top'
+            : slot === 'minion' ? 'the open space between you and the enemy'
+                : 'your cyan character at the bottom';
+        this._firstLaunchWrongDrop?.({ target, dieName: (slot || data.name).toUpperCase() });
     },
 
     _cancelDrag() {
@@ -2328,6 +2263,7 @@ startDrag(e, die, el) {
             const die = this.dragState.die;
             if (this._canSelectDie(die)) {
                 die.selected = !die.selected;
+                Breakout.notify('die_selected', { slot: this._dieSlot(die.type), selected: die.selected });
                 this.renderDiceUI();
                 AudioMgr.playSound('click');
             }
@@ -2384,6 +2320,7 @@ startDrag(e, die, el) {
             } else {
                 // Invalid drop — snap the ghost back, buzz haptic, wiggle
                 // the source die, and beep a light error tone.
+                this._firstLaunchDropCorrection(dieToUse);
                 this.dragState.dieElement = elToUse;
                 snapBackGhost();
                 if (elToUse) {
@@ -2658,6 +2595,9 @@ startDrag(e, die, el) {
     },
 
 startQTE(type, x, y, callback, opts) {
+        if (this.currentState === STATE.BREAKOUT && !Breakout.allowsFeature('timing')) {
+            return Promise.resolve(callback?.(1)).then(() => 1);
+        }
         Hints.trigger('first_qte');
         // Clear any stale aligned-VFX coordination from a prior QTE so a
         // dropped-mid-execution flag can't make the next executeAction
@@ -4030,8 +3970,11 @@ startQTE(type, x, y, callback, opts) {
         };
 
         switch(newState) {
-            case STATE.MENU:
+            case STATE.MENU: {
                 this._newRunConsent = null;
+                const startLabel = document.getElementById('btn-start-label');
+                if (startLabel) startLabel.textContent = this.hasFirstLaunchCheckpoint() ? 'RESUME LESSON'
+                    : this.shouldStartFirstLaunchTutorial() ? 'LEARN TO PLAY' : 'INITIATE RUN';
                 activate('screen-start');
                 if (this._retiredRefundNotice > 0) {
                     this.showHintToast?.(`${this._retiredRefundNotice} Sparks refunded for retired upgrades. Permanent earnings are unchanged.`, 6500);
@@ -4083,6 +4026,7 @@ startQTE(type, x, y, callback, opts) {
                 // the operator chip red on every menu visit.
                 this._refreshMenuChips();
                 break;
+            }
 
             case STATE.CHAR_SELECT: activate('screen-char-select'); this.renderCharSelect(); break;
             case STATE.TUTORIAL: 
@@ -4222,17 +4166,17 @@ startQTE(type, x, y, callback, opts) {
     // and routes back to STATE.MENU on completion (or skip). Useful
     // for veterans refreshing mechanics without burning a save slot.
     startMenuTutorial() {
-        this._tutorialReturnToMenu = true;
-        // Manual mode (tutorialAutoRun=false) so startTutorial spawns
-        // the mock player; auto-run expects a real run-class player.
-        this.tutorialAutoRun = false;
-        // Reset the "first run done" flag locally so the scripted
-        // tutorial UI fires correctly. Restored at completion below.
-        this._priorFirstRunDone = localStorage.getItem('mvm_first_run_done');
-        try { localStorage.removeItem('mvm_first_run_done'); } catch (_) {}
-        AudioMgr.startMusic && AudioMgr.startMusic();
-        this.startTutorial();
+        return this.startFirstLaunchTutorial({ replay: true });
     },
+
+    shouldStartFirstLaunchTutorial() { return FirstLaunch.shouldStart(this); },
+    hasFirstLaunchCheckpoint() { return FirstLaunch.hasCheckpoint(this); },
+    startFirstLaunchTutorial(options) { return FirstLaunch.start(this, options); },
+    _exitFirstLaunchTutorial() { return FirstLaunch.exit(); },
+    _saveFirstLaunchLesson() { return FirstLaunch.saveProgress(this._firstLaunchProgress); },
+    _renderFirstLaunchLesson(lesson) { FirstLaunch.renderCoach(lesson); },
+    _clearFirstLaunchLesson() { FirstLaunch.clearCoach(); },
+    _firstLaunchWrongDrop(details) { FirstLaunch.wrongDrop(details); },
 
     openPostTutorial() {
         // Achievement: tutorial complete
@@ -5941,16 +5885,13 @@ startQTE(type, x, y, callback, opts) {
         }
     },
 
-    selectClass(cls) {
+    selectClass(cls, { firstCampaign = false } = {}) {
         if (!this._confirmNewRun('start a new run')) return;
         if (!this._clearSave()) { this.showHintToast?.('Could not replace the checkpoint. Existing progress is preserved.', 3000); return; }
         this._captureRunRules({ starting: true });
         AudioMgr.playSound('click');
         // Diag — run start event for the dump's gameplay log.
         try { Diag.event('run_start', { classId: cls && cls.id, asc: this._getRunAscension() }); } catch (_) {}
-        // Unlock the SAVES menu surface — once a run has been started,
-        // the save-slot picker becomes meaningful.
-        try { Unlocks.grant && Unlocks.grant('saves', 'first_run_started'); } catch (_) {}
         // Newcomer counter — increment per run started. _isNewcomer()
         // reads this and applies the soft assist (-15% incoming damage)
         // for the first three runs only. Counter is monotonic across
@@ -6098,6 +6039,11 @@ startQTE(type, x, y, callback, opts) {
         this.firstSynergyAwardedRun = false;
         
         this.generateMap();
+        if (firstCampaign) {
+            // The first node revisits the tools the player just learnt.
+            const openingNode = this.map.nodes.find(node => node.layer === 1);
+            if (openingNode) Object.assign(openingNode, { type: 'combat', x: 25, enemyName: 'Sentry Drone' });
+        }
         this.renderRelics();
 
         // First-run auto-tutorial (Phase 3). Profile-level flag (persists across runs).
@@ -6829,12 +6775,6 @@ triggerPhaseGlitch() {
             this._closeCustomRunModal && this._closeCustomRunModal();
             return true;
         }
-        const saveSlot = document.getElementById('save-slot-modal');
-        if (saveSlot && !saveSlot.classList.contains('hidden')) {
-            const btn = document.getElementById('btn-save-slot-close');
-            if (btn) btn.click(); else saveSlot.classList.add('hidden');
-            return true;
-        }
         // Hex Breach result panel — dismiss = same as tapping CONTINUE
         // (hide + return to Intel). Routes ESC + Android back through
         // the same exit path as the in-panel button.
@@ -6910,6 +6850,7 @@ triggerPhaseGlitch() {
                 const die = this.dicePool && this.dicePool[idx];
                 if (this._canSelectDie(die)) {
                     die.selected = !die.selected;
+                    Breakout.notify('die_selected', { slot: this._dieSlot(die.type), selected: die.selected });
                     this.renderDiceUI();
                 }
                 e.preventDefault();
@@ -7020,6 +6961,7 @@ triggerPhaseGlitch() {
     // progress that would be lost on an OOM-kill. Menu, char-select,
     // and end-of-run screens have nothing worth flushing.
     _isInActiveRun() {
+        if (this._resettingProgress) return false;
         const s = this.currentState;
         return s === STATE.MAP || s === STATE.COMBAT || s === STATE.REWARD
             || s === STATE.SHOP || s === STATE.EVENT
@@ -7358,6 +7300,7 @@ triggerPhaseGlitch() {
      * when crossing 2/4/6. APEX flag is read by the next-attack damage
      * path. */
     _tickMomentum(reason, delta) {
+        if (this._stagedOnboarding) return;
         if (typeof this.momentum !== 'number') this.momentum = 0;
         const before = this.momentum;
         if (reason === 'apex_consume') {
@@ -10315,6 +10258,8 @@ triggerSystemCrash() {
 	completeCurrentNode() {
         const node = this.map.nodes.find(n => n.id === this.map.currentIdx);
         if (node) {
+            this._campaignCheckpoint = null;
+            this._encounterCheckpoint = null;
             node.status = 'completed';
             // Unlock next nodes
             node.connections.forEach(tid => {
@@ -10399,9 +10344,14 @@ triggerSystemCrash() {
         // node we just walked into.
         this._tickSectorMapSpecials();
 
-        // 3. Save Game (at start of node)
+        this._campaignCheckpoint = { kind: ['combat', 'elite', 'boss'].includes(node.type) ? 'combat' : 'instance',
+            nodeId: node.id, type: node.type };
         this.saveGame();
+        this._enterNodeInstance(node);
+    },
 
+    _enterNodeInstance(node, checkpoint = null) {
+        // Resume enters directly so traversal costs and path locking run once.
         // 4. Trigger Node Action
         if(node.type === 'combat' || node.type === 'elite' || node.type === 'boss') {
             // Challenge / Archive boss nodes carry their own sector index
@@ -10424,12 +10374,14 @@ triggerSystemCrash() {
                 }
             }
             this.startCombat(node.type);
-        } else if (node.type === 'shop') {
-            this.generateShop();
+        } else if (node.type === 'shop' || (node.type === 'rest' && checkpoint?.type === 'shop')) {
+            this.generateShop(checkpoint?.shop);
             this.changeState(STATE.SHOP);
+            this.saveGame();
         } else if (node.type === 'event') {
             // FIX: Handle event here so position is already updated
-            this.startEvent();
+            this.startEvent(checkpoint?.eventTitle);
+            this.saveGame();
         } else if (node.type === 'pact') {
             // Pact node — Challenge Mode's run-start trade. Opens the pact
             // picker as a forced decision (no cancel). The picker calls
@@ -10532,9 +10484,10 @@ triggerSystemCrash() {
                 document.getElementById('screen-rest').classList.remove('active');
                 document.getElementById('screen-rest').classList.add('hidden');
 
-                // Go to shop
+                this._campaignCheckpoint = { kind: 'instance', nodeId: this.map.currentIdx, type: 'shop' };
                 this.generateShop();
                 this.changeState(STATE.SHOP);
+                this.saveGame();
                 // Note: Node completion happens in leaveShop()
             }
         }
@@ -11011,17 +10964,22 @@ triggerSystemCrash() {
         });
     },
 
-    // --- Full progress reset — wipes every mvm_ localStorage key and reloads.
     resetAllProgress() {
+        if (this._practiceSession || this._sharedGauntletStarted) return false;
+        this._resettingProgress = true;
+        Analytics.setEnabled(false);
         try {
-            const keysToRemove = [];
-            for (let i = 0; i < localStorage.length; i++) {
-                const k = localStorage.key(i);
-                if (k && k.startsWith('mvm_')) keysToRemove.push(k);
+            for (const storage of [localStorage, sessionStorage]) {
+                for (const key of Object.keys(storage)) {
+                    if (key.startsWith('mvm_')) storage.removeItem(key);
+                }
             }
-            keysToRemove.forEach(k => localStorage.removeItem(k));
-        } catch (e) { console.warn('resetAllProgress localStorage error', e); }
-        // Hard reload so every in-memory reference resets to a clean boot.
+        } catch (error) {
+            this._resettingProgress = false;
+            console.warn('Progress reset failed', error);
+            this.showHintToast?.('Progress could not be reset. Try again in Settings.');
+            return;
+        }
         window.location.reload();
     },
 
@@ -11061,7 +11019,9 @@ triggerSystemCrash() {
                 combatPace: Number(get('sld-combat-pace', 'value')) || 100,
                 handedness: get('sel-handedness', 'value') || 'right'
             };
-            localStorage.setItem('mvm_settings_v1', JSON.stringify(settings));
+            const save = () => localStorage.setItem('mvm_settings_v1', JSON.stringify(settings));
+            if (this._firstLaunchSession) FirstLaunch.writeProfileSetting(save);
+            else save();
         } catch(e) { console.warn('saveSettings failed', e); }
     },
 
@@ -11176,219 +11136,91 @@ triggerSystemCrash() {
     // older files run through _migrateSave() before being consumed. Keeps
     // mid-run saves forward-compatible across class-rework / new-feature
     // deploys without forcing the player to restart.
-    SAVE_SCHEMA_VERSION: 5,
+    SAVE_SCHEMA_VERSION: 6,
 
-    // ─── Save slots ────────────────────────────────────────────────
-    // Three named slots (A / B / C) stored under per-slot keys. The
-    // active slot is sticky in localStorage so the next launch resumes
-    // the same slot the player was last on. Legacy `mvm_save_v1` is
-    // migrated into slot A on first read.
-    SAVE_SLOTS: ['A', 'B', 'C'],
-    _activeSlot() {
+    // One campaign checkpoint. Historical slots stay available for recovery.
+    CAMPAIGN_STATE_KEY: 'mvm_campaign_state_v1',
+    CAMPAIGN_RECOVERY_KEY: 'mvm_campaign_recovery_v1',
+    _saveKey() { return 'mvm_save_v1__A'; },
+    _usableCampaignSave(raw) {
+        try { return SaveSync.isValidSave(this._migrateSave(JSON.parse(raw))); }
+        catch (_) { return false; }
+    },
+    _readSaveRaw() {
         try {
-            const v = localStorage.getItem('mvm_active_slot');
-            if (this.SAVE_SLOTS.includes(v)) return v;
-        } catch (_) {}
-        return 'A';
-    },
-    _setActiveSlot(slot) {
-        if (!this.SAVE_SLOTS.includes(slot)) return;
-        try { localStorage.setItem('mvm_active_slot', slot); } catch (_) {}
-    },
-    _saveKey(slot) {
-        const s = (slot && this.SAVE_SLOTS.includes(slot)) ? slot : this._activeSlot();
-        return `mvm_save_v1__${s}`;
-    },
-    // Read raw save JSON from the active slot. On first call, if the
-    // active slot is empty BUT the legacy single-slot key exists, lift
-    // the legacy save into slot A so existing players don't lose
-    // progress on the upgrade.
-    _readSaveRaw(slot) {
-        const key = this._saveKey(slot);
-        let raw = null;
-        try { raw = localStorage.getItem(key); } catch (_) {}
-        if (!raw && (slot || this._activeSlot()) === 'A') {
-            try {
-                const legacy = localStorage.getItem('mvm_save_v1');
-                if (legacy) {
-                    raw = legacy;
-                    // Keep the original checkpoint if promotion is blocked.
-                    // A successful copy only retires the legacy key, never
-                    // the new slot or a different currently active slot.
-                    try {
-                        localStorage.setItem(key, legacy);
-                        localStorage.removeItem('mvm_save_v1');
-                    } catch (_) {}
+            const state = localStorage.getItem(this.CAMPAIGN_STATE_KEY);
+            if (state === 'cleared') return null;
+            const primary = localStorage.getItem(this._saveKey());
+            if (state === 'adopted' && this._usableCampaignSave(primary)) return primary;
+            let selected = null;
+            if (state === 'adopted') {
+                const backup = localStorage.getItem(this.CAMPAIGN_RECOVERY_KEY);
+                if (this._usableCampaignSave(backup)) selected = backup;
+            } else {
+                const active = localStorage.getItem('mvm_active_slot');
+                const keys = [...new Set([
+                    ...(['A', 'B', 'C'].includes(active) ? ['mvm_save_v1__' + active] : []),
+                    this._saveKey(), 'mvm_save_v1', 'mvm_save_v1__B', 'mvm_save_v1__C',
+                    this.CAMPAIGN_RECOVERY_KEY
+                ])];
+                for (const key of keys) {
+                    const raw = localStorage.getItem(key);
+                    if (this._usableCampaignSave(raw)) { selected = raw; break; }
                 }
+            }
+            if (!selected) return null;
+            try {
+                if (primary && primary !== selected && !localStorage.getItem('mvm_campaign_legacy_A_v1')) {
+                    localStorage.setItem('mvm_campaign_legacy_A_v1', primary);
+                }
+                if (primary !== selected) localStorage.setItem(this._saveKey(), selected);
+                localStorage.setItem(this.CAMPAIGN_STATE_KEY, 'adopted');
             } catch (_) {}
-        }
-        return raw;
+            return selected;
+        } catch (_) { return null; }
     },
+    hasCampaignSave() { return !!this._readSaveRaw(); },
+    shouldAutoResumeCampaign() { return !this._suppressAutoResume && this.hasCampaignSave(); },
     _writeSaveRaw(json) {
-        const key = this._saveKey();
         try {
-            localStorage.setItem(key, json);
-            // Reset the warned-flag on a successful write so the toast
-            // re-fires if quota becomes a problem again later in the run.
+            const previous = this._readSaveRaw();
+            if (previous && localStorage.getItem(this._saveKey()) !== previous) {
+                throw new Error('Campaign checkpoint adoption is blocked');
+            }
+            if (previous && previous !== json) localStorage.setItem(this.CAMPAIGN_RECOVERY_KEY, previous);
+            localStorage.setItem(this._saveKey(), json);
+            localStorage.setItem(this.CAMPAIGN_STATE_KEY, 'adopted');
             this._saveQuotaWarned = false;
             return true;
-        } catch (e) {
-            console.warn('[saveGame] failed:', e);
-            // Audit 2026-05 — quota / blocked-storage failures used to
-            // pass silently. On long endless runs the run-state can hit
-            // the ~5MB localStorage quota and the player would lose
-            // progress on next reload. Preserve every named slot and let
-            // the player export or explicitly remove an old checkpoint.
-            // Once-per-session toast — don't badger the player every save tick.
+        } catch (error) {
+            console.warn('[saveGame] failed:', error);
             if (!this._saveQuotaWarned) {
                 this._saveQuotaWarned = true;
                 try {
-                    if (typeof ParticleSys !== 'undefined' && ParticleSys.createFloatingText) {
-                        ParticleSys.createFloatingText(
-                            CONFIG.CANVAS_WIDTH / 2, 80,
-                            'SAVE FAILED. EXPORT OR MANAGE SAVE SLOTS', '#ff3355'
-                        );
-                    }
-                    if (typeof AudioMgr !== 'undefined' && AudioMgr.playSound) {
-                        // v1.9.49 — was 'error' which isn't registered in
-                        // SFX_IDS and silently fell back to synth. 'snap'
-                        // is the closest registered cue for a deny moment.
-                        AudioMgr.playSound('snap');
-                    }
-                } catch (_) { /* defensive only */ }
+                    ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, 80,
+                        'SAVE FAILED. EXPORT YOUR PROGRESS', '#ff3355');
+                    AudioMgr.playSound('snap');
+                } catch (_) {}
             }
             return false;
         }
     },
-    _clearSave(slot) {
-        // Also clear the legacy single-slot key on a wipe of slot A so a
-        // stale blob can't resurrect on the next slot-A read. Previous
-        // version called `this._clearSave()` here recursively, which
-        // (a) never touched the legacy key it was meant to remove and
-        // (b) re-entered itself with no args until the stack blew.
-        if ((slot || this._activeSlot()) === 'A') {
-            try { localStorage.removeItem('mvm_save_v1'); } catch (_) { return false; }
-        }
-        try { localStorage.removeItem(this._saveKey(slot)); } catch (_) { return false; }
+    _clearSave() {
+        try {
+            // The marker prevents old slots and backup copies from reviving
+            // a campaign after the player deliberately clears it.
+            localStorage.setItem(this.CAMPAIGN_STATE_KEY, 'cleared');
+        } catch (_) { return false; }
+        try {
+            localStorage.removeItem(this._saveKey());
+            localStorage.removeItem(this.CAMPAIGN_RECOVERY_KEY);
+        } catch (_) {}
+        this._encounterCheckpoint = null;
+        this._campaignCheckpoint = null;
+        this._suppressAutoResume = false;
         return true;
     },
-    // Lightweight per-slot metadata for the picker. Reads each slot once.
-    _listSaveSlots() {
-        return this.SAVE_SLOTS.map(s => {
-            const raw = (function readSilent() {
-                try { return localStorage.getItem(`mvm_save_v1__${s}`); } catch (_) { return null; }
-            })();
-            if (!raw) return { slot: s, hasSave: false };
-            try {
-                const data = JSON.parse(raw);
-                const player = data.player || {};
-                return {
-                    slot: s,
-                    hasSave: true,
-                    classId: player.classId || 'unknown',
-                    sector: data.sector || 1,
-                    hp: player.hp,
-                    maxHp: player.maxHp,
-                    relicCount: Array.isArray(player.relics) ? player.relics.length : 0,
-                    challengeMode: !!data.challengeMode,
-                    archiveMode: !!data.archiveMode
-                };
-            } catch (_) {
-                return { slot: s, hasSave: true, corrupted: true };
-            }
-        });
-    },
-
-    _openSaveSlotPicker() {
-        const modal = document.getElementById('save-slot-modal');
-        const list = document.getElementById('save-slot-list');
-        if (!modal || !list) return;
-        // Reparent the modal to <body> so `position: fixed` is scoped to
-        // the viewport, not #screen-start. The .screen ancestor has
-        // transform + filter + will-change set, all of which create a
-        // containing block for fixed positioning — without this hop the
-        // modal panel is sized to the screen rect (smaller than the
-        // viewport) and overflows the bottom of the menu canvas.
-        if (modal.parentNode !== document.body) {
-            document.body.appendChild(modal);
-        }
-        const slots = this._listSaveSlots();
-        const active = this._activeSlot();
-        list.innerHTML = '';
-        slots.forEach(s => {
-            const card = document.createElement('div');
-            card.className = 'save-slot-card' + (s.slot === active ? ' active' : '');
-            let body;
-            if (!s.hasSave) {
-                body = '<div class="save-slot-empty">Empty</div>';
-            } else if (s.corrupted) {
-                body = '<div class="save-slot-empty" style="color:#ff6b9b">Corrupted</div>';
-            } else {
-                const mode = s.challengeMode ? 'CHALLENGE' : (s.archiveMode ? 'ARCHIVE' : 'STORY');
-                // Compact metadata: pair fields into a 2-col grid so the
-                // card's vertical footprint is ~half what a stacked rows
-                // layout produced. Mode badge sits on its own line so the
-                // mode reads as the primary "what kind of run" cue.
-                body = `
-                    <div class="save-slot-mode-tag save-slot-mode-${mode.toLowerCase()}">${mode}</div>
-                    <div class="save-slot-meta-grid">
-                        <div class="save-slot-meta-cell">
-                            <span class="save-slot-meta-label">CLASS</span>
-                            <span class="save-slot-meta-val">${(s.classId || '???').toUpperCase()}</span>
-                        </div>
-                        <div class="save-slot-meta-cell">
-                            <span class="save-slot-meta-label">SECTOR</span>
-                            <span class="save-slot-meta-val">${s.sector || 1}</span>
-                        </div>
-                        <div class="save-slot-meta-cell">
-                            <span class="save-slot-meta-label">HP</span>
-                            <span class="save-slot-meta-val">${s.hp || 0}/${s.maxHp || 0}</span>
-                        </div>
-                        <div class="save-slot-meta-cell">
-                            <span class="save-slot-meta-label">MODULES</span>
-                            <span class="save-slot-meta-val">${s.relicCount || 0}</span>
-                        </div>
-                    </div>
-                `;
-            }
-            card.innerHTML = `
-                <div class="save-slot-head">
-                    <span class="save-slot-letter">SLOT ${s.slot}</span>
-                    ${s.slot === active ? '<span class="save-slot-active-tag">ACTIVE</span>' : '<span class="save-slot-active-tag dim">IDLE</span>'}
-                </div>
-                <div class="save-slot-body">${body}</div>
-                <div class="save-slot-card-actions">
-                    <button class="btn secondary save-slot-select" data-slot="${s.slot}">${s.slot === active ? 'CURRENT' : 'SELECT'}</button>
-                    ${s.hasSave ? `<button class="btn secondary save-slot-wipe" data-slot="${s.slot}">WIPE</button>` : ''}
-                </div>
-            `;
-            list.appendChild(card);
-        });
-        list.onclick = (e) => {
-            const sel = e.target.closest('.save-slot-select');
-            const wipe = e.target.closest('.save-slot-wipe');
-            if (sel) {
-                this._setActiveSlot(sel.dataset.slot);
-                this._openSaveSlotPicker();
-                // Refresh the menu so RESUME RUN reflects the newly active slot.
-                this._refreshLoadButton && this._refreshLoadButton();
-            } else if (wipe) {
-                if (!confirm(`Wipe save slot ${wipe.dataset.slot}? This cannot be undone.`)) return;
-                this._clearSave(wipe.dataset.slot);
-                this._openSaveSlotPicker();
-                this._refreshLoadButton && this._refreshLoadButton();
-            }
-        };
-        modal.classList.remove('hidden');
-    },
-    _closeSaveSlotPicker() {
-        const modal = document.getElementById('save-slot-modal');
-        if (modal) modal.classList.add('hidden');
-        this._refreshLoadButton && this._refreshLoadButton();
-    },
-    // Re-evaluate the menu's RESUME button visibility against the current
-    // active slot. Called after slot switch / wipe so the player isn't
-    // staring at a "RESUME RUN" button that points at the wrong slot.
+    // Update the menu's resume action when the campaign checkpoint changes.
     _refreshLoadButton() {
         const btn = document.getElementById('btn-load-save');
         if (!btn) return;
@@ -11424,12 +11256,13 @@ triggerSystemCrash() {
         };
     },
 
-    saveGame() {
+    _serializeCampaignState() {
         if (!this.map.currentIdx) this.map.currentIdx = 'start';
         if (!validRunRules(this._runRules)) this._captureRunRules();
 
         const data = {
             v: this.SAVE_SCHEMA_VERSION,
+            checkpoint: this._campaignCheckpoint || null,
             combatRecovery: this._combatRecoverySnapshot(),
             pendingReward: this.pendingReward || null,
             runRules: { ...this._runRules, disabledMeta: [...this._runRules.disabledMeta] },
@@ -11468,8 +11301,29 @@ triggerSystemCrash() {
                 signatureTier: this.player.signatureTier || 1
             }
         };
-        // Slot-aware write. Quota / blocked-storage errors are swallowed
-        // by _writeSaveRaw so a save call from a UI flow can't bubble.
+        if (data.checkpoint?.kind === 'instance') {
+            data.checkpoint = { ...data.checkpoint };
+            if (data.checkpoint.type === 'shop' && this.shopInventory) {
+                data.checkpoint.shop = { stock: this.shopInventory.map(item => ({
+                    id: item.id, key: item.key, type: item.type, cost: item.cost,
+                    purchased: !!item.purchased, isDiscount: !!item.isDiscount,
+                    hackOutcome: item.hackOutcome || null
+                })), hacked: !!this._shopHacked, outcome: this._shopHackOutcome || null,
+                    hasHacked: !!this._hasHackedThisRun };
+            }
+            if (data.checkpoint.type === 'event') data.checkpoint.eventTitle = this._currentEventTitle || null;
+        }
+        return JSON.parse(JSON.stringify(data));
+    },
+
+    saveGame() {
+        if (this._firstLaunchSession) return this._saveFirstLaunchLesson?.() !== false;
+        if (this._practiceSession || !this.player || !this.map) return false;
+        let data = this._serializeCampaignState();
+        const entry = this._encounterCheckpoint;
+        if (this.currentState === STATE.COMBAT && !data.combatRecovery && !this.pendingReward
+            && entry && entry.gen === this._combatGen && entry.player === this.player
+            && entry.nodeId === this.map.currentIdx) data = entry.data;
         return this._writeSaveRaw(JSON.stringify(data));
     },
 
@@ -11520,6 +11374,10 @@ triggerSystemCrash() {
             // Older checkpoints never recorded these choices. Adopt the
             // current preferences once on load, then freeze future changes.
             migrate(data) { data.runRules = null; }
+        },
+        {
+            from: 5, to: 6,
+            migrate(data) { data.checkpoint = null; }
         }
         // Future migrations append here. Example:
         // { from: 2, to: 3, migrate(data) { data.player.bloodTier = data.player.bloodTier || 0; } }
@@ -11559,7 +11417,7 @@ triggerSystemCrash() {
 
     loadGame() {
         const json = this._readSaveRaw();
-        if (!json) return;
+        if (!json) return false;
 
         try {
             const raw = JSON.parse(json);
@@ -11567,7 +11425,10 @@ triggerSystemCrash() {
             // _migrateSave returns null on malformed input. Treat as a corrupt
             // save and route through the catch block's recovery path rather
             // than dereferencing null below.
-            if (!data) throw new Error('save migration returned null');
+            if (!data || !SaveSync.isValidSave(data)) throw new Error('invalid campaign checkpoint');
+            this._suppressAutoResume = false;
+            this._encounterCheckpoint = null;
+            this._campaignCheckpoint = data.checkpoint || null;
             if (data.runRules != null && !validRunRules(data.runRules)) throw new Error('invalid saved run rules');
             const adoptedRunRules = !validRunRules(data.runRules);
             this._runRules = adoptedRunRules ? this._captureRunRules({ origin: 'legacy' })
@@ -11654,7 +11515,7 @@ triggerSystemCrash() {
             if (this.player.currentHp <= 0
                 || ['death', 'revive', 'breakout'].includes(recovery?.outcome)) {
                 this._restoreCombatRecovery(recovery || { outcome: 'death' });
-                return;
+                return true;
             }
 
             if (this.pendingReward) {
@@ -11662,17 +11523,24 @@ triggerSystemCrash() {
                 this._lastBossKillName = this.pendingReward.encounterType === 'boss' ? this.pendingReward.killName : '';
                 if (this.pendingReward.status === 'committed') this._finishPendingReward();
                 else this.changeState(STATE.REWARD);
-                return;
+                return true;
             }
 
             this.changeState(STATE.MAP);
             this.renderMap();
-            if (adoptedRunRules) this.saveGame();
+            const checkpoint = this._campaignCheckpoint;
+            const node = this.map.nodes.find(item => item.id === checkpoint?.nodeId);
+            if (checkpoint && node && node.status !== 'completed') {
+                this._resumeEnemyName = checkpoint.enemyName || null;
+                if (checkpoint.kind === 'combat') this.startCombat(checkpoint.type);
+                else this._enterNodeInstance(node, checkpoint);
+            } else if (adoptedRunRules) this.saveGame();
 
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH/2, CONFIG.CANVAS_HEIGHT/2, "SYSTEM RESTORED", COLORS.GOLD);
+            return true;
         } catch (e) {
             console.error("Save file corrupted", e);
-            this._clearSave();
+            // Retain the failed bytes and recovery copy for export.
             // In-game floating text + log line. Replaces a JS alert() that
             // hung modally on mobile with no user-facing context.
             try {
@@ -11681,7 +11549,7 @@ triggerSystemCrash() {
                     'SAVE CORRUPTED — NEW RUN', '#ff3355'
                 );
             } catch (_) {}
-            this.goToCharSelect();
+            return false;
         }
     },
 
@@ -11727,7 +11595,7 @@ triggerSystemCrash() {
         }
     },
 
-    startEvent() {
+    startEvent(savedTitle = null) {
         // FIX: Filter events based on conditions (e.g. don't show upgrade events if maxed)
         const validEvents = EVENTS_DB.filter(e => !e.condition || e.condition(this));
 
@@ -11740,7 +11608,8 @@ triggerSystemCrash() {
         const fresh = validEvents.filter(e => !this._recentEvents.includes(e.title));
         const pool = fresh.length > 0 ? fresh : (validEvents.length > 0 ? validEvents : EVENTS_DB);
 
-        const event = pool[Math.floor(gameplayRandom() * pool.length)];
+        const event = EVENTS_DB.find(item => item.title === savedTitle) || pool[Math.floor(gameplayRandom() * pool.length)];
+        this._currentEventTitle = event.title;
         if (event && event.title) {
             this._recentEvents.push(event.title);
             if (this._recentEvents.length > 2) this._recentEvents.shift();
@@ -11822,7 +11691,7 @@ triggerSystemCrash() {
         });
     },
 
-    generateShop() {
+    generateShop(saved = null) {
         this.shopInventory = [];
         // Fresh shop → hack attempt available again, clear prior hack glow.
         this._shopHacked = false;
@@ -11897,6 +11766,7 @@ triggerSystemCrash() {
             }
         ];
 
+        const catalog = [...items];
         // ... (Filtering Logic Remains Same) ...
         const coreCount = this.stackCount('minion_core');
         if(coreCount >= 2) items = items.filter(i => i.id !== 'minion_core');
@@ -11967,6 +11837,17 @@ triggerSystemCrash() {
                 purchased: false
             });
         });
+        if (saved && Array.isArray(saved.stock)) {
+            this.shopInventory = saved.stock.map(record => {
+                const source = record.type === 'upgrade' ? DICE_UPGRADES[record.key]
+                    : catalog.find(item => item.id === record.id);
+                if (!source) throw new Error('Unknown saved shop item');
+                return { ...source, ...record };
+            });
+            this._shopHacked = !!saved.hacked;
+            this._shopHackOutcome = saved.outcome || null;
+            this._hasHackedThisRun = !!saved.hasHacked;
+        }
     },
 
     // HACK FABRICATOR — skill-based Simon-says minigame. 25% chance the
@@ -14359,6 +14240,7 @@ updateHexBreach(dt) {
      * helper handles a single room's setup. */
     _buildBreakoutCombat(room) {
         if (!room || !room.enemy) return;
+        if (this._stagedOnboarding) ClassAbility.endCombat();
         // Sector chrome — pin the HUD label to PRISON during the
         // prologue so the chip doesn't read "SECTOR 0" / "SECTOR 1".
         const sectorDisplay = document.getElementById('sector-display');
@@ -14501,6 +14383,7 @@ updateHexBreach(dt) {
 async startCombat(type) {
         if (this.pendingReward) { this.changeState(STATE.REWARD); return; }
         if (!validRunRules(this._runRules)) this._captureRunRules();
+        const entryData = this._serializeCampaignState();
         // Keep the entry scene inert until its first player hand is ready.
         // A map-node release can otherwise reach End Turn during briefing.
         this.inputLocked = true;
@@ -14584,7 +14467,12 @@ async startCombat(type) {
         // --- ENEMY GENERATION ---
         let template;
         
-        if (isBoss) {
+        const node = this.map.nodes.find(item => item.id === this.map.currentIdx);
+        const requestedEnemy = this._resumeEnemyName || node?.enemyName;
+        const resumed = [...Object.values(BOSS_DATA), ...ENEMIES].find(item => item.name === requestedEnemy);
+        this._resumeEnemyName = null;
+        if (resumed && !!resumed.actionsPerTurn === isBoss) template = resumed;
+        else if (isBoss) {
             template = BOSS_DATA[this.sector] || BOSS_DATA[1];
         } else {
             let pool = ENEMIES.filter(e => e.sector === this.sector);
@@ -14593,7 +14481,17 @@ async startCombat(type) {
             template = pool[Math.floor(gameplayRandom() * pool.length)];
         }
 
-        let level = 1; 
+        this._campaignCheckpoint = { kind: 'combat', nodeId: this.map.currentIdx,
+            type: isBoss ? 'boss' : isElite ? 'elite' : 'combat', enemyName: template.name };
+        entryData.checkpoint = { ...this._campaignCheckpoint };
+        entryData.combatRecovery = null;
+        entryData.pendingReward = null;
+        this._encounterCheckpoint = { gen: combatGen, player: this.player,
+            nodeId: this.map.currentIdx, data: entryData };
+        this._writeSaveRaw(JSON.stringify(entryData));
+        this._suppressAutoResume = false;
+
+        let level = 1;
         if(isElite) level = 2; 
 
         // UPDATED: Linear Scaling (+20% per sector)
@@ -17419,6 +17317,7 @@ async startTurn() {
         this.comboSiblingBond = false;
         this.comboSets = {}; // id -> { name, color, members: Set<dieId> }
         this.activeCombos = [];
+        if (this._stagedOnboarding) return;
         // Pact of Silence — combos do not trigger this run. Cleared maps
         // above mean the UI also stops glowing combo-eligible dice.
         if (this.hasPact && this.hasPact('silence')) return;
@@ -17809,6 +17708,13 @@ async startTurn() {
 
             const faceIcon = isUpgraded ? upgradeData.icon : data.icon;
             el.innerHTML = `<span class="die-face">${faceIcon}</span>`;
+            if (this._stagedOnboarding) {
+                const label = document.createElement('span');
+                label.className = 'first-launch-die-label';
+                label.textContent = (this._dieSlot(die.type) || data.name).toUpperCase();
+                el.appendChild(label);
+                el.setAttribute('aria-label', label.textContent);
+            }
             // Cost chip — number only, no voltage glyph. Styled small + bottom-right by CSS.
             if (data.cost > 0) el.innerHTML += `<div class="die-cost">${data.cost}</div>`;
 
@@ -17961,6 +17867,7 @@ async startTurn() {
                     e.preventDefault();
                     if (this._canSelectDie(die)) {
                         die.selected = !die.selected;
+                        Breakout.notify('die_selected', { slot: this._dieSlot(die.type), selected: die.selected });
                         this.renderDiceUI();
                     }
                 };
@@ -18169,6 +18076,7 @@ async startTurn() {
 
     useDie(die, el, target) {
         if (this.inputLocked || this._endTurnRunning || this.qte?.active || this._combatActionDepth > 0) return;
+        if (this.currentState === STATE.BREAKOUT && !Breakout.canUseDie(die)) return;
         if (!this.player) return;
         const stopForPlayerDeath = () => {
             const revive = this._revivePending;
@@ -18185,6 +18093,15 @@ async startTurn() {
         if(die.used) return;
         const data = DICE_TYPES[die.type];
         const isUpgraded = this.player.hasDiceUpgrade(die.type);
+        if (this._stagedOnboarding) {
+            const slot = this._dieSlot(die.type);
+            const valid = slot === 'minion' ? !target
+                : this._isAttackSlot(die.type) ? target === this.enemy : target === this.player;
+            if (!valid) {
+                this._firstLaunchDropCorrection(die);
+                return;
+            }
+        }
 
         if (target) {
             const isTargetEnemy = (target instanceof Enemy || (target instanceof Minion && !target.isPlayerSide));
@@ -18553,7 +18470,7 @@ async startTurn() {
                 // every attack a background chance to spike, so there's always
                 // a chase in every die. Traits can push either the chance or
                 // the multiplier; values default to 15% / 1.5× when absent.
-                const critChance = (this.player.traits && typeof this.player.traits.critChance === 'number')
+                const critChance = this._stagedOnboarding ? 0 : (this.player.traits && typeof this.player.traits.critChance === 'number')
                     ? this.player.traits.critChance : 0.15;
                 const critMult = (this.player.traits && typeof this.player.traits.critMult === 'number')
                     ? this.player.traits.critMult : 1.5;
@@ -19598,10 +19515,11 @@ async startTurn() {
             || this._combatActionDepth > 0 || this.paused || document.hidden) return;
         if (this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT
             && this.currentState !== STATE.BREAKOUT) return;
+        if (this.currentState === STATE.BREAKOUT && !Breakout.canReroll()) return;
         // Sector 0 Breakout — let the teaching controller know the
         // player rerolled so beats keyed on `wait: 'reroll'` can
         // advance.
-        if (Breakout && Breakout.isActive && Breakout.isActive()) {
+        if (Breakout && Breakout.isActive && Breakout.isActive() && !Breakout.isStaged()) {
             try { Breakout.notify('reroll', {}); } catch (_) {}
         }
         // TUTORIAL RIGGING
@@ -19715,7 +19633,8 @@ async startTurn() {
         // Diag — count rerolls for the diagnostic dump.
         try { Diag.event && Diag.event('reroll'); } catch (_) {}
 
-        const availableTypes = this._getAvailableDiceTypes();
+        const availableTypes = this.currentState === STATE.BREAKOUT
+            ? Breakout.rerollPool() || this._getAvailableDiceTypes() : this._getAvailableDiceTypes();
         // Once-per-hand types already on dice we aren't rerolling stay reserved.
         const keptUnique = new Set(
             this.dicePool
@@ -19771,6 +19690,7 @@ async startTurn() {
             // the rerolled dice, not the previous roll.
             this._detectAndApplyCombos();
             this.renderDiceUI();
+            if (Breakout.isStaged()) Breakout.notify('reroll', {});
         }, 520);
     },
     
@@ -22890,6 +22810,7 @@ drawEffects() {
     },
 
     async endTurn() {
+      if (this.currentState === STATE.BREAKOUT && !Breakout.canEndTurn()) return;
       // Reject endTurn calls that land too soon after combat start or while
       // a previous endTurn is already running the enemy phase. Fixes a
       // mobile bug where the same tap that picked the map node leaked
@@ -26103,14 +26024,19 @@ drawEffects() {
     _confirmNewRun(label) {
         const raw = this._readSaveRaw();
         if (!raw) return true;
-        const slot = this._activeSlot();
-        if (this._newRunConsent?.slot === slot && this._newRunConsent.raw === raw) return true;
-        if (!window.confirm(`Replace the run in save slot ${slot} to ${label}? Sparks and permanent upgrades remain.`)) return false;
-        this._newRunConsent = { slot, raw };
+        if (this._newRunConsent?.raw === raw) return true;
+        if (!window.confirm(`Replace the saved campaign to ${label}? Sparks and permanent upgrades remain.`)) return false;
+        this._newRunConsent = { raw };
         return true;
     },
 
     saveAndReturn() {
+        if (this._firstLaunchSession) {
+            if (!this._firstLaunchReplay && this._saveFirstLaunchLesson() === false) return false;
+            this._exitFirstLaunchTutorial?.();
+            this._suppressAutoResume = true;
+            return true;
+        }
         // Keep the full victory presentation and its receipt together. A
         // menu request during it saves only after the earned choice exists.
         const completion = this._winCombatRunning && this._winCombatCompletion;
@@ -26139,15 +26065,16 @@ drawEffects() {
         this.restoreCombatButtons();
         ClassAbility.endCombat();
         this._newRunConsent = null;
+        this._suppressAutoResume = true;
         this.changeState(STATE.MENU);
         return true;
     },
 
     abandonRun() {
+        if (this._firstLaunchSession) return this.saveAndReturn();
         if (!this._isInActiveRun() && !this._readSaveRaw()) return false;
-        const slot = this._activeSlot();
-        if (!window.confirm(`Abandon the run in save slot ${slot}? Its checkpoint, modules and Fragments will be removed. Sparks and permanent upgrades remain.`)) return false;
-        if (!this._clearSave(slot)) {
+        if (!window.confirm('Abandon the saved campaign? Its checkpoint, modules and Fragments will be removed. Sparks and permanent upgrades remain.')) return false;
+        if (!this._clearSave()) {
             this.showHintToast?.('Could not remove the checkpoint. The run is still open.', 3000);
             return false;
         }
@@ -26579,7 +26506,7 @@ drawEffects() {
         }
 
         // --- MANA DISPLAY ---
-         if (entity instanceof Player) {
+         if (entity instanceof Player && Breakout.allowsFeature('mana')) {
             const mx = x - 20;
             const my = y + height/2;
 
@@ -28719,7 +28646,7 @@ drawEffects() {
     },
 
     drawIntentLine(enemy) {
-        if (!enemy.showIntent) return;
+        if (!enemy.showIntent || !Breakout.allowsFeature('endTurn')) return;
 
         const ctx = this.ctx;
         const time = Date.now() / 1000;
@@ -34639,7 +34566,7 @@ drawEntity(entity) {
         }
 
         // --- ENEMY INTENT ICON ---
-        if (entity instanceof Enemy && ((entity.nextIntents && entity.nextIntents.length > 0) || entity.nextIntent)) {
+        if (entity instanceof Enemy && Breakout.allowsFeature('endTurn') && ((entity.nextIntents && entity.nextIntents.length > 0) || entity.nextIntent)) {
             ctx.restore(); 
             ctx.save();
             ctx.translate(renderX, renderY);

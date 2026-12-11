@@ -117,6 +117,7 @@ export function installEditionStorage(win, edition = APP_EDITION) {
         beginPractice: options => beginPracticeStorage(win.localStorage, win.sessionStorage, options)
     } });
     const label = () => {
+        if (edition === 'stable') return;
         const stamp = win.document.querySelector('.db-version');
         if (stamp && !win.document.getElementById('edition-label')) {
             const badge = win.document.createElement('span');

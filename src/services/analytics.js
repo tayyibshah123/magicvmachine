@@ -63,6 +63,7 @@ export const Analytics = {
         // Persist the buffer on unload so we can inspect a crashed session.
         if (typeof window !== 'undefined') {
             window.addEventListener('pagehide', () => {
+                if (!this._enabled) return;
                 this.emit('session_end', { duration_sec: Math.round((Date.now() - this._sessionStart) / 1000) });
                 try { localStorage.setItem('mvm_analytics_lastbuffer', JSON.stringify(this._buffer.slice(-50))); } catch (e) {}
             });

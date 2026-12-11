@@ -9,9 +9,6 @@ export async function sourceFingerprint(root) {
     'icon.svg', 'icon-maskable.svg', 'intro.png', 'package.json', 'package-lock.json',
     'vitest.config.js', 'playwright.config.js', 'mockup-menu.html',
     'mockup-menu-a1.html', 'mockup-menu-a2.html', 'mockup-menu-a3.html', 'mockup-menu-a4.html'];
-  for (const optional of ['playwright.editions.config.js']) {
-    try { await readFile(join(root, optional)); files.push(optional); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  }
   async function collect(directory) {
     for (const entry of await readdir(join(root, directory), { withFileTypes: true })) {
       if (entry.isSymbolicLink()) throw new Error('Test inputs must not include linked source files');
@@ -20,7 +17,7 @@ export async function sourceFingerprint(root) {
       else if (!name.endsWith('.md')) files.push(name);
     }
   }
-  for (const directory of ['src', 'tests', 'scripts', 'music', 'sfx']) await collect(directory);
+  for (const directory of ['src', 'tests', 'scripts', 'music', 'sfx', 'publication']) await collect(directory);
   const hash = createHash('sha256');
   for (const file of files.sort()) {
     let bytes = await readFile(join(root, file));

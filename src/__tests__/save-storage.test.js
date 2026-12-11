@@ -29,24 +29,28 @@ describe('legacy save import durability', () => {
         expect(localStorage.getItem('mvm_save_v1')).toBe(raw);
     });
 
-    it('imports explicit slot A without touching a different active slot', () => {
+    it('adopts the last active useful checkpoint and retains every historical save', () => {
         const { Game } = active;
-        const raw = JSON.stringify(LEGACY_V1_SAVE);
-        localStorage.setItem('mvm_save_v1', raw);
-        Game._setActiveSlot('B');
-        localStorage.setItem(Game._saveKey('B'), 'other checkpoint');
-        expect(Game._readSaveRaw('A')).toBe(raw);
-        expect(Game._readSaveRaw('A')).toBe(raw);
-        expect(localStorage.getItem(Game._saveKey('B'))).toBe('other checkpoint');
-        expect(Game._activeSlot()).toBe('B');
+        const originalA = JSON.stringify(LEGACY_V1_SAVE);
+        const chosenB = JSON.stringify(saveFixture(V2_SAVE, { fragments: 91 }));
+        localStorage.setItem('mvm_save_v1__A', originalA);
+        localStorage.setItem('mvm_save_v1__B', chosenB);
+        localStorage.setItem('mvm_active_slot', 'B');
+        expect(Game._readSaveRaw()).toBe(chosenB);
+        expect(Game._readSaveRaw()).toBe(chosenB);
+        expect(localStorage.getItem('mvm_campaign_legacy_A_v1')).toBe(originalA);
+        expect(localStorage.getItem('mvm_save_v1__B')).toBe(chosenB);
+        localStorage.setItem('mvm_active_slot', 'C');
+        expect(Game._readSaveRaw()).toBe(chosenB);
     });
-    it('keeps an imported legacy save available on a second read', () => {
+
+    it('keeps the original unslotted checkpoint after durable adoption', () => {
         const raw = JSON.stringify(LEGACY_V1_SAVE);
         localStorage.setItem('mvm_save_v1', raw);
         expect(active.Game._readSaveRaw()).toBe(raw);
         expect(active.Game._readSaveRaw()).toBe(raw);
         expect(localStorage.getItem('mvm_save_v1__A')).toBe(raw);
-        expect(localStorage.getItem('mvm_save_v1')).toBeNull();
+        expect(localStorage.getItem('mvm_save_v1')).toBe(raw);
     });
 
     it('loads an imported legacy save after the next cold startup', async () => {
@@ -63,22 +67,29 @@ describe('legacy save import durability', () => {
     });
 });
 
-describe('save slot isolation and failures', () => {
-    it.each(['A', 'B', 'C'])('loads and clears slot %s without changing the other slots', slot => {
-        const { Game, STATE } = active;
-        const stored = Object.fromEntries(Game.SAVE_SLOTS.map((id, i) => [id,
-            JSON.stringify(saveFixture(V2_SAVE, { fragments: 20 + i, player: { ...V2_SAVE.player, hp: 10 + i } }))]));
-        for (const [id, raw] of Object.entries(stored)) localStorage.setItem(Game._saveKey(id), raw);
-        Game._setActiveSlot(slot);
-        Game.loadGame();
-        expect(Game.currentState).toBe(STATE.MAP);
-        expect(Game.techFragments).toBe(20 + Game.SAVE_SLOTS.indexOf(slot));
-        expect(Game.player.currentHp).toBe(10 + Game.SAVE_SLOTS.indexOf(slot));
-        Game._clearSave(slot);
-        expect(localStorage.getItem(Game._saveKey(slot))).toBeNull();
-        for (const id of Game.SAVE_SLOTS.filter(id => id !== slot)) {
-            expect(localStorage.getItem(Game._saveKey(id))).toBe(stored[id]);
-        }
+describe('one campaign checkpoint and recoverable failures', () => {
+    it.each(['A', 'B', 'C'])('adopts useful historical slot %s once and never resurrects it after clearing', slot => {
+        const { Game } = active;
+        const key = 'mvm_save_v1__' + slot;
+        const raw = JSON.stringify(V2_SAVE);
+        localStorage.setItem(key, raw);
+        localStorage.setItem('mvm_active_slot', slot);
+        expect(Game.loadGame()).toBe(true);
+        expect(Game.techFragments).toBe(37);
+        expect(Game._clearSave()).toBe(true);
+        expect(Game._readSaveRaw()).toBeNull();
+        expect(Game.shouldAutoResumeCampaign()).toBe(false);
+        if (slot !== 'A') expect(localStorage.getItem(key)).toBe(raw);
+    });
+
+    it('skips an unusable active legacy slot while preserving its bytes', () => {
+        const raw = JSON.stringify(V2_SAVE);
+        localStorage.setItem('mvm_active_slot', 'B');
+        localStorage.setItem('mvm_save_v1__B', '{');
+        localStorage.setItem('mvm_save_v1__C', raw);
+        expect(active.Game._readSaveRaw()).toBe(raw);
+        expect(localStorage.getItem('mvm_save_v1__B')).toBe('{');
+        expect(localStorage.getItem('mvm_save_v1__C')).toBe(raw);
     });
 
     it('returns no save rather than throwing when storage reads are blocked', () => {
@@ -87,7 +98,7 @@ describe('save slot isolation and failures', () => {
         });
         expect(() => active.Game._readSaveRaw()).not.toThrow();
         expect(active.Game._readSaveRaw()).toBeNull();
-        expect(active.Game._activeSlot()).toBe('A');
+        expect(active.Game.loadGame()).toBe(false);
     });
 
     it('preserves the last checkpoint and warns once when writes are blocked', () => {
@@ -98,47 +109,201 @@ describe('save slot isolation and failures', () => {
         vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
             throw new DOMException('Blocked', 'SecurityError');
         });
-        expect(() => { Game.saveGame(); Game.saveGame(); }).not.toThrow();
+        expect(Game.saveGame()).toBe(false);
+        expect(Game.saveGame()).toBe(false);
         expect(Game._readSaveRaw()).toBe(raw);
         expect(ParticleSys.createFloatingText).toHaveBeenCalledTimes(1);
     });
 
-    it('preserves every slot when a write reaches quota', () => {
+    it('keeps useful legacy checkpoints readable when quota blocks adoption', () => {
         const { Game } = active;
-        Game._setActiveSlot('B');
-        localStorage.setItem(Game._saveKey('A'), JSON.stringify(V2_SAVE));
-        localStorage.setItem(Game._saveKey('B'), 'last good checkpoint');
-        localStorage.setItem(Game._saveKey('C'), JSON.stringify({ ...V2_SAVE, padding: 'x'.repeat(300) }));
-        const set = Storage.prototype.setItem;
-        let attempts = 0;
+        const originalA = JSON.stringify(V2_SAVE);
+        const selected = JSON.stringify(saveFixture(V2_SAVE, { fragments: 91 }));
+        localStorage.setItem('mvm_active_slot', 'B');
+        localStorage.setItem(Game._saveKey(), originalA);
+        localStorage.setItem('mvm_save_v1__B', selected);
         vi.spyOn(console, 'warn').mockImplementation(() => {});
-        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
-            if (key === Game._saveKey('B') && attempts++ === 0) throw new DOMException('Full', 'QuotaExceededError');
-            return set.call(this, key, value);
-        });
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError'); });
         const remove = vi.spyOn(Storage.prototype, 'removeItem');
-        Game.saveGame();
-        expect(attempts).toBe(1);
+        expect(Game._readSaveRaw()).toBe(selected);
+        expect(Game._readSaveRaw()).toBe(selected);
+        expect(Game.saveGame()).toBe(false);
+        expect(localStorage.getItem(Game._saveKey())).toBe(originalA);
+        expect(localStorage.getItem('mvm_save_v1__B')).toBe(selected);
         expect(remove).not.toHaveBeenCalled();
-        expect(localStorage.getItem(Game._saveKey('A'))).toBe(JSON.stringify(V2_SAVE));
-        expect(localStorage.getItem(Game._saveKey('C'))).toBeTruthy();
-        expect(Game._readSaveRaw()).toBe('last good checkpoint');
     });
 
-    it.each(['{', 'null', '[]', '{"v":3,"player":{"relics":{}}}'])('recovers corrupt snapshot %s without wiping another slot', raw => {
+    it('recovers a corrupt primary from the previous valid campaign checkpoint', () => {
         const { Game } = active;
-        localStorage.setItem(Game._saveKey('A'), raw);
-        localStorage.setItem(Game._saveKey('C'), JSON.stringify(V2_SAVE));
-        const select = vi.spyOn(Game, 'goToCharSelect');
-        vi.spyOn(console, 'error').mockImplementation(() => {});
-        expect(() => Game.loadGame()).not.toThrow();
-        expect(select).toHaveBeenCalledTimes(1);
+        Game.currentState = active.STATE.MAP;
+        Game.player.currentHp = 17;
+        expect(Game.saveGame()).toBe(true);
+        const earlier = Game._readSaveRaw();
+        Game.player.currentHp = 12;
+        expect(Game.saveGame()).toBe(true);
+        expect(localStorage.getItem(Game.CAMPAIGN_RECOVERY_KEY)).toBe(earlier);
+        localStorage.setItem(Game._saveKey(), '{');
+        expect(Game.loadGame()).toBe(true);
+        expect(Game.player.currentHp).toBe(17);
+        expect(JSON.parse(Game._readSaveRaw()).player.hp).toBe(17);
+    });
+
+    it('does not replace the current valid save when reserving its recovery copy fails', () => {
+        const { Game } = active;
+        Game.saveGame();
+        const original = Game._readSaveRaw();
+        const set = Storage.prototype.setItem;
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+            if (key === Game.CAMPAIGN_RECOVERY_KEY) throw new DOMException('Full', 'QuotaExceededError');
+            return set.call(this, key, value);
+        });
+        Game.player.currentHp = 1;
+        expect(Game.saveGame()).toBe(false);
+        expect(Game._readSaveRaw()).toBe(original);
+    });
+
+    it('cannot resurrect an abandoned legacy save if deletion and the next checkpoint write are blocked', () => {
+        const { Game } = active;
+        localStorage.setItem(Game._saveKey(), JSON.stringify(V2_SAVE));
+        vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new DOMException('Blocked', 'SecurityError'); });
+        expect(Game._clearSave()).toBe(true);
+        const set = Storage.prototype.setItem;
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+            if (key === Game._saveKey()) throw new DOMException('Full', 'QuotaExceededError');
+            return set.call(this, key, value);
+        });
+        expect(Game.saveGame()).toBe(false);
         expect(Game._readSaveRaw()).toBeNull();
-        expect(localStorage.getItem(Game._saveKey('C'))).toBe(JSON.stringify(V2_SAVE));
+        expect(localStorage.getItem(Game.CAMPAIGN_STATE_KEY)).toBe('cleared');
+    });
+
+    it.each(['{', 'null', '[]', '{"v":3,"player":{"relics":{}}}'])('retains unrecoverable snapshot %s for export and reports a failed load', raw => {
+        const { Game } = active;
+        localStorage.setItem(Game._saveKey(), raw);
+        localStorage.setItem(Game.CAMPAIGN_STATE_KEY, 'adopted');
+        const select = vi.spyOn(Game, 'goToCharSelect');
+        expect(Game.loadGame()).toBe(false);
+        expect(Game._readSaveRaw()).toBeNull();
+        expect(select).not.toHaveBeenCalled();
+        expect(localStorage.getItem(Game._saveKey())).toBe(raw);
     });
 });
 
 describe('current save round trip', () => {
+    it('suppresses same-document automatic resume only after an explicit Save and Return', async () => {
+        const { Game } = active;
+        expect(Game.saveAndReturn()).toBe(true);
+        expect(Game.hasCampaignSave()).toBe(true);
+        expect(Game.shouldAutoResumeCampaign()).toBe(false);
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        expect(fresh.Game.shouldAutoResumeCampaign()).toBe(true);
+        expect(fresh.Game.loadGame()).toBe(true);
+    });
+
+    it('saves a first-launch lesson through its own persistence path without replacing an existing campaign', () => {
+        const { Game } = active;
+        Game.saveGame();
+        const original = Game._readSaveRaw();
+        Game._firstLaunchSession = true;
+        Game._practiceSession = true;
+        Game._saveFirstLaunchLesson = vi.fn(() => true);
+        expect(Game.saveGame()).toBe(true);
+        expect(Game._saveFirstLaunchLesson).toHaveBeenCalledTimes(1);
+        expect(Game._readSaveRaw()).toBe(original);
+    });
+
+    it('leaves teaching through its wrapper after saving the lesson on explicit return', () => {
+        const { Game } = active;
+        Game._firstLaunchSession = true;
+        Game._practiceSession = true;
+        const calls = [];
+        Game._saveFirstLaunchLesson = vi.fn(() => { calls.push('save'); return true; });
+        Game._exitFirstLaunchTutorial = vi.fn(() => calls.push('exit'));
+        expect(Game.saveAndReturn()).toBe(true);
+        expect(calls).toEqual(['save', 'exit']);
+        expect(Game._readSaveRaw()).toBeNull();
+    });
+
+    it.each(['combat', 'elite', 'boss'])('cold-resumes an active %s from its entry HP and the same enemy at turn one', async type => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.map.nodes[1].type = type;
+        Game.player.currentHp = 17;
+        const entering = Game.startCombat(type);
+        await vi.advanceTimersByTimeAsync(3500);
+        await entering;
+        const enemyName = Game.enemy.name;
+        const saved = JSON.parse(Game._readSaveRaw());
+        expect(saved.checkpoint).toMatchObject({ kind: 'combat', type, enemyName });
+        expect(saved.player.hp).toBe(17);
+        Game.player.currentHp = 1;
+        Game.techFragments = 999;
+        Game.turnCount = 8;
+        Game.runStats.totalDamage = 999;
+        Game.saveGame();
+        expect(JSON.parse(Game._readSaveRaw()).player.hp).toBe(17);
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        expect(fresh.Game.loadGame()).toBe(true);
+        await vi.advanceTimersByTimeAsync(3500);
+        expect(fresh.Game.currentState).toBe(STATE.COMBAT);
+        expect(fresh.Game.enemy.name).toBe(enemyName);
+        expect(fresh.Game.enemy.currentHp).toBe(fresh.Game.enemy.maxHp);
+        expect(fresh.Game.player.currentHp).toBe(17);
+        expect(fresh.Game.turnCount).toBe(1);
+        expect(fresh.Game.techFragments).toBe(saved.fragments);
+        expect(fresh.Game.runStats.totalDamage || 0).toBe(saved.runStats.totalDamage || 0);
+        expect(fresh.Game.inputLocked).toBe(false);
+    });
+
+    it.each(['shop', 'rest'])('restores a %s shop with the same offers, purchases and currency', async nodeType => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.map.nodes[1].type = nodeType;
+        if (nodeType === 'rest') vi.spyOn(Game, '_availableDiceUpgrades').mockReturnValue([]);
+        Game.techFragments = 1000;
+        Game.visitNode(Game.map.nodes[1]);
+        if (nodeType === 'rest') Game.handleRest('tinker');
+        Game.renderShop();
+        const item = Game.shopInventory.find(item => item.type === 'item');
+        const fragments = Game.techFragments;
+        const card = document.querySelectorAll('#shop-grid .shop-item')[Game.shopInventory.indexOf(item)];
+        card.click();
+        expect(item.purchased).toBe(true);
+        expect(Game.techFragments).toBe(fragments - item.cost);
+        const checkpoint = JSON.parse(Game._readSaveRaw());
+        const offers = Game.shopInventory.map(item => [item.id || item.key, item.cost, !!item.purchased]);
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        const traverse = vi.spyOn(fresh.Game, '_consumeSectorMapSpecials');
+        expect(fresh.Game.loadGame()).toBe(true);
+        expect(fresh.Game.currentState).toBe(STATE.SHOP);
+        expect(fresh.Game.techFragments).toBe(checkpoint.fragments);
+        expect(fresh.Game.shopInventory.map(item => [item.id || item.key, item.cost, !!item.purchased])).toEqual(offers);
+        expect(fresh.Game.shopInventory.filter(item => item.type === 'item').every(item => typeof item.action === 'function')).toBe(true);
+        expect(traverse).not.toHaveBeenCalled();
+    });
+
+    it('keeps the selected event on refresh before a choice has been made', async () => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.map.nodes[1].type = 'event';
+        Game.visitNode(Game.map.nodes[1]);
+        const title = document.getElementById('event-title').innerText;
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        expect(fresh.Game.loadGame()).toBe(true);
+        expect(fresh.Game.currentState).toBe(STATE.EVENT);
+        expect(document.getElementById('event-title').innerText).toBe(title);
+    });
+
     it('restores current run fields in a genuinely fresh module graph', async () => {
         const { Game, STATE } = active;
         Game.currentState = STATE.MAP;

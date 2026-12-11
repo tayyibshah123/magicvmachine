@@ -27,6 +27,14 @@ const preview = await readFile(join(bundle, 'src/assets/share-preview.png'));
 assert.equal(preview.toString('ascii', 12, 16), 'IHDR');
 assert.equal(preview.readUInt32BE(16), 1200);
 assert.equal(preview.readUInt32BE(20), 630);
+if (process.argv.includes('--native')) {
+  await assert.rejects(access(join(bundle, 'guided')));
+} else {
+  for (const file of ['index.html', 'service-worker.js']) {
+    assert.deepEqual(await readFile(join(bundle, 'guided', file)), await readFile(join(root, 'publication', 'guided', file)));
+  }
+  await assert.rejects(access(join(bundle, 'guided', 'main.js')));
+}
 const assets = worker.match(/const SHELL_ASSETS = \[([\s\S]*?)\];/)?.[1];
 assert(assets, 'Service worker asset list must be present');
 const cachedPaths = new Set();

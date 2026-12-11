@@ -149,10 +149,10 @@ describe('checkpoint navigation', () => {
         expect(Game._readSaveRaw()).toBe(raw);
     });
 
-    it('saves and returns without losing run currency, then confirms abandonment of only the active slot', async () => {
+    it('saves and returns without losing run currency, then confirms abandonment while preserving legacy archives', async () => {
         const { Game, STATE } = await game();
         Game.techFragments = 87;
-        localStorage.setItem(Game._saveKey('C'), JSON.stringify(V2_SAVE));
+        localStorage.setItem('mvm_save_v1__C', JSON.stringify(V2_SAVE));
         expect(Game.saveAndReturn()).toBe(true);
         expect(Game.currentState).toBe(STATE.MENU);
         expect(Game.techFragments).toBe(87);
@@ -161,7 +161,7 @@ describe('checkpoint navigation', () => {
         vi.spyOn(window, 'confirm').mockReturnValue(true);
         expect(Game.abandonRun()).toBe(true);
         expect(Game._readSaveRaw()).toBeNull();
-        expect(localStorage.getItem(Game._saveKey('C'))).toBe(JSON.stringify(V2_SAVE));
+        expect(localStorage.getItem('mvm_save_v1__C')).toBe(JSON.stringify(V2_SAVE));
         expect(Game.techFragments).toBe(0);
         expect(JSON.parse(localStorage.getItem('mvm_run_history'))).toHaveLength(1);
         expect(Game.abandonRun()).toBe(false);

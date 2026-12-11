@@ -117,10 +117,10 @@ describe('learning eligibility and queued reading', () => {
 
     it('announces multiple newly earned menu features in order without overwriting them', async () => {
         Unlocks.init();
-        Unlocks.grant('saves');
+        Unlocks.grant('intel');
         Unlocks.grant('sanctuary');
         Unlocks.applyMenuVisibility();
-        expect(document.getElementById('btn-save-slots').classList.contains('just-unlocked')).toBe(true);
+        expect(document.getElementById('btn-intel').classList.contains('just-unlocked')).toBe(true);
         expect(document.getElementById('btn-upgrades').classList.contains('just-unlocked')).toBe(false);
         await vi.advanceTimersByTimeAsync(5000);
         expect(document.getElementById('btn-upgrades').classList.contains('just-unlocked')).toBe(true);

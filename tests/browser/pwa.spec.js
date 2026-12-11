@@ -1,4 +1,4 @@
-import { test, expect, edition, storagePrefix } from './fixtures.js';
+import { test, expect, storagePrefix } from './fixtures.js';
 import { configureEncounter, tap } from './game-driver.js';
 
 test.setTimeout(90000);
@@ -71,48 +71,40 @@ async function readProfile(page) {
     return page.evaluate(keys => Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)])), Object.keys(profile));
 }
 
-async function openReturningMenu(page, path = '/') {
-    await page.goto(path, { waitUntil: 'domcontentloaded' });
-    await waitForGame(page);
-    await page.locator('#intro-overlay').click();
-    await expect(page.locator('#intro-overlay')).toHaveCount(0);
-    await expect(page.locator('#btn-load-save')).toBeVisible();
+function expectMigratedProfile(current) {
+    const { mvm_save_v1__A: checkpoint, ...profileFields } = current;
+    const { mvm_save_v1__A: legacyCheckpoint, ...originalFields } = profile;
+    expect(profileFields).toEqual(originalFields);
+    const saved = JSON.parse(checkpoint);
+    const legacy = JSON.parse(legacyCheckpoint);
+    expect(saved).toMatchObject({ v: 6, sector: legacy.sector, fragments: legacy.fragments,
+        currentIdx: legacy.currentIdx, player: legacy.player, checkpoint: null });
 }
 
-test('first installation preserves consent and onboarding without an automatic refresh', async ({ page }) => {
+async function openReturningCampaign(page, path = '/') {
+    await page.goto(path, { waitUntil: 'domcontentloaded' });
+    await waitForGame(page);
+    await expect(page.locator('#intro-overlay')).toHaveCount(0);
+    await expect(page.locator('#screen-map')).toBeVisible();
+}
+
+test('first installation starts training without an automatic refresh or diagnostics prompt', async ({ page }) => {
     await setRevision(page, '');
     const navigations = [];
     page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigations.push(frame.url()); });
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await waitForGame(page);
     await waitForInstalledWorker(page);
-    await page.locator('#intro-overlay').click();
+    await page.locator('#btn-intro-continue').tap();
+    await expect.poll(() => page.evaluate(async () => {
+        const { Breakout } = await import('/src/services/breakout.js');
+        return { active: Breakout.isActive(), room: Breakout._roomIdx, classId: Game.player?.classId };
+    })).toEqual({ active: true, room: 0, classId: 'tactician' });
+    await expect(page.locator('#intro-overlay')).toHaveCount(0);
     await expect(page.locator('#analytics-consent-banner')).toBeHidden();
-    await expect(page.locator('#onboarding-overlay')).toBeVisible();
-    await page.locator('#onb-name').fill('FIRST VISIT');
-    // Observe beyond the refresh fallback window after the actual claim.
-    await page.waitForTimeout(1000);
-    expect(navigations).toHaveLength(1);
-    await expect(page.locator('#onb-name')).toHaveValue('FIRST VISIT');
-    expect(await page.evaluate(() => localStorage.getItem('mvm_analytics_consent'))).toBeNull();
+    await expect(page.locator('#screen-char-select')).toBeHidden();
     await expect(page.locator('#sw-update-banner')).toBeHidden();
-    await page.locator('#onb-next-1').click();
-    await expect(page.locator('#screen-char-select')).toBeVisible();
-    if (edition === 'guided') {
-        expect(await page.evaluate(async () => {
-            const { Learning } = await import('/src/services/learning.js');
-            return { mode: Learning.getMode(), coreComplete: Learning.coreComplete(),
-                tutorialAutoRun: Game.tutorialAutoRun };
-        })).toEqual({ mode: 'guided', coreComplete: false, tutorialAutoRun: false });
-        await expect(page.locator('.char-card:visible')).toHaveCount(2);
-        await page.locator('.char-card[data-class-id="tactician"]').click();
-        await page.locator('#btn-char-detail-confirm').click();
-        await expect.poll(() => page.evaluate(async () => {
-            const { Breakout } = await import('/src/services/breakout.js');
-            return { active: Breakout.isActive(), room: Breakout._roomIdx,
-                checkpointRoom: Game._guidedRun?.core?.roomIndex, classId: Game.player?.classId };
-        })).toEqual({ active: true, room: 0, checkpointRoom: 0, classId: 'tactician' });
-    } else expect(await page.evaluate(() => window.Game.tutorialAutoRun)).toBe(true);
+    expect(await page.evaluate(() => localStorage.getItem('mvm_analytics_consent'))).toBeNull();
     expect(navigations).toHaveLength(1);
 });
 
@@ -131,13 +123,15 @@ test('installed game cold-opens offline with HTTP cache cleared and resumes its 
         else onlineStartupPaths.add(path);
     });
     try {
-        await openReturningMenu(page);
+        await openReturningCampaign(page);
         await waitForInstalledWorker(page);
         await expect.poll(() => page.evaluate(() => window.MVMOfflineAudio?.status.state)).toBe('available');
         const manifestStart = await page.evaluate(async () => {
             const manifest = await (await fetch('./manifest.json')).json();
             return new URL(manifest.start_url, document.baseURI).href;
         });
+        const onlineProfile = await readProfile(page);
+        expectMigratedProfile(onlineProfile);
         const before = await cacheSnapshot(page);
         expect(before.some(cache => cache.urls.includes('/index.html'))).toBe(true);
         await testInfo.attach('pwa-cache-before-offline', { body: JSON.stringify(before, null, 2), contentType: 'application/json' });
@@ -158,7 +152,7 @@ test('installed game cold-opens offline with HTTP cache cleared and resumes its 
         await page.goto('about:blank');
         await context.setOffline(true);
         offline = true;
-        await openReturningMenu(page, manifestStart);
+        await openReturningCampaign(page, manifestStart);
         await expect.poll(() => page.evaluate(() => window.MVMOfflineAudio?.status.state)).toBe('available');
         // Version metadata is consumed by the update check rather than the
         // startup module graph. Load it explicitly while still offline.
@@ -169,8 +163,7 @@ test('installed game cold-opens offline with HTTP cache cleared and resumes its 
         }
         expect(await page.evaluate(() => window.__mvmQaDocument)).not.toBe(documentId);
         expect(await page.evaluate(() => localStorage.getItem('mvm_qa_pwa_seed_count'))).toBe('1');
-        expect(await readProfile(page)).toEqual(profile);
-        await page.locator('#btn-load-save').click();
+        expect(await readProfile(page)).toEqual(onlineProfile);
         await expect(page.locator('#screen-map')).toBeVisible();
         expect(await page.evaluate(() => ({ hp: window.Game.player.currentHp, sector: window.Game.sector,
             fragments: window.Game.techFragments }))).toEqual({ hp: 17, sector: 2, fragments: 37 });
@@ -186,10 +179,10 @@ test('a real worker update refreshes once and preserves a representative saved r
     const navigations = [];
     page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigations.push(frame.url()); });
     try {
-        await openReturningMenu(page);
+        await openReturningCampaign(page);
         await waitForInstalledWorker(page);
         const before = await readProfile(page);
-        expect(before).toEqual(profile);
+        expectMigratedProfile(before);
         await setRevision(page, 'qa-update');
         await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update(); });
         await expect(page.locator('#sw-update-banner')).toBeVisible({ timeout: 45000 });
@@ -206,9 +199,6 @@ test('a real worker update refreshes once and preserves a representative saved r
         expect(await page.evaluate(() => localStorage.getItem('mvm_qa_pwa_seed_count'))).toBe('1');
         expect(await readProfile(page)).toEqual(before);
         await testInfo.attach('pwa-cache-after-update', { body: JSON.stringify(await cacheSnapshot(page), null, 2), contentType: 'application/json' });
-        await page.locator('#intro-overlay').click();
-        await expect(page.locator('#intro-overlay')).toHaveCount(0);
-        await page.locator('#btn-load-save').click();
         await expect(page.locator('#screen-map')).toBeVisible();
         expect(await page.evaluate(() => window.Game.player.currentHp)).toBe(17);
     } finally {
@@ -241,4 +231,36 @@ test('automatic consent cannot survive combat or accept queued gameplay taps and
     await tap(page, '[data-consent="denied"]');
     await expect(page.locator('#analytics-consent-banner')).toHaveCount(0);
     expect(await page.evaluate(() => window.MVMConsent.read())).toBe(false);
+});
+
+
+test('the retired Guided link opens the campaign and clears only its old worker cache', async ({ page, context }, info) => {
+    await page.goto('/');
+    await waitForGame(page);
+    await waitForInstalledWorker(page);
+    const base = info.project.use.baseURL;
+    const guided = new URL('/guided/', base).href;
+    const retained = await page.evaluate(async url => {
+        const legacyCache = '/guided/|mvm-guided-shell-v1-11-0';
+        const stableCache = '/|mvm-stable-shell-vqa-retirement';
+        await caches.open(legacyCache);
+        await caches.open(stableCache);
+        localStorage.setItem('mvm_sparks', '73');
+        const registration = await navigator.serviceWorker.register(url + 'service-worker.js', { scope: url });
+        const worker = registration.installing || registration.waiting || registration.active;
+        if (worker.state !== 'activated') {
+            await new Promise((resolve, reject) => worker.addEventListener('statechange', () => {
+                if (worker.state === 'activated') resolve();
+                if (worker.state === 'redundant') reject(new Error('Retirement worker failed to activate'));
+            }));
+        }
+        const keys = await caches.keys();
+        return { legacy: keys.includes(legacyCache), stable: keys.includes(stableCache), sparks: localStorage.getItem('mvm_sparks') };
+    }, guided);
+    expect(retained).toEqual({ legacy: false, stable: true, sparks: '73' });
+    await page.goto(guided + '?fight=tactician-v1');
+    await expect(page).toHaveURL(new URL('/', base).href);
+    await expect(page.locator('#intro-overlay')).toBeVisible();
+    expect((await context.request.get(guided + 'main.js')).status()).toBe(404);
+    expect(await (await context.request.get(guided)).text()).toContain('content="0; url=../"');
 });

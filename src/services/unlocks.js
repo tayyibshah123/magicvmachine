@@ -16,8 +16,7 @@ const DEFAULT = {
     corrupted: false,   // first event reward choice
     intel: false,       // first boss elite drop → INTEL
     shop: false,        // first shop visit (visual only — doesn't hide button)
-    sanctuary: false,   // first Spark earned → SANCTUARY
-    saves: false        // first run started → SAVES
+    sanctuary: false    // first Spark earned → SANCTUARY
 };
 
 function read() {
@@ -34,6 +33,16 @@ function write(state) {
 
 export const Unlocks = {
     _state: null,
+
+    suspendAnnouncements() {
+        this._announcementsSuspended = true;
+        if (this._announcementTimer) clearTimeout(this._announcementTimer);
+        this._announcementTimer = null;
+        document.querySelectorAll('.just-unlocked').forEach(el => el.classList.remove('just-unlocked'));
+        this._announcing = null;
+    },
+
+    releaseAnnouncements() { this._announcementsSuspended = false; },
 
     init() {
         this._state = read();
@@ -70,8 +79,7 @@ export const Unlocks = {
             // Legacy `daily` unlock key now drives the CHALLENGE entry.
             daily:     'btn-challenge',
             intel:     'btn-intel',
-            sanctuary: 'btn-upgrades',
-            saves:     'btn-save-slots'
+            sanctuary: 'btn-upgrades'
         };
         for (const [key, id] of Object.entries(map)) {
             const el = document.getElementById(id);
@@ -104,7 +112,7 @@ export const Unlocks = {
     },
 
     _announceNext(map) {
-        if (this._announcing) return;
+        if (this._announcing || this._announcementsSuspended) return;
         this._pending ||= [];
         const game = typeof window !== 'undefined' && window.Game;
         if (document.hidden || game && game.currentState !== STATE.MENU) return;
@@ -113,7 +121,8 @@ export const Unlocks = {
         this._announcing = key;
         const el = document.getElementById(map[key]);
         el.classList.add('just-unlocked');
-        setTimeout(() => {
+        this._announcementTimer = setTimeout(() => {
+            this._announcementTimer = null;
             el.classList.remove('just-unlocked');
             this._announcing = null;
             const liveGame = typeof window !== 'undefined' && window.Game;
