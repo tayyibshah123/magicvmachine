@@ -44,7 +44,7 @@ export async function readState(page) {
       state: g.currentState, states: STATE, turn: g.turnCount, hp: g.player?.currentHp,
       mana: g.player?.mana, enemyHp: g.enemy?.currentHp,
       locked: g.inputLocked, running: g._endTurnRunning, depth: g._combatActionDepth,
-      paused: g.paused, room: Breakout._roomIdx, breakout: Breakout.isActive(),
+      paused: g.paused, room: Breakout._roomIdx, breakout: Breakout.isActive(), staged: Breakout.isStaged(),
       mapCurrentIdx: g.map?.currentIdx,
       wait: Breakout._room?.sequence?.[Breakout._beatIdx]?.wait, tapArmed: Breakout._tapAdvanceArmed,
       storyboard: document.getElementById('breakout-storyboard')?.style.display === 'flex',
@@ -241,7 +241,8 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
     if ([s.states.COMBAT, s.states.BREAKOUT].includes(s.state)
       && (s.locked || s.running || s.depth || s.paused)) { await page.waitForTimeout(50); continue; }
     if (s.breakout && s.wait === 'tap') {
-      if (s.tapArmed) await page.touchscreen.tap(195, 400);
+      if (s.staged) await tap(page, '#first-launch-continue');
+      else if (s.tapArmed) await page.touchscreen.tap(195, 400);
       else await page.waitForTimeout(50);
       continue;
     }
@@ -261,6 +262,14 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
     // The ordinary journey waits for its opening hand. Rapid input during
     // encounter entry belongs to the separate transition regression.
     if (!s.dice.length) { await page.waitForTimeout(50); continue; }
+    if (s.staged && s.wait?.startsWith('die_selected:')) {
+      const slot = s.wait.slice('die_selected:'.length);
+      const keep = s.dice.find(die => !die.used && die.slot === slot);
+      if (!keep) throw new Error('Missing kept die for lesson ' + s.wait);
+      if (!keep.selected) await tap(page, '#dice-container .die[data-die-id="' + keep.id + '"]');
+      await page.waitForTimeout(50);
+      continue;
+    }
     const unused = s.dice.filter(d => !d.used);
     const available = unused.filter(d => d.cost <= s.mana);
     const required = s.breakout && s.wait?.startsWith('die_used:') ? s.wait.slice('die_used:'.length) : null;

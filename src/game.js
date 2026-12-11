@@ -2246,7 +2246,7 @@ startDrag(e, die, el) {
     _canSelectDie(die) {
         // Locking a useful die is free, even when its eventual reroll will
         // cost HP or use a class token. Only rerollDice commits that cost.
-        return !!die && !die.used;
+        return !!die && !die.used && (this.currentState !== STATE.BREAKOUT || Breakout.allowsFeature('reroll'));
     },
 
     _cancelDrag() {
@@ -2328,6 +2328,7 @@ startDrag(e, die, el) {
             const die = this.dragState.die;
             if (this._canSelectDie(die)) {
                 die.selected = !die.selected;
+                Breakout.notify('die_selected', { slot: this._dieSlot(die.type), selected: die.selected });
                 this.renderDiceUI();
                 AudioMgr.playSound('click');
             }
@@ -2658,6 +2659,9 @@ startDrag(e, die, el) {
     },
 
 startQTE(type, x, y, callback, opts) {
+        if (this.currentState === STATE.BREAKOUT && !Breakout.allowsFeature('timing')) {
+            return Promise.resolve(callback?.(1)).then(() => 1);
+        }
         Hints.trigger('first_qte');
         // Clear any stale aligned-VFX coordination from a prior QTE so a
         // dropped-mid-execution flag can't make the next executeAction
@@ -6910,6 +6914,7 @@ triggerPhaseGlitch() {
                 const die = this.dicePool && this.dicePool[idx];
                 if (this._canSelectDie(die)) {
                     die.selected = !die.selected;
+                    Breakout.notify('die_selected', { slot: this._dieSlot(die.type), selected: die.selected });
                     this.renderDiceUI();
                 }
                 e.preventDefault();
@@ -7358,6 +7363,7 @@ triggerPhaseGlitch() {
      * when crossing 2/4/6. APEX flag is read by the next-attack damage
      * path. */
     _tickMomentum(reason, delta) {
+        if (this._stagedOnboarding) return;
         if (typeof this.momentum !== 'number') this.momentum = 0;
         const before = this.momentum;
         if (reason === 'apex_consume') {
@@ -14359,6 +14365,7 @@ updateHexBreach(dt) {
      * helper handles a single room's setup. */
     _buildBreakoutCombat(room) {
         if (!room || !room.enemy) return;
+        if (this._stagedOnboarding) ClassAbility.endCombat();
         // Sector chrome — pin the HUD label to PRISON during the
         // prologue so the chip doesn't read "SECTOR 0" / "SECTOR 1".
         const sectorDisplay = document.getElementById('sector-display');
@@ -17419,6 +17426,7 @@ async startTurn() {
         this.comboSiblingBond = false;
         this.comboSets = {}; // id -> { name, color, members: Set<dieId> }
         this.activeCombos = [];
+        if (this._stagedOnboarding) return;
         // Pact of Silence — combos do not trigger this run. Cleared maps
         // above mean the UI also stops glowing combo-eligible dice.
         if (this.hasPact && this.hasPact('silence')) return;
@@ -17961,6 +17969,7 @@ async startTurn() {
                     e.preventDefault();
                     if (this._canSelectDie(die)) {
                         die.selected = !die.selected;
+                        Breakout.notify('die_selected', { slot: this._dieSlot(die.type), selected: die.selected });
                         this.renderDiceUI();
                     }
                 };
@@ -18169,6 +18178,7 @@ async startTurn() {
 
     useDie(die, el, target) {
         if (this.inputLocked || this._endTurnRunning || this.qte?.active || this._combatActionDepth > 0) return;
+        if (this.currentState === STATE.BREAKOUT && !Breakout.canUseDie(die)) return;
         if (!this.player) return;
         const stopForPlayerDeath = () => {
             const revive = this._revivePending;
@@ -18553,7 +18563,7 @@ async startTurn() {
                 // every attack a background chance to spike, so there's always
                 // a chase in every die. Traits can push either the chance or
                 // the multiplier; values default to 15% / 1.5× when absent.
-                const critChance = (this.player.traits && typeof this.player.traits.critChance === 'number')
+                const critChance = this._stagedOnboarding ? 0 : (this.player.traits && typeof this.player.traits.critChance === 'number')
                     ? this.player.traits.critChance : 0.15;
                 const critMult = (this.player.traits && typeof this.player.traits.critMult === 'number')
                     ? this.player.traits.critMult : 1.5;
@@ -19598,10 +19608,11 @@ async startTurn() {
             || this._combatActionDepth > 0 || this.paused || document.hidden) return;
         if (this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT
             && this.currentState !== STATE.BREAKOUT) return;
+        if (this.currentState === STATE.BREAKOUT && !Breakout.canReroll()) return;
         // Sector 0 Breakout — let the teaching controller know the
         // player rerolled so beats keyed on `wait: 'reroll'` can
         // advance.
-        if (Breakout && Breakout.isActive && Breakout.isActive()) {
+        if (Breakout && Breakout.isActive && Breakout.isActive() && !Breakout.isStaged()) {
             try { Breakout.notify('reroll', {}); } catch (_) {}
         }
         // TUTORIAL RIGGING
@@ -19715,7 +19726,8 @@ async startTurn() {
         // Diag — count rerolls for the diagnostic dump.
         try { Diag.event && Diag.event('reroll'); } catch (_) {}
 
-        const availableTypes = this._getAvailableDiceTypes();
+        const availableTypes = this.currentState === STATE.BREAKOUT
+            ? Breakout.rerollPool() || this._getAvailableDiceTypes() : this._getAvailableDiceTypes();
         // Once-per-hand types already on dice we aren't rerolling stay reserved.
         const keptUnique = new Set(
             this.dicePool
@@ -19771,6 +19783,7 @@ async startTurn() {
             // the rerolled dice, not the previous roll.
             this._detectAndApplyCombos();
             this.renderDiceUI();
+            if (Breakout.isStaged()) Breakout.notify('reroll', {});
         }, 520);
     },
     
@@ -22890,6 +22903,7 @@ drawEffects() {
     },
 
     async endTurn() {
+      if (this.currentState === STATE.BREAKOUT && !Breakout.canEndTurn()) return;
       // Reject endTurn calls that land too soon after combat start or while
       // a previous endTurn is already running the enemy phase. Fixes a
       // mobile bug where the same tap that picked the map node leaked
