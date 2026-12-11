@@ -122,6 +122,11 @@ class Minion extends Entity {
         }
     }
 
+    getEffectiveDamage(baseVal = this.dmg) {
+        const resonance = this.isPlayerSide ? 1 : Game._activeSectorMech?.minionDmgMult || 1;
+        return super.getEffectiveDamage(Math.floor(baseVal * resonance));
+    }
+
     upgrade() {
         this.maxHp += 1;
         this.currentHp += 1;

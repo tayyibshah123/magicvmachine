@@ -1,5 +1,5 @@
 import { gameplayRandom } from '../services/gauntlet-preset.js';
-import { COLORS, STATE } from '../constants.js';
+import { COLORS, FIREWALL, STATE } from '../constants.js';
 import { AudioMgr } from '../audio.js';
 import { ParticleSys } from '../effects/particles.js';
 import { TooltipMgr } from '../ui/tooltip.js';
@@ -316,17 +316,16 @@ class Entity {
         // block 15 of it and gain 15 Shield back. Once per combat per stack
         // (stacks raise both the block and the shield refund, and allow
         // re-triggering within the same fight).
-        if (this instanceof Player && this.hasRelic('firewall') && actualDmg >= 30) {
+        if (this instanceof Player && this.hasRelic('firewall') && actualDmg >= FIREWALL.threshold) {
             const stacks = Game.stackCount('firewall');
             const triggersUsed = this._firewallTriggersUsed || 0;
             if (triggersUsed < stacks) {
-                const block = 15 + (stacks - 1) * 5;
-                const shieldGain = 15 + (stacks - 1) * 5;
+                const block = FIREWALL.baseReduction + (stacks - 1) * FIREWALL.reductionPerExtraStack;
                 actualDmg = Math.max(0, actualDmg - block);
-                this.addShield && this.addShield(shieldGain, { silent: true });
+                this.addShield && this.addShield(block, { silent: true });
                 this._firewallTriggersUsed = triggersUsed + 1;
                 ParticleSys.createFloatingText(this.x, this.y - 140, `FIREWALL -${block}`, COLORS.SHIELD);
-                ParticleSys.createFloatingText(this.x, this.y - 170, `+${shieldGain} SHIELD`, COLORS.SHIELD);
+                ParticleSys.createFloatingText(this.x, this.y - 170, `+${block} SHIELD`, COLORS.SHIELD);
                 AudioMgr.playSound('defend');
             }
         }
@@ -1033,7 +1032,8 @@ class Entity {
         }
 
         // Player-owned summons defeat enemies on the player's behalf too.
-        if (Game.runStats && diedByPlayer && killedTargetIsHostile) {
+        if (Game.runStats && diedByPlayer && killedTargetIsHostile && !this._runKillRecorded) {
+            this._runKillRecorded = true;
             Game.runStats.kills = (Game.runStats.kills || 0) + 1;
             if (!campaignKill && typeof window !== 'undefined' && window.Achievements) {
                 window.Achievements.unlock('FIRST_KILL');

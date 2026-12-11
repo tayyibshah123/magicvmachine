@@ -13,7 +13,8 @@ const KEY = 'mvm_first_launch_v1';
 const TRANSIENT = new Set(['currentState', '_combatGen', '_timers', '_loops', '_intervals',
     '_combatPresentations', '_activeCombatPresentation', '_presentationEffectOwners', '_settledCombatVfx',
     '_turnStartOwner', 'qte', 'dragState', '_endTurnRunning', '_winCombatRunning', '_combatActionDepth',
-    '_revivePending', '_menuPulseRaf', 'inputLocked', 'inputCooldown', 'effects']);
+    '_revivePending', '_menuPulseRaf', 'inputLocked', 'inputCooldown', 'effects',
+    '_targetFrameInterval', '_canvasSizeDirty', '_canvasShadowScale']);
 
 function cloneValue(value) {
     if (value instanceof Set) return new Set([...value].map(cloneValue));

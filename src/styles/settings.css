@@ -257,7 +257,8 @@
     display: block;
     font-size: var(--ui-text-caption);
     font-weight: var(--ui-weight-base);
-    color: var(--ui-text-50);
+    color: var(--ui-text-70);
+    opacity: 1;
     margin-top: 2px;
     letter-spacing: var(--ui-tracking-normal);
 }

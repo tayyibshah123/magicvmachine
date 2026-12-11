@@ -116,38 +116,19 @@ export const Perf = {
         // failure as "no override set" so the tier-detection path runs.
         let override = null;
         try { override = localStorage.getItem(KEY_OVERRIDE); } catch (_) {}
-        if (override && CAPS[override]) {
-            this.tier = override;
-            this.caps = CAPS[override];
+        if (Object.hasOwn(CAPS, override)) {
+            this.setTier(override, { remember: false });
             return;
         }
 
-        // If we have a prior detection, trust it (probe is expensive).
         let prior = null;
         try { prior = localStorage.getItem(KEY_TIER); } catch (_) {}
-        if (prior && CAPS[prior]) {
-            this.tier = prior;
-            this.caps = CAPS[prior];
-        } else {
-            // First-run: classify by hardware hints. Probe in background to refine.
-            const score = hardwareScore();
-            const tier = classify(score);
-            this.tier = tier;
-            this.caps = CAPS[tier];
-            try { localStorage.setItem(KEY_TIER, tier); } catch (e) {}
-        }
-        // Mirror initial tier onto <body> so the CSS perf-gate kicks in
-        // immediately at boot — before any rAF samples have come back.
-        if (typeof document !== 'undefined' && document.body) {
-            const cl = document.body.classList;
-            cl.remove('perf-low', 'perf-mid', 'perf-high');
-            cl.add('perf-' + this.tier);
-        }
-
+        this.setTier(Object.hasOwn(CAPS, prior) ? prior : classify(hardwareScore()));
         // Background frame-rate probe — adjusts the tier downward if we're
         // hitting way under 60fps. Avoids tier-up on a laggy cold start.
         setTimeout(() => {
             runFrameProbe().then(fps => {
+                try { if (Object.hasOwn(CAPS, localStorage.getItem(KEY_OVERRIDE))) return; } catch (_) {}
                 if (fps < 30 && this.tier !== 'low') {
                     this.setTier('low');
                 } else if (fps < 48 && this.tier === 'high') {
@@ -157,11 +138,13 @@ export const Perf = {
         }, 2500);
     },
 
-    setTier(tier) {
-        if (!CAPS[tier]) return;
+    setTier(tier, { remember = true } = {}) {
+        if (!Object.hasOwn(CAPS, tier)) return;
         this.tier = tier;
         this.caps = CAPS[tier];
-        try { localStorage.setItem(KEY_TIER, tier); } catch (e) {}
+        if (remember) {
+            try { localStorage.setItem(KEY_TIER, tier); } catch (_) {}
+        }
         // Reset the runtime monitor's rolling FPS buffer. Without this, after
         // a downgrade the next 3s of measurement averages in stale pre-downgrade
         // samples — the user kept seeing "the same exact 47.8 fps" reported
@@ -188,12 +171,16 @@ export const Perf = {
     },
 
     setOverride(tier) {
-        if (!CAPS[tier]) {
+        if (tier === 'auto') {
             try { localStorage.removeItem(KEY_OVERRIDE); } catch (_) {}
+            this.detect();
+            this.startMonitor();
             return;
         }
+        if (!Object.hasOwn(CAPS, tier)) return;
         try { localStorage.setItem(KEY_OVERRIDE, tier); } catch (_) {}
-        this.setTier(tier);
+        this.stopMonitor();
+        this.setTier(tier, { remember: false });
     },
 
     // Runtime FPS monitor with hysteresis. Samples the gap between rAF calls
@@ -210,7 +197,7 @@ export const Perf = {
         // as "no override" so the monitor still runs.
         let pinned = null;
         try { pinned = localStorage.getItem(KEY_OVERRIDE); } catch (_) {}
-        if (pinned) return;
+        if (Object.hasOwn(CAPS, pinned)) return;
         // v1.8.6 — stickier hysteresis. Diag dump from a 26-min run
         // revealed 7 auto-downgrades + 8 auto-upgrades despite frame
         // time being flat at avg 1.8ms / 100% 60fps. The 3s rolling

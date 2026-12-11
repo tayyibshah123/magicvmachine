@@ -44,6 +44,8 @@ const IMPACT_COLORS = {
     DEATH:   '#ffffff'   // deaths, shatters, finishers
 };
 
+export const FIREWALL = Object.freeze({ threshold: 30, baseReduction: 15, reductionPerExtraStack: 5 });
+
 // UPDATED: Added 'type' for background generation
 const SECTOR_CONFIG = {
     // Sector 0 — The Breakout (cyber-prison prologue). Cold red/black
@@ -408,7 +410,7 @@ const UPGRADES_POOL = [
     { id: 'repair',          name: "Field Repair",    desc: "Heal 30% Max HP (Instant).",                                                         icon: ICONS.intentHeal,   instant: true },
     { id: 'titan_module',    name: "Titan Module",    desc: "+25% Damage Output.",                                                                icon: ICONS.relicTitan,   rarity: 'gold' },
     { id: 'hull_plating',    name: "Hull Plating",    desc: "+10 Max HP.",                                                                        icon: ICONS.relicHull,    instant: true },
-    { id: 'minion_core',     name: "Minion Core",     desc: "Start combat with 1 Wisp (Wisp gains Shield).",                                      icon: ICONS.minion },
+    { id: 'minion_core',     name: "Minion Core",     desc: 'Start combat with 1 Wisp and 5 Shield on that Wisp.',                               icon: ICONS.minion },
     { id: 'spike_armor',     name: "Double Edge",     desc: "Reflect 30% of damage taken back to enemy.",                                         icon: ICONS.relicDoubleEdge },
     { id: 'crit_lens',       name: "Crit Lens",       desc: "15% chance to deal Double Damage.",                                                  icon: ICONS.relicCrit },
     { id: 'loot_bot',        name: "Loot Bot",        desc: "+20% Fragment gain.",                                                                icon: ICONS.relicLoot },
@@ -431,7 +433,7 @@ const UPGRADES_POOL = [
     { id: 'solar_battery',   name: "Solar Battery",   desc: "Every 2nd turn, gain +1 Mana.",                                                      icon: ICONS.metaSolar },
     { id: 'neural_link',     name: "Neural Link",     desc: "Minions gain +3 HP and +3 DMG.",                                                     icon: ICONS.constrict, classLocked: 'summoner' },
     { id: 'recycle_bin',     name: "Recycle Bin",     desc: "Gaining Mana heals 1 HP (Max 5/turn).",                                              icon: ICONS.metaRecycler },
-    { id: 'firewall',        name: "Firewall",        desc: "First hit of 30+ DMG each combat: soften by 15 and gain 15 Shield.",                  icon: ICONS.defend },
+    { id: 'firewall',        name: "Firewall",        desc: `On ${FIREWALL.threshold}+ unblocked damage, prevent ${FIREWALL.baseReduction} and gain ${FIREWALL.baseReduction} Shield. Once per combat.`, icon: ICONS.defend },
     { id: 'thorn_mail',      name: "Thorn Mail",      desc: "Gain 2 Block whenever you deal damage.",                                             icon: ICONS.thorns },
     { id: 'data_miner',      name: "Data Miner",      desc: "Gain 20 Fragments if you end combat with full HP.",                                  icon: ICONS.relicMiner },
     { id: 'med_dispenser',   name: "Med Dispenser",   desc: "Heal 3 HP whenever you defeat an enemy.",                                            icon: ICONS.relicStim },

@@ -22,7 +22,7 @@ const PREFIX = 'mvm_';
 import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_UPGRADES } from '../constants.js';
 import { validRunRules } from './run-rules.js';
 const RECOVERY_KEY = 'mvm_import_recovery_v1';
-export const CAMPAIGN_SCHEMA_VERSION = 7;
+export const CAMPAIGN_SCHEMA_VERSION = 8;
 const rewardIds = new Set([...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS].map(item => item.id));
 const plain = value => !!value && typeof value === 'object' && !Array.isArray(value)
     && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
@@ -101,6 +101,16 @@ function validate(blob) {
                 || ['relicHpCost', 'sectorCrossDamage', 'fragDrainPerSector'].some(key => pending[key] !== undefined
                     && (!Number.isFinite(pending[key]) || pending[key] < 0))
                 || (pending.selectedId && !pending.options.includes(pending.selectedId)))) return false;
+            const finale = save.finale;
+            if (finale != null && (!plain(finale) || finale.v !== 1
+                || !['ending', 'victory', 'archive-choice'].includes(finale.stage)
+                || typeof finale.endless !== 'boolean' || save.sector < 5 || checkpoint || pending
+                || !['TESSERACT PRIME', 'THE ARCHIVIST'].includes(finale.killName)
+                || (finale.stage === 'archive-choice' && finale.killName !== 'THE ARCHIVIST')
+                || !Number.isFinite(finale.fragments) || finale.fragments < 0
+                || (finale.sparks != null && (!Number.isFinite(finale.sparks) || finale.sparks < 0))
+                || (finale.achievement != null && typeof finale.achievement !== 'string')
+                || (finale.url != null && typeof finale.url !== 'string'))) return false;
         }
         if (key === 'active_slot' && !['A', 'B', 'C'].includes(value)) return false;
         if (['sparks', 'sparks_lifetime', 'encrypted'].includes(key) && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))) return false;
