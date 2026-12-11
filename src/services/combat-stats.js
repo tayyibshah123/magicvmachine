@@ -51,6 +51,11 @@ function isEnemySide(kind) {
 }
 
 export const CombatStats = {
+    capturePracticeState() {
+        const priorCombat = { ...combat, combos: [...combat.combos] };
+        const priorTurn = { ...turn };
+        return () => { combat = priorCombat; turn = priorTurn; };
+    },
     startCombat() {
         combat = EMPTY_COMBAT();
         turn = EMPTY_TURN();

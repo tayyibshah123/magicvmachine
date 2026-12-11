@@ -32,6 +32,7 @@ import { SaveSync } from './services/save-sync.js';
 import { RetiredUpgrades } from './services/retired-upgrades.js';
 import { makeRunRules, validRunRules } from './services/run-rules.js';
 import { Onboarding } from './services/onboarding.js';
+import { FirstLaunch } from './services/first-launch.js';
 import { ClassBriefing } from './services/class-briefing.js';
 import { Perf } from './services/perf.js';
 import { FpsHud } from './services/fps-hud.js';
@@ -4226,17 +4227,17 @@ startQTE(type, x, y, callback, opts) {
     // and routes back to STATE.MENU on completion (or skip). Useful
     // for veterans refreshing mechanics without burning a save slot.
     startMenuTutorial() {
-        this._tutorialReturnToMenu = true;
-        // Manual mode (tutorialAutoRun=false) so startTutorial spawns
-        // the mock player; auto-run expects a real run-class player.
-        this.tutorialAutoRun = false;
-        // Reset the "first run done" flag locally so the scripted
-        // tutorial UI fires correctly. Restored at completion below.
-        this._priorFirstRunDone = localStorage.getItem('mvm_first_run_done');
-        try { localStorage.removeItem('mvm_first_run_done'); } catch (_) {}
-        AudioMgr.startMusic && AudioMgr.startMusic();
-        this.startTutorial();
+        return this.startFirstLaunchTutorial({ replay: true });
     },
+
+    shouldStartFirstLaunchTutorial() { return FirstLaunch.shouldStart(this); },
+    hasFirstLaunchCheckpoint() { return FirstLaunch.hasCheckpoint(this); },
+    startFirstLaunchTutorial(options) { return FirstLaunch.start(this, options); },
+    _exitFirstLaunchTutorial() { return FirstLaunch.exit(); },
+    _saveFirstLaunchLesson() { return FirstLaunch.saveProgress(this._firstLaunchProgress); },
+    _renderFirstLaunchLesson(lesson) { FirstLaunch.renderCoach(lesson); },
+    _clearFirstLaunchLesson() { FirstLaunch.clearCoach(); },
+    _firstLaunchWrongDrop(details) { FirstLaunch.wrongDrop(details); },
 
     openPostTutorial() {
         // Achievement: tutorial complete

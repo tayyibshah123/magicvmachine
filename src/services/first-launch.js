@@ -1,0 +1,252 @@
+import { STATE, PLAYER_CLASSES } from '../constants.js';
+import { Player } from '../entities/player.js';
+import { Breakout } from './breakout.js';
+import { Onboarding } from './onboarding.js';
+import { ClassAbility } from '../ui/class-ability.js';
+import { Hints } from './hints.js';
+import { Unlocks } from './unlocks.js';
+import { CombatStats } from './combat-stats.js';
+import { CombatLog } from './combat-log.js';
+import { makeRunRules } from './run-rules.js';
+
+const KEY = 'mvm_first_launch_v1';
+const TRANSIENT = new Set(['currentState', '_combatGen', '_timers', '_loops', '_intervals',
+    '_combatPresentations', '_activeCombatPresentation', '_presentationEffectOwners', '_settledCombatVfx',
+    '_turnStartOwner', 'qte', 'dragState', '_endTurnRunning', '_winCombatRunning', '_combatActionDepth',
+    '_revivePending', '_menuPulseRaf', 'inputLocked', 'inputCooldown', 'effects']);
+
+function cloneValue(value) {
+    if (value instanceof Set) return new Set([...value].map(cloneValue));
+    if (value instanceof Map) return new Map([...value].map(([key, item]) => [key, cloneValue(item)]));
+    if (Array.isArray(value)) return value.map(cloneValue);
+    if (value && Object.getPrototypeOf(value) === Object.prototype) {
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cloneValue(item)]));
+    }
+    return value;
+}
+
+function snapshot(game) {
+    const saved = {};
+    const keys = new Set(Object.keys(game));
+    for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(game))) {
+        if (descriptor.writable && typeof descriptor.value !== 'function' && !TRANSIENT.has(key)) saved[key] = cloneValue(descriptor.value);
+    }
+    const combat = CombatStats.capturePracticeState();
+    const log = CombatLog._entries.map(entry => ({ ...entry }));
+    return () => {
+        for (const key of Object.keys(game)) if (!keys.has(key) && !TRANSIENT.has(key) && typeof game[key] !== 'function') delete game[key];
+        Object.assign(game, saved);
+        combat();
+        CombatLog._entries = log;
+    };
+}
+
+function text(tag, className, copy) {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = copy || '';
+    return node;
+}
+
+export const FirstLaunch = {
+    active: false,
+    _game: null,
+    _restore: null,
+    _endPractice: null,
+
+    readProgress() {
+        try {
+            const progress = JSON.parse(localStorage.getItem(KEY) || 'null');
+            if (progress?.v === 1 && Number.isInteger(progress.roomIndex) && progress.roomIndex >= 0
+                && progress.roomIndex < 6 && typeof progress.roomId === 'string') return progress;
+        } catch (_) {}
+        return null;
+    },
+
+    hasCheckpoint(game) {
+        return !game._readSaveRaw?.() && !!this.readProgress();
+    },
+
+    shouldStart(game) {
+        if (game._readSaveRaw?.()) return false;
+        if (this.readProgress()) return true;
+        if (Onboarding.isComplete()) return false;
+        try {
+            return localStorage.getItem('mvm_first_run_done') !== '1'
+                && localStorage.getItem('mvm_breakout_done') !== '1'
+                && !(Number(localStorage.getItem('mvm_runs_started')) > 0);
+        } catch (_) { return true; }
+    },
+
+    saveProgress(progress) {
+        if (!progress || this._game?._firstLaunchReplay) return false;
+        // The lesson checkpoint is the only durable write made during training.
+        // Rotate the installed storage overlay synchronously so achievements,
+        // currency and diagnostics from the exercise never enter the profile.
+        this._endPractice?.();
+        this._endPractice = null;
+        try {
+            localStorage.setItem(KEY, JSON.stringify(progress));
+            return true;
+        } catch (_) { return false; }
+        finally {
+            if (this.active) this._endPractice = window.__MVM_PROFILE_SCOPE__?.beginPractice?.();
+        }
+    },
+
+    start(game, { replay = false } = {}) {
+        if (this.active || game._combatActionDepth > 0 || game._endTurnRunning || game.qte?.active) return false;
+        if (![STATE.BOOT, STATE.MENU, STATE.MAP, STATE.CHAR_SELECT].includes(game.currentState)) return false;
+        if (!replay && !this.shouldStart(game)) return false;
+        if (typeof Breakout.cancelStaged !== 'function') return false;
+        if (typeof window.__MVM_PROFILE_SCOPE__?.beginPractice !== 'function') return false;
+        this._game = game;
+        this._restore = snapshot(game);
+        this._endPractice = window.__MVM_PROFILE_SCOPE__.beginPractice();
+        game._practiceSession = true;
+        this.active = true;
+        game._firstLaunchSession = true;
+        game._firstLaunchReplay = replay;
+        game._firstLaunchProgress = replay ? null : this.readProgress();
+        if (game._firstLaunchProgress?.complete) {
+            this.finish();
+            return true;
+        }
+        ClassAbility.endCombat();
+        Hints.suspend();
+        Unlocks.suspendAnnouncements();
+        Object.assign(game, { metaUpgrades: [], metaToggledOff: new Set(), _disabledMetaThisRun: new Set(),
+            activePacts: new Set(), customRunModifiers: new Set(), _ascEffects: {}, challengeMode: false,
+            archiveMode: false, runStats: null, turnStats: null, techFragments: 0, momentum: 0,
+            _momentumApexArmed: false, _activeSectorMech: null, corruptionLevel: 0,
+            _runRules: makeRunRules({ difficulty: 'operator' }) });
+        const config = PLAYER_CLASSES.find(candidate => candidate.id === 'tactician');
+        game.player = new Player(config);
+        game.player.classId = config.id;
+        game._applyCustomRunModifiers?.();
+        game._syncSignatureDie?.();
+        document.body.classList.add('first-launch-active');
+        const started = Breakout.start(game, { staged: true, progress: game._firstLaunchProgress,
+            onProgress: progress => {
+                if (!this.active) return;
+                game._firstLaunchProgress = { ...progress };
+                if (!replay) this.saveProgress(game._firstLaunchProgress);
+            }, onComplete: () => this.finish() });
+        if (started === false) this.exit();
+        return started !== false;
+    },
+
+    _cleanup() {
+        const game = this._game;
+        Breakout.cancelStaged?.();
+        game.clearTrackedTimers?.();
+        game._cancelQTE?.();
+        ClassAbility.endCombat();
+        this.clearCoach();
+        game._firstLaunchSession = false;
+        game.inputLocked = false;
+        game.inputCooldown = 0;
+        game._endTurnRunning = false;
+        game._combatActionDepth = 0;
+        this.active = false;
+    },
+
+    _restoreProfile() {
+        this._restore?.();
+        this._restore = null;
+        this._endPractice?.();
+        this._endPractice = null;
+        Hints.init();
+        Hints.release();
+        Unlocks.init();
+        Unlocks.releaseAnnouncements();
+    },
+
+    exit() {
+        if (!this.active) return false;
+        const game = this._game;
+        this._cleanup();
+        this._restoreProfile();
+        game.changeState(STATE.MENU);
+        return true;
+    },
+
+    finish() {
+        if (!this.active) return;
+        const game = this._game;
+        if (game._firstLaunchReplay) { this.exit(); return; }
+        const progress = { ...(game._firstLaunchProgress || { v: 1, roomIndex: 5, roomId: 'application' }), complete: true };
+        this.saveProgress(progress);
+        this._cleanup();
+        this._restoreProfile();
+        game._skipClassicPrologue = true;
+        game.tutorialAutoRun = false;
+        let priorFirstRun = null;
+        try { priorFirstRun = localStorage.getItem('mvm_first_run_done'); } catch (_) {}
+        game.selectClass(PLAYER_CLASSES.find(candidate => candidate.id === 'tactician'));
+        if (game._readSaveRaw?.()) {
+            Onboarding.markComplete();
+            try {
+                localStorage.setItem('mvm_breakout_done', '1');
+                localStorage.removeItem(KEY);
+            } catch (_) {}
+        } else {
+            // selectClass marks the old prologue complete before its first save.
+            // Keep the completed course resumable if that save is blocked.
+            try {
+                if (priorFirstRun == null) localStorage.removeItem('mvm_first_run_done');
+                else localStorage.setItem('mvm_first_run_done', priorFirstRun);
+            } catch (_) {}
+        }
+    },
+
+    renderCoach({ title, story, action, canContinue, onContinue } = {}) {
+        this.clearCoach(false);
+        const game = this._game;
+        const host = document.getElementById('game-container');
+        if (!host || !this.active) return;
+        document.getElementById('tutorial-narration')?.classList.add('hidden');
+        const card = document.createElement('section');
+        card.id = 'first-launch-coach';
+        card.setAttribute('aria-label', 'Current lesson');
+        card.append(text('h2', 'first-launch-title', title), text('p', 'first-launch-story', story),
+            text('p', 'first-launch-action', action));
+        if (canContinue) {
+            const next = text('button', 'btn primary', 'CONTINUE');
+            next.id = 'first-launch-continue';
+            next.type = 'button';
+            next.onclick = () => {
+                if (!card.isConnected || game.qte?.active || game._combatActionDepth > 0 || game.inputLocked) return;
+                next.disabled = true;
+                onContinue?.();
+            };
+            card.append(next);
+        }
+        if (game._firstLaunchReplay) {
+            const exit = text('button', 'first-launch-exit', 'EXIT PRACTICE');
+            exit.type = 'button';
+            exit.onclick = () => this.exit();
+            card.append(exit);
+        }
+        host.append(card);
+    },
+
+    wrongDrop({ target, dieName } = {}) {
+        const card = document.getElementById('first-launch-coach');
+        if (!this.active || !card) return;
+        let feedback = card.querySelector('.first-launch-feedback');
+        if (!feedback) {
+            feedback = text('p', 'first-launch-feedback', '');
+            feedback.setAttribute('role', 'status');
+            card.append(feedback);
+        }
+        const destination = target === 'enemy' ? 'the enemy above' : target === 'ally' ? 'your ally'
+            : target === 'player' ? 'your operator below' : target || 'the highlighted target';
+        feedback.textContent = `Drag ${dieName || 'this die'} onto ${destination}.`;
+    },
+
+    clearCoach(removeClass = true) {
+        document.getElementById('first-launch-coach')?.remove();
+        if (removeClass) document.body.classList.remove('first-launch-active');
+    }
+};

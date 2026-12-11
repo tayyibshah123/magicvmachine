@@ -56,6 +56,7 @@ const SHELL_ASSETS = [
     './src/services/loading.js',
     './src/services/share.js',
     './src/services/gauntlet-preset.js',
+    './src/services/first-launch.js',
     './src/services/streak.js',
     './src/services/boss-minion-roster.js',
     './src/services/achievements.js',
