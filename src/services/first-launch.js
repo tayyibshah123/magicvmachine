@@ -130,9 +130,9 @@ export const FirstLaunch = {
         document.body.classList.add('first-launch-active');
         const started = Breakout.start(game, { staged: true, progress: game._firstLaunchProgress,
             onProgress: progress => {
-                if (!this.active) return;
+                if (!this.active) return false;
                 game._firstLaunchProgress = { ...progress };
-                if (!replay) this.saveProgress(game._firstLaunchProgress);
+                return replay || this.saveProgress(game._firstLaunchProgress);
             }, onComplete: () => this.finish() });
         if (started === false) this.exit();
         return started !== false;
@@ -211,7 +211,7 @@ export const FirstLaunch = {
         document.getElementById('tutorial-narration')?.classList.add('hidden');
         const body = document.body;
         body.classList.toggle('first-launch-end-turn', Breakout.allowsFeature('endTurn'));
-        body.classList.toggle('first-launch-reroll', Breakout.allowsFeature('reroll'));
+        body.classList.toggle('first-launch-reroll', Breakout.canReroll());
         const card = document.createElement('section');
         card.id = 'first-launch-coach';
         card.setAttribute('aria-label', 'Current lesson');

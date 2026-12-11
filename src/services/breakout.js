@@ -990,9 +990,15 @@ export const Breakout = {
         return this.allowsFeature('endTurn') && ['enemy_turn', 'enemy_dies'].includes(wait);
     },
     canReroll() {
-        return this.allowsFeature('reroll') && (!this.isStaged() || this._room.id !== 'keep-and-reroll'
+        if (!this.allowsFeature('reroll')) return false;
+        if (!this.isStaged()) return true;
+        const wait = this._room.sequence[this._beatIdx].wait;
+        // Required-action beats must retain their teaching dice. Once the
+        // lesson reaches free combat, End Turn can recover an unlucky hand.
+        if (wait !== 'reroll' && wait !== 'enemy_dies') return false;
+        return this._room.id !== 'keep-and-reroll'
             || this._game.dicePool.some(die => !die.used && die.selected && die.type === 'TAC_ATTACK')
-                && this._game.dicePool.some(die => !die.used && !die.selected));
+                && this._game.dicePool.some(die => !die.used && !die.selected);
     },
     rerollPool() { return this.isStaged() ? this._room.rerollTypes || this.forcedHand() : null; },
 
@@ -1024,6 +1030,7 @@ export const Breakout = {
         this._roomIdx = this._staged && progress?.v === 1 &&
             STAGED_ROOMS[progress.roomIndex]?.id === progress.roomId ? progress.roomIndex : 0;
         this._onProgress = options.onProgress;
+        this._reportedProgress = null;
         this._onComplete = options.onComplete;
         game._stagedOnboarding = this._staged;
         this._wardenStep = 0;
@@ -1162,7 +1169,7 @@ export const Breakout = {
         }
         if (this._staged) {
             if (typeof room.startMana === 'number') game.player.mana = room.startMana;
-            this._onProgress?.(this.getProgress());
+            this._reportProgress(this.getProgress());
         }
 
         // Run the first beat AFTER the combat is built so spotlights
@@ -1535,6 +1542,21 @@ export const Breakout = {
     /* (Legacy `_showWarden` removed — replaced by `_runBeat()` which
      * drives the same DOM nodes from the room's `sequence` data.) */
 
+    _reportProgress(progress) {
+        const previous = this._reportedProgress;
+        if (previous?.roomIndex === progress.roomIndex && previous.roomId === progress.roomId
+            && !!previous.complete === !!progress.complete) return;
+        if (this._onProgress?.(progress) !== false) this._reportedProgress = progress;
+    },
+
+    checkpointWin() {
+        if (!this.isStaged()) return;
+        const next = STAGED_ROOMS[this._roomIdx + 1];
+        const progress = next ? { v: 1, roomIndex: this._roomIdx + 1, roomId: next.id }
+            : { ...this.getProgress(), complete: true };
+        this._reportProgress(progress);
+    },
+
     /* Called after the player kills the room's scripted enemy. Advances
      * the room cursor, runs a beat of warden flavour, and opens the
      * next room.
@@ -1553,6 +1575,7 @@ export const Breakout = {
         this._setSpotlight(null);
         const game = this._game;
         if (this._staged) {
+            this.checkpointWin();
             this._roomIdx++;
             game.setTimer(() => {
                 if (!this.isStaged()) return;
