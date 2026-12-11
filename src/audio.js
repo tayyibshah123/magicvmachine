@@ -10,7 +10,15 @@ const AudioMgr = {
 
     init() {
         if (!this.ctx) {
-            this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            if (typeof AudioContext !== 'function') return;
+            // Some environments expose Web Audio but cannot create a context.
+            // Keep gameplay and HTML media playback available without SFX.
+            try {
+                this.ctx = new AudioContext();
+            } catch (_) {
+                return;
+            }
             // Master SFX gain — every synth/noise path routes through it so
             // the SFX volume slider actually scales what the player hears.
             // Samples keep their own per-play gain (already sfxVolume-scaled).
@@ -247,7 +255,7 @@ const AudioMgr = {
     // When a shuffled track finishes naturally, queue up another random one
     // at the current volume. Bails if music was turned off mid-track.
     _onShuffleTrackEnded() {
-        if (!this.musicEnabled || this.bossSilence) return;
+        if (!this.musicEnabled || this.bossSilence || typeof Audio !== 'function') return;
         const track = this.TRACKS[this.currentTrack];
         if (!track || !track.sources) return;
         const nextSrc = this._pickShuffleSrc(track.sources);
@@ -271,7 +279,7 @@ const AudioMgr = {
 
     startMusic() {
         // Prevent music from starting if Boss Silence is active
-        if (this.bossSilence) return;
+        if (this.bossSilence || typeof Audio !== 'function') return;
 
         // Honor the stored preference on first play.
         if (!this._trackPrefLoaded) { this._loadTrackPreference(); this._trackPrefLoaded = true; }

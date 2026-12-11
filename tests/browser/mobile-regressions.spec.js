@@ -77,6 +77,83 @@ test('all six class controls leave every die reachable at narrow phone widths', 
   await testInfo.attach('150-phone-class-hand-layouts', { body: JSON.stringify(measurements, null, 2), contentType: 'application/json' });
 });
 
+test('labelled settings and the Intel archive stay reachable at phone widths', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('mvm_unlocks_v1', JSON.stringify({ intel: true })));
+  await openGame(page, { returning: true });
+  const settings = page.getByRole('dialog', { name: 'System Settings' });
+  const close = settings.getByRole('button', { name: 'Close settings' });
+  const open = page.locator('#btn-settings-main');
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await open.tap();
+    await expect(settings).toBeVisible();
+    await expect(close).toBeFocused();
+    await expect(settings.getByRole('tab')).toHaveCount(4);
+    await expect(settings.getByRole('tab', { name: 'Dev' })).toHaveCount(0);
+    await expect(settings.getByRole('button', { name: 'Save and return' })).toHaveCount(0);
+    await expect(settings.getByRole('button', { name: 'Abandon run' })).toHaveCount(0);
+    await page.keyboard.press('Tab');
+    const active = settings.getByRole('tab', { selected: true });
+    await expect(active).toBeFocused();
+    await page.keyboard.press('Home');
+    await expect(active).toHaveText('Audio');
+    await page.keyboard.press('ArrowRight');
+    await expect(active).toHaveText('Display');
+    await expect(settings.getByRole('tabpanel', { name: 'Display' })).toBeVisible();
+    const bounds = await settings.getByRole('tab').evaluateAll(tabs => tabs.map(tab => {
+      const rect = tab.getBoundingClientRect();
+      const text = tab.querySelector('span').getBoundingClientRect();
+      return { left: rect.left, right: rect.right, width: rect.width, height: rect.height,
+        labelWidth: text.width, reachable: tab.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) };
+    }));
+    for (const tab of bounds) {
+      expect(tab.left).toBeGreaterThanOrEqual(0);
+      expect(tab.right).toBeLessThanOrEqual(width);
+      expect(tab.width).toBeGreaterThanOrEqual(44);
+      expect(tab.height).toBeGreaterThanOrEqual(44);
+      expect(tab.labelWidth).toBeLessThan(tab.width);
+      expect(tab.reachable).toBe(true);
+    }
+    await testInfo.attach(`settings-categories-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await testInfo.attach(`settings-hit-targets-${width}`, { body: JSON.stringify(bounds), contentType: 'application/json' });
+    await page.keyboard.press('Escape');
+    await expect(settings).toBeHidden();
+    await expect(open).toBeFocused();
+
+    await tap(page, '#btn-intel');
+    const archive = page.locator('#screen-intel');
+    await expect(archive).toHaveClass(/active/);
+    const scroll = archive.locator('.intel-scroll');
+    const exit = archive.getByRole('button', { name: /^return$/i });
+    await expect(scroll).toBeVisible();
+    await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(80);
+    const archiveBounds = await archive.evaluate(async el => {
+      await Promise.allSettled(el.getAnimations().filter(animation =>
+        animation.effect.getTiming().iterations !== Infinity).map(animation => animation.finished));
+      const content = el.querySelector('.intel-scroll');
+      const back = el.querySelector('#btn-back-intel');
+      content.scrollTop = content.scrollHeight;
+      const exitBounds = back.getBoundingClientRect();
+      return { contentBottom: content.getBoundingClientRect().bottom, exitTop: exitBounds.top,
+        exitBottom: exitBounds.bottom, exitHeight: exitBounds.height, scroll: content.scrollTop,
+        reachable: back.contains(document.elementFromPoint(exitBounds.x + exitBounds.width / 2,
+          exitBounds.y + exitBounds.height / 2)) };
+    });
+    expect(archiveBounds.contentBottom).toBeLessThan(archiveBounds.exitTop);
+    expect(archiveBounds.exitBottom).toBeLessThanOrEqual(800);
+    expect(archiveBounds.exitHeight).toBeGreaterThanOrEqual(44);
+    expect(archiveBounds.scroll).toBeGreaterThan(0);
+    expect(archiveBounds.reachable).toBe(true);
+    await testInfo.attach(`intel-archive-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await testInfo.attach(`intel-archive-bounds-${width}`, { body: JSON.stringify(archiveBounds), contentType: 'application/json' });
+    await tap(page, '.intel-tab[data-intel-tab="dossier"]');
+    await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBe(0);
+    await tap(page, '.intel-tab[data-intel-tab="cipher"]');
+    await exit.tap();
+    await expect(page.locator('#screen-start')).toHaveClass(/active/);
+  }
+});
+
 test('native save and return preserves a combat checkpoint and abandon requires confirmation', async ({ page }) => {
   await openGame(page, { returning: true });
   await configureEncounter(page, { classId: 'sentinel', hp: 57, enemyHp: 100 });

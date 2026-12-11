@@ -1,5 +1,6 @@
 import { test, expect, storagePrefix } from './fixtures.js';
 import { configureEncounter, tap } from './game-driver.js';
+import { CAMPAIGN_SCHEMA_VERSION } from '../../src/services/save-sync.js';
 
 test.setTimeout(90000);
 
@@ -77,7 +78,7 @@ function expectMigratedProfile(current) {
     expect(profileFields).toEqual(originalFields);
     const saved = JSON.parse(checkpoint);
     const legacy = JSON.parse(legacyCheckpoint);
-    expect(saved).toMatchObject({ v: 6, sector: legacy.sector, fragments: legacy.fragments,
+    expect(saved).toMatchObject({ v: CAMPAIGN_SCHEMA_VERSION, sector: legacy.sector, fragments: legacy.fragments,
         currentIdx: legacy.currentIdx, player: legacy.player, checkpoint: null });
 }
 

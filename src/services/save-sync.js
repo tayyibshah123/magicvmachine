@@ -22,6 +22,7 @@ const PREFIX = 'mvm_';
 import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_UPGRADES } from '../constants.js';
 import { validRunRules } from './run-rules.js';
 const RECOVERY_KEY = 'mvm_import_recovery_v1';
+export const CAMPAIGN_SCHEMA_VERSION = 7;
 const rewardIds = new Set([...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS].map(item => item.id));
 const plain = value => !!value && typeof value === 'object' && !Array.isArray(value)
     && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
@@ -57,7 +58,7 @@ function validate(blob) {
             try { save = JSON.parse(value); } catch (_) { return false; }
             if (!plain(save) || !plain(save.player) || typeof save.player.classId !== 'string'
                 || !PLAYER_CLASSES.some(cls => cls.id === save.player.classId)
-                || (save.v !== undefined && (!Number.isInteger(save.v) || save.v < 1 || save.v > 6))
+                || (save.v !== undefined && (!Number.isInteger(save.v) || save.v < 1 || save.v > CAMPAIGN_SCHEMA_VERSION))
                 || !Number.isFinite(save.player.hp) || save.player.hp < 0
                 || !Number.isFinite(save.player.maxHp) || save.player.maxHp <= 0
                 || (save.player.relics !== undefined && (!Array.isArray(save.player.relics)
@@ -71,6 +72,13 @@ function validate(blob) {
             const nodeIds = new Set(save.map.nodes.map(node => node.id));
             if (nodeIds.size !== save.map.nodes.length || !nodeIds.has(save.currentIdx || 'start')
                 || !save.map.nodes.every(node => node.connections.every(id => nodeIds.has(id)))) return false;
+            if (save.v >= 7) {
+                const edges = new Set(save.map.nodes.flatMap(node => node.connections.map(id => `${node.id}|${id}`)));
+                for (const key of ['icedEdges', 'glitchedEdges']) {
+                    const hazard = save.map[key];
+                    if (hazard !== undefined && (!Array.isArray(hazard) || !hazard.every(edge => edges.has(edge)))) return false;
+                }
+            }
             const checkpoint = save.checkpoint;
             if (checkpoint != null && (!plain(checkpoint) || !['combat', 'instance'].includes(checkpoint.kind)
                 || !nodeIds.has(checkpoint.nodeId) || checkpoint.nodeId !== save.currentIdx

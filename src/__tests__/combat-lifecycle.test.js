@@ -337,6 +337,7 @@ describe('victory continuation ownership', () => {
         const pause = deferred();
         vi.spyOn(Game, 'sleep').mockReturnValueOnce(pause.promise);
         const win = Game.winCombat();
+        expect(Intel.recordKill).not.toHaveBeenCalled();
 
         vi.spyOn(window, 'confirm').mockReturnValue(true);
         Game.abandonRun();
@@ -347,6 +348,32 @@ describe('victory continuation ownership', () => {
         expect(Game.techFragments).toBe(0);
         expect(Game.saveGame).not.toHaveBeenCalled();
         expect(Game.showCombatWin).not.toHaveBeenCalled();
+        expect(Intel.recordKill).not.toHaveBeenCalled();
+    });
+
+    it('commits permanent kill credit with the durable victory after the kill presentation', async () => {
+        Game.runStats = { kills: 0 };
+        Game.cumulativeKills = 0;
+        Game._checkHiddenLoreTriggers.mockRestore();
+        Game._encounterCheckpoint = { gen: Game._combatGen, data: { runStats: { kills: 0 } }, player: Game.player };
+        const killed = Game.enemy;
+        killed.takeDamage(killed.currentHp, Game.player);
+        expect(Game.runStats.kills).toBe(1);
+        expect(localStorage.getItem('mvm_cum_kills')).toBeNull();
+        const fade = deferred();
+        vi.spyOn(Game, 'sleep').mockReturnValueOnce(fade.promise);
+        const win = Game.winCombat();
+        expect(Intel.recordKill).not.toHaveBeenCalled();
+        expect(Game.saveGame).not.toHaveBeenCalled();
+
+        fade.resolve();
+        await win;
+        expect(Intel.recordKill.mock.calls).toEqual([[killed.name, Game.sector, Game._getRunAscension()]]);
+        expect(localStorage.getItem('mvm_cum_kills')).toBe('1');
+        expect(Game.saveGame).toHaveBeenCalled();
+        expect(Game.pendingReward?.killName).toBe(killed.name);
+        await Game.winCombat();
+        expect(Intel.recordKill).toHaveBeenCalledTimes(1);
     });
 
     it('does not clear a newer victory gate or award its boss rewards from an old dissolve', async () => {
@@ -364,6 +391,7 @@ describe('victory continuation ownership', () => {
 
         expect(Game._winCombatRunning).toBe(true);
         expect(Game.grantSparks).not.toHaveBeenCalled();
+        expect(Intel.recordKill).not.toHaveBeenCalled();
         expect(Game.saveGame).not.toHaveBeenCalled();
         expect(Game.showCombatWin).not.toHaveBeenCalled();
     });

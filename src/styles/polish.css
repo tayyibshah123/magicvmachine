@@ -1097,15 +1097,32 @@
 #modal-settings .settings-title {
     font-family: var(--ui-font-tech);
     font-weight: 700;
-    font-size: 1rem;
-    letter-spacing: 0.32em;
+    font-size: clamp(0.76rem, 3.5vw, 1rem);
+    letter-spacing: 0.2em;
     color: var(--ui-brand);
     text-shadow: 0 0 8px rgba(74, 216, 255, 0.55);
     background: none;
     -webkit-text-fill-color: var(--ui-brand);
     text-align: center;
-    margin: 0 0 var(--ui-space-3) !important;
+    margin: 0 !important;
     text-transform: uppercase;
+}
+
+#modal-settings .settings-heading {
+    display: grid;
+    grid-template-columns: 44px 1fr 44px;
+    align-items: center;
+    flex: 0 0 auto;
+    margin-bottom: var(--ui-space-2);
+}
+#modal-settings .settings-heading > h3 { grid-column: 2; }
+#modal-settings .settings-heading > #btn-resume {
+    grid-column: 3;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    font: 1.65rem/1 system-ui, sans-serif;
+    color: var(--ui-text-100);
 }
 
 /* Tabs row — flex equal-share; no underline indicator (active
@@ -1175,13 +1192,10 @@
     filter: drop-shadow(0 0 6px var(--bracket-glow));
 }
 
-/* Tab icon sizing — the SVG glyph is now the only content inside
-   the tab. Center it inside the bracket frame at a comfortable
-   click-target size. The dim/glow comes from the parent tab's
-   `color` (currentColor in the SVG strokes) + drop-shadow. */
+/* Labels remain readable without relying on recognition of each icon. */
 #modal-settings .settings-tab .settings-tab-icon {
-    width: 22px;
-    height: 22px;
+    width: 18px;
+    height: 18px;
     display: block;
     margin: 0 auto;
     color: inherit;
@@ -1194,13 +1208,34 @@
     transform: scale(1.05);
     filter: drop-shadow(0 0 4px rgba(74, 216, 255, 0.65));
 }
-/* Ensure the tab is tall enough to host the icon comfortably even
-   when the bracket pad is small. */
 #modal-settings .settings-tab {
-    min-height: 36px;
+    min-height: 50px;
     display: flex;
+    flex-direction: column;
+    gap: 3px;
     align-items: center;
     justify-content: center;
+    color: rgba(255, 255, 255, 0.82);
+    font-family: var(--font-main);
+    font-size: clamp(0.61rem, 2.45vw, 0.76rem);
+    letter-spacing: 0.035em;
+}
+#modal-settings .settings-tab[hidden] { display: none; }
+#modal-settings :is(.settings-tab,#btn-resume):focus-visible {
+    outline: 2px solid var(--ui-brand);
+    outline-offset: -2px;
+}
+#modal-settings .settings-run-actions:not([hidden]) {
+    display: grid;
+    gap: 5px;
+}
+#modal-settings .settings-run-actions .btn {
+    min-height: 44px;
+    width: 100%;
+}
+#modal-settings .settings-run-actions .run-exit-help {
+    margin: 0 0 4px;
+    color: var(--ui-text-90);
 }
 
 /* Section labels (Accessibility, etc.) — cyan small caps. */
@@ -1319,7 +1354,6 @@
    Cover both menu-time (QUICK RULES / DONE) and combat-time
    (RESUME / ABORT) IDs. */
 #modal-settings #btn-glossary,
-#modal-settings #btn-resume,
 #modal-settings #btn-quit,
 #modal-settings #btn-settings-close,
 #modal-settings #btn-settings-done {
@@ -1360,7 +1394,6 @@
     transition: filter 0.2s, transform 0.2s;
 }
 #modal-settings #btn-glossary:hover,
-#modal-settings #btn-resume:hover,
 #modal-settings #btn-quit:hover,
 #modal-settings #btn-settings-close:hover,
 #modal-settings #btn-settings-done:hover {

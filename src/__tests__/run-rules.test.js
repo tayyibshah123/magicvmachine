@@ -119,6 +119,10 @@ describe('a run owns its selected rules', () => {
         active.Game.saveGame();
         Ascension.setSelected(0);
         const { Game } = await cold(active);
+        const rest = Game.map.nodes.find(node => node.id === Game.map.currentIdx);
+        rest.type = 'rest';
+        rest.status = 'available';
+        Game.visitNode(rest);
         Game.handleRest('sleep');
         expect(Game.player.currentHp).toBe(100);
         expect(Game.player.hasEffect('bleed')).toBeTruthy();

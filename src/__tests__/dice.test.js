@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Game } from '../game.js';
-import { PLAYER_CLASSES, EVENTS_DB, DICE_TYPES, STATE } from '../constants.js';
+import { PLAYER_CLASSES, EVENTS_DB, DICE_TYPES, DICE_UPGRADES, STATE } from '../constants.js';
 import { createCombatPlayer, setupCombatFixture, teardownCombatFixture,
     stubClassEvents, stubTerminalServices } from './helpers/combat-fixture.js';
 
@@ -247,6 +247,31 @@ describe('production once-per-hand selection and rerolls', () => {
         expect(callback).not.toHaveBeenCalled();
         expect(Game._rerollIntervals).toEqual([]);
         expect(Game._rerollTimeout).toBeNull();
+    });
+});
+
+describe('event dice upgrades', () => {
+    it.each([
+        ['MALFUNCTIONING FABRICATOR', 100],
+        ['TRAINING SIMULATION', 50],
+        ['MEMORY SHARD', 50]
+    ])('%s awards only rollable upgrades and offers its fallback when exhausted', (title, fallback) => {
+        createCombatPlayer('tactician');
+        const event = EVENTS_DB.find(candidate => candidate.title === title);
+        const owned = Object.keys(DICE_UPGRADES).filter(key => {
+            const { classId, locked } = DICE_TYPES[key];
+            return !(classId && classId !== 'tactician') && !locked && key !== 'TAC_DEFEND';
+        });
+        Game.player.diceUpgrades = [...owned];
+        Game.techFragments = 0;
+        vi.spyOn(Math, 'random').mockReturnValue(0.99);
+        expect(event.condition?.(Game) ?? true).toBe(true);
+        expect(event.options[0].effect(Game)).toContain(DICE_UPGRADES.TAC_DEFEND.name);
+        expect(Game.player.diceUpgrades).toEqual([...owned, 'TAC_DEFEND']);
+        if (event.condition) expect(event.condition(Game)).toBe(false);
+        event.options[0].effect(Game);
+        expect(Game.techFragments).toBe(fallback);
+        expect(Game.player.diceUpgrades).toEqual([...owned, 'TAC_DEFEND']);
     });
 });
 

@@ -49,6 +49,7 @@ export async function readState(page) {
       paused: g.paused, room: Breakout._roomIdx, breakout: Breakout.isActive(), staged: Breakout.isStaged(),
       mapCurrentIdx: g.map?.currentIdx,
       wait: Breakout._room?.sequence?.[Breakout._beatIdx]?.wait, tapArmed: Breakout._tapAdvanceArmed,
+      canEndTurn: Breakout.canEndTurn(), canReroll: Breakout.canReroll(),
       storyboard: document.getElementById('breakout-storyboard')?.style.display === 'flex',
       qte: g.qte?.active ? {
         type: g.qte.type, phase: g.qte.phase, radius: g.qte.radius,
@@ -60,6 +61,7 @@ export async function readState(page) {
       minions: (g.player?.minions || []).map(m => ({ x: m.x, y: m.y, hp: m.currentHp })),
       dice: g.dicePool.map(d => ({
         id: d.id, type: d.type, used: d.used, selected: d.selected, sealed: d.sealed,
+        canPlay: Breakout.canUseDie(d), canKeep: Breakout.canSelectDie(d),
         slot: g._dieSlot(d.type), target: DICE_TYPES[d.type]?.target, cost: DICE_TYPES[d.type]?.cost || 0
       }))
     };
@@ -130,7 +132,7 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
   while (Date.now() < deadline) {
     const s = await readState(page);
     const signature = JSON.stringify([s.state, s.room, s.mapCurrentIdx, s.wait, s.turn, s.hp, s.enemyHp, s.depth,
-      s.qte?.phase, s.dice.map(d => [d.id, d.used])]);
+      s.qte?.phase, s.dice.map(d => [d.id, d.used, d.selected])]);
     if (signature !== previous) {
       events.push({ time: Date.now(), ...s }); previous = signature; lastProgress = Date.now();
     } else if (Date.now() - lastProgress > 30000) {
@@ -272,12 +274,12 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       const slot = s.wait.slice('die_selected:'.length);
       const keep = s.dice.find(die => !die.used && die.slot === slot);
       if (!keep) throw new Error('Missing kept die for lesson ' + s.wait);
-      if (!keep.selected) await tap(page, '#dice-container .die[data-die-id="' + keep.id + '"]');
+      if (keep.canKeep) await tap(page, '#dice-container .die[data-die-id="' + keep.id + '"]');
       await page.waitForTimeout(50);
       continue;
     }
     const unused = s.dice.filter(d => !d.used);
-    const available = unused.filter(d => d.cost <= s.mana);
+    const available = unused.filter(d => d.cost <= s.mana && (!s.staged || d.canPlay));
     const required = s.breakout && s.wait?.startsWith('die_used:') ? s.wait.slice('die_used:'.length) : null;
     const needsMana = unused.some(d => d.cost > s.mana);
     const heavy = available.filter(d => ['METEOR', 'EARTHQUAKE'].includes(d.type))
@@ -291,10 +293,16 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
           || available.find(d => d.slot === 'defend') || available.find(d => d.slot !== 'mana');
     if (s.breakout && s.wait === 'enemy_turn') die = null;
     if (s.breakout && s.wait === 'reroll') {
-      if (available[0] && !available.some(d => d.selected)) {
-        await tap(page, '#dice-container .die[data-die-id="' + available[0].id + '"]');
+      if (!s.staged) {
+        if (available[0] && !available.some(d => d.selected)) {
+          await tap(page, '#dice-container .die[data-die-id="' + available[0].id + '"]');
+        }
+        await tap(page, '#btn-reroll');
+      } else if (s.canReroll) {
+        await tap(page, '#btn-reroll');
+        // The committed practice reroll changes both the hand and the beat.
+        await expect(page.locator('#btn-reroll')).toBeHidden();
       }
-      await tap(page, '#btn-reroll');
     } else if (die) {
       const target = die.slot === 'minion' ? { x: 540, y: 950 } : ['enemy', 'all_enemies'].includes(die.target) ? 'enemy' : 'player';
       await expect(page.locator('#dice-container .die[data-die-id="' + die.id + '"]')).not.toHaveClass(/die-entering/);
@@ -324,7 +332,7 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
         repeatedDrag = '';
         unchangedDrags = 0;
       }
-    } else {
+    } else if (!s.staged || s.canEndTurn) {
       await tap(page, '#btn-end-turn');
     }
     await page.waitForTimeout(60);

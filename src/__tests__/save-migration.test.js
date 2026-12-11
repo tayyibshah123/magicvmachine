@@ -10,10 +10,19 @@ describe('save schema migration', () => {
         const { Game } = await import('../game.js');
         const old = saveFixture(V2_SAVE, { v: 5, pendingReward: null, runRules: null });
         const migrated = Game._migrateSave(old);
-        expect(migrated.v).toBe(6);
+        expect(migrated.v).toBe(Game.SAVE_SCHEMA_VERSION);
         expect(migrated.checkpoint).toBeNull();
         expect(migrated.player).toEqual(old.player);
         expect(old).not.toHaveProperty('checkpoint');
+    });
+
+    it('recovers legacy map hazard objects without blocking an unknown route', async () => {
+        const { Game } = await import('../game.js');
+        const old = saveFixture(V2_SAVE, { v: 6, map: { ...V2_SAVE.map, icedEdges: {}, glitchedEdges: {} } });
+        const migrated = Game._migrateSave(old);
+        expect(migrated.v).toBe(Game.SAVE_SCHEMA_VERSION);
+        expect(migrated.map).toEqual({ ...old.map, icedEdges: [], glitchedEdges: [] });
+        expect(old.map.icedEdges).toEqual({});
     });
     it('adds an empty reward receipt to v3 checkpoints without inventing a free reward', async () => {
         const { Game } = await import('../game.js');

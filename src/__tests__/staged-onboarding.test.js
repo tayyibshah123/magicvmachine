@@ -167,6 +167,40 @@ describe('first-launch combat curriculum', () => {
         expect(Game.player.mana).toBe(0);
     });
 
+    it('blocks teaching moves while settings are open and resumes the same instruction', async () => {
+        resume(3, 'keep-and-reroll');
+        const settings = document.getElementById('modal-settings');
+        settings.classList.remove('hidden');
+        select(0);
+        expect(Game.dicePool[0].selected).toBe(false);
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(settings.classList.contains('hidden')).toBe(true);
+        select(0);
+        await settle(100);
+        expect(Breakout.canReroll()).toBe(true);
+        settings.classList.remove('hidden');
+        Game.rerollDice();
+        expect(Game._rerollTimeout).toBeNull();
+        expect(Game.dicePool[0].selected).toBe(true);
+        expect(Breakout._beatIdx).toBe(1);
+    });
+
+    it('does not let repeated drops spend both Mana dice on the first instruction', async () => {
+        resume(4, 'mana-and-skill');
+        const [first, second] = Game.dicePool;
+        const tile = document.createElement('div');
+        Game.useDie(first, tile, Game.player);
+        for (let index = 0; index < 5; index++) Game.useDie(second, tile, Game.player);
+        expect(first.used).toBe(true);
+        expect(second.used).toBe(false);
+        expect(Breakout._beatIdx).toBe(0);
+        expect(Game.player.mana).toBe(1);
+        await settle(100);
+        expect(lesson.action).toContain('second MANA');
+        await use('TAC_MANA');
+        expect(Game.player.mana).toBe(2);
+    });
+
     it.each([
         [4, 'mana-and-skill', 'TAC_MANA'],
         [5, 'ally-and-apply', 'TAC_MINION']
@@ -186,22 +220,32 @@ describe('first-launch combat curriculum', () => {
         expect(Game.dicePool.some(die => die.type === type && die.used)).toBe(true);
     });
 
-    it('recovers from deselecting the kept Attack before the practice reroll', async () => {
+    it('keeps only the directed Attack, even under repeated keys and turn presses', async () => {
         resume(3, 'keep-and-reroll');
-        select(0);
-        await settle(50);
-        select(0);
+        Game.restoreCombatButtons();
+        const [attack, defend] = Game.dicePool;
         const rerolls = Game.rerolls;
-        Game.rerollDice();
+        select(1);
+        expect(defend.selected).toBe(false);
+        select(0);
+        for (let index = 0; index < 5; index++) select(0);
+        await settle(50);
+        document.getElementById('btn-end-turn').click();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }));
+        expect(attack.selected).toBe(true);
+        expect(Game.turnCount).toBe(0);
+        expect(Breakout._beatIdx).toBe(1);
+        // An attempted second activation while the animation is pending cannot
+        // spend another charge, replace the committed result, or advance twice.
+        Game.rerolls++;
+        for (let index = 0; index < 5; index++) Game.rerollDice();
         await settle(600);
         expect(Game.rerolls).toBe(rerolls);
-        expect(Breakout._beatIdx).toBe(1);
-        select(0);
-        Game.rerollDice();
-        await settle(600);
-        expect(Game.rerolls).toBe(rerolls - 1);
         expect(Game.dicePool.map(die => die.type)).toEqual(['TAC_ATTACK', 'TAC_ATTACK']);
         expect(Breakout._beatIdx).toBe(2);
+        await Game.endTurn();
+        expect(Game.turnCount).toBe(0);
+        expect(Breakout.canReroll()).toBe(false);
         expect(Game.dicePool.every(die => Breakout.canUseDie(die))).toBe(true);
     });
 
@@ -209,8 +253,13 @@ describe('first-launch combat curriculum', () => {
         resume(2, 'optional-timing');
         const before = Breakout._beatIdx;
         document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+        const oldContinue = lesson.onContinue;
+        for (let index = 0; index < 5; index++) oldContinue();
         expect(Breakout._beatIdx).toBe(before);
+        await settle(lesson.continueDelay);
         lesson.onContinue();
+        oldContinue();
+        expect(Breakout._beatIdx).toBe(1);
         Game.useDie(Game.dicePool[0], document.createElement('div'), Game.enemy);
         expect(Game.qte.active).toBe(true);
         const target = Game.enemy;
@@ -244,6 +293,21 @@ describe('first-launch combat curriculum', () => {
         delete Game._firstLaunchWrongDrop;
     });
 
+    it('restarts a lost practice lesson at full health without letting stale actions through', async () => {
+        resume(5, 'ally-and-apply');
+        const enemy = Game.enemy;
+        Game.player.currentHp = 0;
+        Game.gameOver();
+        expect(lesson.action).toBe('This lesson will restart with full health.');
+        Game.useDie(Game.dicePool[0], document.createElement('div'), null);
+        expect(Game.dicePool[0].used).toBe(false);
+        await settle(1150);
+        expect(Game.enemy).not.toBe(enemy);
+        expect(Game.player.currentHp).toBe(Game.player.maxHp);
+        expect(Breakout.currentRoomIdx()).toBe(5);
+        expect(lesson.action).toContain('Drag MINION');
+    });
+
     it.each(['fail', 'good', 'perfect'])('completes every real lesson with %s timing and no synthetic kills', async quality => {
         const progress = [];
         const complete = vi.fn();
@@ -251,7 +315,7 @@ describe('first-launch combat curriculum', () => {
         Breakout.start(Game, { staged: true, onProgress: value => progress.push(value), onComplete: complete });
         for (let step = 0; step < 80 && Breakout.isActive(); step++) {
             const beat = Breakout._room.sequence[Breakout._beatIdx];
-            if (beat.wait === 'tap') lesson.onContinue();
+            if (beat.wait === 'tap') { await settle(lesson.continueDelay, quality); lesson.onContinue(); }
             else if (beat.wait === 'die_selected:attack') { select(0); await settle(50, quality); }
             else if (beat.wait === 'reroll') { Game.rerollDice(); await settle(600, quality); }
             else if (beat.wait === 'enemy_turn') {

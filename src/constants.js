@@ -1040,11 +1040,11 @@ const EVENTS_DB = [
         title: "MALFUNCTIONING FABRICATOR",
         art: 'conduit',
         desc: "An unstable upgrade station sparks wildly. You might be able to force an upgrade, but it will hurt.",
-        condition: (g) => Object.keys(DICE_UPGRADES).some(k => !g.player.hasDiceUpgrade(k)),
+        condition: (g) => g._availableDiceUpgrades().length > 0,
         options: [
             { text: "Force Upgrade (-8 HP)", icon: 'spark', effect: (g) => {
                 g.player.takeDamage(8);
-                const available = Object.keys(DICE_UPGRADES).filter(k => !g.player.hasDiceUpgrade(k));
+                const available = g._availableDiceUpgrades();
                 if (available.length > 0) {
                     const up = available[Math.floor(Math.random() * available.length)];
                     g.player.diceUpgrades.push(up);
@@ -1129,7 +1129,7 @@ const EVENTS_DB = [
         desc: "You find an old combat log. Studying it might reveal new tactics.",
         options: [
             { text: "Study (Unlock Random Skill)", icon: 'star', effect: (g) => {
-                const available = Object.keys(DICE_UPGRADES).filter(k => !g.player.hasDiceUpgrade(k));
+                const available = g._availableDiceUpgrades();
                 if (available.length > 0) {
                     const up = available[Math.floor(Math.random() * available.length)];
                     g.player.diceUpgrades.push(up);
@@ -1350,7 +1350,7 @@ const EVENTS_DB = [
         desc: "A shard of someone else's run. Study it to learn.",
         options: [
             { text: "Study (Unlock Random Dice Upgrade)", icon: 'star', effect: (g) => {
-                const available = Object.keys(DICE_UPGRADES).filter(k => !g.player.hasDiceUpgrade(k));
+                const available = g._availableDiceUpgrades();
                 if (available.length > 0) {
                     const up = available[Math.floor(Math.random() * available.length)];
                     g.player.diceUpgrades.push(up);

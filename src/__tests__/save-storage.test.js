@@ -304,6 +304,88 @@ describe('current save round trip', () => {
         expect(document.getElementById('event-title').innerText).toBe(title);
     });
 
+    it('generates traversable Sector 2 paths and restores the precise ice after refresh', async () => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.sector = 2;
+        const random = vi.spyOn(Math, 'random').mockReturnValue(0.25);
+        Game.generateMap();
+        random.mockRestore();
+        const iced = [...Game.map.icedEdges];
+        expect(iced.length).toBeGreaterThan(0);
+        for (const node of Game.map.nodes.filter(candidate => candidate.connections.length)) {
+            expect(node.connections.some(id => !Game.map.icedEdges.has(`${node.id}|${id}`))).toBe(true);
+        }
+        const [previous, frozen] = iced[0].split('|');
+        Game.map.currentIdx = previous;
+        const frozenNode = Game.map.nodes.find(node => node.id === frozen);
+        frozenNode.status = 'available';
+        Game.map.nodes.find(node => node.id === previous).status = 'completed';
+        Game.visitNode(frozenNode);
+        expect(Game.map.currentIdx).toBe(previous);
+        expect(Game.saveGame()).toBe(true);
+        expect(JSON.parse(Game._readSaveRaw()).map.icedEdges).toEqual(iced);
+
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        expect(fresh.Game.loadGame()).toBe(true);
+        expect(fresh.Game.map.icedEdges).toEqual(new Set(iced));
+        expect(document.querySelector('.map-path-iced')).not.toBeNull();
+        fresh.Game.visitNode(fresh.Game.map.nodes.find(node => node.id === frozen));
+        expect(fresh.Game.map.currentIdx).toBe(previous);
+    });
+
+    it('ignores rapid inputs on stale map nodes after a rest starts', () => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.map.currentIdx = 'start';
+        const rest = Game.map.nodes[1];
+        rest.type = 'rest';
+        const sibling = { ...rest, id: 'sibling', type: 'event' };
+        Game.map.nodes.push(sibling);
+        const open = vi.spyOn(Game, '_enterNodeInstance');
+        Game.visitNode(rest);
+        Game.visitNode(rest);
+        Game.visitNode(sibling);
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(Game.map.currentIdx).toBe(rest.id);
+        expect(Game._campaignCheckpoint).toEqual({ kind: 'instance', nodeId: rest.id, type: 'rest' });
+        expect(document.querySelector('#screen-rest').classList.contains('active')).toBe(true);
+        const initial = Game.player.relics.length;
+        Game.handleRest('meditate');
+        Game.handleRest('meditate');
+        expect(Game.player.relics).toHaveLength(initial + 1);
+    });
+
+    it('settles one event option despite repeat input and restores its completed node', async () => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.map.nodes[1].type = 'event';
+        Game.visitNode(Game.map.nodes[1]);
+        Game.startEvent('ABANDONED CACHE');
+        const buttons = [...document.querySelectorAll('#event-options button')];
+        const open = buttons.find(button => button.querySelector('.event-option-headline').textContent === 'Open');
+        const before = Game.techFragments;
+        open.onclick();
+        const after = Game.techFragments;
+        expect(after).toBeGreaterThan(before);
+        for (const button of buttons) {
+            expect(button.disabled).toBe(true);
+            button.onclick();
+        }
+        expect(Game.techFragments).toBe(after);
+        expect(Game.currentState).toBe(STATE.EVENT);
+
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        expect(fresh.Game.loadGame()).toBe(true);
+        expect(fresh.Game.currentState).toBe(STATE.MAP);
+        expect(fresh.Game.techFragments).toBe(after);
+        expect(fresh.Game.map.nodes[1].status).toBe('completed');
+    });
+
     it('restores current run fields in a genuinely fresh module graph', async () => {
         const { Game, STATE } = active;
         Game.currentState = STATE.MAP;

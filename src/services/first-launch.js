@@ -203,17 +203,20 @@ export const FirstLaunch = {
         }
     },
 
-    renderCoach({ title, story, action, canContinue, onContinue } = {}) {
-        this.clearCoach(false);
+    renderCoach({ title, story, action, canContinue, continueDelay = 0, onContinue } = {}) {
+        const replacing = this.clearCoach(false);
         const game = this._game;
         const host = document.getElementById('game-container');
         if (!host || !this.active) return;
         document.getElementById('tutorial-narration')?.classList.add('hidden');
         const body = document.body;
-        body.classList.toggle('first-launch-end-turn', Breakout.allowsFeature('endTurn'));
+        body.classList.toggle('first-launch-end-turn', Breakout.canEndTurn());
         body.classList.toggle('first-launch-reroll', Breakout.canReroll());
+        game._syncFirstLaunchDice?.();
         const card = document.createElement('section');
         card.id = 'first-launch-coach';
+        card.className = replacing ? 'first-launch-coach coach-entering' : 'first-launch-coach';
+        card.classList.toggle('coach-reading', !!canContinue);
         card.setAttribute('aria-label', 'Current lesson');
         const instructions = document.createElement('div');
         instructions.className = 'first-launch-instructions';
@@ -226,8 +229,13 @@ export const FirstLaunch = {
             const next = text('button', 'btn primary', 'CONTINUE');
             next.id = 'first-launch-continue';
             next.type = 'button';
+            if (continueDelay > 0) {
+                next.disabled = true;
+                game.setTimer(() => { if (next.isConnected) next.disabled = false; }, continueDelay);
+            }
             next.onclick = () => {
-                if (!card.isConnected || game.qte?.active || game._combatActionDepth > 0 || game.inputLocked) return;
+                if (!card.isConnected || game.qte?.active || game._combatActionDepth > 0 || game.inputLocked
+                    || game.paused || document.hidden || game._isCombatHelpOpen()) return;
                 next.disabled = true;
                 onContinue?.();
             };
@@ -258,7 +266,22 @@ export const FirstLaunch = {
     },
 
     clearCoach(removeClass = true) {
-        document.getElementById('first-launch-coach')?.remove();
+        const card = document.getElementById('first-launch-coach');
+        const animate = card && !document.body.classList.contains('reduced-motion');
+        if (animate) {
+            card.parentElement.querySelector('.coach-leaving')?.remove();
+            card.removeAttribute('id');
+            card.querySelector('#first-launch-continue')?.removeAttribute('id');
+            for (const button of card.querySelectorAll('button')) button.onclick = null;
+            card.setAttribute('aria-hidden', 'true');
+            card.setAttribute('inert', '');
+            card.classList.add('coach-leaving');
+            // Removal is cosmetic; progression and the next controls are synchronous.
+            setTimeout(() => card.remove(), 160);
+        } else {
+            card?.remove();
+        }
         if (removeClass) document.body.classList.remove('first-launch-active', 'first-launch-end-turn', 'first-launch-reroll');
+        return !!animate;
     }
 };

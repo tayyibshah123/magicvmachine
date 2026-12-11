@@ -82,6 +82,22 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); AudioMgr._preferr
 
 describe('published audio and offline codec compatibility', () => {
     it.each([
+        ['missing Web Audio', undefined],
+        ['a refused audio context', function AudioContext() { throw new Error('Context unavailable'); }]
+    ])('keeps audio entry points safe with %s', (_label, AudioContext) => {
+        const audio = { ...AudioMgr, ctx: null, bgm: null };
+        vi.stubGlobal('window', { AudioContext });
+        vi.stubGlobal('Audio', undefined);
+        const preload = vi.spyOn(audio, 'preloadSfx');
+        audio.init();
+        audio.startMusic();
+        audio.playSound('attack');
+        expect(audio.ctx).toBeNull();
+        expect(audio.bgm).toBeNull();
+        expect(preload).not.toHaveBeenCalled();
+    });
+
+    it.each([
         ['Vorbis browser', 'probably', 'probably', false, '.ogg'],
         ['AAC-only browser', '', 'probably', false, '.m4a'],
         ['AAC-preferred browser', 'maybe', 'probably', false, '.m4a'],
@@ -219,6 +235,14 @@ describe('published audio and offline codec compatibility', () => {
 });
 
 describe('page-to-worker music readiness acknowledgement', () => {
+    it('leaves downloads unavailable without scheduling worker cleanup when registration is blocked', async () => {
+        vi.resetModules();
+        codecPolicy('probably', 'probably');
+        const { OfflineAudio } = await import('../services/offline-audio.js');
+        expect((await OfflineAudio.start(undefined)).state).toBe('unavailable');
+        expect((await OfflineAudio.download()).state).toBe('unavailable');
+    });
+
     it('checks the selected AAC cache on activation and sends one download only after explicit action', async () => {
         vi.resetModules();
         codecPolicy('', 'probably');

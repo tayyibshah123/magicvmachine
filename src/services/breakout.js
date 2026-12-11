@@ -870,6 +870,8 @@ function safeType(t, fallback) {
 
 // The first-launch path introduces one tool at a time. The original rooms
 // remain available to existing run checkpoints and explicit classic replay.
+const LESSON_CONTINUE_DELAY_MS = 650;
+
 const STAGED_ROOMS = [
     {
         id: 'first-attack', title: 'Attack', features: ['attack'],
@@ -878,7 +880,7 @@ const STAGED_ROOMS = [
         diceFn: () => ['TAC_ATTACK'],
         sequence: [{
             story: 'The cyan figure below is you. The lock above is your target.',
-            action: 'Drag the ATTACK die onto the lock.', spot: 'die:attack', wait: 'enemy_dies'
+            action: 'Drag the ATTACK die onto the lock.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack']
         }]
     },
     {
@@ -892,7 +894,8 @@ const STAGED_ROOMS = [
             { story: 'Shield is ready. Enemies wait until you finish your turn.',
                 action: 'Press END TURN to let the drone act and receive a fresh hand.', spot: 'end_turn', wait: 'enemy_turn' },
             { story: 'The enemy phase is complete. Your unused dice have been replaced.',
-                action: 'Use ATTACK on the drone. Defend and End Turn again when you need a new hand.', spot: 'die:attack', wait: 'enemy_dies' }
+                action: 'Use ATTACK on the drone. Defend and End Turn again when you need a new hand.',
+                spot: 'die:attack', wait: 'enemy_dies', play: ['attack', 'defend'], freeTurn: true }
         ]
     },
     {
@@ -901,8 +904,8 @@ const STAGED_ROOMS = [
         intents: [{ type: 'attack', val: 4, label: 'STRIKE 4' }],
         diceFn: () => ['TAC_ATTACK', 'TAC_DEFEND'],
         sequence: [
-            { story: 'Attacks now show a shrinking timing ring. A miss keeps the attack\'s base damage.',
-                action: 'Tap anywhere as the ring reaches the inner band. Perfect timing adds 60% damage.', spot: 'enemy', wait: 'tap' },
+            { story: 'Watch the shrinking ring. A miss still hits.',
+                action: 'Tap at the inner ring. Perfect timing adds 60% damage.', spot: 'enemy', wait: 'tap' },
             { story: 'You can practise without needing a Perfect result.',
                 action: 'Drag ATTACK onto the sentry, then try the timing tap.', spot: 'die:attack', wait: 'die_used:attack' },
             { story: 'The enemy attack will show a defensive ring after End Turn.',
@@ -910,7 +913,8 @@ const STAGED_ROOMS = [
             { story: 'Defensive timing reduces damage. Perfect timing also counterattacks.',
                 action: 'Press END TURN, then try tapping the defensive ring.', spot: 'end_turn', wait: 'enemy_turn' },
             { story: 'Keep practising. A miss does not stop this lesson.', defenceFeedback: true,
-                action: 'Finish the sentry with ATTACK. Use DEFEND and End Turn for fresh dice.', wait: 'enemy_dies' }
+                action: 'Finish the sentry with ATTACK. Use DEFEND and End Turn for fresh dice.',
+                wait: 'enemy_dies', play: ['attack', 'defend'], freeTurn: true }
         ]
     },
     {
@@ -924,7 +928,7 @@ const STAGED_ROOMS = [
             { story: 'The kept ATTACK stays. This practice reroll will turn the other die into ATTACK.',
                 action: 'Press REROLL on the left.', spot: 'reroll', wait: 'reroll' },
             { story: 'You now have two attacks. Kept dice can still be played.',
-                action: 'Drag both ATTACK dice onto the lock.', spot: 'die:attack', wait: 'enemy_dies' }
+                action: 'Drag both ATTACK dice onto the lock.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack'] }
         ]
     },
     {
@@ -939,7 +943,7 @@ const STAGED_ROOMS = [
             { story: 'You gained 1 Mana. The skill needs 2.',
                 action: 'Use the second MANA die on yourself.', spot: 'die:mana', wait: 'die_used:mana' },
             { story: 'You have enough Mana. Earthquake spends 2 and damages every enemy.',
-                action: 'Drag EARTHQUAKE onto the terminal.', spot: 'die:skill', wait: 'enemy_dies' }
+                action: 'Drag EARTHQUAKE onto the terminal.', spot: 'die:skill', wait: 'enemy_dies', play: ['earthquake'] }
         ]
     },
     {
@@ -957,7 +961,8 @@ const STAGED_ROOMS = [
             { story: 'Your Pawn attacks first. Its short timing prompt offers a bonus, and a miss keeps its base damage.',
                 action: 'Press END TURN and watch your ally act.', spot: 'end_turn', wait: 'enemy_turn' },
             { story: 'You have used the tools for your first real run.',
-                action: 'Finish the sentry. Summon another Pawn if yours falls, and defend before End Turn.', wait: 'enemy_dies' }
+                action: 'Finish the sentry. Summon another Pawn if yours falls, and defend before End Turn.',
+                wait: 'enemy_dies', play: ['attack', 'defend', 'minion'], freeTurn: true }
         ]
     }
 ];
@@ -978,27 +983,29 @@ export const Breakout = {
     allowsFeature(feature) {
         return !this.isStaged() || !!this._room?.features?.includes(feature);
     },
+    _inputBeat() {
+        return this._advancing || this._lessonActionPending ? null : this._room?.sequence[this._beatIdx];
+    },
+    canSelectDie(die) {
+        if (!this.isStaged()) return true;
+        return !die.selected && this._inputBeat()?.wait === 'die_selected:' + this._game._dieSlot(die.type);
+    },
     canUseDie(die) {
         if (!this.isStaged()) return true;
-        const beat = this._room.sequence[this._beatIdx];
-        if (beat.wait === 'enemy_dies') return true;
-        return beat.wait === 'die_used:' + this._game._dieSlot(die.type);
+        const beat = this._inputBeat();
+        const slot = this._game._dieSlot(die.type) || die.type.toLowerCase();
+        return beat?.wait === 'die_used:' + slot || !!beat?.play?.includes(slot);
     },
     canEndTurn() {
         if (!this.isStaged()) return true;
-        const wait = this._room.sequence[this._beatIdx].wait;
-        return this.allowsFeature('endTurn') && ['enemy_turn', 'enemy_dies'].includes(wait);
+        const beat = this._inputBeat();
+        return beat?.wait === 'enemy_turn' || !!beat?.freeTurn;
     },
     canReroll() {
-        if (!this.allowsFeature('reroll')) return false;
         if (!this.isStaged()) return true;
-        const wait = this._room.sequence[this._beatIdx].wait;
-        // Required-action beats must retain their teaching dice. Once the
-        // lesson reaches free combat, End Turn can recover an unlucky hand.
-        if (wait !== 'reroll' && wait !== 'enemy_dies') return false;
-        return this._room.id !== 'keep-and-reroll'
-            || this._game.dicePool.some(die => !die.used && die.selected && die.type === 'TAC_ATTACK')
-                && this._game.dicePool.some(die => !die.used && !die.selected);
+        return this._inputBeat()?.wait === 'reroll'
+            && this._game.dicePool.some(die => !die.used && die.selected && die.type === 'TAC_ATTACK')
+            && this._game.dicePool.some(die => !die.used && !die.selected);
     },
     rerollPool() { return this.isStaged() ? this._room.rerollTypes || this.forcedHand() : null; },
 
@@ -1152,6 +1159,7 @@ export const Breakout = {
         // spotlight + waitFor advancement.
         this._room = room;
         this._beatIdx = 0;
+        this._lessonActionPending = false;
         this._lastDefenceOutcome = 'none';
         this._tapAdvanceArmed = false;
 
@@ -1190,18 +1198,26 @@ export const Breakout = {
         if (!Array.isArray(seq) || seq.length === 0) return;
         if (idx >= seq.length) return; // sequence ended; combat continues
         this._beatIdx = idx;
+        this._lessonActionPending = false;
         const beat = seq[idx];
         if (this._staged && typeof this._game._renderFirstLaunchLesson === 'function') {
             document.getElementById('tutorial-narration')?.classList.add('hidden');
             this._tapAdvanceArmed = false;
             this._setSpotlight(beat.spot || null);
+            const room = this._room;
+            const gen = this._game._combatGen;
+            const continueDelay = beat.wait === 'tap' ? LESSON_CONTINUE_DELAY_MS : 0;
+            const continueAt = Date.now() + continueDelay;
             this._game._renderFirstLaunchLesson({
                 title: `LESSON ${this._roomIdx + 1} OF ${STAGED_ROOMS.length} · ${this._room.title}`,
                 story: (beat.defenceFeedback ? this._defenceFeedback() + ' ' : '') + (beat.story || ''),
                 action: beat.action,
                 canContinue: beat.wait === 'tap',
+                continueDelay,
                 onContinue: () => {
-                    if (this.isStaged() && this._room.sequence[this._beatIdx] === beat) this._advanceBeat();
+                    if (!this.isStaged() || beat.wait !== 'tap' || this._room !== room
+                        || this._game._combatGen !== gen || this._inputBeat() !== beat || Date.now() < continueAt) return;
+                    this._advanceBeat();
                 }
             });
             return;
@@ -1304,7 +1320,11 @@ export const Breakout = {
         };
         const beat = seq[this._beatIdx];
         if (matchesBeat(beat)) {
-            if (event === 'die_used' || event === 'die_selected') this._afterAction(() => this._advanceBeat());
+            if (this._staged && this._lessonActionPending) return;
+            if (event === 'die_used' || event === 'die_selected') {
+                if (this._staged) this._lessonActionPending = true;
+                this._afterAction(() => this._advanceBeat());
+            }
             else this._advanceBeat();
             return;
         }
@@ -1609,6 +1629,23 @@ export const Breakout = {
     onPlayerWouldDie() {
         const game = this._game;
         if (!game || !game.player || !this._active) return;
+        if (this._staged) {
+            if (this._advancing) return;
+            this._advancing = true;
+            this._setSpotlight(null);
+            const gen = game._combatGen;
+            game._renderFirstLaunchLesson?.({
+                title: `LESSON ${this._roomIdx + 1} OF ${STAGED_ROOMS.length} · ${this._room.title}`,
+                story: 'The sentry defeated you this time.',
+                action: 'This lesson will restart with full health.'
+            });
+            game.setTimer(() => {
+                if (!this.isStaged() || game._combatGen !== gen) return;
+                this._advancing = false;
+                this._enterRoom();
+            }, 1100);
+            return;
+        }
         game.player.currentHp = Math.max(1, Math.floor(game.player.maxHp * 0.5));
         // Re-spawn the same room so the player can try again. Keeps run
         // intact (no death cinematic, no GAMEOVER state).
@@ -1691,6 +1728,7 @@ export const Breakout = {
         this._active = false;
         this._staged = false;
         this._advancing = false;
+        this._lessonActionPending = false;
         this._onProgress = this._onComplete = null;
         game._combatGen = (game._combatGen || 0) + 1;
         game._cancelQTE?.();
