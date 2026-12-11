@@ -44,7 +44,7 @@ export const OfflineAudio = {
 
     start(registration) {
         this.init();
-        if (this.status.state === 'bundled') return Promise.resolve(this.status);
+        if (!registration || this.status.state === 'bundled') return Promise.resolve(this.status);
         if (this._startup) return this._startup;
         const sources = Object.values(AudioMgr.TRACKS).flatMap(track => track.sources || [track.src]);
         this._urls = [...new Set(sources.map(source => new URL(AudioMgr._resolveTrackSrc(source), document.baseURI).href))];

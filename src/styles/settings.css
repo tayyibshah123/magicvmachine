@@ -33,15 +33,14 @@
  * 1. MODAL BACKDROP
  *
  * The legacy `.modal` is shown by removing `.hidden`. We style
- * it as a fixed-position centred backdrop with blur, then layer
- * the spring entry on the inner `.modal-content`. The transition
- * fires automatically on display:flex → opacity:1 because we
- * compose the entry purely via opacity + transform.
+ * it as a fixed-position centred backdrop with blur. The fade
+ * gives the underlying screen a moment to settle without moving
+ * controls away from their tap targets.
  * ────────────────────────────────────────────────────────── */
 #modal-settings.modal {
     position: fixed;
     inset: 0;
-    z-index: var(--ui-z-modal);
+    z-index: 9600;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -51,9 +50,7 @@
     background: rgba(2, 4, 10, 0.78);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
-    opacity: 1;
     pointer-events: auto;
-    transition: opacity var(--ui-duration-base) var(--ui-ease-out);
 }
 /* Centred fall-through — when hidden, no painting at all. */
 #modal-settings.modal.hidden {
@@ -90,14 +87,6 @@
     color: var(--ui-text-90);
     /* Neutralise any legacy linear-gradient / heavy outline. */
     background-image: none;
-    /* Spring entry: scale from 0.95 + lift from 12px. The transition
-       sits on the panel itself and runs every time the parent's
-       `.hidden` toggle re-renders. */
-    transform: translateY(0) scale(1);
-    opacity: 1;
-    transition:
-        transform var(--ui-duration-slow) var(--ui-ease-spring-soft),
-        opacity var(--ui-duration-base) var(--ui-ease-out);
     /* Internal scrolling — the modal can outgrow viewport on small
        phones. We hide the body's overflow when the modal opens (no
        body scroll-lock JS needed). */
@@ -712,7 +701,7 @@
 #modal-glossary.modal {
     position: fixed;
     inset: 0;
-    z-index: var(--ui-z-modal);
+    z-index: 9601;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -724,6 +713,49 @@
     -webkit-backdrop-filter: blur(10px);
 }
 #modal-glossary.modal.hidden { display: none; }
+
+:is(#modal-settings, #modal-glossary).modal {
+    opacity: 1;
+    animation: settingsOverlayIn var(--t-fast) ease-out both;
+}
+@keyframes settingsOverlayIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* Keep the Settings scrim behind Quick Rules while its text recedes. */
+body:has(#modal-glossary:not(.hidden)) #modal-settings .settings-modal {
+    opacity: 0;
+    pointer-events: none;
+    interactivity: inert;
+    transition-delay: 0ms;
+}
+#modal-settings .settings-modal { transition: opacity 75ms ease-out 75ms; }
+
+@supports (transition-behavior: allow-discrete) {
+    :is(#modal-settings, #modal-glossary).modal {
+        animation: none;
+        transition: opacity var(--t-fast) ease-out, display var(--t-fast) allow-discrete;
+    }
+    :is(#modal-settings, #modal-glossary).modal.hidden {
+        opacity: 0;
+        pointer-events: none;
+        interactivity: inert;
+    }
+    #modal-glossary .modal-glossary {
+        transition: opacity 75ms ease-out 75ms;
+        opacity: 1;
+    }
+    #modal-glossary.modal.hidden .modal-glossary { opacity: 0; transition-delay: 0ms; }
+    @starting-style {
+        :is(#modal-settings, #modal-glossary).modal:not(.hidden) { opacity: 0; }
+        #modal-glossary.modal:not(.hidden) .modal-glossary { opacity: 0; }
+    }
+}
+body.reduced-motion :is(#modal-settings, #modal-glossary).modal,
+body.reduced-motion #modal-settings .settings-modal,
+body.reduced-motion #modal-glossary .modal-glossary {
+    animation: none;
+    transition: none;
+}
+
 #modal-glossary .modal-content.modal-glossary {
     width: 100%;
     max-width: 520px;
@@ -790,8 +822,6 @@
 
 /* Glossary tabs — same sliding indicator language as settings. */
 #modal-glossary .glossary-tabs {
-    --_indicator-x: 0px;
-    --_indicator-w: 0px;
     position: relative;
     display: flex;
     gap: 0;
@@ -801,22 +831,6 @@
     scrollbar-width: none;
 }
 #modal-glossary .glossary-tabs::-webkit-scrollbar { display: none; }
-#modal-glossary .glossary-tabs::after {
-    content: '';
-    position: absolute;
-    bottom: -1px;
-    left: 0;
-    width: var(--_indicator-w);
-    height: 2px;
-    background: var(--ui-brand);
-    border-radius: var(--ui-radius-pill);
-    box-shadow: var(--ui-glow-brand);
-    transform: translateX(var(--_indicator-x));
-    transition:
-        transform var(--ui-duration-base) var(--ui-ease-spring),
-        width var(--ui-duration-base) var(--ui-ease-spring);
-    pointer-events: none;
-}
 #modal-glossary .glossary-tab {
     flex: 0 0 auto;
     padding: var(--ui-space-3) var(--ui-space-4);
@@ -968,7 +982,3 @@
     justify-content: flex-end;
     gap: var(--ui-space-2);
 }
-
-
-/* (No reduced-motion guards: settings + glossary modals run at full
-   motion — reduced motion is combat-scoped only.) */

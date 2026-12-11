@@ -657,6 +657,7 @@
                     <button class="intel-tab" data-intel-tab="chronicle" role="tab">CHRONICLE</button>
                 </div>
 
+                <div class="intel-scroll" tabindex="0" aria-label="Intel archive content">
                 <!-- CIPHER pane — chapter-grouped lore (default tab) -->
                 <div class="intel-pane active" data-intel-pane="cipher">
                     <div class="intel-cipher-header">
@@ -685,7 +686,7 @@
                     </div>
                 </div>
 
-                <div class="spacer"></div>
+                </div>
                 <button id="btn-back-intel" class="btn secondary">RETURN</button>
             </div>
 
@@ -793,6 +794,7 @@
                 </nav>
                 <h2 class="neon-text-blue map-title"><span id="map-title-text">SECTOR MAP</span> <span id="map-sector-display" style="font-size: 0.6em; color: var(--neon-gold); margin-left: 15px;"></span></h2>
                 <div id="map-legend-top" class="map-legend-top"></div>
+                <p class="map-route-help">Choose a highlighted node to continue.</p>
                 <div id="map-nodes" class="map-container"></div>
             </div>
 
@@ -1053,7 +1055,7 @@
             <div id="screen-reward" class="screen hidden">
                 <h2 id="reward-title" class="neon-text-gold">COMBAT WON</h2>
                 <div id="reward-boss-destroyed" class="reward-boss-destroyed hidden"></div>
-                <p style="font-family: 'Orbitron'; margin-bottom: 20px;">Select augmentation:</p>
+                <p style="font-family: 'Orbitron'; margin-bottom: 20px;">Choose a module</p>
                 <div id="reward-options" class="card-container"></div>
             </div>
 
@@ -1070,52 +1072,63 @@
                 <button id="btn-share-run" class="btn secondary" style="margin-top: 6px;">SHARE RESULT</button>
             </div>
             
-            <!-- Pause/Settings Modal -->
-            <div id="modal-settings" class="modal hidden">
-                <div class="modal-content glass-panel neon-border-white settings-modal">
-                    <h3 class="neon-text-white settings-title">SYSTEM SETTINGS</h3>
+        </div>
+    </div>
 
-                    <div class="settings-tabs" role="tablist">
-                        <button class="settings-tab active" data-tab="audio" role="tab" aria-label="Audio" title="Audio">
+            <!-- Settings is viewport-fixed and sits outside the game container. -->
+            <div id="modal-settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+                <div class="modal-content glass-panel neon-border-white settings-modal">
+                    <div class="settings-heading">
+                        <h3 id="settings-title" class="neon-text-white settings-title">SYSTEM SETTINGS</h3>
+                        <button id="btn-resume" class="btn-icon" type="button" aria-label="Close settings">×</button>
+                    </div>
+
+                    <div class="settings-tabs" role="tablist" aria-label="Settings categories">
+                        <button id="settings-tab-audio" class="settings-tab active" data-tab="audio" type="button" role="tab" aria-selected="true" aria-controls="settings-pane-audio">
                             <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M11 5 L6 9 H3 V15 H6 L11 19 Z"/>
                                 <path d="M15.5 8.5 a5 5 0 0 1 0 7"/>
                                 <path d="M18.5 5.5 a9 9 0 0 1 0 13"/>
                             </svg>
+                            <span>Audio</span>
                         </button>
-                        <button class="settings-tab" data-tab="display" role="tab" aria-label="Display and accessibility" title="Display">
+                        <button id="settings-tab-display" class="settings-tab" data-tab="display" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-display" tabindex="-1">
                             <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <rect x="2.5" y="4" width="19" height="13" rx="1.5"/>
                                 <path d="M8 21 H16 M12 17 V21"/>
                             </svg>
+                            <span>Display</span>
                         </button>
-                        <button class="settings-tab" data-tab="gameplay" role="tab" aria-label="Gameplay" title="Gameplay">
+                        <button id="settings-tab-gameplay" class="settings-tab" data-tab="gameplay" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-gameplay" tabindex="-1">
                             <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M6 8 H18 a4 4 0 0 1 4 4 v2 a3 3 0 0 1-5.6 1.5 L15 13 H9 L7.6 15.5 A3 3 0 0 1 2 14 v-2 a4 4 0 0 1 4-4 z"/>
                                 <path d="M7 11 H10 M8.5 9.5 V12.5"/>
                                 <circle cx="15.5" cy="11" r="0.9" fill="currentColor"/>
                                 <circle cx="17.5" cy="12.5" r="0.9" fill="currentColor"/>
                             </svg>
+                            <span>Gameplay</span>
                         </button>
-                        <button class="settings-tab" data-tab="dev" role="tab" aria-label="Dev" title="Dev tools">
+                        <button id="settings-tab-dev" class="settings-tab" data-tab="dev" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-dev" tabindex="-1" hidden>
                             <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M8.5 7.5 L4 12 L8.5 16.5"/>
                                 <path d="M15.5 7.5 L20 12 L15.5 16.5"/>
                                 <path d="M13.5 5.5 L10.5 18.5"/>
                             </svg>
+                            <span>Dev</span>
                         </button>
-                        <button class="settings-tab" data-tab="credits" role="tab" aria-label="Credits" title="Credits">
+                        <button id="settings-tab-credits" class="settings-tab" data-tab="credits" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-credits" tabindex="-1">
                             <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <circle cx="12" cy="12" r="9"/>
                                 <path d="M12 11 V17"/>
                                 <circle cx="12" cy="8" r="0.9" fill="currentColor"/>
                             </svg>
+                            <span>Credits</span>
                         </button>
                     </div>
 
                     <div class="settings-body">
                         <!-- AUDIO TAB -->
-                        <div class="settings-pane active" data-pane="audio">
+                        <div id="settings-pane-audio" class="settings-pane active" data-pane="audio" role="tabpanel" aria-labelledby="settings-tab-audio">
                             <div class="setting-row">
                                 <label for="chk-music">Music</label>
                                 <input type="checkbox" id="chk-music" checked>
@@ -1156,7 +1169,7 @@
                         </div>
 
                         <!-- DISPLAY TAB -->
-                        <div class="settings-pane" data-pane="display">
+                        <div id="settings-pane-display" class="settings-pane" data-pane="display" role="tabpanel" aria-labelledby="settings-tab-display">
                             <div class="settings-section-label">Accessibility</div>
                             <div class="setting-row setting-slider">
                                 <label for="sld-text-scale">Text size</label>
@@ -1240,7 +1253,7 @@
                         </div>
 
                         <!-- GAMEPLAY TAB -->
-                        <div class="settings-pane" data-pane="gameplay">
+                        <div id="settings-pane-gameplay" class="settings-pane" data-pane="gameplay" role="tabpanel" aria-labelledby="settings-tab-gameplay">
                             <div class="setting-row">
                                 <label for="chk-fast-phase-banners">Shorter turn banners</label>
                                 <input type="checkbox" id="chk-fast-phase-banners">
@@ -1288,7 +1301,7 @@
                         </div>
 
                         <!-- CREDITS TAB -->
-                        <div class="settings-pane" data-pane="credits">
+                        <div id="settings-pane-credits" class="settings-pane" data-pane="credits" role="tabpanel" aria-labelledby="settings-tab-credits">
                             <div class="credits-section">
                                 <div class="credits-heading">AUDIO</div>
                                 <div class="credits-entry">
@@ -1308,7 +1321,7 @@
                             <div class="credits-section">
                                 <div class="credits-heading">GAME</div>
                                 <div class="credits-entry">
-                                    <span class="credits-name">Magic v Machine</span>
+                                    <span class="credits-name">Magic v Machine <span id="settings-build-version"></span></span>
                                     <span class="credits-role">Design, art, code &mdash; Taz</span>
                                 </div>
                             </div>
@@ -1325,7 +1338,7 @@
                         </div>
 
                         <!-- DEV TAB -->
-                        <div class="settings-pane" data-pane="dev">
+                        <div id="settings-pane-dev" class="settings-pane" data-pane="dev" role="tabpanel" aria-labelledby="settings-tab-dev">
                             <div class="setting-row">
                                 <label class="god-mode-label" for="chk-godmode">God mode</label>
                                 <input type="checkbox" id="chk-godmode">
@@ -1356,15 +1369,16 @@
 
                     <div class="spacer"></div>
                     <button id="btn-glossary" class="btn secondary">QUICK RULES</button>
-                    <button id="btn-resume" class="btn primary">RESUME</button>
-                    <button id="btn-quit" class="btn secondary">SAVE AND RETURN</button>
-                    <p class="run-exit-help">Return to the menu with this run saved. In combat, resume restarts the encounter.</p>
-                    <button id="btn-abandon-run" class="btn danger">ABANDON RUN</button>
-                    <p class="run-exit-help">Delete this campaign. Sparks and permanent upgrades stay banked.</p>
+                    <div id="settings-save-actions" class="settings-run-actions" hidden>
+                        <button id="btn-quit" class="btn secondary">SAVE AND RETURN</button>
+                        <p class="run-exit-help">Return to the menu. When you resume, an unfinished fight starts from the beginning.</p>
+                    </div>
+                    <div id="settings-abandon-actions" class="settings-run-actions" hidden>
+                        <button id="btn-abandon-run" class="btn danger">ABANDON RUN</button>
+                        <p class="run-exit-help">Delete this campaign. You keep your Sparks and permanent upgrades.</p>
+                    </div>
                 </div>
             </div>
-        </div>
-    </div>
 
 <!-- Quick Rules / Glossary modal — accessible from the settings
          menu. Tabbed reference (STATUS / COMBOS / SECTORS / DICE /

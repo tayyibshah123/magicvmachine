@@ -946,10 +946,10 @@ class Entity {
             && typeof window !== 'undefined' && window.__diag) {
             try { window.__diag.event('enemy_kill', { name: this.name || '?' }); } catch (_) {}
         }
-        // v1.9.8 hidden-lore trigger: cumulative enemy kills across
-        // all runs unlocks entry 40 at 1000. Boss kills count too;
-        // the call site lives outside the !this.isBoss gate above.
-        if (diedByPlayer && killedTargetIsHostile && Game && typeof Game._checkHiddenLoreTriggers === 'function') {
+        // Checkpointed encounters record permanent kill progress only once
+        // they have settled. In-combat statistics are still immediate.
+        const campaignKill = Game.currentState === STATE.COMBAT && Game._encounterCheckpoint?.player === Game.player;
+        if (diedByPlayer && killedTargetIsHostile && !campaignKill && !Game._firstLaunchSession) {
             try { Game._checkHiddenLoreTriggers('enemy_kill'); } catch (_) {}
         }
         // v1.9.8 hidden-lore trigger 37: track player-minion losses
@@ -1035,7 +1035,7 @@ class Entity {
         // Player-owned summons defeat enemies on the player's behalf too.
         if (Game.runStats && diedByPlayer && killedTargetIsHostile) {
             Game.runStats.kills = (Game.runStats.kills || 0) + 1;
-            if (typeof window !== 'undefined' && window.Achievements) {
+            if (!campaignKill && typeof window !== 'undefined' && window.Achievements) {
                 window.Achievements.unlock('FIRST_KILL');
             }
         }

@@ -201,6 +201,8 @@ function reloadForServiceWorkerUpdate() {
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
         navigator.serviceWorker.register('./service-worker.js').then(reg => {
+            // A browser can disable registration while exposing the API.
+            if (!reg) return;
             OfflineAudio.start(reg);
             // An existing Guided installation needs its own retirement update.
             const retiredScope = new URL('guided/', import.meta.url).href;

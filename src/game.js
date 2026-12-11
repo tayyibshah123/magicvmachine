@@ -28,7 +28,7 @@ import { Share } from './services/share.js';
 import { readGauntletPreset, gauntletPresetUrl, startGauntletRolls, gameplayRandom } from './services/gauntlet-preset.js';
 import { Assist } from './services/assist.js';
 import { Intel } from './services/intel.js';
-import { SaveSync } from './services/save-sync.js';
+import { CAMPAIGN_SCHEMA_VERSION, SaveSync } from './services/save-sync.js';
 import { RetiredUpgrades } from './services/retired-upgrades.js';
 import { makeRunRules, validRunRules } from './services/run-rules.js';
 import { Onboarding } from './services/onboarding.js';
@@ -46,6 +46,7 @@ import { Breakout } from './services/breakout.js';
 import { UI } from './services/ui.js';
 import { Vfx } from './services/vfx.js';
 import { getMatchupHint } from './data/matchup-hints.js';
+import { APP_VERSION } from './version.js';
 
 registerEntityClasses(Player, Minion, Enemy);
 
@@ -598,7 +599,7 @@ const Game = {
 
         // --- BUTTON BINDINGS ---
         attachButtonEvent('btn-load-save', () => this.loadGame());
-        attachButtonEvent('btn-resume', () => d.getElementById('modal-settings').classList.add('hidden'));
+        attachButtonEvent('btn-resume', () => this._closeSettings());
         // v1.8.5 — settings-side Copy Diag button. Lets the user dump
         // mid-run from any state (combat, map, sanctuary), not just on
         // gameover. Same handler as the gameover-screen variant.
@@ -777,17 +778,13 @@ const Game = {
             AudioMgr.playSound('click');
         });
         attachButtonEvent('btn-reroll', () => this.rerollDice());
-        attachButtonEvent('btn-end-turn', () => {
-            this.dicePool.forEach(d => d.selected = false);
-            this.renderDiceUI();
-            this.endTurn();
-        });
-        const handleSettings = () => {
+        attachButtonEvent('btn-end-turn', () => this.endTurn());
+        const handleSettings = (e) => {
             if (this.currentState === STATE.TUTORIAL_COMBAT) {
                 ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2, "COMPLETE TUTORIAL FIRST!", "#ff0000");
                 AudioMgr.playSound('defend');
             } else {
-                d.getElementById('modal-settings').classList.remove('hidden');
+                this._openSettings(e.currentTarget);
             }
         };
         attachButtonEvent('btn-settings', handleSettings);
@@ -806,8 +803,15 @@ const Game = {
         d.getElementById('chk-music').onchange = (e) => { AudioMgr.toggleMusic(e.target.checked); this.saveSettings(); };
         d.getElementById('chk-sfx').onchange = (e) => { AudioMgr.toggleSFX(e.target.checked); this.saveSettings(); };
         
-        // --- NEW: GOD MODE LISTENER ---
+        const url = new URL(window.location.href);
+        this._debugToolsEnabled = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+            && url.searchParams.get('dev') === '1';
+        const canUseDevTools = () => this._debugToolsEnabled && !this._firstLaunchSession && !this._sharedGauntletStarted;
+        const settingsBuild = d.getElementById('settings-build-version');
+        if (settingsBuild) settingsBuild.textContent = `v${APP_VERSION}`;
+
         d.getElementById('chk-godmode').onchange = (e) => {
+            if (!canUseDevTools()) return;
             this.godMode = e.target.checked;
             this.saveSettings();
             if(this.godMode && this.player) {
@@ -822,32 +826,32 @@ const Game = {
             }
         };
 
-        // --- Settings modal tabs ---
-        // The Phase 4 redesign drives a sliding-underline indicator
-        // via two CSS custom properties on `.settings-tabs`. We
-        // measure the active tab's offset/width and write them so the
-        // ::after pseudo-element animates to the new position.
-        const _refreshSettingsTabIndicator = () => {
-            const container = d.querySelector('#modal-settings .settings-tabs');
-            if (!container) return;
-            const active = container.querySelector('.settings-tab.active');
-            if (!active) return;
-            const cRect = container.getBoundingClientRect();
-            const aRect = active.getBoundingClientRect();
-            container.style.setProperty('--_indicator-x', `${aRect.left - cRect.left + container.scrollLeft}px`);
-            container.style.setProperty('--_indicator-w', `${aRect.width}px`);
-        };
-        d.querySelectorAll('.settings-tab').forEach(tab => {
+        const settingsTabs = [...d.querySelectorAll('#modal-settings .settings-tab')];
+        settingsTabs.forEach(tab => {
             tab.onclick = () => {
-                const target = tab.dataset.tab;
-                d.querySelectorAll('.settings-tab').forEach(t => t.classList.toggle('active', t === tab));
-                d.querySelectorAll('.settings-pane').forEach(p => p.classList.toggle('active', p.dataset.pane === target));
-                _refreshSettingsTabIndicator();
+                if (tab.hidden) return;
+                settingsTabs.forEach(item => {
+                    const active = item === tab;
+                    item.classList.toggle('active', active);
+                    item.setAttribute('aria-selected', String(active));
+                    item.tabIndex = active ? 0 : -1;
+                    d.getElementById(item.getAttribute('aria-controls'))?.classList.toggle('active', active);
+                });
+                d.querySelector('#modal-settings .settings-body').scrollTop = 0;
+            };
+            tab.onkeydown = e => {
+                const tabs = settingsTabs.filter(item => !item.hidden);
+                let index = tabs.indexOf(tab);
+                if (e.key === 'ArrowRight') index = (index + 1) % tabs.length;
+                else if (e.key === 'ArrowLeft') index = (index + tabs.length - 1) % tabs.length;
+                else if (e.key === 'Home') index = 0;
+                else if (e.key === 'End') index = tabs.length - 1;
+                else return;
+                e.preventDefault();
+                tabs[index].click();
+                tabs[index].focus();
             };
         });
-        // Refresh the indicator on initial bind + window resize.
-        _refreshSettingsTabIndicator();
-        window.addEventListener('resize', _refreshSettingsTabIndicator);
         // Refresh sliders' visual fills the moment the modal opens
         // (the legacy code uses `display: none → flex` toggles so
         // input events haven't run yet — we seed --_val from current
@@ -865,41 +869,23 @@ const Game = {
                 const pct = span > 0 ? ((val - min) / span) * 100 : 0;
                 row.style.setProperty('--_val', pct.toFixed(2));
             });
-            // Indicator measurement only resolves after the modal
-            // has been laid out, so defer one frame.
-            requestAnimationFrame(_refreshSettingsTabIndicator);
         };
-        // Watch the settings modal for hidden-toggle removals so the
-        // tab indicator + slider fills snap into place on open.
+        // Refresh slider fills on all Settings open paths.
         const _settingsModal = d.getElementById('modal-settings');
         if (_settingsModal) {
             const _mo = new MutationObserver(() => {
                 if (!_settingsModal.classList.contains('hidden')) _seedAllSettingControls();
             });
             try { _mo.observe(_settingsModal, { attributes: true, attributeFilter: ['class'] }); } catch (_) {}
-        }
-        // Same for the glossary modal — sliding tab indicator.
-        const _refreshGlossaryTabIndicator = () => {
-            const container = d.querySelector('#modal-glossary .glossary-tabs');
-            if (!container) return;
-            const active = container.querySelector('.glossary-tab.active');
-            if (!active) return;
-            const cRect = container.getBoundingClientRect();
-            const aRect = active.getBoundingClientRect();
-            container.style.setProperty('--_indicator-x', `${aRect.left - cRect.left + container.scrollLeft}px`);
-            container.style.setProperty('--_indicator-w', `${aRect.width}px`);
-        };
-        d.querySelectorAll('#modal-glossary .glossary-tab').forEach(tab => {
-            tab.addEventListener('click', () => requestAnimationFrame(_refreshGlossaryTabIndicator));
-        });
-        const _glossaryModal = d.getElementById('modal-glossary');
-        if (_glossaryModal) {
-            const _gmo = new MutationObserver(() => {
-                if (!_glossaryModal.classList.contains('hidden')) {
-                    requestAnimationFrame(_refreshGlossaryTabIndicator);
-                }
+            _settingsModal.addEventListener('keydown', event => {
+                if (event.key !== 'Tab') return;
+                const stops = [..._settingsModal.querySelectorAll('button, input, select, a[href]')]
+                    .filter(control => !control.disabled && control.tabIndex >= 0 && control.getClientRects().length);
+                const edge = event.shiftKey ? stops[0] : stops.at(-1);
+                if (d.activeElement !== edge) return;
+                event.preventDefault();
+                (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
             });
-            try { _gmo.observe(_glossaryModal, { attributes: true, attributeFilter: ['class'] }); } catch (_) {}
         }
         // Sliders: keep --_val in sync as the player drags. We listen
         // at the document level so dynamically-bound rows pick up the
@@ -1088,6 +1074,7 @@ const Game = {
                 if (v) v.textContent = e.target.value;
             };
             ascSlider.onchange = (e) => {
+                if (!canUseDevTools()) return;
                 this.corruptionLevel = parseInt(e.target.value, 10) || 0;
                 try { localStorage.setItem('mvm_corruption', this.corruptionLevel); } catch (err) {}
                 // Drop Bay menu reads ascension from the RESUME subtext
@@ -1096,6 +1083,7 @@ const Game = {
             };
         }
         attachButtonEvent('btn-dev-frags', () => {
+            if (!canUseDevTools()) return;
             // Dev-only fragment top-up. Run-only currency now, so the
             // standalone localStorage write is gone — the value lives
             // in saveGame's run blob and the live HUD.
@@ -1107,12 +1095,14 @@ const Game = {
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, 60, '+500 FRAGMENTS', COLORS.GOLD);
         });
         attachButtonEvent('btn-dev-reset-meta', () => {
+            if (!canUseDevTools()) return;
             this.metaUpgrades = [];
             try { localStorage.setItem('mvm_upgrades', JSON.stringify(this.metaUpgrades)); } catch (e) {}
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, 60, 'SANCTUARY CLEARED', '#ff0055');
             if (this.currentState === STATE.META) this.renderMeta && this.renderMeta();
         });
         attachButtonEvent('btn-dev-skip-sector', () => {
+            if (!canUseDevTools()) return;
             if (this.currentState !== STATE.MAP && this.currentState !== STATE.COMBAT) return;
             this.sector = Math.min(5, (this.sector || 1) + 1);
             this.bossDefeated = false;
@@ -1124,6 +1114,7 @@ const Game = {
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, 60, `SECTOR ${this.sector}`, COLORS.PURPLE);
         });
         attachButtonEvent('btn-dev-kill-enemy', () => {
+            if (!canUseDevTools()) return;
             if (this.enemy && this.enemy.currentHp > 0) {
                 this.enemy.currentHp = 0;
                 this.winCombat();
@@ -1307,7 +1298,7 @@ const Game = {
         this.canvas.addEventListener('touchcancel', cancelCanvasLp);
 
         const handleInteraction = (e) => {
-             if (this.inputCooldown > 0) return;
+             if (this.inputCooldown > 0 || this._stagedOnboarding) return;
 
              // Suppress the click that fires after a long-press tooltip
              // resolved — the player wanted to READ, not commit an
@@ -1415,12 +1406,14 @@ const Game = {
         // document) doesn't pop the next tutorial beat off the same
         // tap that resolved the QTE.
         document.addEventListener('pointerdown', (e) => {
-            if (this.paused || document.hidden) return;
+            if (this.paused || document.hidden || e.isPrimary === false || e.button > 0) return;
             if (!this.qte || !this.qte.active) return;
             // Skip if the press is on the storyboard slate (its own
             // tap-to-continue handler) or on a settings overlay button.
             const t = e.target;
             if (t && t.closest && (t.closest('#breakout-storyboard') || t.closest('#modal-settings'))) return;
+            if (this._stagedOnboarding && (this._isCombatHelpOpen()
+                || t?.closest?.('button, input, select, textarea, a[href]'))) return;
             this.checkQTE();
             // Prevent the same tap from being read by other capture-
             // phase document handlers (Breakout tap-advance) or by
@@ -1435,6 +1428,7 @@ const Game = {
         };
         window.addEventListener('pointermove', (e) => {
             if (this.dragState.active && this.dragState.ghostElement) {
+                if (this.dragState.pointerId !== e.pointerId) return;
                 if(e.cancelable) e.preventDefault();
                 const cx = e.clientX;
                 const cy = e.clientY;
@@ -1478,7 +1472,7 @@ const Game = {
         }, { passive: false });
 
         window.addEventListener('pointerup', (e) => {
-            if (this.dragState.active) {
+            if (this.dragState.active && this.dragState.pointerId === e.pointerId) {
                 const coords = getLogicCoords(e);
                 this.mouseX = coords.x;
                 this.mouseY = coords.y;
@@ -1489,7 +1483,7 @@ const Game = {
         });
         
         window.addEventListener('pointercancel', (e) => {
-            if (this.dragState.active) {
+            if (this.dragState.active && this.dragState.pointerId === e.pointerId) {
                 this._cancelDrag();
             }
         });
@@ -2133,7 +2127,9 @@ const Game = {
 startDrag(e, die, el) {
         // NEW: Check Input Lock
         if (this.inputLocked || this._endTurnRunning || this._combatActionDepth > 0
-            || this.paused || document.hidden) return;
+            || this.paused || document.hidden || e.isPrimary === false || e.button > 0) return;
+        if (this._stagedOnboarding && (this._isCombatHelpOpen() || this._rerollTimeout != null
+            || (!Breakout.canUseDie(die) && !Breakout.canSelectDie(die)))) return;
         // 1. Prevent default browser behavior (scrolling/zooming)
         if (e.cancelable) e.preventDefault();
         
@@ -2143,6 +2139,7 @@ startDrag(e, die, el) {
         this._cancelDrag();
         
         this.dragState.active = true;
+        this.dragState.pointerId = e.pointerId;
         this.dragState.die = die;
         this.dragState.dieElement = el;
         
@@ -2211,7 +2208,36 @@ startDrag(e, die, el) {
     _canSelectDie(die) {
         // Locking a useful die is free, even when its eventual reroll will
         // cost HP or use a class token. Only rerollDice commits that cost.
-        return !!die && !die.used && (this.currentState !== STATE.BREAKOUT || Breakout.allowsFeature('reroll'));
+        return !!die && !die.used && (!this._stagedOnboarding || (!this.inputLocked && !this.qte?.active
+            && !this._endTurnRunning && this._combatActionDepth === 0 && !this.paused && !document.hidden
+            && !this._isCombatHelpOpen() && this._rerollTimeout == null && Breakout.canSelectDie(die)));
+    },
+
+    _toggleDieSelection(die) {
+        if (!this._canSelectDie(die)) return false;
+        die.selected = !die.selected;
+        Breakout.notify('die_selected', { slot: this._dieSlot(die.type), selected: die.selected });
+        this.renderDiceUI();
+        return true;
+    },
+
+    _syncFirstLaunchDice() {
+        if (!this._stagedOnboarding) return;
+        for (const el of document.querySelectorAll('#dice-container .die')) {
+            const die = this.dicePool[Number(el.dataset.dieId)];
+            if (!die) continue;
+            const canKeep = !die.used && Breakout.canSelectDie(die);
+            el.setAttribute('aria-disabled', String(die.used || (!canKeep && !Breakout.canUseDie(die))));
+            if (canKeep) {
+                el.tabIndex = 0;
+                el.setAttribute('role', 'button');
+                el.setAttribute('aria-pressed', String(die.selected));
+            } else {
+                el.removeAttribute('tabindex');
+                el.removeAttribute('role');
+                el.removeAttribute('aria-pressed');
+            }
+        }
     },
 
     _firstLaunchDropCorrection(die) {
@@ -2231,6 +2257,7 @@ startDrag(e, die, el) {
         if (drag.dieElement) drag.dieElement.style.opacity = '1';
         drag.ghostElement?.remove?.();
         drag.active = false;
+        drag.pointerId = undefined;
         drag.die = null;
         drag.dieElement = null;
         drag.ghostElement = null;
@@ -2242,7 +2269,8 @@ startDrag(e, die, el) {
         TooltipMgr.hide();
 
         if (!this.dragState.active) return;
-        if (e?.type === 'pointercancel' || e?.type === 'touchcancel' || this.paused || document.hidden) {
+        if (e?.type === 'pointercancel' || e?.type === 'touchcancel' || this.paused || document.hidden
+            || (this._stagedOnboarding && this._isCombatHelpOpen())) {
             this._cancelDrag();
             return;
         }
@@ -2300,11 +2328,7 @@ startDrag(e, die, el) {
         if (dist < 10) {
             // Tap, not drag — toggle selection. Snap ghost back since no use happened.
             snapBackGhost();
-            const die = this.dragState.die;
-            if (this._canSelectDie(die)) {
-                die.selected = !die.selected;
-                Breakout.notify('die_selected', { slot: this._dieSlot(die.type), selected: die.selected });
-                this.renderDiceUI();
+            if (this._toggleDieSelection(this.dragState.die)) {
                 AudioMgr.playSound('click');
             }
         } else {
@@ -2312,6 +2336,14 @@ startDrag(e, die, el) {
             // Pass the die explicitly and clear drag state immediately to prevent re-entry
             const dieToUse = this.dragState.die;
             const elToUse = this.dragState.dieElement;
+
+            if (this._stagedOnboarding && !Breakout.canUseDie(dieToUse)) {
+                this.dragState.active = false;
+                this.dragState.die = null;
+                snapBackGhost();
+                this.dragState.dieElement = null;
+                return;
+            }
 
             this.dragState.active = false;
             this.dragState.die = null;
@@ -2327,9 +2359,16 @@ startDrag(e, die, el) {
                 const cRect = this.canvas.getBoundingClientRect();
                 inPlayArea = clientX >= cRect.left && clientX <= cRect.right
                           && clientY >= cRect.top  && clientY <= cRect.bottom;
+                if (this._stagedOnboarding) {
+                    inPlayArea &&= this.mouseY > (this.enemy.y + this.player.y) / 2
+                        && this.mouseY < this.player.y + this.player.radius;
+                }
             }
 
-            if (target || (isMinionDie && inPlayArea)) {
+            const canDrop = this._stagedOnboarding
+                ? (isMinionDie ? !target && inPlayArea : this._isValidDropEntity(dieToUse, target))
+                : target || (isMinionDie && inPlayArea);
+            if (canDrop) {
                 // Valid drop — animate the ghost into the target with a brief
                 // scale bounce so the drop has a satisfying "snap" before the
                 // hit VFX takes over. Empty target (MINION summon to any slot)
@@ -3859,7 +3898,7 @@ startQTE(type, x, y, callback, opts) {
         const _hud = document.getElementById('hud');
         if (_hud) _hud.classList.add('hidden');
         const _settings = document.getElementById('modal-settings');
-        if (_settings) _settings.classList.add('hidden');
+        if (_settings && !_settings.classList.contains('hidden')) this._closeSettings(false);
 
         // FIX: Force hide tutorial overlays to prevent blocking
         const _tOverlay = document.getElementById('tutorial-overlay');
@@ -5504,19 +5543,16 @@ startQTE(type, x, y, callback, opts) {
         });
 
         PLAYER_CLASSES.forEach(cls => {
-            const div = document.createElement('div');
-            div.className = 'char-card';
-            div.dataset.classId = cls.id;
-            // Wrap the class name in a marquee-capable inner span. If the
-            // text overflows its box we toggle the scroll class after
-            // layout. data-name carries the text into the CSS ::after
-            // pseudo so the marquee can render a seamless second copy.
-            div.innerHTML = `
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'char-card';
+            card.dataset.classId = cls.id;
+            card.innerHTML = `
                 <canvas class="char-preview" data-class-id="${cls.id}" width="240" height="240" aria-hidden="true"></canvas>
-                <div class="char-name"><span class="char-name-inner" data-name="${cls.name}">${cls.name}</span></div>
+                <span class="char-name">${cls.name}</span>
             `;
-            div.onclick = () => this.openCharDetail(cls);
-            grid.appendChild(div);
+            card.onclick = () => this.openCharDetail(cls);
+            grid.appendChild(card);
         });
 
         // Paint each class preview exactly once into its canvas. drawEntity is
@@ -5526,41 +5562,6 @@ startQTE(type, x, y, callback, opts) {
             this._paintCharPreview(canvas);
         });
 
-        // Character-name marquee — enable scroll on every card whose text
-        // doesn't fit its wrapper. Runs on multiple cadences because the
-        // char-select screen uses stagger-in transforms that may be in
-        // flight when renderCharSelect returns; if we check once too
-        // early, every card reports clientWidth = 0 (display:none during
-        // state transition) and nothing scrolls.
-        const checkNames = () => {
-            const cards = document.querySelectorAll('#screen-char-select .char-card');
-            if (!cards.length) return false;
-            let anyChecked = false;
-            cards.forEach(card => {
-                const wrap = card.querySelector('.char-name');
-                const inner = card.querySelector('.char-name-inner');
-                if (!wrap || !inner) return;
-                // Wrapper hidden — measurement useless, try again later.
-                if (wrap.clientWidth <= 0) return;
-                anyChecked = true;
-                if (inner.scrollWidth > wrap.clientWidth + 1) {
-                    inner.classList.add('char-name-inner--scroll');
-                } else {
-                    inner.classList.remove('char-name-inner--scroll');
-                }
-            });
-            return anyChecked;
-        };
-        // Retry ladder: rAF, 100 ms, 300 ms, 600 ms — catches the marquee
-        // regardless of when the screen finishes its entry transition.
-        requestAnimationFrame(() => {
-            if (checkNames()) return;
-            setTimeout(() => { if (checkNames()) return;
-                setTimeout(() => { if (checkNames()) return;
-                    setTimeout(checkNames, 300);
-                }, 200);
-            }, 100);
-        });
     },
 
     // Bake a class preview into an offscreen cache keyed by classId+size.
@@ -6563,10 +6564,14 @@ triggerPhaseGlitch() {
         const tabs = modal.querySelectorAll('.glossary-tab');
         tabs.forEach(b => b.classList.toggle('active', b.dataset.tab === initialTab));
         this._renderGlossaryTab(initialTab);
+        document.getElementById('btn-glossary-close')?.focus({ preventScroll: true });
     },
     _closeGlossary() {
         const modal = document.getElementById('modal-glossary');
         if (modal) modal.classList.add('hidden');
+        if (!document.getElementById('modal-settings')?.classList.contains('hidden')) {
+            document.getElementById('btn-glossary')?.focus({ preventScroll: true });
+        }
     },
     _renderGlossaryTab(tab) {
         const body = document.getElementById('glossary-body');
@@ -6768,6 +6773,51 @@ triggerPhaseGlitch() {
     // Order matters: hack minigame goes first because it's the only
     // overlay where dismiss has special "abort" semantics, and a player
     // stuck in a maze should always be able to back out.
+    _openSettings(trigger) {
+        const modal = document.getElementById('modal-settings');
+        if (!modal) return false;
+        if (!modal.classList.contains('hidden')) return true;
+
+        const hasActiveRun = this._isInActiveRun() && !!this.player;
+        const hasSavedRun = !this._firstLaunchSession && !!this._readSaveRaw();
+        const saveActions = document.getElementById('settings-save-actions');
+        if (saveActions) saveActions.hidden = !hasActiveRun;
+        const abandonActions = document.getElementById('settings-abandon-actions');
+        if (abandonActions) {
+            abandonActions.hidden = !!this._firstLaunchSession
+                || this._sharedGauntletStarted || (!hasActiveRun && !hasSavedRun);
+        }
+        const dev = document.getElementById('settings-tab-dev');
+        if (dev) {
+            dev.hidden = !this._debugToolsEnabled || !!this._firstLaunchSession || !!this._sharedGauntletStarted;
+            if (dev.hidden && dev.classList.contains('active')) document.getElementById('settings-tab-audio')?.click();
+        }
+        document.getElementById('reset-progress-confirm')?.classList.add('hidden');
+
+        this._settingsTrigger = trigger;
+        modal.classList.remove('hidden');
+        // A fading modal may begin as display:none. Focus its close control
+        // after styles have applied, provided it is still the topmost panel.
+        requestAnimationFrame(() => {
+            if (!modal.classList.contains('hidden') && !modal.contains(document.activeElement)
+                && [trigger, document.body].includes(document.activeElement)) {
+                document.getElementById('btn-resume')?.focus({ preventScroll: true });
+            }
+        });
+        return true;
+    },
+
+    _closeSettings(restoreFocus = true) {
+        const modal = document.getElementById('modal-settings');
+        if (!modal || modal.classList.contains('hidden')) return false;
+        modal.classList.add('hidden');
+        if (restoreFocus && this._settingsTrigger?.getClientRects().length) {
+            this._settingsTrigger.focus({ preventScroll: true });
+        }
+        this._settingsTrigger = null;
+        return true;
+    },
+
     dismissOpenOverlay() {
         if (Share.closeFallback()) return true;
         const cipherIntro = document.getElementById('cipher-intro');
@@ -6799,11 +6849,7 @@ triggerPhaseGlitch() {
             if (btn) btn.click(); else glossary.classList.add('hidden');
             return true;
         }
-        const settings = document.getElementById('modal-settings');
-        if (settings && !settings.classList.contains('hidden')) {
-            settings.classList.add('hidden');
-            return true;
-        }
+        if (this._closeSettings()) return true;
         const loadout = document.getElementById('loadout-modal');
         if (loadout && !loadout.classList.contains('hidden')) {
             const btn = document.getElementById('btn-loadout-close');
@@ -6843,38 +6889,33 @@ triggerPhaseGlitch() {
             && this.currentState !== STATE.GAMEOVER
             && this.currentState !== STATE.ENDING
             && this.currentState !== STATE.VICTORY;
-        if (inActiveRun) {
-            const settings = document.getElementById('modal-settings');
-            if (settings) {
-                settings.classList.remove('hidden');
-                return true;
-            }
-        }
+        if (inActiveRun) return this._openSettings(document.activeElement);
         return false;
     },
 
     bindKeyboardShortcuts() {
         window.addEventListener('keydown', (e) => {
-            // Don't interfere when user is typing in inputs or modal is blocking
-            if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
-
             // Escape → close the topmost modal in priority order, or open
             // settings if nothing else is open. Routes through the shared
             // dismissOpenOverlay() so ESC, edge-swipe, and Android back
             // all behave identically.
             if (e.key === 'Escape') {
+                if (e.repeat) return;
                 if (this.dismissOpenOverlay()) { e.preventDefault(); return; }
-                const modal = document.getElementById('modal-settings');
-                if (modal) modal.classList.remove('hidden');
+                this._openSettings(document.activeElement);
                 e.preventDefault();
                 return;
             }
 
+            const focused = document.activeElement;
+            if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey || this._isCombatHelpOpen()
+                || focused?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
             // Combat-only shortcuts (incl. Sector 0 Breakout, which uses
             // the combat engine).
             if (this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT && this.currentState !== STATE.BREAKOUT) return;
 
             if (e.key === ' ' || e.code === 'Space') {
+                if (focused?.closest('button, [role="button"]')) return;
                 // Space → end turn
                 const btn = document.getElementById('btn-end-turn');
                 if (btn && !btn.disabled) btn.click();
@@ -6887,15 +6928,14 @@ triggerPhaseGlitch() {
             } else if (e.key >= '1' && e.key <= '6') {
                 // Number keys → toggle die selection
                 const idx = parseInt(e.key, 10) - 1;
-                const die = this.dicePool && this.dicePool[idx];
-                if (this._canSelectDie(die)) {
-                    die.selected = !die.selected;
-                    Breakout.notify('die_selected', { slot: this._dieSlot(die.type), selected: die.selected });
-                    this.renderDiceUI();
-                }
+                this._toggleDieSelection(this.dicePool?.[idx]);
                 e.preventDefault();
             }
         });
+    },
+
+    _isCombatHelpOpen() {
+        return !!document.querySelector('#modal-settings:not(.hidden), #modal-glossary:not(.hidden)');
     },
 
     bindTabVisibility() {
@@ -7197,6 +7237,7 @@ triggerPhaseGlitch() {
 
     // End-of-turn summary popup — DOM-based, ephemeral
     showTurnSummary() {
+        if (this._stagedOnboarding) return;
         const s = this.turnStats;
         if (!s) return;
         // Skip turns where literally nothing happened. Old gate only
@@ -9392,6 +9433,8 @@ triggerSystemCrash() {
         }
 
         this.map.currentIdx = 'start';
+        delete this.map.icedEdges;
+        if (this.sector === 2) this._applySectorMapSpecials();
     },
 
     // Challenge Mode map — fixed zig-zag chain. The run opens with a
@@ -9470,8 +9513,8 @@ triggerSystemCrash() {
     //   Sector 1 — Surveillance Camera Sweep (lazy: applied each visitNode)
     //   Sector 3 — Magma Rivers (apply HOT to 1-2 nodes at gen time)
     //   Sector 4 — Hive Corruption (lazy: applied each visitNode)
-    // Sector 2 (Iced Paths) and Sector 5 (Glitched Branches) deferred —
-    // both touch the connection graph and warrant a separate pass.
+    //   Sector 2 — Iced Paths (keep a traversable exit from every node)
+    //   Sector 5 — Glitched Branches
     _applySectorMapSpecials() {
         if (!this.map || !this.map.nodes) return;
         if (this.sector === 3) {
@@ -9509,7 +9552,7 @@ triggerSystemCrash() {
             });
             const candidates = [];
             this.map.nodes.forEach(src => {
-                if (src.type === 'start' || src.type === 'shop'
+                if (src.connections.length < 2 || src.type === 'start' || src.type === 'shop'
                     || src.type === 'rest' || src.type === 'elite') return;
                 (src.connections || []).forEach(tid => {
                     const tgt = this.map.nodes.find(n => n.id === tid);
@@ -9517,14 +9560,16 @@ triggerSystemCrash() {
                     if (tgt.type === 'boss' || tgt.type === 'shop'
                         || tgt.type === 'rest' || tgt.type === 'elite') return;
                     if ((inboundCount.get(tid) || 0) <= 1) return;
-                    candidates.push({ from: src.id, to: tid });
+                    candidates.push({ source: src, to: tid });
                 });
             });
             const iceCount = Math.min(candidates.length, 1 + Math.floor(Math.random() * 2));
             for (let i = 0; i < iceCount; i++) {
                 const idx = Math.floor(Math.random() * candidates.length);
                 const pick = candidates.splice(idx, 1)[0];
-                if (pick) this.map.icedEdges.add(`${pick.from}|${pick.to}`);
+                const source = pick.source;
+                const open = source.connections.filter(id => !this.map.icedEdges.has(`${source.id}|${id}`));
+                if (open.length > 1) this.map.icedEdges.add(`${source.id}|${pick.to}`);
             }
         }
         if (this.sector === 5) {
@@ -10141,7 +10186,11 @@ triggerSystemCrash() {
 
         // Group nodes by layer for richer typed icons + shifting indicator.
         this.map.nodes.forEach((node, idx) => {
-            const el = document.createElement('div');
+            const available = node.status === 'available';
+            const frozen = available && this.map.icedEdges instanceof Set
+                && this.map.icedEdges.has(`${currentNodeId}|${node.id}`);
+            const el = document.createElement(available ? 'button' : 'div');
+            if (available) el.type = 'button';
             const isCurrent = node.id === currentNodeId && node.status === 'completed';
             // Per-sector map specials (Part 30.4) — append the marker
             // class so CSS can layer the sector-themed decoration on
@@ -10153,6 +10202,7 @@ triggerSystemCrash() {
                 (node.infested ? ' map-special-infested' : '');
             const extraClass = (node.shifting ? ' shifting' : '') + (node.justShifted ? ' just-shifted' : '') + sectorSpecialClass;
             el.className = `map-node-abs ${node.status}${isCurrent ? ' current' : ''}${extraClass} node-entering`;
+            el.classList.toggle('path-frozen', frozen);
             el.style.left = `${mapX(node)}%`;
             el.style.top = `${node.y}%`;
             // Stagger the reveal based on node order.
@@ -10160,13 +10210,11 @@ triggerSystemCrash() {
             if (node.justShifted) setTimeout(() => el.classList.remove('just-shifted'), 1400);
 
             el.dataset.type = node.type;
-            el.innerHTML = `<span class="map-node-icon">${this.mapNodeSvg(node.type)}</span><span class="map-node-glow" aria-hidden="true"></span>`;
+            el.innerHTML = `<span class="map-node-icon" aria-hidden="true">${this.mapNodeSvg(node.type)}</span><span class="map-node-glow" aria-hidden="true"></span>`;
             if (isCurrent) el.innerHTML += `<div class="map-here-arrow">▾</div>`;
             if (node.shifting) el.innerHTML += `<div class="map-shift-ring"></div>`;
 
-            if(node.status === 'available') {
-                el.onclick = () => this.visitNode(node);
-            }
+            if (available) el.onclick = () => this.visitNode(node);
 
             // Tooltip prefixes — accumulate any active sector specials
             // so the player reads "WATCHED · COMBAT" / "HOT · EVENT"
@@ -10176,7 +10224,13 @@ triggerSystemCrash() {
             if (node.watched)  tipPrefix += 'WATCHED · ';
             if (node.hot)      tipPrefix += 'HOT (-5 HP) · ';
             if (node.infested) tipPrefix += 'INFESTED · ';
-            const tipText = tipPrefix + node.type.toUpperCase() + (node.status === 'available' ? '. Click to enter' : '');
+            const nodeLabel = tipPrefix + node.type.toUpperCase();
+            const tipText = frozen ? `FROZEN PATH · ${nodeLabel}` : nodeLabel + (available ? '. Select to enter' : '');
+            if (available) el.setAttribute('aria-label', frozen ? `Frozen path, ${nodeLabel}` : `Enter ${nodeLabel}`);
+            if (isCurrent) {
+                el.setAttribute('role', 'img');
+                el.setAttribute('aria-label', `You are here, ${nodeLabel}`);
+            }
             el.onmouseenter = (e) => TooltipMgr.show(tipText, e.clientX, e.clientY);
             el.onmouseleave = () => TooltipMgr.hide();
 
@@ -10289,7 +10343,7 @@ triggerSystemCrash() {
             : ['combat', 'elite', 'event', 'shop', 'rest', 'boss'];
         legend.innerHTML = types.map(t => `
             <span class="map-legend-item" data-type="${t}">
-                <span class="map-legend-icon">${this.mapNodeSvg(t)}</span>
+                <span class="map-legend-icon" aria-hidden="true">${this.mapNodeSvg(t)}</span>
                 ${t.toUpperCase()}
             </span>
         `).join('');
@@ -10313,6 +10367,8 @@ triggerSystemCrash() {
     },
 
     visitNode(node) {
+        if (this.currentState !== STATE.MAP || this._campaignCheckpoint
+            || node?.status !== 'available' || !this.map.nodes.includes(node)) return;
         if (this.pendingReward) { this.changeState(STATE.REWARD); return; }
         AudioMgr.playSound('click');
 
@@ -10328,8 +10384,7 @@ triggerSystemCrash() {
         if (this.map && this.map.icedEdges && this.map.icedEdges.size) {
             const edgeKey = `${this.map.currentIdx}|${node.id}`;
             if (this.map.icedEdges.has(edgeKey)) {
-                ParticleSys.createFloatingText(this.player.x, this.player.y - 100,
-                    'FROZEN PATH — FIND HEAT VENT', '#88eaff');
+                this.showHintToast?.('Frozen path. Take another route or look for a Frozen Vent.');
                 AudioMgr.playSound('defend');
                 return;
             }
@@ -10482,10 +10537,12 @@ triggerSystemCrash() {
     },
 
     handleRest(action) {
+        const rest = document.getElementById('screen-rest');
+        if (!rest?.classList.contains('active')) return;
         // Common actions for Sleep/Meditate hide the screen immediately
         if (action === 'sleep') {
-            document.getElementById('screen-rest').classList.remove('active');
-            document.getElementById('screen-rest').classList.add('hidden');
+            rest.classList.remove('active');
+            rest.classList.add('hidden');
             const healAmt = Math.floor(this.player.maxHp * 0.5);
             this.player.heal(healAmt);
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH/2, CONFIG.CANVAS_HEIGHT/2, "SYSTEM RESTORED", COLORS.NATURE_LIGHT);
@@ -10493,8 +10550,8 @@ triggerSystemCrash() {
             this.completeCurrentNode();
             this.renderMap();
         } else if (action === 'meditate') {
-            document.getElementById('screen-rest').classList.remove('active');
-            document.getElementById('screen-rest').classList.add('hidden');
+            rest.classList.remove('active');
+            rest.classList.add('hidden');
             this.player.addRelic({ id: 'reroll_chip', name: "Reroll Chip", desc: "+1 Reroll per turn.", icon: ICONS.metaReroll });
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH/2, CONFIG.CANVAS_HEIGHT/2, "FOCUS INCREASED", COLORS.MANA);
             AudioMgr.playSound('mana');
@@ -10509,8 +10566,8 @@ triggerSystemCrash() {
             const available = this._availableDiceUpgrades();
 
             if (available.length > 0) {
-                document.getElementById('screen-rest').classList.remove('active');
-                document.getElementById('screen-rest').classList.add('hidden');
+                rest.classList.remove('active');
+                rest.classList.add('hidden');
                 const up = available[Math.floor(gameplayRandom() * available.length)];
                 this.player.diceUpgrades.push(up);
                 const upName = (DICE_UPGRADES[up] && DICE_UPGRADES[up].name) || up;
@@ -10521,8 +10578,8 @@ triggerSystemCrash() {
             } else {
                 // NEW: All skills upgraded -> Access Shop Logic
                 // Hide rest screen
-                document.getElementById('screen-rest').classList.remove('active');
-                document.getElementById('screen-rest').classList.add('hidden');
+                rest.classList.remove('active');
+                rest.classList.add('hidden');
 
                 this._campaignCheckpoint = { kind: 'instance', nodeId: this.map.currentIdx, type: 'shop' };
                 this.generateShop();
@@ -10676,7 +10733,8 @@ triggerSystemCrash() {
     },
 
     _pickModule(item, card) {
-        if (!item || !this.player) return;
+        const pickScreen = document.getElementById('screen-module-pick');
+        if (!item || !this.player || !pickScreen?.classList.contains('active') || !pickScreen.contains(card)) return;
         AudioMgr.playSound('click');
         AudioMgr.playSound('upgrade', { volume: 0.75 });
         // Optimistic UI — fly the picked card toward the relic strip,
@@ -10686,11 +10744,8 @@ triggerSystemCrash() {
         }
         // Hide picker after the fly-to-strip kicks off so the animation
         // reads against the map backdrop, not a half-faded screen.
-        const pickScreen = document.getElementById('screen-module-pick');
-        if (pickScreen) {
-            pickScreen.classList.remove('active');
-            pickScreen.classList.add('hidden');
-        }
+        pickScreen.classList.remove('active');
+        pickScreen.classList.add('hidden');
         // Instant-effect items mirror the reward-screen handling so the
         // rest picker can also drop heals / max-hp bumps / mana boosts
         // when they show up in the pool.
@@ -11091,7 +11146,8 @@ triggerSystemCrash() {
 
             setCheck('chk-music', s.music);
             setCheck('chk-sfx', s.sfx);
-            setCheck('chk-godmode', s.godMode);
+            const godMode = this._debugToolsEnabled === true && s.godMode === true;
+            setCheck('chk-godmode', godMode);
             setCheck('chk-reduced-motion', s.reducedMotion);
             this.fastPhaseBanners = s.fastPhaseBanners === true;
             setCheck('chk-fast-phase-banners', this.fastPhaseBanners);
@@ -11148,7 +11204,7 @@ triggerSystemCrash() {
             this.damageNumberSize = s.dmgSize || 'medium';
             this.tutorialHintsEnabled = s.tutorialHints !== false;
             this.hapticsEnabled = s.haptics !== false;
-            this.godMode = !!s.godMode;
+            this.godMode = godMode;
 
             // Sync slider value displays
             const syncDisplay = (id, suffix = '') => {
@@ -11176,7 +11232,7 @@ triggerSystemCrash() {
     // older files run through _migrateSave() before being consumed. Keeps
     // mid-run saves forward-compatible across class-rework / new-feature
     // deploys without forcing the player to restart.
-    SAVE_SCHEMA_VERSION: 6,
+    SAVE_SCHEMA_VERSION: CAMPAIGN_SCHEMA_VERSION,
 
     // One campaign checkpoint. Historical slots stay available for recovery.
     CAMPAIGN_STATE_KEY: 'mvm_campaign_state_v1',
@@ -11311,7 +11367,11 @@ triggerSystemCrash() {
             encrypted: this.encryptedFiles,
             lore: this.unlockedLore,
             sector: this.sector,
-            map: this.map,
+            map: {
+                ...this.map,
+                ...(this.map.icedEdges ? { icedEdges: [...this.map.icedEdges] } : {}),
+                ...(this.map.glitchedEdges ? { glitchedEdges: [...this.map.glitchedEdges] } : {})
+            },
             currentIdx: this.map.currentIdx,
             bossDefeated: this.bossDefeated,
             challengeMode: !!this.challengeMode,
@@ -11418,6 +11478,16 @@ triggerSystemCrash() {
         {
             from: 5, to: 6,
             migrate(data) { data.checkpoint = null; }
+        },
+        {
+            from: 6, to: 7,
+            migrate(data) {
+                // Older saves wrote Sets as empty objects. Keep their
+                // existing routes open rather than guessing which edges froze.
+                for (const key of ['icedEdges', 'glitchedEdges']) {
+                    if (data.map?.[key] && !Array.isArray(data.map[key])) data.map[key] = [];
+                }
+            }
         }
         // Future migrations append here. Example:
         // { from: 2, to: 3, migrate(data) { data.player.bloodTier = data.player.bloodTier || 0; } }
@@ -11478,6 +11548,9 @@ triggerSystemCrash() {
 
             this.sector = data.sector || 1;
             this.map = data.map || { nodes: [], currentIdx: 'start' };
+            for (const key of ['icedEdges', 'glitchedEdges']) {
+                if (this.map[key]) this.map[key] = new Set(Array.isArray(this.map[key]) ? this.map[key] : []);
+            }
             this.map.currentIdx = data.currentIdx || 'start';
             this.bossDefeated = !!data.bossDefeated;
             // Fragments are run-only — saveGame writes them to the run
@@ -11681,6 +11754,7 @@ triggerSystemCrash() {
             ? event.classOptions[this.player.classId] : null;
         const renderable = classOpt ? [{ ...classOpt, _class: true }, ...event.options]
                                     : event.options;
+        let chosen = false;
 
         renderable.forEach((opt, idx) => {
             const btn = document.createElement('button');
@@ -11702,6 +11776,9 @@ triggerSystemCrash() {
                 ${isClassOpt ? '<span class="event-option-class-tag">CLASS</span>' : ''}
             `;
             btn.onclick = () => {
+                if (chosen || this.currentState !== STATE.EVENT || !opts.contains(btn)) return;
+                chosen = true;
+                for (const button of opts.querySelectorAll('button')) button.disabled = true;
                 const beforeFrags = this.techFragments || 0;
                 const msg = opt.effect(this);
 
@@ -11725,7 +11802,9 @@ triggerSystemCrash() {
 
                 this.completeCurrentNode();
 
-                setTimeout(() => this.changeState(STATE.MAP), 1000);
+                setTimeout(() => {
+                    if (this.currentState === STATE.EVENT && opts.contains(btn)) this.changeState(STATE.MAP);
+                }, 1000);
             };
             opts.appendChild(btn);
         });
@@ -12598,6 +12677,7 @@ triggerSystemCrash() {
     },
 
     leaveShop() {
+        if (this.currentState !== STATE.SHOP) return;
         AudioMgr.playSound('click');
         this.shopInventory = null; 
         this.completeCurrentNode(); // ADD THIS
@@ -12742,7 +12822,7 @@ triggerSystemCrash() {
                 // the next pane always opens at its top — without this, a
                 // long Chronicle scroll position bled into Cipher and made
                 // the DECRYPT FILE button render off-viewport on entry.
-                const screen = d.getElementById('screen-intel');
+                const screen = d.querySelector('#screen-intel .intel-scroll');
                 if (screen && screen.scrollTo) {
                     screen.scrollTo({ top: 0, behavior: 'auto' });
                 }
@@ -14096,7 +14176,7 @@ updateHexBreach(dt) {
                 }
             } else if (eventType === 'enemy_kill') {
                 // 40: cumulative kills across all runs hits 1000
-                this.cumulativeKills = (this.cumulativeKills || 0) + 1;
+                this.cumulativeKills = (this.cumulativeKills || 0) + (payload?.count ?? 1);
                 try { localStorage.setItem('mvm_cum_kills', String(this.cumulativeKills)); } catch (_) {}
                 if (this.cumulativeKills >= 1000) {
                     this._unlockHiddenLore(40, 'cumulative_kills_1000');
@@ -14204,8 +14284,9 @@ updateHexBreach(dt) {
         }
 
         const fast = this.fastPhaseBanners && opts.routine;
-        const duration = opts.duration ?? (fast ? 600 : 2200);
-        const exitMs = opts.exitMs ?? (fast ? 200 : 600);
+        const lesson = this._firstLaunchSession && opts.routine;
+        const duration = opts.duration ?? (fast ? 600 : lesson ? 900 : 2200);
+        const exitMs = opts.exitMs ?? (fast || lesson ? 200 : 600);
         AudioMgr.duck(0.12, duration + exitMs + 100);
         return new Promise(resolve => {
             const banner = document.getElementById('phase-banner');
@@ -17002,6 +17083,10 @@ async startTurn() {
     _isValidDropEntity(die, entity) {
         if (!die || !entity || entity.currentHp <= 0) return false;
         const slot = this._dieSlot(die.type);
+        if (this._stagedOnboarding) {
+            if (this._isAttackSlot(die.type)) return entity === this.enemy;
+            return (slot === 'defend' || slot === 'mana') && entity === this.player;
+        }
         const isEnemySide = (entity instanceof Enemy) ||
             (entity instanceof Minion && entity.isPlayerSide === false);
         const isPlayerSide = (entity instanceof Player) ||
@@ -17812,6 +17897,12 @@ async startTurn() {
 
             if(!die.used) {
                 el.onpointerdown = (e) => this.startDrag(e, die, el);
+                if (this._stagedOnboarding) {
+                    el.onkeydown = (e) => {
+                        if (e.repeat || (e.key !== 'Enter' && e.key !== ' ')) return;
+                        if (this._toggleDieSelection(die)) e.preventDefault();
+                    };
+                }
 
                 // For the class default-attack die, prefer its tier name over
                 // the raw 'SIGNATURE' type key. Non-signature dice prefer their
@@ -17904,16 +17995,13 @@ async startTurn() {
 
                 el.oncontextmenu = (e) => {
                     e.preventDefault();
-                    if (this._canSelectDie(die)) {
-                        die.selected = !die.selected;
-                        Breakout.notify('die_selected', { slot: this._dieSlot(die.type), selected: die.selected });
-                        this.renderDiceUI();
-                    }
+                    this._toggleDieSelection(die);
                 };
             }
             slot.appendChild(el);
             container.appendChild(slot);
         });
+        this._syncFirstLaunchDice();
         // Reroll badge shows remaining rerolls. For Annihilator, distinguishes
         // base rerolls from QTE-earned tokens (shown as "B+Q" when both exist)
         // so the player understands where each reroll came from. Gold tint +
@@ -18116,6 +18204,8 @@ async startTurn() {
     useDie(die, el, target) {
         if (this.inputLocked || this._endTurnRunning || this.qte?.active || this._combatActionDepth > 0) return;
         if (this.currentState === STATE.BREAKOUT && !Breakout.canUseDie(die)) return;
+        if (this._stagedOnboarding && (this.paused || document.hidden || this._isCombatHelpOpen()
+            || this._rerollTimeout != null || !this.dicePool.includes(die))) return;
         if (!this.player) return;
         const stopForPlayerDeath = () => {
             const revive = this._revivePending;
@@ -18134,8 +18224,7 @@ async startTurn() {
         const isUpgraded = this.player.hasDiceUpgrade(die.type);
         if (this._stagedOnboarding) {
             const slot = this._dieSlot(die.type);
-            const valid = slot === 'minion' ? !target
-                : this._isAttackSlot(die.type) ? target === this.enemy : target === this.player;
+            const valid = slot === 'minion' ? !target : this._isValidDropEntity(die, target);
             if (!valid) {
                 this._firstLaunchDropCorrection(die);
                 return;
@@ -18642,9 +18731,11 @@ async startTurn() {
                         // ("Precision Strike") also adds +3 Shield — desc
                         // promised it but the code never granted it.
                         if (this.enemy && this.enemy.nextIntents && this.enemy.nextIntents.some(i => i.type === 'attack' || i.type === 'multi_attack')) {
-                            this.rerolls = (this.rerolls || 0) + 1;
-                            this.updateHUD();
-                            ParticleSys.createFloatingText(this.player.x, this.player.y - 170, "+1 REROLL", "#00f3ff");
+                            if (!this._stagedOnboarding) {
+                                this.rerolls = (this.rerolls || 0) + 1;
+                                this.updateHUD();
+                                ParticleSys.createFloatingText(this.player.x, this.player.y - 170, "+1 REROLL", "#00f3ff");
+                            }
                             if (isUpgraded) {
                                 this.player.addShield(3);
                                 ParticleSys.createFloatingText(this.player.x, this.player.y - 200, "+3 SHIELD", COLORS.SHIELD);
@@ -18825,7 +18916,7 @@ async startTurn() {
                     if (this.player.currentHp <= 0) return;
                 }
                 // Combo: OVERFLOW — each MANA in an overflow-combo roll also grants a reroll.
-                if (this.comboOverflow) {
+                if (this.comboOverflow && !this._stagedOnboarding) {
                     this.rerolls += 1;
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "OVERFLOW +1 REROLL", COLORS.GOLD);
                     this.updateHUD && this.updateHUD();
@@ -19552,6 +19643,7 @@ async startTurn() {
     rerollDice() {
         if (this.inputLocked || this._endTurnRunning || this.qte?.active
             || this._combatActionDepth > 0 || this.paused || document.hidden) return;
+        if (this._stagedOnboarding && (this._rerollTimeout != null || this._isCombatHelpOpen())) return;
         if (this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT
             && this.currentState !== STATE.BREAKOUT) return;
         if (this.currentState === STATE.BREAKOUT && !Breakout.canReroll()) return;
@@ -22850,6 +22942,7 @@ drawEffects() {
 
     async endTurn() {
       if (this.currentState === STATE.BREAKOUT && !Breakout.canEndTurn()) return;
+      if (this._stagedOnboarding && (this._rerollTimeout != null || this._isCombatHelpOpen())) return;
       // Reject endTurn calls that land too soon after combat start or while
       // a previous endTurn is already running the enemy phase. Fixes a
       // mobile bug where the same tap that picked the map node leaked
@@ -22863,6 +22956,10 @@ drawEffects() {
       if (this._combatStartedAt && (Date.now() - this._combatStartedAt) < 500) return;
       if (this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT && this.currentState !== STATE.BREAKOUT) return;
       this._endTurnRunning = true;
+      if (this.dicePool.some(die => die.selected)) {
+        this.dicePool.forEach(die => { die.selected = false; });
+        this.renderDiceUI();
+      }
       // v1.9.0 — Archivist time-control: hide the overlay the moment the
       // turn ends so the countdown doesn't sit stuck during the enemy
       // phase. Budget itself is preserved (keepBudget) so next turn
@@ -24129,19 +24226,6 @@ drawEffects() {
             mechPillEnd.removeAttribute('title');
             mechPillEnd.onmouseenter = mechPillEnd.onmouseleave = mechPillEnd.ontouchstart = null;
         }
-        // Track the kill so the next time the player meets this enemy the
-        // briefing shows "Encountered N times" and achievements can fire.
-        if (this.enemy && this.enemy.name && this.currentState !== STATE.TUTORIAL_COMBAT) {
-            const _asc = this._getRunAscension();
-            Intel.recordKill(this.enemy.name, this.sector, _asc);
-            // Also log any enemy-side minion kills for regular combats so
-            // the total-kill counter climbs realistically.
-            if (Array.isArray(this.enemy.minions)) {
-                this.enemy.minions.forEach(m => {
-                    if (m && m.name && m.currentHp <= 0) Intel.recordKill(m.name, this.sector, _asc);
-                });
-            }
-        }
         Analytics.emit('combat_end', {
             won: true,
             sector: this.sector,
@@ -24169,6 +24253,23 @@ drawEffects() {
                 await this.sleep(150);
             }
             if (!continueWin()) return;
+        }
+        // Record permanent kill progress after the last shared cinematic.
+        // Refreshing earlier restarts the fight without crediting it twice.
+        if (this.currentState !== STATE.TUTORIAL_COMBAT && enemy.name) {
+            const ascension = this._getRunAscension();
+            Intel.recordKill(enemy.name, this.sector, ascension);
+            for (const minion of enemy.minions || []) {
+                if (minion?.name && minion.currentHp <= 0) Intel.recordKill(minion.name, this.sector, ascension);
+            }
+            const entry = this._encounterCheckpoint;
+            if (entry?.gen === gen && entry.player === player) {
+                const kills = (this.runStats?.kills || 0) - (entry.data.runStats?.kills || 0);
+                if (kills > 0) {
+                    this._checkHiddenLoreTriggers('enemy_kill', { count: kills });
+                    Achievements.unlock('FIRST_KILL');
+                }
+            }
         }
         // Achievements: boss + run-completion checks (eligible only outside tutorial)
         if (this.currentState !== STATE.TUTORIAL_COMBAT && this.enemy) {
@@ -26040,11 +26141,7 @@ drawEffects() {
         };
 
         restore(btnReroll, () => this.rerollDice());
-        restore(btnEnd, () => {
-            this.dicePool.forEach(d => d.selected = false);
-            this.renderDiceUI();
-            this.endTurn();
-        });
+        restore(btnEnd, () => this.endTurn());
     },
     
     // Retry the run with the same class (skip character select)

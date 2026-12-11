@@ -368,6 +368,30 @@
     --bracket-color: rgba(74, 216, 255, 0.95);
     --bracket-glow:  rgba(74, 216, 255, 0.65);
     filter: drop-shadow(0 0 8px var(--bracket-glow));
+    z-index: 12;
+    padding: 0;
+    touch-action: manipulation;
+}
+#screen-map .map-node-abs.available:focus-visible {
+    outline: 2px solid #eafaff;
+    outline-offset: 2px;
+}
+#screen-map .map-node-abs.path-frozen {
+    --bracket-color: rgba(168, 207, 246, 0.7);
+    --bracket-glow: rgba(168, 207, 246, 0.28);
+}
+#screen-map .map-node-abs.path-frozen::before {
+    content: '❄';
+    inset: 0;
+    z-index: 3;
+    display: grid;
+    place-items: start end;
+    padding-right: 3px;
+    border: 0;
+    animation: none;
+    color: #e4f4ff;
+    font: bold 1rem/1 system-ui, sans-serif;
+    text-shadow: 0 0 4px #0a2036;
 }
 #screen-map .map-node-abs.current {
     --bracket-color: rgba(255, 215, 106, 1);
@@ -377,6 +401,13 @@
 #screen-map .map-node-abs.locked {
     --bracket-color: rgba(120, 130, 150, 0.45);
     opacity: 0.55;
+}
+#screen-map .map-route-help {
+    position: relative;
+    margin: 0;
+    color: var(--ui-text-90);
+    text-align: center;
+    font: 600 var(--text-sm)/1.25 var(--font-main);
 }
 
 
@@ -388,6 +419,11 @@
  * treatment too.
  * ────────────────────────────────────────────────────────── */
 #modal-glossary .glossary-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+    flex: none;
+    overflow: visible;
     border-bottom: 1px solid rgba(74, 216, 255, 0.22);
     padding-bottom: var(--ui-space-2);
     margin-bottom: var(--ui-space-3);
@@ -399,7 +435,6 @@
     --bracket-len: 8px;
     --bracket-thickness: 1.5px;
     --bracket-pad: 2px;
-    flex: 1 1 0;
     min-width: 0;
     background:
         linear-gradient(var(--bracket-color), var(--bracket-color))
@@ -418,11 +453,11 @@
     border: none !important;
     border-radius: 0 !important;
     box-shadow: none !important;
-    color: rgba(255, 255, 255, 0.55);
-    font-family: var(--ui-font-tech);
-    font-size: 0.66rem;
-    letter-spacing: 0.14em;
-    padding: var(--ui-space-2) var(--ui-space-1);
+    color: var(--ui-text-90);
+    font: 700 var(--text-sm)/1.15 var(--font-main);
+    letter-spacing: 0.045em;
+    padding: var(--ui-space-1);
+    white-space: normal;
     text-transform: uppercase;
     transition: color 0.2s, background 0.2s, filter 0.2s;
 }
