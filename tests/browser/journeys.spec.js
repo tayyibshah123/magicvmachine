@@ -113,7 +113,11 @@ for (const width of [360, 390]) {
     await expectTutorialSpotlight(page, testInfo, '#btn-end-turn', 'end-turn-highlight-' + width);
     const coach = page.locator('#first-launch-coach');
     await expect(coach).toContainText('Press END TURN');
-    await tap(page, '#btn-end-turn');
+    await expect.poll(async () => {
+      const turn = await readState(page);
+      return turn.canEndTurn && !turn.locked && !turn.paused && !turn.running && !turn.depth && !turn.qte;
+    }).toBe(true);
+    await page.getByRole('button', { name: 'End turn', exact: true }).tap();
     await expect(page.locator('#phase-banner')).toHaveClass(/active/);
     const phasePlacement = await page.evaluate(() => {
       const box = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
