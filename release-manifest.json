@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-11T01:53:17.756Z",
+  "generatedAt": "2026-12-11T09:39:54.651Z",
   "editions": {
     "stable": {
-      "version": "1.10.1",
+      "version": "1.10.2",
       "cachePrefix": "mvm-stable-shell-v",
-      "commit": "ffdb0e27f7412b6598e5c739e70c6cc85fb397f0",
-      "bundleFingerprint": "a31a11b6d5a45e2bfa12a3e7580e6b4fbe839e45ab1cf35fd015b512ce9fe2b2",
+      "commit": "ec50043130147a832b607beed9842b1a0db9e2af",
+      "bundleFingerprint": "1315242c5783129413d3c3ea52cbfe0c73b283ddb9b04e20124fe1f4914a59ce",
       "path": "./"
     }
   },
@@ -33,7 +33,7 @@
     "music/synth3.ogg": "ea9aa0f67e149651e42be98509c99c31bfe9540bf38def90c7361f87ce544dc8",
     "music/synth4.m4a": "8ae1d646cff854a309ebcf7b2c9f7fe6d4c6d211915fcdc04730866637ab4aa9",
     "music/synth4.ogg": "371b27473af497528fa47f3d32789fb8fba08be552eca008e13653cb5e089d82",
-    "service-worker.js": "5ff09ebce6aedf739010348bf6567de4d9135b444d7e8618cc221001f5c5e845",
+    "service-worker.js": "8b64b69f50491c92b7e420c14ca6bf6b97f37552e276b7edf54192d772f97dd2",
     "sfx/attack.m4a": "d573754931e4994f26e8b7550d5ebbe571191ee909eacb9c391b2ed98fe876c4",
     "sfx/attack.ogg": "e5e0b6ccc4d5720c8174a3e5b7cc6f9be3057352a89cbb2e99a00efc6fe5cc11",
     "sfx/beam.m4a": "3dbb08cb22693401d8764b2ecabf5ea3fd3092832ebfbc79e78092c8ab9a3a86",
@@ -96,13 +96,13 @@
     "src/entities/entity.js": "f9b86498741c2bb12d256bb25e49af0db6a79b85cf21f1f8604b1bc81231a099",
     "src/entities/minion.js": "afe0c8deb72c746d95651e8cd08c00bc290decc2c3145431ae4af9051d539cbb",
     "src/entities/player.js": "414e8ebf083d6a6dfe55225384be46861e136b3bc6d598975a9dc69fd079a670",
-    "src/game.js": "1d59abea738a9b83ebb884fb2b5c072bc141b81a1fcf47542cae12f60232bc0a",
+    "src/game.js": "aa7c6100c9ae01649e770fb0c130c2661f98d337e3c8ee4fb03e1e37fbd74147",
     "src/services/achievements.js": "fb8a6e7de9326f22a0c094548352e6dc7d48a9d6dc44c919696377d9707cbaf3",
     "src/services/analytics.js": "22a1299b5f9f235ebc36c4a9fa9f3824b7a8abc767e211ca09851bbdfd8f3a39",
     "src/services/ascension.js": "cacc682c4754fdf80390f18dd9c0ef95fde38962f0948c91e091eb68c9678524",
     "src/services/assist.js": "c4b7e35cf66486bd603db21636efa162ef02ea289993475da9126d139d8bcb21",
     "src/services/boss-minion-roster.js": "b6a69adbe3b80ecab212ceab71a39e9ff0db70e7b63b8a126aa0cd933b604391",
-    "src/services/breakout.js": "c439b68a96bc5eb22e20aca53531d139302d8112bd42652c44e20d0a909861b7",
+    "src/services/breakout.js": "7dfe610d68bd7e9721835f8e22c5e3889f45a0abde583d21fe0fd033b6951c08",
     "src/services/canvas-cache.js": "d082046f14b883f32e2519a70ad666866be178aaeed0546713a2873d14be630b",
     "src/services/class-briefing.js": "33cc1ea0adb1096d71c47b82f5a301a8d46b93117ddb6aed06d4b59d5f49805e",
     "src/services/class-vfx.js": "1a7072c25f9722525663cecad3eab8ce324d9f965fda926de35c82e299b7e8ef",
@@ -115,7 +115,7 @@
     "src/services/dailies.js": "eb58208152f8d18dbf2cb6da1a096d427cb8c927a8db61e4c1d8a509d8215599",
     "src/services/diag.js": "4d803e173b9a6e6b2ce3790c161f363003eb63a750f09df317e0eedda91ed4a6",
     "src/services/edition-storage.js": "6113226fadf4e7343ae8557589227477641d8ad78834227697b89c2de24da01d",
-    "src/services/first-launch.js": "01cef9bc9e9a73211a55af626cbab073bf08a578cb9a7a8a24a61dc319d84c51",
+    "src/services/first-launch.js": "45e050ee32f763d38725fd1addf9392aa4368e50659cf7e0f0206654d93dda01",
     "src/services/fps-hud.js": "117e3cea127e935a5914bb67ff9224b3f51cc6ec2fd5963dbc2e977f296a8e32",
     "src/services/gauntlet-preset.js": "f7cacd5d98caf1ca6cd8768aa4d24759fd0e4eeb356780f4891504ca3957b655",
     "src/services/gesture.js": "454c79ab70307878f99e2058987aac52c28108e02c385f45aee40ed50a77f423",
@@ -154,7 +154,7 @@
     "src/ui/icons.js": "fa3516748bd76420c317af0cb4d35e3948572b526be28c249adeee184c6f195e",
     "src/ui/intel-modal.js": "1af6ee71cc93cd086983041598f66f943706eadfb2a760067ea2a1e1052cf84b",
     "src/ui/tooltip.js": "5474100db556ceec172130466c2815c72c192923d6ec1dd1cecd987f3c4da1a7",
-    "src/version.js": "6790cefe861a5134ab0ac25cb702b986460940ad364f0ea9fa13233d27da22d4",
-    "style.css": "59ef1113e72564ee7cb492d45f45db9f98afac20459659ab9a7d95678bb20bdf"
+    "src/version.js": "aed7cd7833f5e3cb1fdfade302ba3b26e36087769aef0bf4352084bc1ad17b8b",
+    "style.css": "93f76b5d8e6da8fc9f635be6ad0120df32012e3694ccde588d0e2f3e718e4c49"
   }
 }

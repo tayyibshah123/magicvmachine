@@ -215,8 +215,13 @@ export const FirstLaunch = {
         const card = document.createElement('section');
         card.id = 'first-launch-coach';
         card.setAttribute('aria-label', 'Current lesson');
-        card.append(text('h2', 'first-launch-title', title), text('p', 'first-launch-story', story),
+        const instructions = document.createElement('div');
+        instructions.className = 'first-launch-instructions';
+        instructions.append(text('h2', 'first-launch-title', title), text('p', 'first-launch-story', story),
             text('p', 'first-launch-action', action));
+        card.append(instructions);
+        const controls = document.createElement('div');
+        controls.className = 'first-launch-controls';
         if (canContinue) {
             const next = text('button', 'btn primary', 'CONTINUE');
             next.id = 'first-launch-continue';
@@ -226,14 +231,15 @@ export const FirstLaunch = {
                 next.disabled = true;
                 onContinue?.();
             };
-            card.append(next);
+            controls.append(next);
         }
         if (game._firstLaunchReplay) {
             const exit = text('button', 'first-launch-exit', 'EXIT PRACTICE');
             exit.type = 'button';
             exit.onclick = () => this.exit();
-            card.append(exit);
+            controls.append(exit);
         }
+        if (controls.childElementCount) card.append(controls);
         host.append(card);
     },
 
@@ -244,7 +250,7 @@ export const FirstLaunch = {
         if (!feedback) {
             feedback = text('p', 'first-launch-feedback', '');
             feedback.setAttribute('role', 'status');
-            card.append(feedback);
+            card.querySelector('.first-launch-instructions').append(feedback);
         }
         const destination = target === 'enemy' ? 'the enemy above' : target === 'ally' ? 'your ally'
             : target === 'player' ? 'your operator below' : target || 'the highlighted target';
