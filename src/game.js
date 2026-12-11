@@ -1891,34 +1891,74 @@ const Game = {
         }
     },
 
+    _enemyIntentPosition(radius, count, index) {
+        if (!count) return { x: 0, y: -radius - 88 };
+        const columns = count >= 3 ? Math.ceil(count / 2) : count;
+        const row = Math.floor(index / columns);
+        const columnsInRow = Math.min(columns, count - row * columns);
+        return {
+            x: (index % columns - (columnsInRow - 1) / 2) * 60,
+            y: (count >= 3 ? -125 : -105) - radius + row * 56
+        };
+    },
+
+    _enemyIntentHitRect(entity, count, index, intent) {
+        const offset = this._enemyIntentPosition(entity.radius, count, index);
+        const x = entity.x + offset.x;
+        const y = entity.y + offset.y;
+        const value = intent.effectiveVal ?? intent.val;
+        const showValue = value > 0 && !this._customHideIntentNumbers;
+        const halfWidth = Math.max(25, showValue ? String(value).length * 10 : 0);
+        // Include the number and enough slack for the slight icon bob.
+        const top = y - (count && showValue ? 55 : 30);
+        const bottom = y + (!count && showValue ? 68 : 30);
+        return { x, y, left: x - halfWidth, top, right: x + halfWidth, bottom };
+    },
+
+    getEnemyIntentBounds(entity = this.enemy) {
+        if (!entity || entity.currentHp <= 0 || !Breakout.allowsFeature('endTurn')) return null;
+        const count = entity.nextIntents?.length || 0;
+        const intents = count ? entity.nextIntents : [entity.nextIntent];
+        let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+        for (const [index, intent] of intents.entries()) {
+            if (!intent) continue;
+            const box = this._enemyIntentHitRect(entity, count, index, intent);
+            left = Math.min(left, box.left);
+            right = Math.max(right, box.right);
+            top = Math.min(top, box.top);
+            bottom = Math.max(bottom, box.bottom);
+        }
+        return Number.isFinite(left) ? { left, top, width: right - left, height: bottom - top } : null;
+    },
+
     handleCanvasHover(screenX, screenY) {
         if(this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT && this.currentState !== STATE.BREAKOUT) { TooltipMgr.hide(); return; }
         if (this.dragState.active || this.qte.active) { TooltipMgr.hide(); return; }
 
-        // First-pass: check if cursor is over an enemy intent badge (drawn above the enemy).
-        // Intent boxes are 50x50, centered at (enemy.x + offsetX, enemy.y - radius - 130).
-        if (this.enemy && this.enemy.currentHp > 0 && this.enemy.showIntent !== false) {
-            const intents = this.enemy.nextIntents && this.enemy.nextIntents.length > 0
-                ? this.enemy.nextIntents
-                : (this.enemy.nextIntent ? [this.enemy.nextIntent] : []);
-            if (intents.length > 0) {
-                const spacing = 60;
-                const startOffset = -((intents.length - 1) * spacing) / 2;
-                for (let i = 0; i < intents.length; i++) {
-                    const ix = this.enemy.x + startOffset + (i * spacing);
-                    const iy = this.enemy.y - this.enemy.radius - 130; // baseline (sin sway ignored for hit-test)
-                    // Intent box bounds: width 50 height 50, plus a generous padding so floaty bob is forgiving.
-                    const padding = 16;
-                    if (this.mouseX >= ix - 25 - padding && this.mouseX <= ix + 25 + padding &&
-                        this.mouseY >= iy - padding && this.mouseY <= iy + 50 + padding) {
-                        TooltipMgr.show(this.describeIntent(intents[i], this.enemy, i + 1, intents.length), screenX, screenY);
-                        if (this.currentHoverEntity !== 'intent') {
-                            this.currentHoverEntity = 'intent';
-                            AudioMgr.playSound('click');
-                        }
-                        return;
-                    }
+        // Touch holds and mouse hover both use the same positions as the badges.
+        const enemy = this.enemy;
+        if (enemy && enemy.currentHp > 0 && enemy.showIntent !== false && Breakout.allowsFeature('endTurn')) {
+            const count = enemy.nextIntents?.length || 0;
+            const intents = count ? enemy.nextIntents : [enemy.nextIntent];
+            let closest = -1;
+            let distance = Infinity;
+            for (const [index, intent] of intents.entries()) {
+                if (!intent) continue;
+                const { x, y, left, top, right, bottom } = this._enemyIntentHitRect(enemy, count, index, intent);
+                if (this.mouseX < left || this.mouseX > right || this.mouseY < top || this.mouseY > bottom) continue;
+                const fromCentre = (this.mouseX - x) ** 2 + (this.mouseY - y) ** 2;
+                if (fromCentre < distance) {
+                    closest = index;
+                    distance = fromCentre;
                 }
+            }
+            if (closest !== -1) {
+                TooltipMgr.show(this.describeIntent(intents[closest], enemy, closest + 1, intents.length), screenX, screenY);
+                if (this.currentHoverEntity !== 'intent') {
+                    this.currentHoverEntity = 'intent';
+                    AudioMgr.playSound('click');
+                }
+                return;
             }
         }
 
@@ -17637,12 +17677,6 @@ async startTurn() {
     renderDiceUI() {
         const container = document.getElementById('dice-container');
         container.innerHTML = '';
-        // Sector 0 Breakout — schedule a spotlight refresh for AFTER
-        // the dice are appended so any die-targeted spotlight tracks
-        // the new positions (rerolls, turn starts, etc.).
-        if (Breakout && Breakout.isActive && Breakout.isActive() && Breakout.refreshSpotlight) {
-            requestAnimationFrame(() => Breakout.refreshSpotlight());
-        }
 
         // Crescent layout: wider span + taller arc so edge dice lift higher and
         // value chips stay legible without hovering. Viewport-aware so we never
@@ -29029,6 +29063,7 @@ drawEffects() {
         }
         Perf.trace.mark('screenFlash');
 
+        if (this.currentState === STATE.BREAKOUT) Breakout.layoutSpotlight();
         Perf.trace.endFrame();
         requestAnimationFrame(this._boundLoop);
     },
@@ -34573,14 +34608,6 @@ drawEntity(entity) {
             
             if (entity.nextIntents && entity.nextIntents.length > 0) {
                 const count = entity.nextIntents.length;
-                const spacing = 60;
-                // Bosses with 3+ actions (Panopticon 2, Tesseract 3, Hive 4)
-                // get a 2-row grid so icons don't crush together on phones.
-                // ≤2 intents keep the original single-row layout.
-                const useGrid = count >= 3;
-                const cols = useGrid ? Math.ceil(count / 2) : count;
-                const rowGap = 56;
-                const gridStartX = -((cols - 1) * spacing) / 2;
 
                 // Ping envelope: 0..1 in the first ~450ms after refresh,
                 // drives a scale pulse + halo so the player notices the change.
@@ -34589,23 +34616,8 @@ drawEntity(entity) {
 
                 for(let i=0; i<count; i++) {
                     const intent = entity.nextIntents[i];
-                    let ix, iy;
-                    if (useGrid) {
-                        const col = i % cols;
-                        const row = Math.floor(i / cols);
-                        // Center the trailing row if it's shorter than the top
-                        // (e.g. 3 intents: 2 on top, 1 centered below).
-                        const itemsInRow = (row === 1) ? (count - cols) : cols;
-                        const rowStartX = -((itemsInRow - 1) * spacing) / 2;
-                        ix = rowStartX + (col * spacing);
-                        // Top row sits a bit higher than the old single-row Y,
-                        // bottom row drops by rowGap so they clear each other.
-                        const baseY = -entity.radius - 150;
-                        iy = baseY + row * rowGap + (Math.cos(time * 5 + i) * 5);
-                    } else {
-                        ix = gridStartX + (i * spacing);
-                        iy = -entity.radius - 130 + (Math.cos(time * 5 + i) * 5);
-                    }
+                    const { x: ix, y: centreY } = this._enemyIntentPosition(entity.radius, count, i);
+                    const iy = centreY - 25 + Math.cos(time * 5 + i) * 5;
 
                     // Apply ping scale around each icon's center
                     const pingScale = 1 + pingT * 0.35;
@@ -34712,12 +34724,13 @@ drawEntity(entity) {
                     ctx.restore(); // close ping-scale transform
                 }
             } else {
-                const hover = Math.cos(time * 5) * 5;
+                const { x, y } = this._enemyIntentPosition(entity.radius, 0, 0);
+                const centreY = y + Math.cos(time * 5) * 5;
                 ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.shadowBlur = 0;
-                let iconName = 'intentAttack', iconColor = '#ffffff';
-                if      (entity.nextIntent.type === 'heal')   { iconName = 'intentHeal';   iconColor = '#00ff99'; }
-                else if (entity.nextIntent.type === 'summon') { iconName = 'intentSummon'; iconColor = '#00f3ff'; }
-                drawIntentIcon(ctx, entity.nextIntent.type, 0, -entity.radius - 88 + hover, 44, iconColor);
+                let iconColor = '#ffffff';
+                if (entity.nextIntent.type === 'heal') iconColor = '#00ff99';
+                else if (entity.nextIntent.type === 'summon') iconColor = '#00f3ff';
+                drawIntentIcon(ctx, entity.nextIntent.type, x, centreY, 44, iconColor);
                 const val = (entity.nextIntent.effectiveVal !== undefined) ? entity.nextIntent.effectiveVal : entity.nextIntent.val;
                 // Custom Run: Dark Visions hides the intent damage number.
                 if(val > 0 && !this._customHideIntentNumbers) {
@@ -34727,7 +34740,7 @@ drawEntity(entity) {
                     ctx.textBaseline = 'middle';
                     ctx.lineWidth = 4;
                     ctx.strokeStyle = '#000';
-                    const yTop = -entity.radius - 60 + hover;
+                    const yTop = centreY + 28;
                     ctx.strokeText(val, 0, yTop);
                     if (entity.nextIntent.type === 'heal') {
                         ctx.fillStyle = '#0f0';

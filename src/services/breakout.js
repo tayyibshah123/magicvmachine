@@ -52,7 +52,7 @@
  * and a freshly-rolled run map.
  */
 
-import { STATE, DICE_TYPES, PLAYER_CLASSES, UPGRADES_POOL } from '../constants.js';
+import { CONFIG, STATE, DICE_TYPES, PLAYER_CLASSES, UPGRADES_POOL } from '../constants.js';
 
 // ────────────────────────────────────────────────────────────────────
 // STORYBOARD GLYPHS
@@ -949,7 +949,7 @@ const STAGED_ROOMS = [
         diceFn: () => ['TAC_MINION', 'TAC_ATTACK', 'TAC_DEFEND'],
         sequence: [
             { story: 'A Pawn fights automatically when you end your turn and can absorb enemy hits.',
-                action: 'Drag MINION into the open space between you and the sentry.', spot: 'die:minion', wait: 'die_used:minion' },
+                action: 'Drag MINION into the play area beside you.', spot: 'die:minion', wait: 'die_used:minion' },
             { story: 'Your Pawn is ready. You still control your own attack.',
                 action: 'Use ATTACK on the sentry.', spot: 'die:attack', wait: 'die_used:attack' },
             { story: 'Prepare for the enemy phase.',
@@ -1365,46 +1365,37 @@ export const Breakout = {
         schedule();
     },
 
-    /* Re-apply the current beat's spotlight. Game.renderDiceUI calls
-     * this on every dice rebuild so a die-targeted spotlight tracks
-     * to the new DOM node (rerolls + turn starts re-render the tray). */
-    refreshSpotlight() {
-        if (!this._active || !this._room) return;
-        const beat = this._room.sequence && this._room.sequence[this._beatIdx];
-        if (!beat) return;
-        this._setSpotlight(beat.spot || null);
+    // Follow the current target through entrance motion, tray rebuilds and
+    // viewport changes. Stop as soon as the teaching beat releases it.
+    _setSpotlight(target) {
+        this._spotlightTarget = target;
+        if (!target) document.getElementById('tutorial-spotlight')?.classList.add('hidden');
     },
 
-    /* Spotlight target router. Resolves the named target into a screen
-     * rect and writes it onto #tutorial-spotlight. Falls back to a
-     * hidden state if the target isn't found (e.g. dice tray hasn't
-     * rendered yet). */
-    _setSpotlight(target) {
+    layoutSpotlight() {
+        const target = this._spotlightTarget;
+        if (!target || !this._active) return;
         const spotlight = document.getElementById('tutorial-spotlight');
         if (!spotlight) return;
-        if (!target) {
-            spotlight.classList.add('hidden');
-            return;
-        }
-        const rect = this._resolveSpotTarget(target);
+        const rect = this._game.qte?.active ? null : this._resolveSpotTarget(target);
         if (!rect) {
             spotlight.classList.add('hidden');
             return;
         }
-        const containerRect = this._gameContainerRect();
-        const top  = rect.top  - (containerRect ? containerRect.top  : 0);
-        const left = rect.left - (containerRect ? containerRect.left : 0);
-        spotlight.style.top = `${top}px`;
-        spotlight.style.left = `${left}px`;
-        spotlight.style.width = `${rect.width}px`;
-        spotlight.style.height = `${rect.height}px`;
-        spotlight.style.borderRadius = (target === 'enemy' || target === 'player') ? '50%' : '8px';
+        const host = spotlight.parentElement;
+        if (!host) return;
+        const bounds = host.getBoundingClientRect();
+        const styles = {
+            top: `${rect.top - bounds.top - host.clientTop}px`,
+            left: `${rect.left - bounds.left - host.clientLeft}px`,
+            width: `${rect.width}px`,
+            height: `${rect.height}px`,
+            borderRadius: target === 'enemy' || target === 'player' ? '50%' : '8px'
+        };
+        for (const [property, value] of Object.entries(styles)) {
+            if (spotlight.style[property] !== value) spotlight.style[property] = value;
+        }
         spotlight.classList.remove('hidden');
-    },
-
-    _gameContainerRect() {
-        const c = document.getElementById('game-container');
-        return c ? c.getBoundingClientRect() : null;
     },
 
     /* Translate a named spotlight target into a screen rect. */
@@ -1415,71 +1406,33 @@ export const Breakout = {
             const canvas = document.getElementById('gameCanvas');
             if (!canvas || !game) return null;
             const r = canvas.getBoundingClientRect();
-            const W = (typeof CONFIG !== 'undefined') ? CONFIG.CANVAS_WIDTH : 1080;
-            const H = (typeof CONFIG !== 'undefined') ? CONFIG.CANVAS_HEIGHT : 1920;
-            const sx = r.width / W, sy = r.height / H;
+            const sx = r.width / CONFIG.CANVAS_WIDTH, sy = r.height / CONFIG.CANVAS_HEIGHT;
             let entity = null;
             if (target === 'player') entity = game.player;
             else                     entity = game.enemy;
             if (!entity) return null;
             const ex = r.left + entity.x * sx;
             const ey = r.top  + entity.y * sy;
-            const radius = (entity.radius || 75) * sx;
+            const radius = entity.radius || 75;
             if (target === 'enemy_intent') {
-                // Centred precisely on the intent icon. The renderer
-                // draws the icon at canvas-space (entity.y - radius -
-                // 88), so the screen-space y is ey - radius - 88*sx.
-                // A 78x78 square frames the icon + its damage label
-                // without overshooting onto the HP bar below.
-                const iconCanvasOffsetY = 88; // matches drawIntentIcon offset
-                const iconY = ey - radius - iconCanvasOffsetY * sx;
-                const side = 78;
-                return {
-                    top: iconY - side / 2,
-                    left: ex - side / 2,
-                    width: side,
-                    height: side
-                };
+                const intent = game.getEnemyIntentBounds(entity);
+                return intent && this._padRect({
+                    left: r.left + intent.left * sx,
+                    top: r.top + intent.top * sy,
+                    width: intent.width * sx,
+                    height: intent.height * sy
+                }, 6);
             }
-            // enemy / player full-body — circular ring around the entity.
-            return { top: ey - radius - 12, left: ex - radius - 12, width: radius * 2 + 24, height: radius * 2 + 24 };
+            return this._padRect({ top: ey - radius * sy, left: ex - radius * sx,
+                width: radius * sx * 2, height: radius * sy * 2 }, 12);
         }
         // ── DOM targets ──
-        if (target === 'reroll') {
-            const el = document.getElementById('btn-reroll');
-            return el ? this._padRect(el.getBoundingClientRect(), 12) : null;
-        }
-        if (target === 'end_turn') {
-            const el = document.getElementById('btn-end-turn');
-            return el ? this._padRect(el.getBoundingClientRect(), 12) : null;
-        }
-        if (target === 'class_widget') {
-            const el = document.getElementById('class-ability-widget');
-            return el ? this._padRect(el.getBoundingClientRect(), 14) : null;
-        }
-        if (target && target.indexOf('die:') === 0) {
-            // Find a die element in the tray matching the requested
-            // slot. The dice are CSS-rotated (crescent arc) so the
-            // raw bounding rect is the AXIS-ALIGNED box of the rotated
-            // square, slightly larger and offset diagonally. We use
-            // the rect's centre + a tight square (slightly smaller
-            // than the die's diagonal) so the highlight reads as "on
-            // the die" rather than "around a tilted box".
-            const slot = target.slice(4); // attack | defend | mana | minion | signature
-            const matched = this._findDieElement(slot);
-            if (!matched) return null;
-            const r = matched.getBoundingClientRect();
-            const side = Math.min(r.width, r.height) + 12;
-            const cx = r.left + r.width / 2;
-            const cy = r.top  + r.height / 2;
-            return {
-                top:  cy - side / 2,
-                left: cx - side / 2,
-                width: side,
-                height: side
-            };
-        }
-        return null;
+        const isDie = target.startsWith('die:');
+        const controlId = { reroll: 'btn-reroll', end_turn: 'btn-end-turn', class_widget: 'class-ability-widget' };
+        const element = isDie ? this._findDieElement(target.slice(4)) : document.getElementById(controlId[target]);
+        if (!element || element.classList.contains('die-entering') || getComputedStyle(element).visibility === 'hidden') return null;
+        const bounds = element.getBoundingClientRect();
+        return bounds.width && bounds.height ? this._padRect(bounds, isDie ? 6 : 12) : null;
     },
 
     _padRect(r, pad) {
@@ -1502,7 +1455,7 @@ export const Breakout = {
         const container = document.getElementById('dice-container');
         if (!container) return null;
         if (slot !== 'signature') {
-            const found = container.querySelector(`.die[data-slot="${slot}"]`);
+            const found = container.querySelector(`.die[data-slot="${slot}"]:not(.used)`);
             return found || null;
         }
         // Signature path — match by dicePool index.
@@ -1597,6 +1550,7 @@ export const Breakout = {
         if (!this._active) return;
         if (this._advancing) return;
         this._advancing = true;
+        this._setSpotlight(null);
         const game = this._game;
         if (this._staged) {
             this._roomIdx++;

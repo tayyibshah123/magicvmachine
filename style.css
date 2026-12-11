@@ -9633,9 +9633,9 @@ body.perf-low .breakout-storyboard .sb-hex-pupil {
  * material is hidden behind it. */
 body.first-launch-active:not(.first-launch-end-turn) #btn-end-turn,
 body.first-launch-active:not(.first-launch-reroll) .reroll-wrapper,
-body.first-launch-active .btn-modules-toggle,
+body.first-launch-active #relic-menu-wrapper,
 body.first-launch-active #btn-loadout,
-body.first-launch-active #btn-combat-log { visibility: hidden; }
+body.first-launch-active #btn-combat-log { display: none; }
 body.first-launch-active #btn-abandon-run,
 body.first-launch-active #btn-abandon-run + .run-exit-help,
 body.first-launch-active #reset-progress-row,
@@ -9647,17 +9647,32 @@ body.first-launch-active #tutorial-narration { display: none !important; }
     left: 5%;
     width: 90%;
     max-height: 27%;
-    overflow-y: auto;
-    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: clamp(6px, 1.55cqh, 12px);
     z-index: 6500;
     color: #f3f8ff;
     background: #0c1425;
     border: 1px solid #65d6eb;
     border-radius: 8px;
-    font: 1rem/1.4 var(--font-main);
+    font: var(--text-base)/1.4 var(--font-main);
+}
+#first-launch-coach .first-launch-instructions {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     scrollbar-width: thin;
 }
-#first-launch-coach h2 { margin: 0 0 6px; font: 700 1.05rem/1.3 var(--font-main); color: #8deeff; }
+#first-launch-coach .first-launch-controls {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 6px;
+    align-items: center;
+    flex: none;
+}
+#first-launch-coach h2 { margin: 0 0 6px; font: 700 calc(1.05 * var(--text-base))/1.3 var(--font-main); color: #8deeff; }
 #first-launch-coach p { margin: 0 0 6px; }
 #first-launch-coach .first-launch-action { font-weight: 700; }
 #first-launch-coach .first-launch-feedback { color: #ffd78a; font-weight: 700; }
@@ -10698,6 +10713,9 @@ body.tutorial-auto-run #tutorial-overlay { background: transparent !important; }
                 opacity 220ms ease-out;
     animation: tutorial-spotlight-pulse 1.6s ease-in-out infinite;
 }
+/* Breakout follows the target's live geometry. Interpolating the ring
+   separately would make it lag behind dice and viewport changes. */
+body.breakout-active #tutorial-spotlight { transition: none; }
 /* Use opacity to hide the spotlight instead of display:none so the ring
    glides into its next target position instead of teleporting. Higher
    specificity than the global .hidden { display:none } rule so it wins. */

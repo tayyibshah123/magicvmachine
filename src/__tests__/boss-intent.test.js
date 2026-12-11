@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Game } from '../game.js';
-import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
+import { Minion } from '../entities/minion.js';
+import { TooltipMgr } from '../ui/tooltip.js';
+import { installCanvasContext, setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 
 beforeEach(() => setupCombatFixture({
     enemyTemplate: { name: 'Intent boss', hp: 100, dmg: 10, actionsPerTurn: 2 },
@@ -56,5 +58,55 @@ describe('production boss intent selection', () => {
         Game.enemy._lastBossMove = 'shield';
         expect(Game.enemy._pickBossMove(['shield', 'buff', 'debuff'])).toBe('buff');
         expect(Game.enemy._lastBossMove).toBe('buff');
+    });
+});
+
+describe('enemy intent positioning', () => {
+    it('picks the right move at each painted badge in a three-intent grid', () => {
+        const { enemy } = Game;
+        enemy.nextIntents = [{ type: 'attack', val: 10 }, { type: 'shield', val: 20 }, { type: 'heal', val: 25 }];
+        const context = installCanvasContext();
+        context.fillRect = vi.fn();
+        Game.drawEntity(enemy);
+        const badges = context.fillRect.mock.calls.filter(([, , width, height]) => width === 50 && height === 50);
+        expect(badges).toHaveLength(3);
+        expect(badges[2][1]).toBeGreaterThan(badges[0][1]);
+        expect(badges[2][0]).toBeGreaterThan(badges[0][0]);
+        expect(badges[2][0]).toBeLessThan(badges[1][0]);
+
+        const bounds = Game.getEnemyIntentBounds(enemy);
+        const tooltip = vi.spyOn(TooltipMgr, 'show');
+        for (const [index, [x, y, width, height]] of badges.entries()) {
+            Game.mouseX = enemy.x + x + width / 2;
+            Game.mouseY = enemy.y + y + height / 2;
+            expect(Game.mouseX).toBeGreaterThan(bounds.left);
+            expect(Game.mouseX).toBeLessThan(bounds.left + bounds.width);
+            expect(Game.mouseY).toBeGreaterThan(bounds.top);
+            expect(Game.mouseY).toBeLessThan(bounds.top + bounds.height);
+            Game.handleCanvasHover(0, 0);
+            expect(tooltip.mock.lastCall[0]).toContain('Action ' + (index + 1) + ' of 3');
+        }
+    });
+
+    it('positions the legacy badge and leaves other entities inspectable', () => {
+        const { enemy } = Game;
+        enemy.nextIntent = { type: 'attack', val: 10 };
+        const bounds = Game.getEnemyIntentBounds(enemy);
+        const tooltip = vi.spyOn(TooltipMgr, 'show');
+        Game.mouseX = enemy.x;
+        Game.mouseY = bounds.top + bounds.height / 2;
+        Game.handleCanvasHover(0, 0);
+        expect(tooltip.mock.lastCall[0]).toContain('Strikes for <strong>10 damage');
+
+        const minion = new Minion(enemy.x + 150, enemy.y + 100, 0, false);
+        enemy.minions.push(minion);
+        Game.mouseX = minion.x;
+        Game.mouseY = minion.y;
+        Game.handleCanvasHover(0, 0);
+        expect(tooltip.mock.lastCall[0]).toContain('HP:');
+        expect(tooltip.mock.lastCall[0]).toContain('Atk:');
+
+        enemy.currentHp = 0;
+        expect(Game.getEnemyIntentBounds(enemy)).toBeNull();
     });
 });

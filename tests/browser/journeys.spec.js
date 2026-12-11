@@ -47,21 +47,14 @@ for (const width of [360, 390]) {
     await expect(page.locator('#btn-end-turn, #btn-reroll').filter({ visible: true })).toHaveCount(0);
     const opening = await readState(page);
     expect(opening.dice.map(die => die.type)).toEqual(['TAC_ATTACK']);
-    await expect(page.locator('#dice-container .die')).not.toHaveClass(/die-entering/);
-    const geometry = await page.evaluate(() => {
-      const card = document.getElementById('first-launch-coach');
-      const die = document.querySelector('#dice-container .die');
-      const rect = element => element.getBoundingClientRect().toJSON();
-      const box = rect(die);
-      return { card: rect(card), die: box, hittable: die.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) };
-    });
-    expect(geometry.hittable).toBe(true);
-    expect(geometry.die.height).toBeGreaterThanOrEqual(44);
-    expect(geometry.die.top - geometry.card.bottom).toBeGreaterThanOrEqual(4);
-    const screenshot = testInfo.outputPath('first-attack-' + width + '.png');
-    await page.screenshot({ path: screenshot });
-    await testInfo.attach('first-attack-' + width, { path: screenshot, contentType: 'image/png' });
-    await testInfo.attach('first-attack-bounds-' + width, { body: JSON.stringify(geometry), contentType: 'application/json' });
+    const attack = '#dice-container .die[data-slot="attack"]';
+    await expectTutorialSpotlight(page, testInfo, attack, 'first-attack-' + width);
+    if (width === 390) {
+      await page.setViewportSize({ width: 360, height: 720 });
+      await expectTutorialSpotlight(page, testInfo, attack, 'first-attack-after-resize');
+      await page.setViewportSize({ width, height: 844 });
+      await expectTutorialSpotlight(page, testInfo, attack);
+    }
     await dragDie(page, opening.dice[0].id, 'player');
     await expect(page.locator('#first-launch-coach')).toContainText(/enemy|lock/i);
     expect(await page.evaluate(() => Game.dicePool[0].used)).toBeFalsy();
@@ -74,6 +67,8 @@ for (const width of [360, 390]) {
     expect(resumed.room).toBe(1);
     expect(resumed.dice.map(die => die.type)).toEqual(['TAC_DEFEND', 'TAC_ATTACK']);
     expect(resumed.dice.every(die => !die.used)).toBe(true);
+    const defend = '#dice-container .die[data-slot="defend"]';
+    await expectTutorialSpotlight(page, testInfo, defend, 'shield-after-refresh-' + width);
 
     if (width === 390) {
       await tap(page, '#btn-settings');
@@ -89,7 +84,122 @@ for (const width of [360, 390]) {
       await expect(page.locator('#first-launch-coach')).toContainText('DEFEND');
       expect((await readState(page)).room).toBe(1);
     }
+    await expectTutorialSpotlight(page, testInfo, defend);
+    await dragDie(page, resumed.dice[0].id, 'player');
+    await expectTutorialSpotlight(page, testInfo, '#btn-end-turn', 'end-turn-highlight-' + width);
   });
+}
+
+test('the lesson ring follows rerolled dice and the second available Mana die', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.addInitScript(checkpoints => {
+    const roomId = new URL(location.href).searchParams.get('qa-lesson');
+    if (!Object.hasOwn(checkpoints, roomId)) return;
+    localStorage.setItem('mvm_first_launch_v1', JSON.stringify({ v: 1, roomIndex: checkpoints[roomId], roomId }));
+  }, { 'keep-and-reroll': 3, 'mana-and-skill': 4 });
+  await page.goto('/?qa-lesson=keep-and-reroll');
+  await expect(page.locator('#intro-overlay')).toHaveCount(0);
+  const attack = '#dice-container .die[data-slot="attack"]:not(.used)';
+  await expectTutorialSpotlight(page, testInfo, attack);
+  await tap(page, attack);
+  await expectTutorialSpotlight(page, testInfo, '#btn-reroll', 'reroll-highlight-360');
+  await tap(page, '#btn-reroll');
+  await expect(page.locator(attack)).toHaveCount(2);
+  await expectTutorialSpotlight(page, testInfo, attack, 'attack-after-reroll-360');
+
+  await page.goto('/?qa-lesson=mana-and-skill');
+  await expect(page.locator('#intro-overlay')).toHaveCount(0);
+  const mana = '#dice-container .die[data-slot="mana"]:not(.used)';
+  await expectTutorialSpotlight(page, testInfo, mana, 'first-mana-highlight-360');
+  const first = (await readState(page)).dice.find(die => die.slot === 'mana');
+  await dragDie(page, first.id, 'player');
+  await expect(page.locator(mana)).toHaveCount(1);
+  await expectTutorialSpotlight(page, testInfo, mana, 'second-mana-highlight-360');
+});
+
+test('timing lesson keeps Continue reachable with large text on a short phone', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.addInitScript(() => {
+    localStorage.setItem('mvm_first_launch_v1', JSON.stringify({ v: 1, roomIndex: 2, roomId: 'optional-timing' }));
+    localStorage.setItem('mvm_settings_v1', JSON.stringify({ v: 1, textScale: 140 }));
+  });
+  await page.goto('/');
+  await expect(page.locator('#intro-overlay')).toHaveCount(0);
+  await expect(page.locator('#first-launch-coach h2')).toContainText(/timing/i);
+  const timing = await readState(page);
+  const enemy = { x: timing.rect.x + timing.enemy.x * timing.rect.width / 1080,
+    y: timing.rect.y + timing.enemy.y * timing.rect.height / 1920 };
+  await expect.poll(() => page.locator('#tutorial-spotlight').evaluate((ring, enemy) => {
+    if (ring.classList.contains('hidden')) return Infinity;
+    const r = ring.getBoundingClientRect();
+    return Math.hypot(enemy.x - r.x - r.width / 2, enemy.y - r.y - r.height / 2);
+  }, enemy), { message: 'The timing lesson ring centres on the sentry' }).toBeLessThanOrEqual(3);
+  const geometry = await page.locator('#first-launch-continue').evaluate(button => {
+    const coach = button.closest('#first-launch-coach');
+    const story = coach.querySelector('.first-launch-story');
+    const target = button.getBoundingClientRect().toJSON();
+    const card = coach.getBoundingClientRect().toJSON();
+    const reach = document.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2);
+    return { target, card, reachable: button === reach || button.contains(reach),
+      textRatio: parseFloat(getComputedStyle(story).fontSize) / parseFloat(getComputedStyle(document.documentElement).fontSize) };
+  });
+  expect(geometry.textRatio).toBeCloseTo(1.4, 2);
+  expect(Math.min(geometry.target.width, geometry.target.height)).toBeGreaterThanOrEqual(44);
+  expect(geometry.target.bottom).toBeLessThanOrEqual(Math.min(geometry.card.bottom, 568));
+  expect(geometry.reachable).toBe(true);
+  const settings = await page.locator('#btn-settings').evaluate(button => {
+    const box = button.getBoundingClientRect().toJSON();
+    const host = document.getElementById('game-container').getBoundingClientRect().toJSON();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    return { box, host, x, y, reachable: button.contains(document.elementFromPoint(x, y)) };
+  });
+  expect(Math.min(settings.box.width, settings.box.height)).toBeGreaterThanOrEqual(44);
+  expect(settings.box.left).toBeGreaterThanOrEqual(settings.host.left);
+  expect(settings.box.right).toBeLessThanOrEqual(settings.host.right);
+  expect(settings.reachable).toBe(true);
+  const path = testInfo.outputPath('timing-lesson-large-text-320.png');
+  await page.screenshot({ path });
+  await testInfo.attach('timing-lesson-large-text-320', { path, contentType: 'image/png' });
+  await testInfo.attach('timing-lesson-large-text-320-bounds', { body: JSON.stringify({ ...geometry, settings }), contentType: 'application/json' });
+  await page.touchscreen.tap(geometry.target.x + geometry.target.width / 2, geometry.target.y + geometry.target.height / 2);
+  await expectTutorialSpotlight(page, testInfo, '#dice-container .die[data-slot="attack"]');
+  await page.touchscreen.tap(settings.x, settings.y);
+  await expect(page.locator('#modal-settings')).toBeVisible();
+});
+
+async function expectTutorialSpotlight(page, testInfo, selector, screenshot) {
+  const measure = () => page.evaluate(selector => {
+    const ring = document.getElementById('tutorial-spotlight');
+    const card = document.getElementById('first-launch-coach');
+    const target = document.querySelector(selector);
+    if (!ring || !target || !card || ring.classList.contains('hidden')
+        || target.classList.contains('die-entering') || Number(getComputedStyle(target).opacity) < 0.99) return null;
+    const rect = element => element.getBoundingClientRect().toJSON();
+    const focus = rect(target);
+    const spotlight = rect(ring);
+    const x = focus.x + focus.width / 2;
+    const y = focus.y + focus.height / 2;
+    return { target: focus, spotlight, card: rect(card),
+      dx: Math.abs(x - spotlight.x - spotlight.width / 2),
+      dy: Math.abs(y - spotlight.y - spotlight.height / 2),
+      reachable: target.contains(document.elementFromPoint(x, y)) };
+  }, selector);
+  await expect.poll(async () => {
+    const geometry = await measure();
+    return geometry ? Math.max(geometry.dx, geometry.dy) : Infinity;
+  }, { message: 'The glowing ring centres on ' + selector }).toBeLessThanOrEqual(3);
+  const geometry = await measure();
+  expect(geometry.reachable).toBe(true);
+  expect(Math.min(geometry.target.width, geometry.target.height)).toBeGreaterThanOrEqual(44);
+  expect(Math.max(geometry.target.top - geometry.card.bottom, geometry.card.top - geometry.target.bottom,
+    geometry.target.left - geometry.card.right, geometry.card.left - geometry.target.right)).toBeGreaterThanOrEqual(4);
+  if (screenshot) {
+    const path = testInfo.outputPath(screenshot + '.png');
+    await page.screenshot({ path });
+    await testInfo.attach(screenshot, { path, contentType: 'image/png' });
+    await testInfo.attach(screenshot + '-bounds', { body: JSON.stringify(geometry), contentType: 'application/json' });
+  }
 }
 
 test('returning player resumes, uses a fresh hand, refreshes and resumes again', async ({ page }, testInfo) => {
