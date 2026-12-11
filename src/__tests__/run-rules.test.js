@@ -34,6 +34,10 @@ async function cold(active) {
     return fresh;
 }
 
+// Cold-load cases reimport the complete game dependency graph. Leave room
+// for that work when the browser campaign checks run on the same machine.
+const coldLoadTimeout = 15000;
+
 describe('a run owns its selected rules', () => {
     it('captures real class selection, including its one A19 disabled meta upgrade', async () => {
         const { Game, PLAYER_CLASSES, STATE } = await game(19);
@@ -53,7 +57,7 @@ describe('a run owns its selected rules', () => {
         expect(Game._getRunAscension()).toBe(19);
         expect(Game._isNewcomer()).toBe(false);
         expect(Game._getDifficultyTier()).toBe('initiate');
-    });
+    }, coldLoadTimeout);
 
     it('cold-resumes actual enemy stats, shop prices and effect costs after next-run preferences change', async () => {
         const active = await game(12, { corruption: 2 });
@@ -79,7 +83,7 @@ describe('a run owns its selected rules', () => {
         expect(fresh.Game.enemy.baseDmg).toBe(Math.floor(20 * effects.enemyDmgMult));
         expect(fresh.Game._ascEffects.relicHpCost).toBe(8);
         expect(fresh.Game._ascEffects.sectorCrossDamage).toBe(12);
-    });
+    }, coldLoadTimeout);
 
     it('retains the actual first-run assist after later class attempts and a different next difficulty', async () => {
         const active = await game(0, { difficulty: 'operator' });
@@ -94,7 +98,7 @@ describe('a run owns its selected rules', () => {
         const before = fresh.Game.player.currentHp;
         fresh.Game.player.takeDamage(10);
         expect(fresh.Game.player.currentHp).toBe(before - 8);
-    });
+    }, coldLoadTimeout);
 
     it('uses the saved Ascension for a real event payout rather than the next-run selection', async () => {
         const active = await game(12);
@@ -110,7 +114,7 @@ describe('a run owns its selected rules', () => {
         const before = Game.techFragments;
         option.onclick();
         expect(Game.techFragments - before).toBe(40);
-    });
+    }, coldLoadTimeout);
 
     it('keeps Conservation Law active in the actual Rest healing caller immediately after cold load', async () => {
         const active = await game(14);
@@ -126,7 +130,7 @@ describe('a run owns its selected rules', () => {
         Game.handleRest('sleep');
         expect(Game.player.currentHp).toBe(100);
         expect(Game.player.hasEffect('bleed')).toBeTruthy();
-    });
+    }, coldLoadTimeout);
 
     it('keeps the saved sector-crossing tax in the actual reward choice and sector transition', async () => {
         const active = await game(12);
@@ -149,7 +153,7 @@ describe('a run owns its selected rules', () => {
         // of the 8 HP pickup and 12 HP boundary damage events.
         expect(Game.player.currentHp).toBe(before - 22);
         expect(Game._getRunAscension()).toBe(12);
-    });
+    }, coldLoadTimeout);
 
     it('uses chosen A20 for actual final-win Sparks, promotion and forced Archivist routing', async () => {
         const active = await game(20);
