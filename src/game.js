@@ -15482,6 +15482,11 @@ async startCombat(type) {
                 this._settledCombatVfx = previousQueue;
             }
             await resolved;
+            // Save the next lesson after a settled kill, before its effects play.
+            if (current() && this.currentState === STATE.BREAKOUT && this._combatActionDepth === 1
+                && enemy.currentHp <= 0 && player.currentHp > 0) {
+                Breakout.checkpointWin();
+            }
             const mustWait = waitForPresentation || player.currentHp <= 0 || enemy.currentHp <= 0;
             if (current() && present) await this._captureCombatPresentation(presentation, () => present(current));
             else if (current() && queued.length) {

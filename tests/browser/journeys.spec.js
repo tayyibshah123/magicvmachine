@@ -117,6 +117,81 @@ test('the lesson ring follows rerolled dice and the second available Mana die', 
   await expectTutorialSpotlight(page, testInfo, mana, 'second-mana-highlight-360');
 });
 
+test('a lethal Lesson 4 attack survives an immediate native reload into the Mana lesson', async ({ page }, testInfo) => {
+  test.setTimeout(60000);
+  await page.addInitScript(prefix => {
+    const seeded = prefix + 'mvm_browser_lesson4_seeded';
+    if (sessionStorage.getItem(seeded)) return;
+    sessionStorage.setItem(seeded, '1');
+    localStorage.setItem(prefix + 'mvm_first_launch_v1',
+      JSON.stringify({ v: 1, roomIndex: 3, roomId: 'keep-and-reroll' }));
+  }, storagePrefix);
+  await page.goto('/');
+  await expect(page.locator('#first-launch-coach')).toContainText('Keep and reroll');
+  const attack = '#dice-container .die[data-slot="attack"]:not(.used)';
+  await expect(page.locator(attack)).not.toHaveClass(/die-entering/);
+  await tap(page, attack);
+  await expect(page.locator('#first-launch-coach')).toContainText('Press REROLL');
+  await tap(page, '#btn-reroll');
+  await expect(page.locator(attack)).toHaveCount(2);
+  await expect(page.locator('#first-launch-coach')).toContainText('Drag both ATTACK');
+
+  // Leave both real timing prompts unanswered so the normal base attacks
+  // reduce the lock from ten to five, then deliver the lethal second hit.
+  const first = (await readState(page)).dice.find(die => !die.used);
+  await dragDie(page, first.id, 'enemy');
+  await expect.poll(() => page.evaluate(() => ({
+    hp: Game.enemy.currentHp, locked: Game.inputLocked, timing: Game.qte.active
+  })), { timeout: 18000 }).toEqual({ hp: 5, locked: false, timing: false });
+  const observed = [];
+  await page.exposeFunction('__reportLethalLesson', value => observed.push(value));
+  await page.evaluate(() => {
+    const observe = () => {
+      if (Game.enemy?.currentHp <= 0 && Game._combatActionDepth > 0) {
+        const toast = document.getElementById('achievement-toast');
+        const death = {
+          enemy: Game.enemy.name, hp: Game.enemy.currentHp, actionDepth: Game._combatActionDepth,
+          effects: Game.effects.map(effect => effect.type),
+          checkpoint: JSON.parse(localStorage.getItem('mvm_first_launch_v1')),
+          achievementVisible: !!toast && !toast.classList.contains('hidden')
+        };
+        // Reload from the page immediately after recording the settled kill,
+        // while the real action still owns its unfinished presentation.
+        window.__reportLethalLesson(death).then(() => location.reload());
+        return;
+      }
+      requestAnimationFrame(observe);
+    };
+    requestAnimationFrame(observe);
+  });
+  const loaded = page.waitForEvent('load', { timeout: 20000 });
+  const second = (await readState(page)).dice.find(die => !die.used);
+  await dragDie(page, second.id, 'enemy');
+  await loaded;
+  await expect(page.locator('#first-launch-coach')).toContainText('Mana and a paid skill');
+  expect(observed).toHaveLength(1);
+  expect(observed[0]).toMatchObject({
+    enemy: 'JAMMED LOCK', hp: 0, achievementVisible: false,
+    checkpoint: { v: 1, roomIndex: 4, roomId: 'mana-and-skill' }
+  });
+  expect(observed[0].actionDepth).toBeGreaterThan(0);
+  expect(observed[0].effects.length).toBeGreaterThan(0);
+  await expect(page.locator('#achievement-toast:not(.hidden)')).toHaveCount(0);
+  const resumed = await readState(page);
+  expect(resumed.room).toBe(4);
+  expect(resumed.enemyHp).toBe(5);
+  expect(resumed.mana).toBe(0);
+  expect(resumed.dice.map(die => die.type)).toEqual(['TAC_MANA', 'TAC_MANA', 'EARTHQUAKE']);
+  const mana = resumed.dice.find(die => die.slot === 'mana');
+  await expect(page.locator('#dice-container .die[data-die-id="' + mana.id + '"]')).not.toHaveClass(/die-entering/);
+  await dragDie(page, mana.id, 'player');
+  await expect.poll(() => page.evaluate(id => ({
+    used: Game.dicePool.find(die => die.id === id).used, mana: Game.player.mana
+  }), mana.id)).toEqual({ used: true, mana: 1 });
+  await testInfo.attach('lethal-lesson-reload', { body: JSON.stringify({ observed, resumed }, null, 2),
+    contentType: 'application/json' });
+});
+
 test('timing lesson keeps Continue reachable with large text on a short phone', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.addInitScript(() => {

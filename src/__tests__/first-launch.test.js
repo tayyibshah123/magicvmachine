@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { Game } from '../game.js';
 import { STATE } from '../constants.js';
 import { FirstLaunch } from '../services/first-launch.js';
+import { Achievements } from '../services/achievements.js';
 import { Breakout } from '../services/breakout.js';
 import { Onboarding } from '../services/onboarding.js';
 import { Hints } from '../services/hints.js';
@@ -120,6 +121,22 @@ describe('first-launch eligibility and durable room checkpoints', () => {
 });
 
 describe('course completion and replay isolation', () => {
+    it('keeps achievements out of lessons and awards them after entering the campaign', () => {
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        expect(Game.enemy.takeDamage(Game.enemy.currentHp, Game.player)).toBe(true);
+        expect(Game.runStats.kills).toBe(1);
+        expect(Achievements.isUnlocked('FIRST_KILL')).toBe(false);
+        expect(document.getElementById('achievement-toast')).toBeNull();
+        expect(backing.getItem('mvm_achievements_v1')).toBeNull();
+
+        FirstLaunch.finish();
+        expect(Game.currentState).toBe(STATE.MAP);
+        expect(Achievements.unlock('FIRST_KILL')).toBe(true);
+        expect(Achievements.isUnlocked('FIRST_KILL')).toBe(true);
+        expect(document.getElementById('achievement-toast').textContent).toContain('First Blood');
+        expect(Achievements.unlock('FIRST_KILL')).toBe(false);
+    });
+
     it('hands the actual completed course to real Tactician campaign creation and saving', () => {
         vi.spyOn(Game, 'renderMap').mockImplementation(() => {});
         expect(Game.startFirstLaunchTutorial()).toBe(true);

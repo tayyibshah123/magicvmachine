@@ -167,6 +167,44 @@ describe('first-launch combat curriculum', () => {
         expect(Game.player.mana).toBe(0);
     });
 
+    it.each([
+        [4, 'mana-and-skill', 'TAC_MANA'],
+        [5, 'ally-and-apply', 'TAC_MINION']
+    ])('preserves the required action in lesson %i when an unlucky reroll is attempted', async (index, id, type) => {
+        resume(index, id);
+        const dice = Game.dicePool.map(die => ({ ...die }));
+        const rerolls = Game.rerolls;
+        vi.spyOn(Math, 'random').mockReturnValue(0.999);
+        expect(Breakout.canReroll()).toBe(false);
+        Game.rerollDice();
+        await settle(600);
+        expect(Game.rerolls).toBe(rerolls);
+        expect(Game.dicePool).toEqual(dice);
+        expect(Breakout._beatIdx).toBe(0);
+        await use(type);
+        expect(Breakout._beatIdx).toBe(1);
+        expect(Game.dicePool.some(die => die.type === type && die.used)).toBe(true);
+    });
+
+    it('recovers from deselecting the kept Attack before the practice reroll', async () => {
+        resume(3, 'keep-and-reroll');
+        select(0);
+        await settle(50);
+        select(0);
+        const rerolls = Game.rerolls;
+        Game.rerollDice();
+        await settle(600);
+        expect(Game.rerolls).toBe(rerolls);
+        expect(Breakout._beatIdx).toBe(1);
+        select(0);
+        Game.rerollDice();
+        await settle(600);
+        expect(Game.rerolls).toBe(rerolls - 1);
+        expect(Game.dicePool.map(die => die.type)).toEqual(['TAC_ATTACK', 'TAC_ATTACK']);
+        expect(Breakout._beatIdx).toBe(2);
+        expect(Game.dicePool.every(die => Breakout.canUseDie(die))).toBe(true);
+    });
+
     it('cancels a live timing action and clears its coach before restoring another flow', async () => {
         resume(2, 'optional-timing');
         const before = Breakout._beatIdx;
@@ -232,7 +270,8 @@ describe('first-launch combat curriculum', () => {
             }
         }
         expect(complete).toHaveBeenCalledTimes(1);
-        expect(progress.map(value => value.roomIndex)).toEqual([0, 1, 2, 3, 4, 5]);
+        expect(progress.map(value => value.roomIndex)).toEqual([0, 1, 2, 3, 4, 5, 5]);
+        expect(progress.at(-1)).toEqual({ v: 1, roomIndex: 5, roomId: 'ally-and-apply', complete: true });
         expect(Game.player.currentHp).toBeGreaterThan(0);
         expect(Game._stagedOnboarding).toBe(false);
         expect(Game._breakoutForcedDice).toBeNull();
