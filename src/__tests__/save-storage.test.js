@@ -67,6 +67,91 @@ describe('legacy save import durability', () => {
     });
 });
 
+describe('final campaign result recovery', () => {
+    function prepare(sector = 5) {
+        const { Game, Enemy, BOSS_DATA } = active;
+        Game.sector = sector;
+        Game.archiveMode = sector === 6;
+        Game.enemy = new Enemy(BOSS_DATA[sector], 0);
+        Game.enemy.currentHp = 0;
+        Game.techFragments = 120;
+        Game.runStats = { ...Game.runStats, turns: 49, highestHit: 100, synergies: ['Shield Engine'] };
+        vi.spyOn(Game, '_runBossDeathDissolve').mockResolvedValue();
+        vi.spyOn(Game, 'playSectorIntro').mockImplementation(() => {});
+        return Game;
+    }
+
+    async function reload(session) {
+        abandonSession(session);
+        const fresh = await freshSession(session);
+        sessions.push(fresh);
+        expect(fresh.Game.loadGame()).toBe(true);
+        return fresh;
+    }
+
+    it('records Sector 5 before the crash animation and reopens the recap without awarding it again', async () => {
+        const { STATE } = active;
+        const original = prepare();
+        let finish;
+        const crash = vi.spyOn(original, 'triggerSystemCrash').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+        const won = original.winCombat();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(crash).toHaveBeenCalledTimes(1);
+        expect(original.currentState).toBe(STATE.COMBAT);
+        expect(JSON.parse(original._readSaveRaw())).toMatchObject({ checkpoint: null, encrypted: 3,
+            finale: { stage: 'ending', killName: 'TESSERACT PRIME', fragments: 120 } });
+        const sparks = localStorage.getItem('mvm_sparks');
+        const awardedSparks = Number(sparks);
+        const history = localStorage.getItem('mvm_run_history');
+        const firstReload = await reload(active);
+        finish();
+        await won;
+        expect(firstReload.Game.currentState).toBe(STATE.ENDING);
+        expect(firstReload.Game._resultShareSummary).toMatchObject({ win: true, turns: 49, fragments: 120,
+            killName: 'TESSERACT PRIME', highestHit: 100, synergies: ['Shield Engine'] });
+        firstReload.Game._setCampaignFinaleStage('victory');
+        const secondReload = await reload(firstReload);
+        expect(secondReload.Game.currentState).toBe(STATE.VICTORY);
+        expect(document.getElementById('victory-stats').textContent).toContain('120');
+        secondReload.Game.sparks = 0;
+        secondReload.Game._renderVictoryCard();
+        expect([...document.querySelectorAll('.victory-stat')].at(-1).textContent).toContain(String(awardedSparks));
+        expect(localStorage.getItem('mvm_sparks')).toBe(sparks);
+        expect(localStorage.getItem('mvm_encrypted')).toBe('3');
+        expect(localStorage.getItem('mvm_run_history')).toBe(history);
+        expect(secondReload.Game._clearSave()).toBe(true);
+        expect(secondReload.Game._readSaveRaw()).toBeNull();
+    });
+
+    it('reopens the paid Archivist decision and carries exactly the saved payout to Endless', async () => {
+        const { STATE } = active;
+        const original = prepare(6);
+        vi.spyOn(original, 'hasMetaUpgrade').mockImplementation(id => id === 's_endless');
+        const won = original.winCombat();
+        await vi.advanceTimersByTimeAsync(3500);
+        await won;
+        expect(JSON.parse(original._readSaveRaw())).toMatchObject({ finale: { stage: 'archive-choice', endless: true, fragments: 620 } });
+        expect(localStorage.getItem('mvm_encrypted')).toBe('1');
+        const firstReload = await reload(active);
+        expect(firstReload.Game.techFragments).toBe(0);
+        expect(firstReload.Game._resultShareSummary).toMatchObject({ sectorLabel: 'X', fragments: 620 });
+        const continueButton = document.querySelector('#btn-arch-continue');
+        expect(continueButton).toBeTruthy();
+        vi.spyOn(firstReload.Game, 'playSectorIntro').mockImplementation(() => {});
+        continueButton.click();
+        continueButton.click();
+        expect(firstReload.Game.currentState).toBe(STATE.MAP);
+        expect(firstReload.Game.techFragments).toBe(620);
+        expect(firstReload.Game.sector).toBe(7);
+        const secondReload = await reload(firstReload);
+        expect(secondReload.Game.currentState).toBe(STATE.MAP);
+        expect(secondReload.Game._campaignFinale).toBeNull();
+        expect(secondReload.Game.techFragments).toBe(620);
+        expect(localStorage.getItem('mvm_encrypted')).toBe('1');
+        expect(JSON.parse(localStorage.getItem('mvm_archive_history'))).toHaveLength(1);
+    });
+});
+
 describe('one campaign checkpoint and recoverable failures', () => {
     it.each(['A', 'B', 'C'])('adopts useful historical slot %s once and never resurrects it after clearing', slot => {
         const { Game } = active;
@@ -259,6 +344,27 @@ describe('current save round trip', () => {
         expect(fresh.Game.techFragments).toBe(saved.fragments);
         expect(fresh.Game.runStats.totalDamage || 0).toBe(saved.runStats.totalDamage || 0);
         expect(fresh.Game.inputLocked).toBe(false);
+    });
+
+    it('restarts an infested Sector 4 encounter with the same enemy and bonus maximum HP', async () => {
+        const { Game, STATE } = active;
+        Game.sector = 4;
+        Game.currentState = STATE.MAP;
+        Game.map.currentIdx = 'start';
+        const node = Game.map.nodes[1];
+        node.infested = true;
+        Game.visitNode(node);
+        await vi.advanceTimersByTimeAsync(3500);
+        expect(Game.enemy.infested).toBe(true);
+        const name = Game.enemy.name;
+        const maxHp = Game.enemy.maxHp;
+        expect(JSON.parse(Game._readSaveRaw()).map.nodes[1].infested).toBe(true);
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        expect(fresh.Game.loadGame()).toBe(true);
+        await vi.advanceTimersByTimeAsync(3500);
+        expect(fresh.Game.enemy).toMatchObject({ name, maxHp, currentHp: maxHp, infested: true });
     });
 
     it.each(['shop', 'rest'])('restores a %s shop with the same offers, purchases and currency', async nodeType => {

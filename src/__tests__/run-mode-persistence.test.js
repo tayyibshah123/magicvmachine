@@ -31,7 +31,7 @@ describe('run rules through actual encounter setup', () => {
         for (const method of ['_runBossDeathDissolve', 'triggerSystemCrash', 'sleep']) {
             vi.spyOn(Game, method).mockResolvedValue();
         }
-        // Keep real state transitions, save clearing, rewards and both histories.
+        // Keep real state transitions, finale checkpoints, rewards and both histories.
         for (const method of ['triggerSlowMo', '_checkHiddenLoreTriggers', '_checkTrophyChallenges',
             '_renderPactPills']) vi.spyOn(Game, method).mockImplementation(() => {});
         await Game.winCombat();
@@ -43,11 +43,18 @@ describe('run rules through actual encounter setup', () => {
         expect(history[0]).toMatchObject({ result: 'win', classId: 'tactician' });
         const sparks = Game.sparks;
         expect(sparks).toBeGreaterThanOrEqual(78);
-        expect(Game._readSaveRaw()).toBeNull();
+        expect(JSON.parse(Game._readSaveRaw()).finale).toMatchObject({ stage: 'victory', endless: false });
         await Game.winCombat();
         expect(Game.sparks).toBe(sparks);
         expect(JSON.parse(localStorage.getItem('mvm_run_history'))).toEqual(history);
         expect(Challenge.getHistory()).toHaveLength(1);
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        expect(fresh.Game.loadGame()).toBe(true);
+        expect(fresh.Game.currentState).toBe(STATE.VICTORY);
+        expect(fresh.Game._resultShareSummary.fragments).toBe(12);
+        expect(fresh.Challenge.getHistory()).toHaveLength(1);
     });
     it('keeps Glassy and custom damage stable through three real combat starts', async () => {
         const { Game, Challenge } = active;

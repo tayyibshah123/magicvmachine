@@ -207,10 +207,8 @@
 
 	<!-- NEW: Ending Cinematic Screen -->
 <div id="screen-ending" class="screen hidden">
-    <div id="ending-content" class="story-crawl">
-        <!-- JS injects text here -->
-    </div>
-    <button id="btn-finish-ending" class="btn primary hidden" style="position: absolute; bottom: max(50px, calc(env(safe-area-inset-bottom, 0px) + 12px));">PROCEED</button>
+    <div id="ending-content" role="region" aria-labelledby="ending-title" tabindex="0"></div>
+    <button id="btn-finish-ending" class="btn primary hidden" type="button">PROCEED</button>
 </div>
 
 <!-- Post-combat celebration (between combat kill and reward picker) -->
@@ -228,11 +226,13 @@
 
 <!-- Victory Screen — full run celebration -->
 <div id="screen-victory" class="screen hidden">
-    <div class="victory-grade-ring" id="victory-grade-ring">
-        <span id="victory-grade">S</span>
+    <div class="victory-scroll" role="region" aria-labelledby="victory-title" tabindex="0">
+        <h1 id="victory-title" class="neon-text-gold victory-title">SYSTEM RESTORED</h1>
+        <div class="victory-grade-ring" id="victory-grade-ring">
+            <span id="victory-grade">S</span>
+        </div>
+        <div id="victory-stats" class="victory-stats"></div>
     </div>
-    <h1 class="neon-text-gold victory-title">SYSTEM RESTORED</h1>
-    <div id="victory-stats" class="victory-stats"></div>
     <div class="victory-actions">
         <button id="btn-share-victory" class="btn secondary">SHARE RUN</button>
         <button id="btn-victory-endless" class="btn primary hidden">CONTINUE ENDLESS</button>
@@ -802,6 +802,7 @@
             <div id="screen-shop" class="screen hidden">
                 <div class="shop-header">
                     <h2 class="neon-text-gold shop-title-main">FABRICATOR</h2>
+                    <p class="shop-purpose">Spend Fragments on modules and upgrades for this run.</p>
                     <div class="shop-header-strip">
                         <div class="shop-fragment-pill">
                             <span class="shop-fragment-label">FRAGMENTS</span>
@@ -1255,7 +1256,7 @@
                         <!-- GAMEPLAY TAB -->
                         <div id="settings-pane-gameplay" class="settings-pane" data-pane="gameplay" role="tabpanel" aria-labelledby="settings-tab-gameplay">
                             <div class="setting-row">
-                                <label for="chk-fast-phase-banners">Shorter turn banners</label>
+                                <label for="chk-fast-phase-banners">Extra-short turn notices</label>
                                 <input type="checkbox" id="chk-fast-phase-banners">
                             </div>
                             <div class="setting-row">

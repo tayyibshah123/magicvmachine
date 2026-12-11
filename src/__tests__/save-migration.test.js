@@ -27,8 +27,16 @@ describe('save schema migration', () => {
     it('adds an empty reward receipt to v3 checkpoints without inventing a free reward', async () => {
         const { Game } = await import('../game.js');
         const source = { v: 3, sector: 2, player: { classId: 'tactician', hp: 17, maxHp: 30, relics: [] } };
-        expect(Game._migrateSave(source)).toEqual({ ...source, v: Game.SAVE_SCHEMA_VERSION, pendingReward: null, runRules: null, checkpoint: null });
+        expect(Game._migrateSave(source)).toEqual({ ...source, v: Game.SAVE_SCHEMA_VERSION, pendingReward: null, runRules: null, checkpoint: null, finale: null });
         expect(source).not.toHaveProperty('pendingReward');
+    });
+
+    it('migrates a Sector 5 boss checkpoint without assuming it was a win', async () => {
+        const { Game } = await import('../game.js');
+        const checkpoint = { kind: 'combat', nodeId: 'fight', type: 'boss', enemyName: 'TESSERACT PRIME' };
+        const old = saveFixture(V2_SAVE, { v: 7, sector: 5, checkpoint });
+        expect(Game._migrateSave(old)).toMatchObject({ v: Game.SAVE_SCHEMA_VERSION, checkpoint, finale: null });
+        expect(old).not.toHaveProperty('finale');
     });
     it('migrates a pre-versioning (no `v`) save to current schema', async () => {
         const { Game } = await import('../game.js');

@@ -77,6 +77,70 @@ test('all six class controls leave every die reachable at narrow phone widths', 
   await testInfo.attach('150-phone-class-hand-layouts', { body: JSON.stringify(measurements, null, 2), contentType: 'application/json' });
 });
 
+test('mobile canvas fits the display, updates graphics quality live and preserves touch targets', async ({ browser }, testInfo) => {
+  const scaled = await browser.newContext({ baseURL: testInfo.project.use.baseURL,
+    viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  try {
+    await scaled.addInitScript(() => {
+      if (sessionStorage.getItem('mvm_qa_graphics_seeded')) return;
+      sessionStorage.setItem('mvm_qa_graphics_seeded', '1');
+      localStorage.setItem('mvm_perf_override', 'high');
+      localStorage.setItem('mvm_perf_tier', 'mid');
+    });
+    const mobile = await scaled.newPage();
+    const errors = [];
+    mobile.on('pageerror', error => errors.push(error.message));
+    await openGame(mobile);
+    const canvas = async () => mobile.evaluate(() => {
+      const { canvas, ctx } = Game;
+      const transform = ctx.getTransform();
+      return { actual: [canvas.width, canvas.height], size: [canvas.clientWidth, canvas.clientHeight],
+        logicalSize: [Math.round(canvas.width / transform.a), Math.round(canvas.height / transform.d)],
+        scale: Game._canvasShadowScale, tier: window.__perf.tier };
+    });
+    const observe = async (scale, tier) => {
+      await expect.poll(async () => {
+        const result = await canvas();
+        return result.tier === tier && result.actual.every((value, index) => value === Math.ceil(result.size[index] * scale));
+      }).toBe(true);
+      const result = await canvas();
+      expect(result.logicalSize).toEqual([1080, 1920]);
+      return result;
+    };
+    const high = await observe(2, 'high');
+    expect(high.actual[0]).toBeLessThan(1000);
+    await mobile.setViewportSize({ width: 360, height: 740 });
+    const resized = await observe(2, 'high');
+    expect(resized.size[0]).toBeLessThan(high.size[0]);
+    await tap(mobile, '#btn-settings');
+    await tap(mobile, '.settings-tab[data-tab="display"]');
+    await mobile.locator('#sel-perf-tier').selectOption('low');
+    const low = await observe(1, 'low');
+    expect(low.scale).toBe(0);
+    await mobile.locator('#sel-perf-tier').selectOption('auto');
+    const automatic = await observe(1.5, 'mid');
+    expect(await mobile.evaluate(() => ({ pin: localStorage.getItem('mvm_perf_override'), automatic: localStorage.getItem('mvm_perf_tier') })))
+      .toEqual({ pin: null, automatic: 'mid' });
+    await mobile.locator('#sel-perf-tier').selectOption('mid');
+    const mid = await observe(1.5, 'mid');
+    expect(mid.scale).toBeGreaterThan(0);
+    expect(mid.scale).toBeLessThan(resized.scale);
+    await tap(mobile, '#btn-resume');
+    await expect.poll(() => mobile.locator('#tutorial-spotlight').isVisible()).toBe(true);
+    const id = await mobile.locator('#dice-container .die').first().getAttribute('data-die-id');
+    await dragDie(mobile, id, 'enemy');
+    await expect.poll(() => mobile.evaluate(() => Game.enemy.currentHp)).toBe(0);
+    await mobile.reload();
+    await mobile.locator('#intro-overlay').waitFor({ state: 'hidden' });
+    const reloaded = await observe(1.5, 'mid');
+    await expect(mobile.locator('#first-launch-coach')).toContainText('LESSON 2 OF 6');
+    expect(errors).toEqual([]);
+    await testInfo.attach('mobile-canvas-dpr-and-tiers', { body: JSON.stringify({ high, resized, low, automatic, mid, reloaded }), contentType: 'application/json' });
+  } finally {
+    await scaled.close();
+  }
+});
+
 test('labelled settings and the Intel archive stay reachable at phone widths', async ({ page }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem('mvm_unlocks_v1', JSON.stringify({ intel: true })));
   await openGame(page, { returning: true });
@@ -176,6 +240,76 @@ test('native save and return preserves a combat checkpoint and abandon requires 
   await tap(page, '#btn-abandon-run');
   await expect(page.locator('#screen-start')).toBeVisible();
   expect(await page.evaluate(() => Game._readSaveRaw())).toBeNull();
+});
+
+test('first campaign dice and shop prices remain readable and actionable on narrow phones', async ({ page }, testInfo) => {
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { dice: ['TAC_ATTACK', 'TAC_DEFEND', 'TAC_MANA', 'TAC_MINION', 'EARTHQUAKE', 'SIGNATURE'] });
+  await page.evaluate(() => {
+    Game.map.nodes[0].teachDiceLabels = true;
+    Game.renderDiceUI();
+  });
+  const measureDice = () => page.locator('.die-has-opening-label').evaluateAll(dice => dice.map(die => {
+    const label = die.querySelector('.first-launch-die-label');
+    const box = label.getBoundingClientRect();
+    const dieBox = die.getBoundingClientRect();
+    const costBox = die.querySelector('.die-cost')?.getBoundingClientRect();
+    return { label: label.textContent, inside: box.left >= dieBox.left && box.right <= dieBox.right,
+      fits: label.scrollWidth <= label.clientWidth, gap: costBox ? box.top - costBox.bottom : null,
+      reachable: die.contains(document.elementFromPoint(dieBox.x + dieBox.width / 2, dieBox.y + dieBox.height / 2)) };
+  }));
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect.poll(() => page.locator('.die-has-opening-label').evaluateAll(dice => dice.every(die =>
+      !die.classList.contains('die-entering') && Number(getComputedStyle(die).opacity) > 0.99))).toBe(true);
+    await expect.poll(async () => (await measureDice()).every(die => die.inside && die.fits && die.reachable)).toBe(true);
+    const dice = await measureDice();
+    expect(dice.map(die => die.label)).toEqual(['ATTACK', 'DEFEND', 'MANA', 'ALLY', 'SKILL', 'SPECIAL']);
+    await expect(page.locator('.die-has-opening-label').last()).toHaveAttribute('aria-label', 'SPECIAL, Volley');
+    expect(dice.find(die => die.label === 'SKILL').gap).toBeGreaterThanOrEqual(4);
+    await testInfo.attach(`opening-dice-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await testInfo.attach(`opening-dice-bounds-${width}`, { body: JSON.stringify(dice), contentType: 'application/json' });
+  }
+
+  await page.evaluate(state => {
+    Game.enemy = null;
+    Game.changeState(state);
+    Game.techFragments = 123;
+    Game.shopInventory = [
+      { type: 'item', id: 'minion_core', name: 'Minion Core', desc: 'Start combat with 1 Wisp and 5 Shield on that Wisp.', cost: 60, icon: '', action: () => {} },
+      { type: 'upgrade', key: 'TAC_MINION', name: 'Elite Pawn', desc: 'Deploy a level 2 Pawn.', cost: 200, icon: '' }
+    ];
+    Game.renderShop();
+  }, STATE.SHOP);
+  const core = page.getByRole('button', { name: /Minion Core/i });
+  const elite = page.getByRole('button', { name: /Elite Pawn/i });
+  await expect(core).toBeEnabled();
+  await expect(elite).toBeDisabled();
+  await expect(elite).toContainText('Need 77 more');
+  await expect.poll(() => page.locator('#screen-shop').evaluate(screen => {
+    const style = getComputedStyle(screen);
+    return Number(style.opacity) === 1 && ['none', 'blur(0px)'].includes(style.filter);
+  })).toBe(true);
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const rows = await page.locator('button.shop-item').evaluateAll(cards => cards.map(card => {
+      const details = card.querySelector('.shop-info').getBoundingClientRect();
+      const price = card.querySelector('.shop-price').getBoundingClientRect();
+      const rect = card.getBoundingClientRect();
+      return { gap: price.top - details.bottom, height: rect.height,
+        innerWidth: card.clientWidth, scrollWidth: card.scrollWidth,
+        reachable: card.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) };
+    }));
+    expect(rows.every(row => row.gap >= 4 && row.height >= 44 && row.innerWidth >= row.scrollWidth && row.reachable)).toBe(true);
+    await testInfo.attach(`shop-affordability-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await testInfo.attach(`shop-affordability-bounds-${width}`, { body: JSON.stringify(rows), contentType: 'application/json' });
+  }
+  await core.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#shop-frag-count')).toHaveText('63');
+  await expect(page.getByText('Minion Core acquired')).toBeVisible();
+  await expect(elite).toContainText('Need 137 more');
+  await expect(page.locator('#btn-leave-shop')).toBeFocused();
 });
 
 test('reset from a live run returns to a clean first launch', async ({ page }) => {

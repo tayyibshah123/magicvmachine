@@ -1,4 +1,4 @@
-import { CONFIG, COLORS, IMPACT_COLORS, SECTOR_CONFIG, SECTOR_MECHANICS, STATE, LORE_DATABASE, TUTORIAL_PAGES, POST_TUTORIAL_PAGES, TUTORIAL_NARRATION, PLAYER_CLASSES, DICE_TYPES, META_UPGRADES, SPARKS_UPGRADES, UPGRADES_POOL, CORRUPTED_RELICS, GLITCH_MODIFIERS, DICE_UPGRADES, SIGNATURE_DICE, ENEMIES, BOSS_DATA, EVENTS_DB, SYNERGIES, MODULE_FUSIONS, CUSTOM_RUN_MODIFIERS, FEATURE_CUSTOM_RUNS, DMG_TYPES, SECTOR_DMG_TYPE } from './constants.js';
+import { CONFIG, COLORS, IMPACT_COLORS, SECTOR_CONFIG, SECTOR_MECHANICS, STATE, LORE_DATABASE, TUTORIAL_PAGES, POST_TUTORIAL_PAGES, TUTORIAL_NARRATION, PLAYER_CLASSES, DICE_TYPES, META_UPGRADES, SPARKS_UPGRADES, UPGRADES_POOL, CORRUPTED_RELICS, GLITCH_MODIFIERS, DICE_UPGRADES, SIGNATURE_DICE, ENEMIES, BOSS_DATA, EVENTS_DB, SYNERGIES, MODULE_FUSIONS, CUSTOM_RUN_MODIFIERS, FEATURE_CUSTOM_RUNS, DMG_TYPES, SECTOR_DMG_TYPE, FIREWALL } from './constants.js';
 import { AudioMgr } from './audio.js';
 import { Entity, registerEntityClasses } from './entities/entity.js';
 import { Player } from './entities/player.js';
@@ -234,7 +234,7 @@ const Game = {
         // onto <body> so canvas VFX match DOM UI on the first frame.
         Palette.syncFromBody();
 
-        // --- Performance tier detection (must run before renderScale) ---
+        // Detect the performance tier before allocating the canvas.
         Perf.detect();
 
         // --- Ambient VFX layer (non-combat screens only) ---
@@ -270,76 +270,43 @@ const Game = {
         // before the DOM has any .ui-* nodes — event delegation picks
         // them up as the screens migrate in Phase 3+.
         try { UI.init(); } catch (_) {}
-        ParticleSys.quality = Perf.particleQuality();
-        if (Perf.tier === 'low') ParticleSys.maxParticles = 128;
-        else if (Perf.tier === 'mid') ParticleSys.maxParticles = 220;
         // Runtime FPS watchdog — downgrades tier if sustained sub-48fps,
         // bounces back on sustained 58+. Respects user override (no-op if
         // they've pinned a specific tier in Settings).
         Perf.startMonitor();
-        // FPS cap. rAF runs at the display's refresh rate, which is 120Hz
-        // on modern phones — that doubles GPU/battery cost for almost no
-        // visible improvement on this game's animation budget. Lock to 60
-        // by default (consistent feel + ~50% battery savings on 120Hz
-        // panels), and drop to 30 on the low tier so weak devices skip
-        // every other frame's render work entirely.
-        const targetFps = (Perf.tier === 'low') ? 30 : 60;
-        this._targetFrameInterval = 1000 / targetFps;
-        // React to tier changes live so active runs pick up the new caps.
-        const syncParticleBudget = () => {
+
+        const markCanvasSizeDirty = () => { this._canvasSizeDirty = true; };
+        const syncRenderBudget = () => {
             ParticleSys.quality = Perf.particleQuality();
             if (Perf.tier === 'low') ParticleSys.maxParticles = 128;
             else if (Perf.tier === 'mid') ParticleSys.maxParticles = 220;
             else ParticleSys.maxParticles = 384;
-            // Re-tune the FPS cap when the runtime monitor flips tier so
-            // a downgrade also halves the render rate (and an upgrade
-            // restores 60).
+            // Avoid redundant rendering on displays above 60 Hz. Low tier
+            // targets 30 fps so slower devices have more headroom per frame.
             this._targetFrameInterval = 1000 / ((Perf.tier === 'low') ? 30 : 60);
+            markCanvasSizeDirty();
         };
-        // Patch setTier to also call our syncer. Wraps once.
         if (!Perf._patchedTierHook) {
             Perf._patchedTierHook = true;
             const origSetTier = Perf.setTier.bind(Perf);
-            Perf.setTier = function (t) { origSetTier(t); syncParticleBudget(); };
+            Perf.setTier = function (tier, options) { origSetTier(tier, options); syncRenderBudget(); };
         }
+        syncRenderBudget();
 
-        // --- HiDPI canvas (crisp at all device pixel ratios) ---
-        // On low/mid tier devices, cap at 1× to save 4× pixel-fill cost.
-        // High tier keeps the crisp 2× backbuffer.
-        const dpr = window.devicePixelRatio || 1;
-        const maxScale = Perf.tier === 'low' ? 1 : (Perf.tier === 'mid' ? 1.5 : 2);
-        const renderScale = Math.min(maxScale, Math.max(1, dpr));
-        this.renderScale = renderScale;
-        this.canvas.width  = CONFIG.CANVAS_WIDTH  * renderScale;
-        this.canvas.height = CONFIG.CANVAS_HEIGHT * renderScale;
-        this.ctx.scale(renderScale, renderScale);
-
-        // On mid/low tier, intercept shadowBlur so all 200+ existing callsites
-        // automatically scale down (or disable) the Gaussian blur pass — the
-        // single biggest Canvas 2D GPU cost. Zero code changes to draw methods.
-        if (Perf.tier !== 'high') {
-            const sbScale = Perf.tier === 'low' ? 0 : 0.4;
-            const origDesc = Object.getOwnPropertyDescriptor(
-                CanvasRenderingContext2D.prototype, 'shadowBlur'
-            );
-            if (origDesc && origDesc.set) {
-                Object.defineProperty(this.ctx, 'shadowBlur', {
-                    get() { return origDesc.get.call(this); },
-                    set(v) { origDesc.set.call(this, v * sbScale); },
-                    configurable: true
-                });
-            }
+        // Canvas shadow blur uses backing pixels regardless of the transform.
+        // Keep glow proportional to the field and update it with render quality.
+        const shadow = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(this.ctx), 'shadowBlur');
+        if (shadow?.set) {
+            const game = this;
+            Object.defineProperty(this.ctx, 'shadowBlur', {
+                get() { return shadow.get.call(this); },
+                set(value) { shadow.set.call(this, value * game._canvasShadowScale); },
+                configurable: true
+            });
         }
-
-        // Smooth-edge defaults — applied once, persist across frames because
-        // no code in this file ever calls setTransform/resetTransform.
-        this.ctx.imageSmoothingEnabled = true;
-        this.ctx.imageSmoothingQuality = 'high';
-        this.ctx.lineCap = 'round';
-        this.ctx.lineJoin = 'round';
-        this.ctx.miterLimit = 2;
-        this.ctx.textBaseline = 'alphabetic';
-        // -------------------------------------------------------------
+        this._syncCanvasSize();
+        window.addEventListener('resize', markCanvasSizeDirty);
+        if (typeof ResizeObserver === 'function') new ResizeObserver(markCanvasSizeDirty).observe(this.canvas);
 
         this.shopInventory = null;
         this.inputCooldown = 0; 
@@ -568,6 +535,37 @@ const Game = {
         // players hit after several minutes of play.
         this._boundLoop = this.loop.bind(this);
         requestAnimationFrame(this._boundLoop);
+    },
+
+    _syncCanvasSize() {
+        this._canvasSizeDirty = false;
+        const { canvas, ctx } = this;
+        const { clientWidth, clientHeight } = canvas;
+        if (!clientWidth || !clientHeight) return;
+
+        // Size the backing store to the displayed canvas, keeping all combat
+        // drawing and touch coordinates in the existing logical field.
+        const maxDpr = Perf.tier === 'low' ? 1 : Perf.tier === 'mid' ? 1.5 : 2;
+        const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
+        const width = Math.ceil(clientWidth * dpr);
+        const height = Math.ceil(clientHeight * dpr);
+        const scaleX = width / CONFIG.CANVAS_WIDTH;
+        const scaleY = height / CONFIG.CANVAS_HEIGHT;
+        const tierGlow = Perf.tier === 'low' ? 0 : Perf.tier === 'mid' ? 0.4 : 1;
+        const shadowScale = Math.min(scaleX, scaleY) / dpr * tierGlow;
+        if (canvas.width === width && canvas.height === height && this._canvasShadowScale === shadowScale) return;
+        this._canvasShadowScale = shadowScale;
+
+        canvas.width = width;
+        canvas.height = height;
+        ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.miterLimit = 2;
+        ctx.textBaseline = 'alphabetic';
+        this._gradCache = this._skyCache = this._vignetteCache = null;
     },
 
      bindEvents() {
@@ -1005,44 +1003,14 @@ const Game = {
             this.qteWiderWindow = !!el.checked;
         });
         hookSetting('sel-perf-tier', (el) => {
-            const v = el.value;
-            // v1.8.7 — live tier-lock. Apply the change immediately
-            // (no restart required) by stopping the auto-monitor and
-            // forcing the chosen tier, OR re-detecting + restarting
-            // the monitor when the user flips back to Auto. Pre-1.8.7
-            // the change only took effect on next page load.
-            if (v === 'auto') {
-                try { localStorage.removeItem('mvm_perf_override'); } catch (e) {}
-                // Re-detect from hardware hints + prior probe so the
-                // tier matches what auto would have picked. Then
-                // re-arm the runtime monitor so it can flap on real
-                // sustained slowdowns again.
-                try { Perf.detect(); } catch (_) {}
-                try { Perf.startMonitor(); } catch (_) {}
-                ParticleSys.createFloatingText(
-                    CONFIG.CANVAS_WIDTH / 2, 800,
-                    'GRAPHICS: AUTO', '#00f3ff'
-                );
-            } else {
-                try { localStorage.setItem('mvm_perf_override', v); } catch (e) {}
-                // Stop the monitor first so it can't fight the
-                // user's chosen tier, then pin the tier. setTier
-                // updates body class + caps + particle quality
-                // budget in one call.
-                try { Perf.stopMonitor(); } catch (_) {}
-                try { Perf.setTier(v); } catch (_) {}
-                // Sync the particle budget to the new tier so the
-                // current combat's pool size matches what the player
-                // just locked to. Without this, particles.maxParticles
-                // would stay at the boot-time value until next combat.
-                if (v === 'low')      ParticleSys.maxParticles = 128;
-                else if (v === 'mid') ParticleSys.maxParticles = 220;
-                else                  ParticleSys.maxParticles = 384;
-                ParticleSys.createFloatingText(
-                    CONFIG.CANVAS_WIDTH / 2, 800,
-                    'GRAPHICS LOCKED: ' + v.toUpperCase(), '#00f3ff'
-                );
-            }
+            const tier = el.value;
+            try {
+                const apply = () => Perf.setOverride(tier);
+                if (this._firstLaunchSession) FirstLaunch.writeProfileSetting(apply);
+                else apply();
+            } catch (_) {}
+            const message = tier === 'auto' ? 'GRAPHICS: AUTO' : 'GRAPHICS LOCKED: ' + tier.toUpperCase();
+            ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, 800, message, '#00f3ff');
         });
         hookSetting('chk-show-fps', (el) => {
             FpsHud.toggle(!!el.checked);
@@ -1141,13 +1109,22 @@ const Game = {
             document.getElementById('screen-rest').classList.remove('hidden');
             document.getElementById('screen-rest').classList.add('active');
         });
-        attachButtonEvent('btn-finish-ending', () => this.changeState(STATE.VICTORY));
+        attachButtonEvent('btn-finish-ending', () => {
+            if (this.currentState !== STATE.ENDING) return;
+            this._setCampaignFinaleStage('victory');
+            this.changeState(STATE.VICTORY);
+        });
         attachButtonEvent('btn-share-victory', () => {
             Share.shareRun(this._resultShareSummary?.win === true
                 ? this._resultShareSummary : this._buildShareSummary({ win: true }));
         });
         attachButtonEvent('btn-victory-sanctuary', () => {
             if (this._sharedGauntletStarted) return this.changeState(STATE.MENU);
+            if (this.currentState !== STATE.VICTORY || this._campaignFinale?.stage === 'archive-choice') return;
+            if (this._campaignFinale && !this._clearSave()) {
+                this.showHintToast?.('Could not close the saved result. Try again.');
+                return;
+            }
             const goSanctuary = () => {
                 this.renderMeta();
                 this.changeState(STATE.META);
@@ -1159,14 +1136,9 @@ const Game = {
             this._drainFinaleLorePopupQueue(goSanctuary);
         });
         attachButtonEvent('btn-victory-endless', () => {
-            // CONTINUE ENDLESS from the victory recap card. The run
-            // currency was wiped earlier in the Tesseract win branch
-            // assuming the run was ending; restore it before handing
-            // off to the endless escalator. The lore popup queue
-            // stays — it drains the next time the player visits the
-            // Sanctuary, so the celebration isn't silently lost.
-            this.techFragments = this._lastRunFinalFrags || 0;
-            this._enterEndlessSector();
+            if (this.currentState !== STATE.VICTORY || this._campaignFinale?.stage !== 'victory'
+                || !this._campaignFinale.endless) return;
+            this._continueFinaleEndless();
         });
 
         const relicBtn = d.getElementById('btn-relics');
@@ -1579,14 +1551,17 @@ const Game = {
     _archivistVictoryChoice() {
         const existing = document.getElementById('archivist-victory-prompt');
         if (existing) existing.remove();
-        const showEndless = this.hasMetaUpgrade('s_endless');
+        const showEndless = this._campaignFinale?.endless;
         const overlay = document.createElement('div');
         overlay.id = 'archivist-victory-prompt';
         overlay.className = 'endless-prompt';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('aria-labelledby', 'archivist-victory-title');
         overlay.innerHTML = `
             <div class="endless-prompt-card">
                 <div class="endless-prompt-tag">// ARCHIVIST SLAIN</div>
-                <h2>THE ARCHIVE IS CLOSED</h2>
+                <h2 id="archivist-victory-title">THE ARCHIVE IS CLOSED</h2>
                 <p>You unmade the keeper. The grid is silent. Choose your next move.</p>
                 <div class="endless-prompt-actions">
                     ${showEndless ? '<button id="btn-arch-continue" class="btn primary">CONTINUE INTO ENDLESS</button>' : ''}
@@ -1595,26 +1570,34 @@ const Game = {
             </div>
         `;
         document.body.appendChild(overlay);
-        const cont = document.getElementById('btn-arch-continue');
-        const home = document.getElementById('btn-arch-home');
-        if (cont) cont.onclick = () => {
+        const victory = document.getElementById('screen-victory');
+        if (victory) victory.inert = true;
+        const close = () => {
             overlay.remove();
-            this.archiveMode = false;
-            // Endless takes over from here — _enterEndlessSector bumps to
-            // sector+1 (so set sector=6 first to land on Sector 7).
-            this.sector = 6;
-            this.bossDefeated = false;
-            this._enterEndlessSector();
+            if (victory) victory.inert = false;
+        };
+        const cont = overlay.querySelector('#btn-arch-continue');
+        const home = overlay.querySelector('#btn-arch-home');
+        if (cont) cont.onclick = () => {
+            if (overlay.isConnected && this._campaignFinale?.stage === 'archive-choice'
+                && this._continueFinaleEndless()) close();
         };
         if (home) home.onclick = () => {
-            overlay.remove();
-            this.archiveMode = false;
-            this._archivistFacedThisRun = false;
-            this._clearSave();
-            const btnLoad = document.getElementById('btn-load-save');
-            if (btnLoad) btnLoad.style.display = 'none';
+            if (!overlay.isConnected || this._campaignFinale?.stage !== 'archive-choice') return;
+            this._setCampaignFinaleStage('victory', { endless: false });
+            close();
             this.changeState(STATE.VICTORY);
+            document.getElementById('btn-victory-sanctuary')?.focus();
         };
+        (cont || home)?.focus();
+    },
+
+    _continueFinaleEndless() {
+        const previousFragments = this.techFragments;
+        this.techFragments = this._campaignFinale.fragments;
+        if (this._enterEndlessSector()) return true;
+        this.techFragments = previousFragments;
+        return false;
     },
 
     // Roll the run forward into the next endless sector. Skips the
@@ -1622,8 +1605,19 @@ const Game = {
     // sector, regenerates the map, replays the sector intro cinematic,
     // and persists deepest-sector personal best to localStorage.
     _enterEndlessSector() {
+        const previous = { sector: this.sector, _endlessActive: this._endlessActive,
+            bossDefeated: this.bossDefeated, map: this.map, _campaignFinale: this._campaignFinale };
         this.sector = (this.sector || 5) + 1;
         this._endlessActive = true;
+        this.bossDefeated = false;
+        this._campaignFinale = null;
+        this.map = { nodes: [], currentIdx: 'start' };
+        this.generateMap();
+        if (this.saveGame() === false) {
+            Object.assign(this, previous);
+            this.showHintToast?.('Could not save the Endless route. Try again.');
+            return false;
+        }
         // Personal best — track the deepest sector ever entered, not
         // cleared. Survives run end / save wipes; pure cross-run bragging.
         try {
@@ -1632,13 +1626,11 @@ const Game = {
                 localStorage.setItem('mvm_endless_best', String(this.sector));
             }
         } catch (_) {}
-        this.bossDefeated = false;
-        this.generateMap();
         const sectorDisplay = document.getElementById('sector-display');
         if (sectorDisplay) sectorDisplay.innerText = `SECTOR ${this.sector}`;
         if (this.playSectorIntro) this.playSectorIntro(this.sector);
-        this.saveGame();
         this.changeState(STATE.MAP);
+        return true;
     },
 
     /* Newcomer assist gate. Returns true when:
@@ -2982,8 +2974,8 @@ startQTE(type, x, y, callback, opts) {
         // single biggest "engagement" upgrade for tap-timing. Cheaper
         // and crisper than a full canvas overlay since gradient gradient
         // sits behind everything else.
-        const cw = this.canvas.width / (this.renderScale || 1);
-        const ch = this.canvas.height / (this.renderScale || 1);
+        const cw = CONFIG.CANVAS_WIDTH;
+        const ch = CONFIG.CANVAS_HEIGHT;
         const vigOuter = Math.max(cw, ch) * 0.95;
         const vigInner = Math.max(160, radius * 1.6 + 40);
         const vig = ctx.createRadialGradient(targetX, targetY, vigInner, targetX, targetY, vigOuter);
@@ -4141,9 +4133,7 @@ startQTE(type, x, y, callback, opts) {
                 break;
             case STATE.SHOP:
                 activate('screen-shop');
-                this.showSkeleton('shop-grid', 4);
-                setTimeout(() => this.renderShop(), 280);
-                this.showHintOnce('first_shop', "SHOP: spend run-only Fragments on modules, skills and repairs.");
+                this.renderShop();
                 break;
             case STATE.COMBAT:
                 document.getElementById('hud').classList.remove('hidden');
@@ -4215,8 +4205,8 @@ startQTE(type, x, y, callback, opts) {
         activate('screen-story');
         break;
     case STATE.ENDING:
+        this.playEndingCinematic();
         activate('screen-ending');
-        this.playEndingCinematic(); // We will define this helper
         break;
     case STATE.VICTORY:
         this._renderVictoryCard();
@@ -6083,7 +6073,7 @@ startQTE(type, x, y, callback, opts) {
         if (firstCampaign) {
             // The first node revisits the tools the player just learnt.
             const openingNode = this.map.nodes.find(node => node.layer === 1);
-            if (openingNode) Object.assign(openingNode, { type: 'combat', x: 25, enemyName: 'Sentry Drone' });
+            if (openingNode) Object.assign(openingNode, { type: 'combat', x: 25, enemyName: 'Sentry Drone', teachDiceLabels: true });
         }
         this.renderRelics();
 
@@ -6131,10 +6121,22 @@ startQTE(type, x, y, callback, opts) {
             return "1st Attack in a turn deals TRIPLE damage.";
         }
 
-        if (relic.id === 'firewall') {
-            if (count === 1) return "First unblocked damage capped at 20.";
-            if (count === 2) return "First unblocked damage capped at 10.";
-            if (count >= 3) return "First unblocked damage reduced to 0.";
+        if (relic.id === 'firewall' && count > 0) {
+            const blocked = FIREWALL.baseReduction + (count - 1) * FIREWALL.reductionPerExtraStack;
+            const uses = count === 1 ? 'Once per combat.' : `${count} times per combat.`;
+            return `On ${FIREWALL.threshold}+ unblocked damage, prevent ${blocked} and gain ${blocked} Shield. ${uses}`;
+        }
+
+        if (relic.id === 'pressure_valve') {
+            return 'End of turn: each unspent Mana deals 4 damage to a random enemy.';
+        }
+
+        if (relic.id === 'siphon_blade') {
+            return `Killing an enemy heals ${4 * count} HP and refunds 1 Mana.`;
+        }
+
+        if (relic.id === 'minion_core') {
+            return `Start combat with ${count} ${count === 1 ? 'Wisp' : 'Wisps'}, each with 5 Shield.`;
         }
 
         if (relic.id === 'solar_battery') {
@@ -6323,19 +6325,9 @@ startQTE(type, x, y, callback, opts) {
 playEndingCinematic() {
         const content = document.getElementById('ending-content');
         const btn = document.getElementById('btn-finish-ending');
-
-        // Reset by removing then re-adding the class — the previous
-        // `style.animation = null` reset doesn't reliably restart the
-        // animation because the class itself defines the keyframes,
-        // and the inline `null` write is a no-op when no inline style
-        // was set. Toggling the class via two rAFs forces a fresh
-        // animation cycle every time the cinematic plays.
-        content.classList.remove('story-crawl');
-        content.style.animation = '';
-
         content.innerHTML = `
-            <div class="story-wrapper ending-readable">
-                <h1 class="neon-text-red" style="font-size:2.6rem; margin-bottom:24px; text-transform:uppercase; letter-spacing: 5px;">FATAL EXCEPTION</h1>
+            <div class="ending-readable">
+                <h1 id="ending-title" class="neon-text-red">FATAL EXCEPTION</h1>
 
                 <p>The Source has been deleted.</p>
                 <p>The digital sky cracks. The red glare of the obsidian eye fades into static.</p>
@@ -6360,18 +6352,8 @@ playEndingCinematic() {
             </div>
         `;
 
-        // Surface the PROCEED button immediately so the player can skip
-        // the cinematic at any time. Previously hidden for 6s — combined
-        // with an animation reset that didn't always re-trigger, this
-        // produced the "blank screen with PROCEED button only" report.
+        content.scrollTop = 0;
         btn.classList.remove('hidden');
-
-        // The .ending-readable class ensures the wrapper is opacity:1
-        // and statically positioned (no crawl) so the text is always
-        // visible. Players who want the slow scroll can opt in via the
-        // .story-crawl class — kept on the namespace for future use,
-        // but defaulting to readable means the win never silently shows
-        // an empty ending screen.
     },
 
 triggerPhaseGlitch() {
@@ -7959,9 +7941,7 @@ triggerPhaseGlitch() {
         try {
             const cv = this.canvas || document.getElementById('gameCanvas');
             if (!cv || !cv.toDataURL) return null;
-            // Downscale to a 480px-wide offscreen canvas preserving aspect.
-            // cv.width is the device-pixel backbuffer (logical × renderScale)
-            // — we downsample from that for a crisp trophy image.
+            // Use a fixed 480px-wide thumbnail with the scene's display aspect.
             const targetW = 480;
             const targetH = Math.round(cv.height * (targetW / cv.width));
             const off = document.createElement('canvas');
@@ -8780,7 +8760,13 @@ triggerSystemCrash() {
             }
         }
 
-        return `${indexLine}\n<span style="color:var(--neon-blue); font-weight:bold;">${label}</span>\n${body}${secondaryLine}${randomLine}${modLine}`;
+        let tactic = '';
+        if (name === 'THE COMPILER' && enemy.minions?.some(minion => minion._isBolsterMech && minion.currentHp > 0)) {
+            tactic = '\nDestroy the Bolster Mechs. They feed the Compiler Shield and periodically double its next hit.';
+        } else if (name === 'TESSERACT PRIME' && enemy.minionRoster?.shouldGateBossDamage()) {
+            tactic = '\nDestroy the fragments to expose the boss. The Mender heals the other fragments.';
+        }
+        return `${indexLine}\n<span style="color:var(--neon-blue); font-weight:bold;">${label}</span>\n${body}${secondaryLine}${randomLine}${modLine}${tactic}`;
     },
 
     describeEffect(eff, entity) {
@@ -8853,9 +8839,11 @@ triggerSystemCrash() {
             case 'aegis_primed':
                 body = `<strong>Aegis Primed</strong>. Fully nullifies the next enemy attack — including every hit of a multi-hit chain. Consumes all 3 Sentinel plates.`;
                 break;
-            case 'firewall':
-                body = `<strong>Firewall</strong>: the first unblocked hit this turn is capped at 20 damage.`;
+            case 'firewall': {
+                const remaining = Math.max(0, eff.val || 0);
+                body = `<strong>Firewall</strong>. ${this.getRelicDescription({ id: 'firewall' }, this.stackCount('firewall'))} ${remaining} ${remaining === 1 ? 'charge' : 'charges'} left.`;
                 break;
+            }
             case 'blood_tier':
                 body = `<strong>Bloodstalker Hunt tier ${eff.val || 1}</strong>. Recent kills have empowered your next strike.`;
                 break;
@@ -9639,12 +9627,6 @@ triggerSystemCrash() {
             if (fragCountEl) fragCountEl.innerText = `Fragments: ${this.techFragments}`;
             node.watched = false;
         }
-        // S4 — INFESTED. Stash a per-combat flag the next setupCombat /
-        // win path reads; clear the node flag so the same combat doesn't
-        // double-buff if the player reroutes.
-        if (node.infested && this.sector === 4) {
-            this._infestedCombatPending = true;
-        }
     },
 
     // Re-arm the lazy per-sector specials (S1 + S4) after a successful
@@ -9671,10 +9653,11 @@ triggerSystemCrash() {
         }
         if (this.sector === 4) {
             this.map._s4MoveCount = (this.map._s4MoveCount || 0) + 1;
-            // Every move infests a new node; clear prior infestations
-            // so the player isn't permanently locked out of clean nodes.
-            this.map.nodes.forEach(n => { if (n.infested) n.infested = false; });
-            const pool = pickEligible().filter(n => n.type === 'combat');
+            // Preserve the current node's hazard through refresh. Only a
+            // route the player can take next should show a new infestation.
+            const current = this.map.nodes.find(n => n.id === this.map.currentIdx);
+            this.map.nodes.forEach(n => { if (n !== current && n.infested) n.infested = false; });
+            const pool = pickEligible().filter(n => n.type === 'combat' && current?.connections.includes(n.id));
             if (pool.length) pool[Math.floor(Math.random() * pool.length)].infested = true;
         }
     },
@@ -9691,6 +9674,7 @@ triggerSystemCrash() {
                 const newType = pool[Math.floor(Math.random() * pool.length)];
                 if (newType !== n.type) {
                     n.type = newType;
+                    if (newType !== 'combat') n.infested = false;
                     n.justShifted = true; // flag for visual flash on next render
                 }
             }
@@ -11313,6 +11297,7 @@ triggerSystemCrash() {
         } catch (_) {}
         this._encounterCheckpoint = null;
         this._campaignCheckpoint = null;
+        this._campaignFinale = null;
         this._suppressAutoResume = false;
         return true;
     },
@@ -11361,6 +11346,7 @@ triggerSystemCrash() {
             checkpoint: this._campaignCheckpoint || null,
             combatRecovery: this._combatRecoverySnapshot(),
             pendingReward: this.pendingReward || null,
+            finale: this._campaignFinale || null,
             runRules: { ...this._runRules, disabledMeta: [...this._runRules.disabledMeta] },
             fragments: this.techFragments,
             meta: this.metaUpgrades,
@@ -11391,6 +11377,8 @@ triggerSystemCrash() {
             // breakdown (biggest hit, rerolls used, perfect QTEs, HP lost)
             // survives a browser reload or mid-run resume.
             runStats: this.runStats || null,
+            runStartedAt: this.runStartedAt || null,
+            turnCount: this.turnCount || 0,
             player: {
                 classId: this.player.classId,
                 hp: this.player.currentHp,
@@ -11422,7 +11410,7 @@ triggerSystemCrash() {
         let data = this._serializeCampaignState();
         const entry = this._encounterCheckpoint;
         if (this.currentState === STATE.COMBAT && !data.combatRecovery && !this.pendingReward
-            && entry && entry.gen === this._combatGen && entry.player === this.player
+            && !this._campaignFinale && entry && entry.gen === this._combatGen && entry.player === this.player
             && entry.nodeId === this.map.currentIdx) data = entry.data;
         return this._writeSaveRaw(JSON.stringify(data));
     },
@@ -11488,6 +11476,10 @@ triggerSystemCrash() {
                     if (data.map?.[key] && !Array.isArray(data.map[key])) data.map[key] = [];
                 }
             }
+        },
+        {
+            from: 7, to: 8,
+            migrate(data) { data.finale = null; }
         }
         // Future migrations append here. Example:
         // { from: 2, to: 3, migrate(data) { data.player.bloodTier = data.player.bloodTier || 0; } }
@@ -11539,6 +11531,7 @@ triggerSystemCrash() {
             this._suppressAutoResume = false;
             this._encounterCheckpoint = null;
             this._campaignCheckpoint = data.checkpoint || null;
+            this._campaignFinale = data.finale || null;
             if (data.runRules != null && !validRunRules(data.runRules)) throw new Error('invalid saved run rules');
             const adoptedRunRules = !validRunRules(data.runRules);
             this._runRules = adoptedRunRules ? this._captureRunRules({ origin: 'legacy' })
@@ -11612,6 +11605,8 @@ triggerSystemCrash() {
 
             // Rehydrate runStats from save. Defensive merge — missing fields
             // default to 0 so older saves without the new counters still load.
+            this.runStartedAt = Number.isFinite(data.runStartedAt) ? data.runStartedAt : Date.now();
+            this.turnCount = Number.isFinite(data.turnCount) ? data.turnCount : 0;
             if (data.runStats && typeof data.runStats === 'object') {
                 this.runStats = {
                     turns: 0, totalDamage: 0, highestHit: 0, kills: 0,
@@ -11623,6 +11618,11 @@ triggerSystemCrash() {
 
             AudioMgr.startMusic();
             this.renderRelics();
+
+            if (this._campaignFinale) {
+                this._showCampaignFinale();
+                return true;
+            }
 
             const recovery = data.combatRecovery;
             if (this.player.currentHp <= 0
@@ -11871,9 +11871,9 @@ triggerSystemCrash() {
             },
             {
                 id: 'minion_core', type: 'item', name: "Minion Core", cost: 60, icon: ICONS.minion,
-                desc: "Start combat with 1 Wisp.",
+                desc: 'Start combat with 1 Wisp and 5 Shield on that Wisp.',
                 action: () => {
-                    this.player.addRelic({ id: 'minion_core', name: "Minion Core", desc: "Start combat with 1 Wisp.", icon: ICONS.minion });
+                    this.player.addRelic({ ...UPGRADES_POOL.find(relic => relic.id === 'minion_core') });
                 }
             },
             {
@@ -12431,77 +12431,47 @@ triggerSystemCrash() {
         if (!this.shopInventory) return;
 
         this.shopInventory.forEach(item => {
-            const div = document.createElement('div');
-
-            // 1. Already bought — compact confirmation card.
             if (item.purchased) {
-                div.className = 'shop-item purchased';
-                div.innerHTML = `<div style="text-align:center; display:flex; flex-direction:column; align-items:center; gap:6px;">
-                    <div style="font-size:2.2rem;">✅</div>
-                    <div class="neon-text-green" style="font-family: var(--font-cyber); letter-spacing:0.2em; font-size:0.85rem;">ACQUIRED</div>
-                </div>`;
-                grid.appendChild(div);
+                const receipt = document.createElement('div');
+                receipt.className = 'shop-item purchased';
+                receipt.textContent = `${item.name} acquired`;
+                grid.appendChild(receipt);
                 return;
             }
 
-            // Affordability tag — dims price if player can't pay (helps read at a glance).
-            const unaffordable = (this.techFragments < item.cost);
-            const affordClass = unaffordable ? ' unaffordable' : '';
-
-            // 2. Available items.
-            if (item.type === 'item') {
-                div.className = `shop-item neon-border-gold${affordClass}`;
-                div.innerHTML = `
-                    <div class="shop-icon">${item.icon}</div>
-                    <div class="shop-info">
-                        <div class="neon-text-blue shop-title">${item.name}</div>
-                        <div class="shop-desc">${item.desc}</div>
-                    </div>
-                    <div class="cost-tag">${item.cost} FRAGS</div>`;
-
-                div.onclick = () => {
-                    if (this.techFragments >= item.cost) {
-                        this.techFragments -= item.cost;
-                        item.action();
-                        item.purchased = true;
-                        AudioMgr.playSound('buy');
-                        this.saveGame();
-                        this.renderShop();
-                    } else {
-                        div.style.borderColor = 'red';
-                        setTimeout(() => div.style.borderColor = '', 200);
-                    }
-                };
-            } else if (item.type === 'upgrade') {
-                div.className = `shop-item neon-border-pink${affordClass}`;
-                const discountBadge = item.isDiscount ? `<div class="discount-badge">-40%</div>` : '';
-                const upgName = (DICE_TYPES[item.key] && DICE_TYPES[item.key].name) || item.key;
-
-                div.innerHTML = `
-                    ${discountBadge}
-                    <div class="shop-icon">${item.icon}</div>
-                    <div class="shop-info">
-                        <div class="neon-text-gold shop-title">${item.name}</div>
-                        <div class="shop-upgrades-line">UPGRADES · <b>${upgName}</b></div>
-                        <div class="shop-desc">${item.desc}</div>
-                    </div>
-                    <div class="cost-tag">${item.cost} FRAGS</div>`;
-
-                div.onclick = () => {
-                    if (this.techFragments >= item.cost) {
-                        this.techFragments -= item.cost;
-                        this.player.diceUpgrades.push(item.key);
-                        item.purchased = true;
-                        AudioMgr.playSound('upgrade');
-                        this.saveGame();
-                        this.renderShop();
-                    } else {
-                        div.style.borderColor = 'red';
-                        setTimeout(() => div.style.borderColor = '', 200);
-                    }
-                };
-            }
-            grid.appendChild(div);
+            const upgrade = item.type === 'upgrade';
+            const shortfall = Math.max(0, item.cost - this.techFragments);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = `shop-item ${upgrade ? 'neon-border-pink' : 'neon-border-gold'}`;
+            button.classList.toggle('unaffordable', shortfall > 0);
+            button.disabled = shortfall > 0;
+            const sourceDie = upgrade ? (DICE_TYPES[item.key]?.name || item.key) : null;
+            button.innerHTML = `
+                ${item.isDiscount ? '<span class="discount-badge">-40%</span>' : ''}
+                <span class="shop-icon" aria-hidden="true">${item.icon}</span>
+                <span class="shop-info">
+                    <span class="${upgrade ? 'neon-text-gold' : 'neon-text-blue'} shop-title">${item.name}</span>
+                    ${sourceDie ? `<span class="shop-upgrades-line">UPGRADES · <b>${sourceDie}</b></span>` : ''}
+                    <span class="shop-desc">${item.desc}</span>
+                </span>
+                <span class="shop-price">
+                    ${shortfall ? `<span class="shop-shortfall">Need ${shortfall} more</span>` : ''}
+                    <span class="cost-tag">${item.cost} FRAGS</span>
+                </span>`;
+            button.onclick = () => {
+                if (this.currentState !== STATE.SHOP || !grid.contains(button) || item.purchased || this.techFragments < item.cost) return;
+                const restoreFocus = document.activeElement === button;
+                this.techFragments -= item.cost;
+                if (upgrade) this.player.diceUpgrades.push(item.key);
+                else item.action();
+                item.purchased = true;
+                AudioMgr.playSound(upgrade ? 'upgrade' : 'buy');
+                this.saveGame();
+                this.renderShop();
+                if (restoreFocus) (grid.querySelector('.shop-item:enabled') || document.getElementById('btn-leave-shop'))?.focus();
+            };
+            grid.appendChild(button);
         });
 
         // Fusion panel: if any relic has 2+ un-fused copies, offer FUSE for 40 frags.
@@ -12598,33 +12568,34 @@ triggerSystemCrash() {
             const sample = this.player.relics.find(r => r.id === relicId && !r.fused);
             if (!sample) return;
             const flavor = this._fusedFlavors[relicId] || 'Doubled effect across every stack.';
-            const div = document.createElement('div');
-            div.className = 'shop-item shop-fuse neon-border-gold';
-            div.innerHTML = `
-                <div class="shop-icon" style="position:relative;">
+            const shortfall = Math.max(0, cost - this.techFragments);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'shop-item shop-fuse neon-border-gold';
+            button.classList.toggle('unaffordable', shortfall > 0);
+            button.disabled = shortfall > 0;
+            button.innerHTML = `
+                <span class="shop-icon" aria-hidden="true" style="position:relative;">
                     ${sample.icon || ICONS.unknown}
                     <span style="position:absolute; bottom:-6px; right:-6px; background:var(--neon-gold); color:#000; border-radius:999px; padding:0 6px; font-family:var(--font-cyber); font-size:0.7rem; font-weight:900;">×2→★</span>
-                </div>
-                <div class="shop-info">
-                    <div class="neon-text-gold shop-title">FUSE: ${sample.name}</div>
-                    <div class="shop-desc">Trades 2 copies for 1 enhanced version. ${flavor} The base module won't be offered again this run.</div>
-                    <div class="cost-tag">${cost} Frags</div>
-                </div>`;
-            div.onclick = () => {
-                if (this.techFragments < cost) {
-                    div.style.borderColor = 'red';
-                    setTimeout(() => div.style.borderColor = '', 200);
-                    return;
-                }
+                </span>
+                <span class="shop-info">
+                    <span class="neon-text-gold shop-title">FUSE: ${sample.name}</span>
+                    <span class="shop-desc">Trades 2 copies for 1 enhanced version. ${flavor} The base module won't be offered again this run.</span>
+                </span>
+                <span class="shop-price">
+                    ${shortfall ? `<span class="shop-shortfall">Need ${shortfall} more</span>` : ''}
+                    <span class="cost-tag">${cost} FRAGS</span>
+                </span>`;
+            button.onclick = () => {
+                if (this.currentState !== STATE.SHOP || !grid.contains(button) || this.techFragments < cost) return;
+                const copies = this.player.relics.filter(r => r.id === relicId && !r.fused);
+                if (copies.length < 2) return;
+                const restoreFocus = document.activeElement === button;
                 this.techFragments -= cost;
-                // Remove ONE un-fused copy and mark a second as fused.
-                const firstIdx = this.player.relics.findIndex(r => r.id === relicId && !r.fused);
-                if (firstIdx >= 0) this.player.relics.splice(firstIdx, 1);
-                const secondIdx = this.player.relics.findIndex(r => r.id === relicId && !r.fused);
-                if (secondIdx >= 0) {
-                    this.player.relics[secondIdx].fused = true;
-                    this.player.relics[secondIdx].name = '★ ' + this.player.relics[secondIdx].name;
-                }
+                this.player.relics.splice(this.player.relics.indexOf(copies[0]), 1);
+                copies[1].fused = true;
+                copies[1].name = '★ ' + copies[1].name;
                 // v1.8.4 — fused stack changes the cache (stackCount of
                 // the source relic id drops from 2 to 4 in one move).
                 this.invalidateStackCache && this.invalidateStackCache();
@@ -12633,8 +12604,9 @@ triggerSystemCrash() {
                 this.renderRelics();
                 this.saveGame();
                 this.renderShop();
+                if (restoreFocus) (grid.querySelector('.shop-item:enabled') || document.getElementById('btn-leave-shop'))?.focus();
             };
-            grid.appendChild(div);
+            grid.appendChild(button);
         });
     },
 
@@ -14285,16 +14257,18 @@ updateHexBreach(dt) {
 
         const fast = this.fastPhaseBanners && opts.routine;
         const lesson = this._firstLaunchSession && opts.routine;
-        const duration = opts.duration ?? (fast ? 600 : lesson ? 900 : 2200);
-        const exitMs = opts.exitMs ?? (fast || lesson ? 200 : 600);
+        const duration = opts.duration ?? (fast ? 600 : opts.routine ? 900 : 2200);
+        const exitMs = opts.exitMs ?? (opts.routine ? 200 : 600);
         AudioMgr.duck(0.12, duration + exitMs + 100);
         return new Promise(resolve => {
             const banner = document.getElementById('phase-banner');
             const txt = banner.querySelector('.banner-text');
             const sub = banner.querySelector('.banner-sub');
+            const owner = this._phaseBannerOwner = {};
 
             banner.className = '';
             banner.classList.add(variant === 'player' ? 'player-phase' : 'enemy-phase');
+            if (opts.routine && !lesson) banner.classList.add('routine-phase');
             txt.innerText = text;
             sub.innerText = subtext;
 
@@ -14303,10 +14277,12 @@ updateHexBreach(dt) {
             AudioMgr.playSound('mana');
 
             setTimeout(() => {
+                if (this._phaseBannerOwner !== owner) { resolve(); return; }
                 banner.classList.add('exit');
                 setTimeout(() => {
+                    if (this._phaseBannerOwner !== owner) { resolve(); return; }
                     // Snap back off-screen without animating the slide-back across the screen.
-                    banner.style.transition = 'none';
+                    if (!opts.routine) banner.style.transition = 'none';
                     banner.classList.remove('active', 'exit');
                     void banner.offsetWidth;
                     banner.style.transition = '';
@@ -14830,24 +14806,11 @@ async startCombat(type) {
                 }
                 try { AudioMgr.playSound('hex_barrier'); } catch (_) {}
             }
-            // Hive Resonance — minions hit harder. Apply a persistent
-            // empowered ring on every player-side AND enemy-side minion
-            // alive at combat start so the buff is visible on every
-            // entity it boosts. The S4 mechanic was completely silent
-            // before — players never noticed why minion damage felt
-            // harder until they died to it.
+            // Minion.getEffectiveDamage applies resonance to hostile
+            // minions, including summons that arrive later in the fight.
             if (sectorMech.minionDmgMult && sectorMech.minionDmgMult > 1) {
-                const stacks = Math.max(1, Math.round((sectorMech.minionDmgMult - 1) * 10));
-                const tagAlly = (m) => {
-                    if (!m) return;
-                    m._hiveResonance = true;
-                    m._empoweredStacks = (m._empoweredStacks || 0) + stacks;
-                    ParticleSys.createShockwave(m.x, m.y, '#7fff00', 22);
-                    ParticleSys.createSparks(m.x, m.y, '#7fff00', 10);
-                };
-                if (Array.isArray(this.enemy.minions)) this.enemy.minions.forEach(tagAlly);
-                if (this.player && Array.isArray(this.player.minions)) this.player.minions.forEach(tagAlly);
-                ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, 120, 'HIVE RESONANCE — MINIONS +20% DMG', '#7fff00');
+                const bonus = Math.round((sectorMech.minionDmgMult - 1) * 100);
+                ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, 120, `HIVE RESONANCE: ENEMY MINIONS +${bonus}% DMG`, '#7fff00');
                 if (this.triggerScreenFlash) this.triggerScreenFlash('rgba(127, 255, 0, 0.18)', 220);
                 try { AudioMgr.playSound('upgrade'); } catch (_) {}
             }
@@ -14861,11 +14824,9 @@ async startCombat(type) {
         }
 
         // Per-sector map special — Sector 4 INFESTED node (Roadmap Part 30.4).
-        // The Hive Corruption marker on a map node bumps the next combat's
-        // enemy by +25% HP and tags the win path so the frag drop doubles.
-        // Flag is one-shot — cleared right after consume so retreating /
-        // restarting a node doesn't permanently re-infest.
-        if (this._infestedCombatPending && this.enemy && !this.enemy.isBoss) {
+        // The current node keeps its hazard across reload, including the
+        // +25% opening HP and the bounty on victory.
+        if (this.sector === 4 && node?.infested && !this.enemy.isBoss) {
             this.enemy.maxHp = Math.floor(this.enemy.maxHp * 1.25);
             this.enemy.currentHp = this.enemy.maxHp;
             this.enemy.infested = true;
@@ -14874,7 +14835,6 @@ async startCombat(type) {
                     'INFESTED', '#7fff00');
             });
         }
-        this._infestedCombatPending = false;
 
         // Dynamic difficulty assist (§3.3) — if the player has lost to this
         // sector's boss 3+ times in a row (and they're not on any Ascension)
@@ -15216,17 +15176,6 @@ async startCombat(type) {
                 s.spawnTimer = 1.0;
                 this.enemy.minions.push(s);
             }
-        }
-
-        // Sector 4 — Hive Resonance. Enemy minions (including any already
-        // assigned in the constructor or spawned above) hit harder here.
-        // Done after summonOnStart so newly-minted minions get the bump too.
-        if (this._activeSectorMech && this._activeSectorMech.minionDmgMult
-                && Array.isArray(this.enemy.minions)) {
-            const mult = this._activeSectorMech.minionDmgMult;
-            this.enemy.minions.forEach(m => {
-                if (m && typeof m.dmg === 'number') m.dmg = Math.max(1, Math.floor(m.dmg * mult));
-            });
         }
 
         if(this.player.traits.startMinions) {
@@ -16528,7 +16477,8 @@ async startTurn() {
         let damage;
         if (mirror) {
             const percent = ({ 1: 0.5, 2: 0.75, 3: 1.0, 4: 1.5, 5: 2.0 })[this.sector || 1] || 0.5;
-            damage = Math.max(4, Math.floor((minion._lastPlayerSideHitDmg || minion.dmg) * percent));
+            const resonance = this._activeSectorMech?.minionDmgMult || 1;
+            damage = Math.floor(Math.max(4, Math.floor((minion._lastPlayerSideHitDmg || minion.dmg) * percent)) * resonance);
         } else {
             damage = typeof minion.getEffectiveDamage === 'function'
                 ? minion.getEffectiveDamage(minion.dmg) : minion.dmg;
@@ -17783,6 +17733,8 @@ async startTurn() {
         // Clamp: arcX = sin(spanHalf) * radius must stay ≤ safeHalfX
         const maxByGeom = Math.asin(Math.min(0.95, safeHalfX / radius));
         const spanHalf = Math.min(desiredSpan, maxByGeom);
+        const showOpeningLabels = this.currentState === STATE.COMBAT && this.sector === 1
+            && this.map?.nodes?.some(node => node.id === this.map.currentIdx && node.teachDiceLabels);
 
         this.dicePool.forEach((die, idx) => {
             const data = DICE_TYPES[die.type];
@@ -17832,12 +17784,16 @@ async startTurn() {
 
             const faceIcon = isUpgraded ? upgradeData.icon : data.icon;
             el.innerHTML = `<span class="die-face">${faceIcon}</span>`;
-            if (this._stagedOnboarding) {
+            if (this._stagedOnboarding || showOpeningLabels) {
                 const label = document.createElement('span');
                 label.className = 'first-launch-die-label';
-                label.textContent = (this._dieSlot(die.type) || data.name).toUpperCase();
+                const slotName = this._dieSlot(die.type);
+                const openingLabel = slotName === 'minion' ? 'ally' : slotName || (data.isSignature ? 'special' : 'skill');
+                label.textContent = (showOpeningLabels ? openingLabel : slotName || data.name).toUpperCase();
+                if (showOpeningLabels) el.classList.add('die-has-opening-label');
                 el.appendChild(label);
-                el.setAttribute('aria-label', label.textContent);
+                const fullName = isUpgraded ? upgradeData.name : data.signatureName || data.name;
+                el.setAttribute('aria-label', showOpeningLabels ? `${label.textContent}, ${fullName}` : label.textContent);
             }
             // Cost chip — number only, no voltage glyph. Styled small + bottom-right by CSS.
             if (data.cost > 0) el.innerHTML += `<div class="die-cost">${data.cost}</div>`;
@@ -19108,7 +19064,7 @@ async startTurn() {
                             t.addEffect('weak', 1, 0, '🦠', '50% less Dmg.', 'WEAK');
                         }
                         
-                        if (t.takeDamage(dmg)) {
+                        if (t.takeDamage(dmg, this.player)) {
                             if (t === this.enemy) deadEnemy = true;
                             else {
                                 if (this.enemy) this.enemy.minions = this.enemy.minions.filter(m => m !== t);
@@ -19132,7 +19088,7 @@ async startTurn() {
                         dmg = this.calculateCardDamage(dmg, type);
                         dmg = Math.floor(dmg * qteMultiplier * chargeMult);
 
-                        if (finalEnemy.takeDamage(dmg)) {
+                        if (finalEnemy.takeDamage(dmg, this.player)) {
                             if (finalEnemy === this.enemy) {
                                 this.winCombat();
                             } else {
@@ -24257,6 +24213,10 @@ drawEffects() {
         // Record permanent kill progress after the last shared cinematic.
         // Refreshing earlier restarts the fight without crediting it twice.
         if (this.currentState !== STATE.TUTORIAL_COMBAT && enemy.name) {
+            if (this.runStats && !enemy._runKillRecorded) {
+                enemy._runKillRecorded = true;
+                this.runStats.kills = (this.runStats.kills || 0) + 1;
+            }
             const ascension = this._getRunAscension();
             Intel.recordKill(enemy.name, this.sector, ascension);
             for (const minion of enemy.minions || []) {
@@ -24308,7 +24268,7 @@ drawEffects() {
                 const baseBossSparks = 3 + Math.max(0, (this.sector || 1) - 1) * 2;
                 const bossSparks = Math.max(1, Math.round(baseBossSparks * challengeMult * customMult));
                 this.grantSparks(bossSparks, 'boss_kill_s' + (this.sector || 1) + (isChallengeFinal ? '_chal3x' : ''));
-                if (this.sector >= 5) {
+                if (this.enemy.name === 'TESSERACT PRIME' && this.sector === 5) {
                     Unlocks.grant('ascension', 'sector5_cleared');
                     // Sector-5 clear = full run win → grant a heftier
                     // bonus on top of the boss reward. Ascension level
@@ -24396,7 +24356,7 @@ drawEffects() {
                     }
                 }
                 // Sector-5 boss = full run clear → class achievement + grand achievement
-                if (this.sector >= 5 && this.player) {
+                if (this.enemy.name === 'TESSERACT PRIME' && this.sector === 5 && this.player) {
                     const firstRunComplete = !Achievements.isUnlocked('FIRST_RUN_COMPLETE');
                     Achievements.unlock('FIRST_RUN_COMPLETE');
                     if (firstRunComplete) {
@@ -24484,10 +24444,10 @@ drawEffects() {
         // fragment payout and routes back to the menu without the run-end
         // cinematic that's reserved for the canonical Sector 5 win.
         if (this.enemy && this.enemy.name === "THE ARCHIVIST") {
-            this._logRunHistory && this._logRunHistory('win', { defeatedBy: null, archivist: true });
             this.techFragments += 500;
-            this._resultShareSummary = this._buildShareSummary({ win: true, achievement: 'Archivist slain' });
+            this._logRunHistory('win');
             this.encryptedFiles += 1;
+            this.saveData();
             try { localStorage.setItem('mvm_archivist_slain', 'true'); } catch (_) {}
             // Track the highest Ascension level the player has ever cleared
             // the Archivist on — drives the cosmetic frame tier on the
@@ -24507,20 +24467,16 @@ drawEffects() {
                 turns: (this.runStats && this.runStats.turns) || 0,
                 ascension: ascSelArch
             });
-            if (typeof Achievements !== 'undefined') {
-                try { Achievements.unlock('DAILY_FINISH'); } catch (_) {}
-            }
+            this.archiveMode = false;
+            this._settleCampaignFinale({ stage: 'archive-choice', endless: this.hasMetaUpgrade('s_endless'),
+                killName: enemy.name, achievement: 'Archivist slain' });
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2,
                 'ARCHIVIST SLAIN', '#ffd76a');
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2 + 60,
                 '+500 FRAG · +1 FILE', '#ffd76a');
             await this.sleep(2200);
             if (!continueWin()) return;
-            this.archiveMode = false;
-            // Hand off to the post-Archivist choice overlay. The helper
-            // wires CONTINUE (Endless, gated on s_endless) and RETURN HOME
-            // (clears save + STATE.VICTORY).
-            this._archivistVictoryChoice();
+            this._showCampaignFinale();
             return;
         }
 
@@ -24528,14 +24484,8 @@ drawEffects() {
         if (this.enemy && this.enemy.name === "TESSERACT PRIME") {
             const wasChallenge = !!this.challengeMode;
             const shareUrl = this._resultShareUrl?.();
-            // Chronicle entry for the win (Roadmap Part 27).
-            this._logRunHistory('win', { defeatedBy: null });
-            // 1. Cinematic Crash
-            await this.triggerSystemCrash();
-            if (!continueWin()) return;
-
-            // 2. Set Data
-            localStorage.setItem('mvm_gameCompleted', 'true');
+            this._logRunHistory('win');
+            try { localStorage.setItem('mvm_gameCompleted', 'true'); } catch (_) {}
             // Reveal Challenge Mode for clear-winners too. Previously the
             // unlock only fired from gameOver() so a first-time player who
             // happened to win their inaugural run never saw the button.
@@ -24604,18 +24554,8 @@ drawEffects() {
             // grant earlier in this branch is the run-win payout proper.
             // Encrypted files (intel) still drop on full clear.
             this.encryptedFiles += 3;
+            this.saveData();
             this.bossDefeated = true;
-
-            this.saveGame();
-
-            this._clearSave();
-            document.getElementById('btn-load-save').style.display = 'none';
-
-            // Run ended in victory — wipe run-only fragments. Sparks /
-            // sparksLifetime / sanctuary upgrades all persist.
-            this._lastRunFinalFrags = this.techFragments || 0;
-            this._resultShareSummary = this._buildShareSummary({ win: true, url: shareUrl });
-            this._resetRunCurrency();
 
             // Run ended in victory — release the sector music lock so a
             // fresh run starts clean instead of inheriting the final
@@ -24633,12 +24573,16 @@ drawEffects() {
             if (!wasChallenge && !this._archivistFacedThisRun
                 && (requiresArchivist || this.hasMetaUpgrade('s_archivist_key'))) {
                 this._archivistFacedThisRun = true;
-                // Run isn't ending — restore the frag balance we just wiped.
-                this.techFragments = this._lastRunFinalFrags || 0;
                 this.archiveMode = true;
                 this.sector = 6;
                 this.bossDefeated = false;
-                this.generateMap();   // archiveMode branch builds a 1-fight map
+                this._campaignCheckpoint = null;
+                this._encounterCheckpoint = null;
+                this.map = { nodes: [], currentIdx: 'start' };
+                this.generateMap();
+                this.saveGame();
+                await this.triggerSystemCrash();
+                if (!continueWin()) return;
                 const sectorDisplayArch = document.getElementById('sector-display');
                 if (sectorDisplayArch) sectorDisplayArch.innerText = 'SECTOR X';
                 if (this.playSectorIntro) {
@@ -24647,30 +24591,16 @@ drawEffects() {
                     // archivist arena from opening.
                     try { this.playSectorIntro(6); } catch (_) {}
                 }
-                this.saveGame();
                 this.changeState(STATE.MAP);
                 return;
             }
 
-            // v1.9.25 — the pre-ending Endless prompt has been retired.
-            // The Endless choice now lives on the victory recap card
-            // (CONTINUE ENDLESS button) so the player gets the final
-            // storyboard cinematic + grade screen before deciding
-            // whether to push deeper into the Spire. _enterEndlessSector
-            // restores `techFragments` from `_lastRunFinalFrags` when
-            // the button is tapped.
-
-            // Challenge / Archive runs skip the canonical FATAL EXCEPTION
-            // ending cinematic. Those modes have their own end-condition
-            // beats (Daily clear / Archivist Slain banner) and the canon
-            // ending only makes narrative sense for a standard run. Route
-            // straight to the Victory recap card instead.
-            if (wasChallenge || this.archiveMode) {
-                this.changeState(STATE.VICTORY);
-                return;
-            }
-
-            this.changeState(STATE.ENDING);
+            this._settleCampaignFinale({ stage: wasChallenge ? 'victory' : 'ending', killName: enemy.name,
+                endless: !wasChallenge && !this._sharedGauntletStarted && this.hasMetaUpgrade('s_endless'),
+                achievement: this._shareTriggerPending?.label, url: shareUrl });
+            await this.triggerSystemCrash();
+            if (!continueWin()) return;
+            this._showCampaignFinale();
             return;
         }
         // -----------------------------------------------------
@@ -25989,6 +25919,31 @@ drawEffects() {
         };
     },
 
+    _settleCampaignFinale({ stage, endless, killName, achievement = null, url = null }) {
+        this._campaignCheckpoint = null;
+        this._encounterCheckpoint = null;
+        this._campaignFinale = { v: 1, stage, endless: !!endless, killName, achievement, url,
+            fragments: this.techFragments || 0, sparks: this.sparks || 0 };
+        this.saveGame();
+    },
+
+    _setCampaignFinaleStage(stage, changes) {
+        if (!this._campaignFinale) return;
+        this._campaignFinale = { ...this._campaignFinale, ...changes, stage };
+        this.saveGame();
+    },
+
+    _showCampaignFinale() {
+        const finale = this._campaignFinale;
+        this._resultShareSummary = { ...this._buildShareSummary({ win: true, killName: finale.killName,
+            achievement: finale.achievement, url: finale.url }), fragments: finale.fragments };
+        this._resetRunCurrency();
+        this.enemy = null;
+        this.player.minions = [];
+        this.changeState(finale.stage === 'ending' ? STATE.ENDING : STATE.VICTORY);
+        if (finale.stage === 'archive-choice') this._archivistVictoryChoice();
+    },
+
     _renderVictoryCard() {
         // Day 5 — refresh the 100k milestone check at the moment the
         // victory card is built; if a player crossed 100k on this run's
@@ -26003,7 +25958,7 @@ drawEffects() {
         const frags = result.fragments;
         const relics = (this.player && this.player.relics) ? this.player.relics.length : 0;
         const cls = result.className.toUpperCase();
-        const sparks = this.sparks || 0;
+        const sparks = this._campaignFinale?.sparks ?? (this.sparks || 0);
 
         const biggestHit  = s.highestHit || 0;
         const rerollsUsed = s.rerollsUsed || 0;
@@ -26083,6 +26038,8 @@ drawEffects() {
             ).join('') + `<div class="vg-score">SCORE · ${totalScore}/100</div>`;
         }
 
+        const recapScroll = document.querySelector('#screen-victory .victory-scroll');
+        if (recapScroll) recapScroll.scrollTop = 0;
         const container = document.getElementById('victory-stats');
         if (container) {
             container.innerHTML = [
@@ -26096,7 +26053,7 @@ drawEffects() {
                 { label: 'HP LOST',    value: dmgTaken.toLocaleString() },
                 { label: 'RELICS',     value: relics },
                 { label: 'FRAGMENTS',  value: frags },
-                { label: '✦ SPARKS',   value: (this.sparks || 0).toLocaleString() }
+                { label: '✦ SPARKS',   value: sparks.toLocaleString() }
             ].map(s => `
                 <div class="victory-stat">
                     <div class="victory-stat-label">${s.label}</div>
@@ -26117,10 +26074,7 @@ drawEffects() {
         // grade card before deciding whether to push deeper.
         const endlessBtn = document.getElementById('btn-victory-endless');
         if (endlessBtn) {
-            const eligible = !this._sharedGauntletStarted && !this.challengeMode && !this.archiveMode
-                && this.bossDefeated && this.hasMetaUpgrade('s_endless');
-            if (eligible) endlessBtn.classList.remove('hidden');
-            else          endlessBtn.classList.add('hidden');
+            endlessBtn.classList.toggle('hidden', this._campaignFinale?.stage !== 'victory' || !this._campaignFinale.endless);
         }
     },
 
@@ -29023,6 +28977,7 @@ drawEffects() {
                 return;
             }
 
+            if (this._canvasSizeDirty) this._syncCanvasSize();
             this.drawEnvironment(dt);
             Perf.trace.mark('drawEnvironment');
 
@@ -29159,7 +29114,7 @@ drawEffects() {
             this.ctx.save();
             this.ctx.globalAlpha = alpha;
             this.ctx.fillStyle = this.screenFlashColor || 'rgba(255,255,255,0.4)';
-            // Use logical dims — ctx is already scaled by renderScale.
+            // The context transform maps the logical scene to the backing store.
             this.ctx.fillRect(0, 0, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
             this.ctx.restore();
         }
@@ -34510,7 +34465,8 @@ drawEntity(entity) {
         // preserved at a fraction of the per-frame cost.
         if ((entity instanceof Enemy || (entity instanceof Minion && entity.isPlayerSide === false))
             && Perf.tier !== 'low') {
-            const stacks = entity._empoweredStacks || 0;
+            const stacks = (entity._empoweredStacks || 0) + (!entity.isPlayerSide
+                ? Math.round(((this._activeSectorMech?.minionDmgMult || 1) - 1) * 10) : 0);
             if (stacks > 0) {
                 ctx.save();
                 const pulse = 0.6 + Math.sin(time * 4.5) * 0.3;
@@ -35105,8 +35061,7 @@ drawEntity(entity) {
 
         const getEntityRect = (entity) => {
             const rect = canvas.getBoundingClientRect();
-            // IMPORTANT: divide by the *logical* resolution, not canvas.width
-            // (which is logical × devicePixelRatio after the HiDPI patch).
+            // Pointer geometry uses the logical resolution at every render scale.
             const scaleX = rect.width / CONFIG.CANVAS_WIDTH;
             const scaleY = rect.height / CONFIG.CANVAS_HEIGHT;
             

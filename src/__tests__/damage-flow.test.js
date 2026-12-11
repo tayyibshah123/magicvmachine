@@ -40,6 +40,40 @@ describe('real shield and HP damage pipeline', () => {
         expect(target.shield).toBe(999);
         expect(target.currentHp).toBe(40);
     });
+
+    it.each([
+        ['pressure_valve', 'End of turn: each unspent Mana deals 4 damage to a random enemy.'],
+        ['siphon_blade', 'Killing an enemy heals 8 HP and refunds 1 Mana.'],
+        ['minion_core', 'Start combat with 2 Wisps, each with 5 Shield.']
+    ])('keeps fixed effects in the stacked %s description', (id, description) => {
+        expect(Game.getRelicDescription({ id }, 2)).toBe(description);
+    });
+
+    it.each([[1, 15, 'Once per combat.'], [2, 20, '2 times per combat.']])(
+        'matches the Firewall preview to the damage and charge limits at %i stacks', (count, blocked, uses) => {
+            const source = enemy();
+            const player = Game.player;
+            const relic = { id: 'firewall' };
+            for (let i = 0; i < count; i++) player.addRelic(relic);
+
+            expect(Game.getRelicDescription(relic, count))
+                .toBe(`On 30+ unblocked damage, prevent ${blocked} and gain ${blocked} Shield. ${uses}`);
+            player.shield = 5;
+            player.takeDamage(34, source);
+            expect(player._firewallTriggersUsed || 0).toBe(0);
+            for (let i = 0; i < count; i++) {
+                player.shield = 5;
+                const before = player.currentHp;
+                player.takeDamage(35, source);
+                expect(player.currentHp).toBe(before - (30 - blocked));
+                expect(player.shield).toBe(blocked);
+            }
+            const before = player.currentHp;
+            player.shield = 0;
+            player.takeDamage(30, source);
+            expect(player.currentHp).toBe(before - 30);
+            expect(player.shield).toBe(0);
+        });
 });
 
 describe('real enemy damage regressions', () => {

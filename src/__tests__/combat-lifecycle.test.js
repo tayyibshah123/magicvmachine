@@ -351,14 +351,14 @@ describe('victory continuation ownership', () => {
         expect(Intel.recordKill).not.toHaveBeenCalled();
     });
 
-    it('commits permanent kill credit with the durable victory after the kill presentation', async () => {
+    it.each([true, false])('commits permanent kill credit once after the kill presentation (player source=%s)', async playerSource => {
         Game.runStats = { kills: 0 };
         Game.cumulativeKills = 0;
         Game._checkHiddenLoreTriggers.mockRestore();
         Game._encounterCheckpoint = { gen: Game._combatGen, data: { runStats: { kills: 0 } }, player: Game.player };
         const killed = Game.enemy;
-        killed.takeDamage(killed.currentHp, Game.player);
-        expect(Game.runStats.kills).toBe(1);
+        killed.takeDamage(killed.currentHp, playerSource ? Game.player : null);
+        expect(Game.runStats.kills).toBe(playerSource ? 1 : 0);
         expect(localStorage.getItem('mvm_cum_kills')).toBeNull();
         const fade = deferred();
         vi.spyOn(Game, 'sleep').mockReturnValueOnce(fade.promise);
@@ -368,6 +368,7 @@ describe('victory continuation ownership', () => {
 
         fade.resolve();
         await win;
+        expect(Game.runStats.kills).toBe(1);
         expect(Intel.recordKill.mock.calls).toEqual([[killed.name, Game.sector, Game._getRunAscension()]]);
         expect(localStorage.getItem('mvm_cum_kills')).toBe('1');
         expect(Game.saveGame).toHaveBeenCalled();

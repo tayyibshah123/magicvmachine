@@ -102,6 +102,7 @@ describe('passive enemy minion resolution', () => {
         boss.minions.forEach(minion => { minion.currentHp -= 10; });
         const heart = boss.minions.find(minion => minion._tessRole === 'heart');
         expect(boss.minions).toHaveLength(4);
+        expect(Game.describeIntent({ type: 'attack', val: 100 }, boss)).toContain('Destroy the fragments to expose the boss.');
         expect({ max: boss.maxHp, hp: boss.currentHp, owner: !!Game._turnStartOwner, depth: Game._combatActionDepth,
             qte: Game.qte.active }).toEqual({ max: 1000, hp: 900, owner: false, depth: 0, qte: false });
         await Game.startTurn();
@@ -121,7 +122,25 @@ describe('passive enemy minion resolution', () => {
         expect(visual.mock.calls.some(([type]) => type === 'micro_laser')).toBe(false);
         expect(attack).not.toHaveBeenCalled();
         expect(Game.player.currentHp).toBe(100);
+        boss.minions.length = 0;
+        expect(Game.describeIntent({ type: 'attack', val: 100 }, boss)).not.toContain('Destroy the fragments');
     });
+});
+
+describe('boss action counts across encounters', () => {
+    it.each([[3, 2, 1, 2], [5, 3, 3, 4]])(
+        'starts a second Sector %i boss at its original action count after phase %i', (sector, phase, openingActions, phaseActions) => {
+            const first = Game.enemy = new Enemy(BOSS_DATA[sector], 0);
+            first.phase = phase;
+            Game._applyBossPhaseMechanic(first, phase);
+            first.decideTurn();
+            expect(first.nextIntents).toHaveLength(phaseActions);
+
+            const restarted = Game.enemy = new Enemy(BOSS_DATA[sector], 0);
+            restarted.decideTurn();
+            expect(restarted.nextIntents).toHaveLength(openingActions);
+            expect(first.bossData.actionsPerTurn).toBe(phaseActions);
+        });
 });
 
 describe('Hive round cadence', () => {

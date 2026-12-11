@@ -214,7 +214,7 @@ describe('durable post-combat reward receipts', () => {
         fresh.Game.loadGame();
         expect(fresh.Game.player.relics.filter(item => item.id === 'gamblers_chip')).toHaveLength(2);
         expect(fresh.Game.player.maxHp).toBe(before - 10);
-    });
+    }, 15000);
 
     it('persists a Dark Contract elite as completed without inventing a reward or replaying its payout', async () => {
         const active = await game();

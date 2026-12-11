@@ -270,7 +270,7 @@
 }
 .screen:not(.menu-v2) .char-card:hover,
 .screen:not(.menu-v2) .reward-card:hover,
-.screen:not(.menu-v2) .shop-item:hover,
+.screen:not(.menu-v2) .shop-item:enabled:hover,
 .screen:not(.menu-v2) .upgrade-card:hover,
 .screen:not(.menu-v2) .meta-upgrade:hover,
 .screen:not(.menu-v2) .codex-entry:hover,

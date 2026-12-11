@@ -46,6 +46,22 @@ afterEach(teardownCombatFixture);
 
 
 describe('settled action helpers', () => {
+    it('matches the Sector 4 damage cue and final damage for enemy minions summoned after combat starts', async () => {
+        Game._activeSectorMech = { minionDmgMult: 1.2 };
+        const drone = new Minion(0, 0, 1, false);
+        const wisp = new Minion(0, 0, 1, true);
+        drone.dmg = wisp.dmg = 10;
+        expect(wisp.getEffectiveDamage()).toBe(10);
+        expect(drone.getEffectiveDamage()).toBe(12);
+        Game.startQTE.mockResolvedValue(1);
+        const hp = Game.player.currentHp;
+        const strike = Game._resolveEnemyMinionStrike(drone, Game.player);
+        await vi.runAllTimersAsync();
+        await strike;
+        expect(Game.startQTE.mock.calls[0][4].incomingDamage).toBe(12);
+        expect(Game.player.currentHp).toBe(hp - 12);
+    });
+
     it('resolves callback-backed damage synchronously and queues a pure visual', async () => {
         // Exercise the real VFX entry: it separates its logical callback
         // from the later visual descriptor while an action is settling.
@@ -381,6 +397,61 @@ describe('enemy area strikes', () => {
         expect(area).toHaveBeenCalledWith(intent);
         expect(next).toHaveBeenCalledTimes(1);
         expect(Game.player.currentHp).toBe(90);
+    });
+});
+
+describe('shared attack skills', () => {
+    it.each(['METEOR', 'EARTHQUAKE'])('%s counts a lethal hit towards the run before presenting it', async type => {
+        Game.triggerVFX.mockRestore();
+        const enemy = Game.enemy;
+        enemy.currentHp = 4;
+        Game.runStats = {};
+        const die = { id: 0, type, used: false, selected: false };
+        Game.dicePool = [die];
+        let finishQte;
+        Game.startQTE.mockImplementation((type, x, y, callback) => {
+            finishQte = callback;
+            return Promise.resolve();
+        });
+
+        Game.useDie(die, document.createElement('div'), enemy);
+        expect(enemy.currentHp).toBe(4);
+        const resolution = finishQte(1);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(enemy.currentHp).toBe(0);
+        expect(Game.runStats.kills).toBe(1);
+        expect(Game.runStats.totalDamage).toBeGreaterThan(0);
+        expect(Game.currentState).toBe(STATE.COMBAT);
+        await vi.runAllTimersAsync();
+        await resolution;
+        expect(Game.showCombatWin).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['METEOR', 'EARTHQUAKE'])('%s heals the enemy during Reality Shift', async type => {
+        Game.triggerVFX.mockRestore();
+        const enemy = Game.enemy;
+        enemy.currentHp = 30;
+        Game.runStats = {};
+        Game.player.addEffect('reality_shift', 1, 1, '', 'Reality Shift');
+        const die = { id: 0, type, used: false, selected: false };
+        Game.dicePool = [die];
+        let finishQte;
+        Game.startQTE.mockImplementation((type, x, y, callback) => {
+            finishQte = callback;
+            return Promise.resolve();
+        });
+
+        Game.useDie(die, document.createElement('div'), enemy);
+        const resolution = finishQte(1);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(enemy.currentHp).toBeGreaterThan(30);
+        expect(Game.runStats.kills || 0).toBe(0);
+        expect(Game.runStats.totalDamage || 0).toBe(0);
+        await vi.runAllTimersAsync();
+        await resolution;
+        expect(Game.showCombatWin).not.toHaveBeenCalled();
     });
 });
 

@@ -124,6 +124,7 @@ export function setupCombatFixture({ classId = 'tactician', maxHp = 100, hp = ma
         currentState: state, sector: 1, turnCount: 3, combatPaceMult: 1, corruptionLevel: 0,
         _combatGen: 10, _combatActionDepth: 0, _combatStartedAt: 0,
         _endTurnRunning: false, _winCombatRunning: false, _resolvingSelfDestruct: false,
+        pendingReward: null, _campaignCheckpoint: null, _encounterCheckpoint: null, _campaignFinale: null,
         _revivePending: null, _turnStartOwner: null, _enemyTurnFeedback: null,
         _settledCombatVfx: undefined, _activeCombatPresentation: null,
         _combatPresentations: new Set(), _presentationEffectOwners: new WeakMap(),
