@@ -86,30 +86,19 @@ describe('passive enemy minion resolution', () => {
     });
 
     it('keeps Tesseract passive effects but omits all four fake attacks from real endTurn', async () => {
-        vi.spyOn(ClassBriefing, 'show').mockResolvedValue();
-        vi.spyOn(Game, 'rollDice').mockImplementation(() => {});
-        vi.spyOn(Game, 'saveGame').mockImplementation(() => {});
-        vi.spyOn(Game, 'sleep').mockResolvedValue();
-        for (const name of ['startSectorAmbient', 'setSectorMusic', 'fadeMusicOut']) {
-            vi.spyOn(AudioMgr, name).mockImplementation(() => {});
-        }
-        Game.sector = 5;
-        await Game.startCombat('boss');
-        await vi.advanceTimersByTimeAsync(0);
-        const boss = Game.enemy;
+        const boss = await startTesseract();
         expect(Game.player.hasEffect('weak')).toBeTruthy();
         boss.currentHp -= 100;
         boss.minions.forEach(minion => { minion.currentHp -= 10; });
         const heart = boss.minions.find(minion => minion._tessRole === 'heart');
         expect(boss.minions).toHaveLength(4);
-        expect(Game.describeIntent({ type: 'attack', val: 100 }, boss)).toContain('Destroy the fragments to expose the boss.');
+        expect(Game.describeIntent({ type: 'attack', val: 100 }, boss)).toContain('Destroy the fragments to expose the boss and break its Shield.');
         expect({ max: boss.maxHp, hp: boss.currentHp, owner: !!Game._turnStartOwner, depth: Game._combatActionDepth,
             qte: Game.qte.active }).toEqual({ max: 1000, hp: 900, owner: false, depth: 0, qte: false });
         await Game.startTurn();
         expect(boss.minionRoster.living().map(minion => [minion._tessRole, minion.currentHp, minion.maxHp]))
-            .toEqual([['heart', 58, 60], ['aegis', 38, 40], ['hex', 33, 35], ['mender', 40, 50]]);
-        expect(boss.currentHp).toBe(boss.maxHp - 20);
-        expect(heart.currentHp).toBe(58);
+            .toEqual([['heart', 56, 60], ['aegis', 30, 40], ['hex', 25, 35], ['mender', 40, 50]]);
+        expect(boss.currentHp).toBe(boss.maxHp - 90);
         expect(boss.shield).toBeGreaterThanOrEqual(20);
         boss.nextIntents = [];
         Game._combatStartedAt = 0;
@@ -124,6 +113,121 @@ describe('passive enemy minion resolution', () => {
         expect(Game.player.currentHp).toBe(100);
         boss.minions.length = 0;
         expect(Game.describeIntent({ type: 'attack', val: 100 }, boss)).not.toContain('Destroy the fragments');
+    });
+});
+
+async function startTesseract() {
+    vi.spyOn(ClassBriefing, 'show').mockResolvedValue();
+    vi.spyOn(Game, 'rollDice').mockImplementation(() => {});
+    vi.spyOn(Game, 'saveGame').mockImplementation(() => {});
+    vi.spyOn(Game, 'sleep').mockResolvedValue();
+    for (const name of ['startSectorAmbient', 'setSectorMusic', 'fadeMusicOut']) {
+        vi.spyOn(AudioMgr, name).mockImplementation(() => {});
+    }
+    Game.sector = 5;
+    await Game.startCombat('boss');
+    await vi.advanceTimersByTimeAsync(0);
+    Game._combatStartedAt = 0;
+    return Game.enemy;
+}
+
+describe('Tesseract shield and exposure cadence', () => {
+    it('caps opening and renewed Shield and limits fragment healing to 30 HP per encounter', async () => {
+        const boss = await startTesseract();
+        expect(boss.shield).toBe(20);
+        expect(boss._tesseractRepairRemaining).toBe(30);
+        boss.currentHp -= 100;
+        for (let i = 0; i < 5; i++) await Game.startTurn();
+        expect(boss.shield).toBe(60);
+        expect(boss.currentHp).toBe(930);
+        expect(boss._tesseractRepairRemaining).toBe(0);
+
+        // Kill the current fragments with actual damage and wait for the one rebuild.
+        for (const fragment of boss.minionRoster.living()) fragment.takeDamage(999, Game.player);
+        for (let i = 0; i < 5; i++) await Game.startTurn();
+        expect(boss.minionRoster.count()).toBe(4);
+        expect(boss.shield).toBe(20);
+        expect(boss.currentHp).toBe(930);
+    });
+
+    it('allows four full turns after the first break, then stays exposed after the second', async () => {
+        const boss = await startTesseract();
+        const clearFragments = () => {
+            for (const fragment of boss.minionRoster.living()) fragment.takeDamage(999, Game.player);
+        };
+        const preview = () => Game.describeIntent({ type: 'attack', val: 100 }, boss);
+        boss.takeDamage(70, Game.player);
+        expect(boss.currentHp).toBe(1000);
+        expect(boss.shield).toBe(20);
+        const killingTurn = Game.turnCount;
+        clearFragments();
+        expect(boss.minionRoster.shouldGateBossDamage()).toBe(false);
+        expect(boss.shield).toBe(0);
+        expect(preview()).toContain('4 full turns after this one');
+
+        for (let i = 1; i <= 4; i++) {
+            await Game.startTurn();
+            expect(Game.turnCount).toBe(killingTurn + i);
+            expect(boss.minionRoster.shouldGateBossDamage()).toBe(false);
+        }
+        expect(preview()).toContain('Fragments return at the start of your next turn.');
+        await Game.startTurn();
+        expect(boss.minionRoster.count()).toBe(4);
+        expect(boss.shield).toBe(20);
+
+        clearFragments();
+        expect(boss.shield).toBe(0);
+        expect(preview()).toContain('The boss stays exposed.');
+        for (let i = 0; i < 6; i++) await Game.startTurn();
+        expect(boss.minionRoster.count()).toBe(0);
+        const hp = boss.currentHp;
+        boss.takeDamage(70, Game.player);
+        expect(boss.currentHp).toBeLessThan(hp);
+    });
+
+    it('queues at most one Barrier, fills to 60 and cannot refill in the next enemy phase', async () => {
+        const boss = await startTesseract();
+        // Pick Barrier whenever allowed while still using real intent generation.
+        vi.spyOn(boss, '_pickBossMove').mockImplementation(moves => moves.includes('shield') ? 'shield' : 'attack');
+        boss.decideTurn();
+        expect(boss.nextIntents.filter(intent => intent.type === 'shield')).toMatchObject([{ type: 'shield', val: 60 }]);
+        expect(boss.nextIntents).toHaveLength(3);
+        const barrier = boss.nextIntents.find(intent => intent.type === 'shield');
+        expect(Game.describeIntent(barrier, boss)).toContain('Refills to <strong>60 Shield</strong>');
+
+        boss.shield = 53;
+        boss.nextIntents = [barrier];
+        await Game.endTurn();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(boss.shield).toBe(60);
+        expect(boss.nextIntents.some(intent => intent.type === 'shield')).toBe(false);
+        await Game.startTurn();
+        expect(boss.nextIntents.filter(intent => intent.type === 'shield')).toHaveLength(1);
+    });
+
+    it('directs an ally to the Mender and holds allied fire during an exposed Reality Shift', async () => {
+        const boss = await startTesseract();
+        const ally = new Minion(200, 1080, 1, true);
+        Game.player.minions = [ally];
+        const mender = boss.minionRoster.byRole('mender')[0];
+        // Capture the target at the presentation boundary. The actual damage
+        // and inversion paths are checked by the combat action suite.
+        const strike = vi.spyOn(Game, '_resolvePlayerMinionStrike').mockResolvedValue(true);
+        boss.nextIntents = [];
+        await Game.endTurn();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(strike).toHaveBeenCalledTimes(1);
+        expect(strike).toHaveBeenCalledWith(ally, mender);
+
+        for (const fragment of boss.minionRoster.living()) fragment.takeDamage(999, Game.player);
+        Game.player.addEffect('reality_shift', 1, 1, '', 'Reality Shift');
+        boss.nextIntents = [];
+        strike.mockClear();
+        await Game.endTurn();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(strike).not.toHaveBeenCalled();
+        expect(ally.currentHp).toBeGreaterThan(0);
+        expect(Game.player.hasEffect('reality_shift')).toBeFalsy();
     });
 });
 

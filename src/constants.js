@@ -948,16 +948,13 @@ const BOSS_DATA = {
         name: "TESSERACT PRIME",
         subtitle: "GEOMETRIC IMPOSSIBILITY",
         hp: 1000,
-        // Damage doubled (50 to 100) and shield doubled (60 to 120)
-        // to lift the sector 5 boss to its proper endgame weight.
-        // Each attack and purge_attack now bites twice as hard while
-        // a shield turn becomes a substantial threat-clear instead
-        // of a chip the player ignores.
         dmg: 100,
         actionsPerTurn: 3,
         color: '#ffffff', // Pure White/Gold
         moves: ['attack', 'purge_attack', 'reality_overwrite', 'shield'],
-        shieldVal: 120,
+        shieldVal: 60,
+        fragmentExposureTurns: 4,
+        fragmentRepairBudget: 30,
         dmgType: 'void'
     },
     // Sector X — Roadmap Part 24.2. Post-Sector-5 boss; only spawned via the
@@ -1064,9 +1061,9 @@ const EVENTS_DB = [
     {
         title: "GLITCH ANOMALY",
         art: 'glitch',
-        desc: "A tear in the network reveals a high-value target. It looks dangerous.",
+        desc: "A tear in the network hides an Elite enemy. You can fight it or take damage to slip past.",
         options: [
-            { text: "Engage Elite (Combat)", icon: 'sword', effect: (g) => { g.startCombat('elite'); return "COMBAT_STARTED"; } },
+            { text: "Engage Elite (Starts combat immediately)", icon: 'sword', risk: true, effect: (g) => { g.startCombat('elite'); return "COMBAT_STARTED"; } },
             // No "free avoid" — proximity to a tear damages the integrity
             // of any system that gets close. 25% Max HP loss is steep
             // enough to feel like a real choice vs. fighting the elite.
@@ -1171,7 +1168,7 @@ const EVENTS_DB = [
         desc: "Idle hardware. You could scavenge it, but its maintenance drone is close.",
         options: [
             { text: "Scavenge (+80 Fragments)", icon: 'coin-stack', effect: (g) => { g.techFragments += 80; return "Quick pass. Drone none the wiser."; } },
-            { text: "Provoke drone (Combat)", icon: 'sword', effect: (g) => { g.startCombat('elite'); return "COMBAT_STARTED"; } }
+            { text: "Provoke the drone (Starts Elite combat immediately)", icon: 'sword', risk: true, effect: (g) => { g.startCombat('elite'); return "COMBAT_STARTED"; } }
         ]
     },
     {
@@ -1264,7 +1261,7 @@ const EVENTS_DB = [
         art: 'combat-trial',
         desc: "Challenge a simulated version of an earlier boss. Win for fragments.",
         options: [
-            { text: "Accept challenge (Combat)", icon: 'sword', effect: (g) => { g.startCombat('elite'); return "COMBAT_STARTED"; } },
+            { text: "Accept challenge (Starts Elite combat immediately)", icon: 'sword', risk: true, effect: (g) => { g.startCombat('elite'); return "COMBAT_STARTED"; } },
             // Forfeiting still triggers the simulator's parting volley.
             { text: "Forfeit (lose 20% current HP)", icon: 'skull', effect: (g) => {
                 const dmg = Math.max(3, Math.floor(g.player.currentHp * 0.20));
@@ -1389,16 +1386,17 @@ const EVENTS_DB = [
     {
         title: "BROKEN BEACON",
         art: 'beacon',
-        desc: "A damaged distress signal. Following it might bring help, or an ambush.",
+        desc: "This distress signal could be an Elite ambush. Disable the beacon to leave without a fight.",
         options: [
-            { text: "Investigate (50% ambush, 50% +100 Fragments)", icon: 'eye', effect: (g) => {
-                if (Math.random() < 0.5) { g.startCombat('elite'); return "AMBUSH! COMBAT_STARTED"; }
+            { text: "Investigate the beacon", details: ["50% chance of Elite combat", "50% chance of +100 Fragments"],
+                icon: 'sword', risk: true, effect: (g) => {
+                if (Math.random() < 0.5) { g.startCombat('elite'); return "COMBAT_STARTED"; }
                 g.techFragments += 100;
                 return "You find a supply cache.";
             } },
             // Whoever sent the beacon was tracking it. Leaving without
             // disabling it costs you a tail of stalkers — small chip damage.
-            { text: "Disable the signal (-5 HP, recoil burn)", icon: 'spark', effect: (g) => {
+            { text: "Disable the signal (No fight. Take 5 recoil damage.)", icon: 'shield', effect: (g) => {
                 g.player.takeDamage(5); return "Beacon silenced. Burn marks on your hand.";
             } }
         ]

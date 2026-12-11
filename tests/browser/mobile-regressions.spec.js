@@ -1,4 +1,5 @@
-import { test, expect } from './fixtures.js';
+import { readFile } from 'node:fs/promises';
+import { test, expect, storagePrefix } from './fixtures.js';
 import { openGame, configureEncounter, tap, dragDie } from './game-driver.js';
 import { STATE } from '../../src/constants.js';
 
@@ -311,6 +312,101 @@ test('first campaign dice and shop prices remain readable and actionable on narr
   await expect(elite).toContainText('Need 137 more');
   await expect(page.locator('#btn-leave-shop')).toBeFocused();
 });
+
+for (const { width, height, hp, roll } of [
+  { width: 360, height: 740, hp: 1, roll: null },
+  { width: 390, height: 844, hp: 30, roll: 0.49 },
+  { width: 390, height: 844, hp: 30, roll: 0.5 }
+]) {
+  const outcome = roll === null ? 'retreat' : roll < 0.5 ? 'ambush' : 'cache';
+  test(`Broken Beacon shows both outcomes and preserves the ${outcome} at ${width}px`, async ({ page }, testInfo) => {
+    const snapshot = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
+    const { CAMPAIGN_SCHEMA_VERSION } = await import('../../src/services/save-sync.js');
+    snapshot.v = CAMPAIGN_SCHEMA_VERSION;
+    snapshot.sector = 3;
+    snapshot.currentIdx = snapshot.map.currentIdx = 'beacon';
+    snapshot.map.nodes = [
+      { id: 'start', type: 'start', status: 'completed', layer: 0, x: 50, y: 92, connections: ['beacon'] },
+      { id: 'beacon', type: 'event', status: 'available', layer: 1, x: 50, y: 70, connections: ['next'] },
+      { id: 'next', type: 'combat', status: 'locked', layer: 2, x: 50, y: 50, connections: [] }
+    ];
+    snapshot.checkpoint = { kind: 'instance', type: 'event', nodeId: 'beacon', eventTitle: 'BROKEN BEACON' };
+    snapshot.player.hp = hp;
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(({ snapshot, prefix, largeText }) => {
+      if (sessionStorage.getItem('mvm_qa_beacon')) return;
+      sessionStorage.setItem('mvm_qa_beacon', '1');
+      localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(snapshot));
+      localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
+      if (largeText) localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({ textScale: 140 }));
+    }, { snapshot, prefix: storagePrefix, largeText: width === 360 });
+    await page.goto('/');
+    const event = page.locator('#screen-event');
+    const warning = event.getByText(/this distress signal could be an elite ambush/i);
+    const investigate = event.getByRole('button', { name: /Investigate the beacon.*50% chance of Elite combat.*50% chance of \+100 Fragments/i });
+    const retreat = event.getByRole('button', { name: /Disable the signal.*No fight.*5 recoil damage/i });
+    await expect(warning).toBeVisible();
+    await expect(investigate).toHaveCSS('opacity', '1');
+    await expect(retreat).toHaveCSS('opacity', '1');
+    const bounds = await event.evaluate(screen => {
+      function rect(selector) {
+        const element = screen.querySelector(selector);
+        const box = element.getBoundingClientRect();
+        return { ...box.toJSON(), reachable: element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+          innerWidth: element.clientWidth, scrollWidth: element.scrollWidth };
+      }
+      return { warning: rect('#event-desc'), risk: rect('button.event-option-risk'),
+        retreat: rect('button:not(.event-option-risk)'), screen: screen.getBoundingClientRect().toJSON() };
+    });
+    expect(bounds.risk.top - bounds.warning.bottom).toBeGreaterThanOrEqual(4);
+    expect(bounds.retreat.top - bounds.risk.bottom).toBeGreaterThanOrEqual(4);
+    for (const target of [bounds.risk, bounds.retreat]) {
+      expect(target.height).toBeGreaterThanOrEqual(44);
+      expect(target.reachable && target.bottom <= bounds.screen.bottom && target.innerWidth >= target.scrollWidth).toBe(true);
+    }
+    const path = testInfo.outputPath(`broken-beacon-${outcome}-${width}.png`);
+    await page.screenshot({ path });
+    await testInfo.attach(`broken-beacon-${width}`, { path, contentType: 'image/png' });
+    await testInfo.attach(`broken-beacon-bounds-${width}`, { body: JSON.stringify(bounds), contentType: 'application/json' });
+
+    await page.reload();
+    await expect(warning).toBeVisible();
+    if (roll === null) {
+      await retreat.tap();
+    } else {
+      // Fix the event's single coin flip. Real combat and its restart still run.
+      await investigate.evaluate((button, result) => {
+        button.addEventListener('click', () => {
+          const original = Math.random;
+          Math.random = () => { Math.random = original; return result; };
+        }, { capture: true, once: true });
+      }, roll);
+      await investigate.tap();
+    }
+    if (outcome === 'ambush') {
+      const encounter = () => page.evaluate(() => ({ enemy: Game.enemy.name, elite: Game.enemy.isElite,
+        hp: Game.player.currentHp, fragments: Game.techFragments, checkpoint: Game._campaignCheckpoint,
+        nodes: Game.map.nodes.map(node => node.status) }));
+      await expect.poll(() => page.evaluate(() => Game.currentState)).toBe(STATE.COMBAT);
+      const before = await encounter();
+      expect(before).toMatchObject({ elite: true, hp, fragments: 12,
+        checkpoint: { kind: 'combat', type: 'elite', nodeId: 'beacon' }, nodes: ['completed', 'available', 'locked'] });
+      expect(before.checkpoint.enemyName).toBe(before.enemy);
+      await page.reload();
+      await expect.poll(() => page.evaluate(() => window.Game?.currentState)).toBe(STATE.COMBAT);
+      expect(await encounter()).toEqual(before);
+    } else {
+      const settled = () => page.evaluate(() => ({ hp: Game.player.currentHp, fragments: Game.techFragments,
+        checkpoint: Game._campaignCheckpoint, nodes: Game.map.nodes.map(node => node.status) }));
+      const expected = { hp, fragments: roll === null ? 12 : 112, checkpoint: null, nodes: ['completed', 'completed', 'available'] };
+      await expect(event).toBeHidden();
+      expect(await settled()).toEqual(expected);
+      await page.reload();
+      await expect.poll(() => page.evaluate(() => window.Game?.currentState)).toBe(STATE.MAP);
+      expect(await settled()).toEqual(expected);
+    }
+  });
+}
 
 test('reset from a live run returns to a clean first launch', async ({ page }) => {
   await page.addInitScript(() => {
