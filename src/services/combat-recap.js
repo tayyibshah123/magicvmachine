@@ -9,6 +9,8 @@
 //
 // Returns a Promise that resolves only when Continue is tapped.
 
+import { AudioMgr } from '../audio.js';
+
 let host = null;
 
 const IN_MS  = 240;
@@ -246,6 +248,7 @@ export const CombatRecap = {
             // eslint-disable-next-line no-unused-expressions
             void el.offsetHeight;
             el.classList.add('active');
+            AudioMgr.playSound('recap');
             if (reducedMotion()) el.classList.add('reduced-motion');
             else el.classList.remove('reduced-motion');
         });

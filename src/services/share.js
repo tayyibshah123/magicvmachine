@@ -6,10 +6,11 @@ const PLAY_ROOT = 'https://tayyibshah123.github.io/magicvmachine/';
 let activeFallback = null;
 let nativeSharePending = false;
 
-function buildPlayUrl({ edition = APP_EDITION, challengeId, gauntletId } = {}) {
+function buildPlayUrl({ edition = APP_EDITION, challengeId, gauntletId, encounterId } = {}) {
     const url = new URL(edition === 'guided' ? 'guided/' : './', PLAY_ROOT);
     if (edition === 'guided' && challengeId) url.searchParams.set('fight', challengeId);
     if (edition === 'stable' && gauntletId) url.searchParams.set('gauntlet', gauntletId);
+    if (edition === 'stable' && encounterId) url.searchParams.set('encounter', encounterId);
     return url.href;
 }
 
@@ -27,8 +28,10 @@ function resultText(summary, url) {
     if (url.searchParams.has('fight')) result = summary.win ? 'Won the First Fight' : 'Attempted the First Fight';
     if (url.searchParams.has('gauntlet')) result = summary.win
         ? 'Cleared the Boss Gauntlet' : `Fell in Sector ${sector} of the Boss Gauntlet`;
+    if (url.searchParams.has('encounter')) result = summary.win ? 'Beat Hold the Line' : 'Tried Hold the Line';
     const turns = summary.turns ?? 0;
-    const health = url.searchParams.has('fight') && Number.isFinite(summary.hp) && Number.isFinite(summary.maxHp)
+    const health = (url.searchParams.has('fight') || url.searchParams.has('encounter'))
+        && Number.isFinite(summary.hp) && Number.isFinite(summary.maxHp)
         ? ' ' + summary.hp + '/' + summary.maxHp + ' HP remaining.' : '';
     const achievement = summary.achievement ? ` ${summary.achievement}.` : '';
     return `${result} as ${operator} in Magic v Machine. ${turns} ${turns === 1 ? 'turn' : 'turns'}.${health}${achievement}`;
@@ -162,7 +165,7 @@ export const Share = {
     },
 
     // Build a data URL for the share image.
-    buildDataUrl({ win, className, classColor, sector, sectorLabel, turns, fragments, killName, synergies, operator, achievement, firstFight, hp, maxHp, highestHit }) {
+    buildDataUrl({ win, className, classColor, sector, sectorLabel, turns, fragments, killName, synergies, operator, achievement, firstFight, encounter, hp, maxHp, highestHit }) {
         const canvas = document.createElement('canvas');
         canvas.width = W; canvas.height = H;
         const ctx = canvas.getContext('2d');
@@ -170,7 +173,8 @@ export const Share = {
 
         // Header
         drawText(ctx, 'MAGIC v MACHINE', W / 2, 110, 56, '#00f3ff');
-        const outcome = firstFight ? (win ? 'FIGHT WON' : 'FIGHT ENDED') : (win ? 'RUN COMPLETE' : 'RUN ENDED');
+        const outcome = encounter ? (win ? 'OBJECTIVE CLEARED' : 'OBJECTIVE MISSED')
+            : firstFight ? (win ? 'FIGHT WON' : 'FIGHT ENDED') : (win ? 'RUN COMPLETE' : 'RUN ENDED');
         if (operator) {
             drawText(ctx, `OPERATOR ${operator}`, W / 2, 170, 24, '#00f3ff', 'Orbitron', '500');
             drawText(ctx, outcome, W / 2, 210, 36, win ? '#00ff99' : '#ff5566');
@@ -180,7 +184,7 @@ export const Share = {
 
         // Class block
         drawText(ctx, (className || 'OPERATOR').toUpperCase(), W / 2, 310, 72, classColor || '#ffd700');
-        drawText(ctx, firstFight ? 'FIRST FIGHT' : `SECTOR ${sectorLabel || sector || 1}`, W / 2, 380, 40, '#ffffff');
+        drawText(ctx, encounter ? 'HOLD THE LINE' : firstFight ? 'FIRST FIGHT' : `SECTOR ${sectorLabel || sector || 1}`, W / 2, 380, 40, '#ffffff');
 
         // Stat grid
         const statY = 500;
@@ -188,7 +192,7 @@ export const Share = {
             drawText(ctx, label, x, statY, 24, '#88eaff');
             drawText(ctx, String(value), x, statY + 60, 56, '#ffffff');
         };
-        if (firstFight) {
+        if (firstFight || encounter) {
             drawStat('TURNS', turns || 0, W * 0.3);
             drawStat('HP LEFT', Number.isFinite(hp) && Number.isFinite(maxHp) ? hp + '/' + maxHp : '', W * 0.7);
         } else {
@@ -228,7 +232,8 @@ export const Share = {
         const playUrl = safeLink(requestedLink) || new URL(buildPlayUrl());
         const text = resultText(summary, playUrl);
         let dataUrl;
-        try { dataUrl = this.buildDataUrl({ ...summary, firstFight: playUrl.searchParams.has('fight') }); } catch (_) {}
+        try { dataUrl = this.buildDataUrl({ ...summary, firstFight: playUrl.searchParams.has('fight'),
+            encounter: playUrl.searchParams.has('encounter') }); } catch (_) {}
         if (typeof navigator.share === 'function') {
             const payload = { title: 'Magic v Machine', text, url: playUrl.href };
             try {

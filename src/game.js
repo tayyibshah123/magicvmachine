@@ -24,9 +24,12 @@ import { Hints } from './services/hints.js';
 import { Palette } from './services/palette.js';
 import { Analytics } from './services/analytics.js';
 import { CombatLog } from './services/combat-log.js';
+import { inspectEnemyMove, defeatDebrief } from './services/intent-inspection.js';
 import { Unlocks } from './services/unlocks.js';
 import { Share } from './services/share.js';
 import { readGauntletPreset, gauntletPresetUrl, startGauntletRolls, gameplayRandom } from './services/gauntlet-preset.js';
+import { readEncounterRoute, encounterUrl, betterEncounterResult } from './services/encounter-preset.js';
+import { DieActions, announce as announceDieAction } from './ui/die-actions.js';
 import { Assist } from './services/assist.js';
 import { Intel } from './services/intel.js';
 import { CAMPAIGN_SCHEMA_VERSION, SaveSync } from './services/save-sync.js';
@@ -48,6 +51,7 @@ import { UI } from './services/ui.js';
 import { Vfx } from './services/vfx.js';
 import { getMatchupHint } from './data/matchup-hints.js';
 import { APP_VERSION } from './version.js';
+import { getSpireSector, SPIRE_MODIFIERS } from './constants.js';
 
 registerEntityClasses(Player, Minion, Enemy);
 
@@ -192,11 +196,12 @@ const Game = {
         this._intervals.clear();
         // Defensive — AudioMgr may not be fully initialised in early-boot
         // states. The optional-chain keeps this safe.
-        try { AudioMgr && AudioMgr._cancelFade && AudioMgr._cancelFade(); } catch (_) {}
+        try { AudioMgr.finishSceneFade(); } catch (_) {}
     },
 
     init() {
         this._sharedGauntlet = readGauntletPreset(window.location.href);
+        this._encounterRoute = readEncounterRoute(window.location.href);
         if (!SaveSync.recoverImport()) {
             this._showErrorOverlay(new Error(SaveSync.lastImportError));
             return;
@@ -446,7 +451,9 @@ const Game = {
         );
 
         const intro = document.getElementById('intro-overlay');
-        if (intro && this._sharedGauntlet) {
+        if (intro && this._encounterRoute) {
+            this._renderEncounterIntro(intro);
+        } else if (intro && this._sharedGauntlet) {
             this._renderGauntletIntro(intro);
         } else if (intro) {
             const resumeCampaign = this.shouldAutoResumeCampaign();
@@ -476,6 +483,7 @@ const Game = {
         IntelModal.init();
         ClassAbility.init(this);
         preloadCombatIcons(['#ffffff', '#00ff99', '#ff3355', '#ffd76a', '#bc13fe', '#00f3ff']);
+        ParticleSys.preloadPresentationCues();
         this.loadSettings();
         this.bindKeyboardShortcuts();
         this.bindHapticDelegation();
@@ -588,9 +596,8 @@ const Game = {
                 btn.blur(); 
                 TooltipMgr.hide();
                 
-                if (AudioMgr.ctx && AudioMgr.ctx.state === 'suspended') AudioMgr.ctx.resume();
                 AudioMgr.startMusic();
-                AudioMgr.playSound('click');
+                AudioMgr.playSound('ui-confirm');
                 
                 callback(e);
             };
@@ -617,6 +624,17 @@ const Game = {
         // class definitions mid-run without abandoning combat.
         attachButtonEvent('btn-glossary', () => this._openGlossary());
         attachButtonEvent('btn-glossary-close', () => this._closeGlossary());
+        const intentDialog = d.getElementById('enemy-move-dialog');
+        const intentTrigger = d.getElementById('btn-inspect-enemy-move');
+        intentTrigger?.addEventListener('click', () => this._openEnemyMoveDialog());
+        d.getElementById('btn-enemy-move-close')?.addEventListener('click', () => this._closeEnemyMoveDialog());
+        d.getElementById('btn-enemy-move-rules')?.addEventListener('click', () => {
+            this._closeEnemyMoveDialog(false);
+            this._openGlossary(this._intentRulesTab, intentTrigger);
+        });
+        intentDialog?.addEventListener('click', event => {
+            if (event.target === intentDialog) this._closeEnemyMoveDialog();
+        });
         attachButtonEvent('btn-cipher-practice', () => this.startHexBreach({ practice: true }));
         attachButtonEvent('btn-hex-exit', () => this.changeState(STATE.INTEL));
         if (!Game._origRandom) Game._origRandom = Math.random;
@@ -661,6 +679,7 @@ const Game = {
         attachButtonEvent('btn-gauntlet-preset', () => {
             window.location.assign(gauntletPresetUrl(window.location.href));
         });
+        attachButtonEvent('btn-short-encounter', () => window.location.assign(encounterUrl(window.location.href)));
         attachButtonEvent('btn-challenge', () => {
             if (!this._confirmNewRun('start a Challenge')) return;
             if (!this._clearSave()) { this.showHintToast?.('Could not replace the checkpoint. Existing progress is preserved.', 3000); return; }
@@ -696,6 +715,7 @@ const Game = {
         // skipFirstRunTutorial back to STATE.MENU on completion instead
         // of dropping the player into Sector 1.
         attachButtonEvent('btn-menu-tutorial', () => this.startMenuTutorial());
+        attachButtonEvent('btn-encounter-practice', () => this._openPracticeMenu());
         attachButtonEvent('btn-finish-story', () => { 
             AudioMgr.startMusic(); 
             this.changeState(STATE.MENU); 
@@ -807,7 +827,7 @@ const Game = {
         const url = new URL(window.location.href);
         this._debugToolsEnabled = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
             && url.searchParams.get('dev') === '1';
-        const canUseDevTools = () => this._debugToolsEnabled && !this._firstLaunchSession && !this._sharedGauntletStarted;
+        const canUseDevTools = () => this._debugToolsEnabled && !this._practiceSession && !this._sharedGauntletStarted;
         const settingsBuild = d.getElementById('settings-build-version');
         if (settingsBuild) settingsBuild.textContent = `v${APP_VERSION}`;
 
@@ -996,6 +1016,11 @@ const Game = {
         });
         hookSetting('chk-auto-qte', (el) => {
             this.autoQTE = !!el.checked;
+        });
+        hookSetting('chk-select-apply', (el) => {
+            this.selectAndApply = !!el.checked;
+            this._syncFirstLaunchDice();
+            document.body.classList.toggle('select-and-apply', this.selectAndApply);
         });
         hookSetting('chk-local-diagnostics', (el) => {
             if (window.MVMConsent) window.MVMConsent.write(!!el.checked);
@@ -1624,11 +1649,16 @@ const Game = {
     // and persists deepest-sector personal best to localStorage.
     _enterEndlessSector() {
         const previous = { sector: this.sector, _endlessActive: this._endlessActive,
-            bossDefeated: this.bossDefeated, map: this.map, _campaignFinale: this._campaignFinale };
-        this.sector = (this.sector || 5) + 1;
+            bossDefeated: this.bossDefeated, map: this.map, _campaignFinale: this._campaignFinale,
+            _campaignCheckpoint: this._campaignCheckpoint, _encounterCheckpoint: this._encounterCheckpoint };
+        // The Archive is Sector X, so continuing from it enters the same
+        // first Spire sector as continuing directly from the campaign.
+        this.sector = this._endlessActive ? this.sector + 1 : 6;
         this._endlessActive = true;
         this.bossDefeated = false;
         this._campaignFinale = null;
+        this._campaignCheckpoint = null;
+        this._encounterCheckpoint = null;
         this.map = { nodes: [], currentIdx: 'start' };
         this.generateMap();
         if (this.saveGame() === false) {
@@ -1636,19 +1666,27 @@ const Game = {
             this.showHintToast?.('Could not save the Endless route. Try again.');
             return false;
         }
-        // Personal best — track the deepest sector ever entered, not
-        // cleared. Survives run end / save wipes; pure cross-run bragging.
+        this._recordSpireDepth();
+        const sectorDisplay = document.getElementById('sector-display');
+        if (sectorDisplay) sectorDisplay.innerText = `SECTOR ${this.sector}`;
+        if (this.playSectorIntro) this.playSectorIntro(this.sector);
+        this.changeState(STATE.MAP);
+        return true;
+    },
+
+    _spireSector(sector = this.sector) {
+        return this._endlessActive && !this.archiveMode && !this.challengeMode && !this._encounterPreset
+            ? getSpireSector(sector) : null;
+    },
+
+    _recordSpireDepth() {
+        if (!this._spireSector()) return;
         try {
             const prev = parseInt(localStorage.getItem('mvm_endless_best') || '0', 10) || 0;
             if (this.sector > prev) {
                 localStorage.setItem('mvm_endless_best', String(this.sector));
             }
         } catch (_) {}
-        const sectorDisplay = document.getElementById('sector-display');
-        if (sectorDisplay) sectorDisplay.innerText = `SECTOR ${this.sector}`;
-        if (this.playSectorIntro) this.playSectorIntro(this.sector);
-        this.changeState(STATE.MAP);
-        return true;
     },
 
     /* Newcomer assist gate. Returns true when:
@@ -1793,6 +1831,8 @@ const Game = {
             charge: 'CHARGING',
             cataclysm: 'CATACLYSM',
             aoe_sweep: 'SWEEPING ARC',
+            summon_hive: 'HIVE SURGE',
+            self_destruct: 'SELF-DESTRUCT',
             frost_aoe: 'FROST WAVE',
             burrow_resurge: 'RESURGE',
             burrow_idle: 'BURROWING',
@@ -2243,11 +2283,13 @@ startDrag(e, die, el) {
             const die = this.dicePool[Number(el.dataset.dieId)];
             if (!die) continue;
             const canKeep = !die.used && Breakout.canSelectDie(die);
-            el.setAttribute('aria-disabled', String(die.used || (!canKeep && !Breakout.canUseDie(die))));
-            if (canKeep) {
+            const canUse = !die.used && Breakout.canUseDie(die);
+            el.setAttribute('aria-disabled', String(!canKeep && !canUse));
+            if (canKeep || canUse) {
                 el.tabIndex = 0;
                 el.setAttribute('role', 'button');
-                el.setAttribute('aria-pressed', String(die.selected));
+                if (canKeep && !this.selectAndApply) el.setAttribute('aria-pressed', String(die.selected));
+                else el.removeAttribute('aria-pressed');
             } else {
                 el.removeAttribute('tabindex');
                 el.removeAttribute('role');
@@ -2344,7 +2386,9 @@ startDrag(e, die, el) {
         if (dist < 10) {
             // Tap, not drag — toggle selection. Snap ghost back since no use happened.
             snapBackGhost();
-            if (this._toggleDieSelection(this.dragState.die)) {
+            const die = this.dragState.die;
+            if (this.selectAndApply) DieActions.open(this, die, this.dragState.dieElement, e);
+            else if (this._toggleDieSelection(die)) {
                 AudioMgr.playSound('click');
             }
         } else {
@@ -3487,6 +3531,7 @@ startQTE(type, x, y, callback, opts) {
         this.qte.quality = quality;
         this.qte.callback = null;
         this.qte.active = false;
+        announceDieAction(`${this.qte.type === 'DEFEND' ? 'Defence' : 'Attack'} timing: ${quality}.`);
 
         // Bug 2026-05-03: a softlock was reproduced where qte.active had
         // been flipped to false but the awaiter's Promise was never
@@ -3611,7 +3656,6 @@ startQTE(type, x, y, callback, opts) {
                      multiplier = 1.15;
                      msg = "SOLID HIT";
                      color = COLORS.MECH_LIGHT;
-                     AudioMgr.playSound('click');
                      if (this.enemy) {
                          ParticleSys.createExplosion(this.enemy.x, this.enemy.y, 14, COLORS.MECH_LIGHT);
                      }
@@ -3696,7 +3740,6 @@ startQTE(type, x, y, callback, opts) {
                      multiplier = 0.6;
                      msg = "BLOCK";
                      color = COLORS.SHIELD;
-                     AudioMgr.playSound('defend');
                      this.shake(4);
                  }
              }
@@ -3710,6 +3753,7 @@ startQTE(type, x, y, callback, opts) {
             color = quality === 'perfect' ? COLORS.GOLD : COLORS.NATURE_LIGHT;
             if (quality === 'perfect' && this.runStats) this.runStats.perfectQTEs = (this.runStats.perfectQTEs || 0) + 1;
         }
+        if (quality === 'perfect' || quality === 'good') AudioMgr.playSound('timing-success');
         ParticleSys.createFloatingText(this.qte.targetX, this.qte.targetY - 50, msg, color);
 
         } catch (err) {
@@ -3798,6 +3842,157 @@ startQTE(type, x, y, callback, opts) {
         if (haloEl)  haloEl.style.setProperty('--title-beat', '0');
     },
 
+    _openPracticeMenu() {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'action-dialog encounter-panel';
+        dialog.setAttribute('aria-label', 'Boss practice');
+        dialog.innerHTML = `<h2>Boss practice</h2><p>Practise one mechanic before attempting the full fight.</p>
+            <div class="encounter-panel-actions">
+                <button class="btn primary" data-drill="hive">Hive reinforcements</button>
+                <button class="btn secondary" data-drill="archivist">Archivist Reality Shift</button>
+                <form method="dialog"><button class="btn ghost">Close</button></form>
+            </div>`;
+        document.body.append(dialog);
+        dialog.addEventListener('close', () => dialog.remove(), { once: true });
+        dialog.querySelectorAll('[data-drill]').forEach(button => {
+            button.onclick = () => this.startEncounterDrill(button.dataset.drill);
+        });
+        dialog.showModal();
+        dialog.querySelector('button').focus();
+    },
+
+    startEncounterDrill(id) {
+        if (id !== 'hive' && id !== 'archivist') return false;
+        window.location.assign(encounterUrl(window.location.href, id));
+        return true;
+    },
+
+    _renderEncounterIntro(intro) {
+        const { preset, shared } = this._encounterRoute;
+        intro.removeAttribute('role');
+        intro.removeAttribute('tabindex');
+        intro.replaceChildren(document.getElementById('encounter-intro-template').content.cloneNode(true));
+        intro.querySelector('[data-encounter-title]').textContent = preset?.name || 'Encounter unavailable';
+        intro.querySelector('[data-encounter-message]').textContent = preset?.objective
+            || 'This link points to an old or unknown encounter. Return to the game to continue.';
+        const start = intro.querySelector('[data-encounter-start]');
+        start.hidden = !preset;
+        start.onclick = () => {
+            if (start.disabled) return;
+            start.disabled = true;
+            this._encounterPreset = preset;
+            this._practiceSession = true;
+            Hints.suspend();
+            Unlocks.suspendAnnouncements();
+            startGauntletRolls(preset);
+            this._runRules = makeRunRules({ difficulty: 'operator' });
+            this.player = new Player(PLAYER_CLASSES[0]);
+            this.player.classId = 'tactician';
+            this.sector = preset.sector;
+            this.map = { currentIdx: 'practice', nodes: [{ id: 'practice', type: shared ? 'combat' : 'boss' }] };
+            this.activePacts = new Set();
+            this.runStats = { damageTaken: 0, turns: 0, synergies: [] };
+            this._encounterResult = null;
+            this._encounterLeadDrone = null;
+            this._encounterUnsafePlay = false;
+            this._encounterShielded = false;
+            intro.remove();
+            this.startCombat(shared ? 'combat' : 'boss');
+        };
+        const share = intro.querySelector('[data-encounter-share]');
+        share.hidden = !shared;
+        share.onclick = async () => {
+            const url = Share.buildPlayUrl({ encounterId: preset.id });
+            if (await Share.copyLink(url)) share.textContent = 'Link copied';
+            else Share.showFallback({ url, returnFocus: share });
+        };
+        intro.querySelector('[data-encounter-exit]').onclick = () => this._leaveEncounter();
+        (preset ? start : intro.querySelector('[data-encounter-exit]')).focus();
+    },
+
+    _leaveEncounter() {
+        window.location.replace(new URL('./', window.location.href));
+    },
+
+    _updateEncounterCoach() {
+        const coach = document.getElementById('encounter-coach');
+        if (!coach) return;
+        const preset = this._encounterPreset;
+        coach.hidden = !preset || this.currentState !== STATE.COMBAT || !!this._encounterResult;
+        if (coach.hidden) return;
+        coach.querySelector('summary').textContent = `${preset.name} • Turn ${this.turnCount || 1} of ${preset.maxTurns}`;
+        coach.querySelector('p').textContent = `${preset.objective} ${preset.hint}`;
+    },
+
+    _setEncounterIntent() {
+        const preset = this._encounterPreset;
+        if (!preset) return false;
+        const isHive = preset.id === 'hive-v1';
+        const isArchivist = preset.id === 'archivist-v1';
+        const type = isHive ? 'summon_hive'
+            : isArchivist ? (this.turnCount === 1 ? 'reality_overwrite' : 'stunned') : 'attack';
+        this.enemy.nextIntents = [{ type, val: type === 'attack' ? preset.enemy.dmg : 0,
+            target: type === 'attack' ? this.player : null }];
+        this.enemy.updateIntentValues();
+        this._updateEncounterCoach();
+        return true;
+    },
+
+    _finishEncounterAttempt(success) {
+        const preset = this._encounterPreset;
+        if (!preset || this._encounterResult) return;
+        const { shared } = this._encounterRoute;
+        const turns = this.turnCount;
+        const hp = Math.max(0, this.player.currentHp);
+        const hpLost = this.runStats.damageTaken || 0;
+        const win = !!success && (!shared || (turns <= preset.maxTurns && hpLost <= 6));
+        this._encounterResult = { win, turns, hp, maxHp: this.player.maxHp,
+            className: 'Tactician', killName: preset.enemy?.name };
+        this.inputLocked = true;
+        this._clearCompactPhaseNotice();
+        AudioMgr.stopSectorAmbient?.();
+        ClassAbility.endCombat();
+        this._updateEncounterCoach();
+        const bestStore = window.__MVM_PROFILE_SCOPE__?.encounterResults;
+        let best;
+        if (shared) try {
+            best = JSON.parse(bestStore?.getItem(preset.id) || 'null');
+            if (win && betterEncounterResult(best, this._encounterResult)) {
+                best = { turns, hp };
+                bestStore?.setItem(preset.id, JSON.stringify(best));
+            }
+        } catch (_) { /* Still show the result if storage is unavailable. */ }
+
+        const dialog = document.createElement('dialog');
+        dialog.className = 'action-dialog encounter-panel';
+        dialog.setAttribute('aria-labelledby', 'encounter-result-title');
+        dialog.innerHTML = `<h2 id="encounter-result-title"></h2><p data-result-detail></p><p data-result-best></p>
+            <div class="encounter-panel-actions">
+                <button class="btn primary" data-result-retry>Play again</button>
+                <button class="btn secondary" data-result-share>Share result</button>
+                <button class="btn ghost" data-result-exit>Return to game</button>
+            </div>`;
+        dialog.querySelector('h2').textContent = win ? 'Objective cleared' : 'Objective missed';
+        dialog.querySelector('[data-result-detail]').textContent = shared
+            ? `${turns} ${turns === 1 ? 'turn' : 'turns'} played. ${hpLost} HP damage taken. ${win ? '' : preset.hint}`
+            : win ? (preset.id === 'hive-v1' ? 'The Hive restored its swarm. Check the summon forecast before spending attacks on drones.'
+                : 'You used Shield to wait out Reality Shift.') : preset.hint;
+        const record = dialog.querySelector('[data-result-best]');
+        record.hidden = !best;
+        if (best) record.textContent = `Personal best • ${best.turns} ${best.turns === 1 ? 'turn' : 'turns'} with ${best.hp} HP left`;
+        const actions = dialog.querySelector('[data-result-share]');
+        actions.hidden = !shared;
+        actions.onclick = () => Share.shareRun(this._encounterResult, {
+            url: Share.buildPlayUrl({ encounterId: preset.id }), returnFocus: actions
+        });
+        dialog.querySelector('[data-result-retry]').onclick = () => window.location.reload();
+        dialog.querySelector('[data-result-exit]').onclick = () => this._leaveEncounter();
+        dialog.addEventListener('cancel', event => { event.preventDefault(); this._leaveEncounter(); });
+        document.body.append(dialog);
+        dialog.showModal();
+        dialog.querySelector('[data-result-retry]').focus();
+    },
+
     _renderGauntletIntro(intro) {
         intro.removeAttribute('role');
         intro.removeAttribute('tabindex');
@@ -3857,6 +4052,7 @@ startQTE(type, x, y, callback, opts) {
     changeState(newState) {
         if (newState === STATE.MENU) {
             this._skipClassicPrologue = false;
+            if (this._encounterPreset) { this._leaveEncounter(); return; }
             if (this._sharedGauntletStarted) {
                 window.location.replace(new URL('./', window.location.href));
                 return;
@@ -3874,6 +4070,7 @@ startQTE(type, x, y, callback, opts) {
         const FORWARD = new Set([STATE.CHAR_SELECT, STATE.MAP, STATE.COMBAT, STATE.TUTORIAL_COMBAT, STATE.BREAKOUT, STATE.REWARD, STATE.COMBAT_WIN, STATE.SHOP, STATE.EVENT, STATE.HEX, STATE.STORY, STATE.ENDING, STATE.VICTORY]);
         const BACKWARD = new Set([STATE.MENU, STATE.GAMEOVER]);
         const prev = this.currentState;
+        if (newState !== prev) DieActions.close(false);
         // Drain combat-scoped tracked timers when leaving combat so a long
         // run doesn't accumulate stuck setTimeouts. Combat-internal flow
         // states (REWARD, COMBAT_WIN) keep timers — they're transient
@@ -3881,6 +4078,7 @@ startQTE(type, x, y, callback, opts) {
         // fight.
         const COMBAT_LIKE = new Set([STATE.COMBAT, STATE.TUTORIAL_COMBAT, STATE.REWARD, STATE.COMBAT_WIN, STATE.BREAKOUT]);
         if (prev === STATE.COMBAT && newState !== STATE.COMBAT) {
+            AudioMgr.stopSectorAmbient();
             this._clearCompactPhaseNotice();
             TurnDigest.dismiss();
         }
@@ -3942,6 +4140,7 @@ startQTE(type, x, y, callback, opts) {
         }
 
         TooltipMgr.hide();
+        this._closeEnemyMoveDialog(false);
         // Drag-state reset on state change. If a drag is mid-flight when
         // the screen swaps (state change fired by a relic, achievement
         // popup, gameOver, etc.), the surviving window pointermove /
@@ -3969,6 +4168,9 @@ startQTE(type, x, y, callback, opts) {
         }
 
         this.currentState = newState;
+        this._updateEncounterCoach();
+        document.body.classList.toggle('encounter-play', !!this._encounterPreset && newState === STATE.COMBAT);
+        if (!document.hidden) AudioMgr.setSceneSuspended(false);
         this._updateBossCombatStatus();
         window.MVMConsent?.refresh?.({ resetIdle: true });
         if ((prev === STATE.COMBAT || prev === STATE.TUTORIAL_COMBAT || prev === STATE.BREAKOUT)
@@ -4091,6 +4293,7 @@ startQTE(type, x, y, callback, opts) {
                 // but if the player got here via quitRun / changeState
                 // without crossing a gesture (e.g. an internal redirect)
                 // this is the catch-all. startMusic is idempotent.
+                AudioMgr.clearSectorMusic();
                 try { AudioMgr.startMusic && AudioMgr.startMusic(); } catch (_) {}
                 // Personalize the menu subtitle with the operator callsign.
                 {
@@ -4149,6 +4352,7 @@ startQTE(type, x, y, callback, opts) {
                 // `mvm_sanctuary_seen` so a player who has already
                 // read it never sees it again.
                 this._maybeShowSanctuaryIntro && this._maybeShowSanctuaryIntro();
+                AudioMgr.clearSectorMusic();
             }
                 break;
             case STATE.ACHIEVEMENTS:
@@ -4156,6 +4360,7 @@ startQTE(type, x, y, callback, opts) {
                 this.renderAchievements();
                 break;
             case STATE.MAP: 
+                AudioMgr.setSectorMusic(this.sector);
                 activate('screen-map'); 
                 this.renderMap(); 
                 this.saveGame();
@@ -6006,6 +6211,7 @@ startQTE(type, x, y, callback, opts) {
         this.player = new Player(cls);
         this.player.classId = cls.id;
         this.sector = 1;
+        this._endlessActive = false;
         this.bossDefeated = false;
         // Persist last-played class so the Drop Bay menu portrait paints
         // the right sprite next time the player visits the menu.
@@ -6504,10 +6710,11 @@ triggerPhaseGlitch() {
         // Only render when the sector has a mechanical effect — Sector
         // 1 is baseline and renders no blurb.
         let mechLine = '';
-        const mechData = (typeof SECTOR_MECHANICS !== 'undefined') ? SECTOR_MECHANICS[sectorNum] : null;
+        const spire = this._spireSector(sectorNum);
+        const mechData = spire ? SPIRE_MODIFIERS[spire.modifier] : SECTOR_MECHANICS[sectorNum];
         const hasRealMech = !!(mechData && (
             mechData.enemyShieldBonus || mechData.playerHeatDmg ||
-            mechData.minionDmgMult || mechData.damageNoiseRange
+            mechData.minionDmgMult || mechData.damageNoiseRange || spire
         ));
         if (hasRealMech) {
             mechLine = `${mechData.label}: ${mechData.desc}`;
@@ -6553,9 +6760,10 @@ triggerPhaseGlitch() {
     // Status / Combos / Sectors / Dice / QTE / Classes. Content is
     // mostly static templates plus a few live pulls (sector mechanics)
     // so the reference stays in sync with the live game.
-    _openGlossary(initialTab = 'status') {
+    _openGlossary(initialTab = 'status', returnFocus = null) {
         const modal = document.getElementById('modal-glossary');
         if (!modal) return;
+        this._glossaryReturnFocus = returnFocus;
         modal.classList.remove('hidden');
         // Tab wiring (idempotent — only bind once via dataset flag).
         const tabsBar = modal.querySelector('.glossary-tabs');
@@ -6577,9 +6785,12 @@ triggerPhaseGlitch() {
     _closeGlossary() {
         const modal = document.getElementById('modal-glossary');
         if (modal) modal.classList.add('hidden');
-        if (!document.getElementById('modal-settings')?.classList.contains('hidden')) {
+        if (this._glossaryReturnFocus?.getClientRects().length) {
+            this._glossaryReturnFocus.focus({ preventScroll: true });
+        } else if (document.querySelector('#modal-settings:not(.hidden)')) {
             document.getElementById('btn-glossary')?.focus({ preventScroll: true });
         }
+        this._glossaryReturnFocus = null;
     },
     _renderGlossaryTab(tab) {
         const body = document.getElementById('glossary-body');
@@ -6617,6 +6828,8 @@ triggerPhaseGlitch() {
         };
         return {
             status: [
+                mkStatus('reality_shift', 'REALITY SHIFT', '◉', '#d693ff'),
+                { name: 'SELF-DESTRUCT', icon: '☠', body: 'Certain enemies prime below 30% HP during your turn. If they survive, they blast you before your next hand, then drop to 1 HP. Defeat them before the blast or prepare Shield.' },
                 mkStatus('weak',       'WEAK',       '🌀', '#6fe8ff', 0.5),
                 mkStatus('frail',      'FRAIL',      '💢', '#ff9cf2'),
                 mkStatus('vulnerable', 'VULNERABLE', '⛓️', '#ff6688'),
@@ -6722,11 +6935,7 @@ triggerPhaseGlitch() {
             setTimeout(() => host.classList.add('hidden'), 250);
         }
         this.paused = false;
-        // Audio fade-in only re-fires if music was playing pre-pause.
-        if (AudioMgr._wasPlaying && AudioMgr.musicEnabled) {
-            AudioMgr.fadeMusicIn(500);
-            AudioMgr._wasPlaying = false;
-        }
+        AudioMgr.setSceneSuspended(false);
     },
 
     haptic(intensity = 'tap') {
@@ -6797,7 +7006,7 @@ triggerPhaseGlitch() {
         }
         const dev = document.getElementById('settings-tab-dev');
         if (dev) {
-            dev.hidden = !this._debugToolsEnabled || !!this._firstLaunchSession || !!this._sharedGauntletStarted;
+            dev.hidden = !this._debugToolsEnabled || !!this._practiceSession || !!this._sharedGauntletStarted;
             if (dev.hidden && dev.classList.contains('active')) document.getElementById('settings-tab-audio')?.click();
         }
         document.getElementById('reset-progress-confirm')?.classList.add('hidden');
@@ -6827,7 +7036,14 @@ triggerPhaseGlitch() {
     },
 
     dismissOpenOverlay() {
+        if (DieActions.close()) return true;
         if (Share.closeFallback()) return true;
+        const encounterDialog = document.querySelector('.encounter-panel[open]');
+        if (encounterDialog) {
+            if (this._encounterResult) this._leaveEncounter();
+            else encounterDialog.close();
+            return true;
+        }
         const cipherIntro = document.getElementById('cipher-intro');
         if (cipherIntro) {
             cipherIntro.remove();
@@ -6857,6 +7073,7 @@ triggerPhaseGlitch() {
             if (btn) btn.click(); else glossary.classList.add('hidden');
             return true;
         }
+        if (this._closeEnemyMoveDialog()) return true;
         if (this._closeSettings()) return true;
         const loadout = document.getElementById('loadout-modal');
         if (loadout && !loadout.classList.contains('hidden')) {
@@ -6922,6 +7139,12 @@ triggerPhaseGlitch() {
             // the combat engine).
             if (this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT && this.currentState !== STATE.BREAKOUT) return;
 
+            if (this.qte?.active && (e.key === 'Enter' || e.key === ' ')) {
+                this.checkQTE();
+                e.preventDefault();
+                return;
+            }
+
             if (e.key === ' ' || e.code === 'Space') {
                 if (focused?.closest('button, [role="button"]')) return;
                 // Space → end turn
@@ -6936,27 +7159,25 @@ triggerPhaseGlitch() {
             } else if (e.key >= '1' && e.key <= '6') {
                 // Number keys → toggle die selection
                 const idx = parseInt(e.key, 10) - 1;
-                this._toggleDieSelection(this.dicePool?.[idx]);
+                const die = this.dicePool?.[idx];
+                const source = die && document.querySelector(`#dice-container [data-die-id="${die.id}"]`);
+                if (this.selectAndApply) DieActions.open(this, die, source);
+                else this._toggleDieSelection(die);
                 e.preventDefault();
             }
         });
     },
 
     _isCombatHelpOpen() {
-        return !!document.querySelector('#modal-settings:not(.hidden), #modal-glossary:not(.hidden)');
+        return !!document.querySelector('#modal-settings:not(.hidden), #modal-glossary:not(.hidden), #enemy-move-dialog[open], #die-action-dialog[open]');
     },
 
     bindTabVisibility() {
         // When returning from background on mobile the AudioContext often
-        // ends up 'suspended' (Android) or 'interrupted' (iOS Safari). Until
-        // it's resumed every SFX silently drops and WebAudio-piped music
-        // stays muted. Resuming here + re-arming a one-shot gesture covers
+        // ends up 'suspended' (Android) or 'interrupted' (iOS Safari).
+        // Resuming here and re-arming a one-shot gesture covers
         // both auto-resume-capable browsers and strict-gesture iOS.
-        const resumeAudio = () => {
-            if (AudioMgr.ctx && AudioMgr.ctx.state !== 'running') {
-                AudioMgr.ctx.resume().catch(() => {});
-            }
-        };
+        const resumeAudio = () => AudioMgr.resumeContext();
         const armResumeOnNextGesture = () => {
             if (this._audioResumeArmed) return;
             this._audioResumeArmed = true;
@@ -6983,6 +7204,7 @@ triggerPhaseGlitch() {
                 // loop AND any per-frame state advancement on resume.
                 this.paused = true;
                 this._cancelDrag();
+                this._closeEnemyMoveDialog(false);
                 // Crash-recovery flush — Android may OOM-kill a hidden
                 // app at any moment. Persist whatever the player has
                 // built up since the last natural save boundary so the
@@ -6992,10 +7214,7 @@ triggerPhaseGlitch() {
                 if (this._isInActiveRun && this._isInActiveRun()) {
                     try { this.saveGame && this.saveGame(); } catch (_) {}
                 }
-                if (AudioMgr.bgm && !AudioMgr.bgm.paused) {
-                    AudioMgr._wasPlaying = true;
-                    AudioMgr.fadeMusicOut(250);
-                }
+                AudioMgr.setSceneSuspended(true);
             } else {
                 resumeAudio();
                 armResumeOnNextGesture();
@@ -7012,10 +7231,7 @@ triggerPhaseGlitch() {
                 } else {
                     this.paused = false;
                 }
-                if (AudioMgr._wasPlaying && AudioMgr.musicEnabled && !this.paused) {
-                    AudioMgr.fadeMusicIn(500);
-                    AudioMgr._wasPlaying = false;
-                }
+                if (!this.paused) AudioMgr.setSceneSuspended(false);
             }
         });
 
@@ -7034,9 +7250,7 @@ triggerPhaseGlitch() {
 
         // pagehide fires on actual page-close / app-suspend in browsers
         // that visibilitychange may not reach (Safari bfcache, some
-        // Android WebView shutdowns). Last-chance save flush — once the
-        // page enters this state nothing else will run, so we don't
-        // bother pausing or fading audio, just persist.
+        // Android WebView shutdowns). Persist the current checkpoint.
         window.addEventListener('pagehide', () => {
             this._cancelDrag();
             if (this._isInActiveRun && this._isInActiveRun()) {
@@ -7626,10 +7840,7 @@ triggerPhaseGlitch() {
         // player sees the change coming in-world (e.g. muted relics).
         this._applyBossPhaseMechanic(enemy, phase);
         this.haptic('boss');
-        AudioMgr.playSound('explosion');
-        // Phase-transition sting — layered over the explosion so the beat
-        // lands heavier than a normal boss action. Pitched down for weight.
-        AudioMgr.playSound('grid_fracture', { playbackRate: 0.75, volume: 1.1 });
+        AudioMgr.playSting('boss_phase');
         if (ParticleSys.createShockwave) {
             ParticleSys.createShockwave(enemy.x, enemy.y, '#ff0055');
         }
@@ -8397,7 +8608,8 @@ triggerPhaseGlitch() {
             5: 'Reality Glitch'
         };
         const sec = (opts && opts.sector) || this._pendingSector || this.sector || 1;
-        const cfg = (typeof SECTOR_CONFIG !== 'undefined' && SECTOR_CONFIG[sec]) || null;
+        const spire = this._spireSector(sec);
+        const cfg = spire?.backdrop || SECTOR_CONFIG[sec];
         // Route palette-able colours through Palette.adapt — backdrop
         // gradient stops + grid stay raw because they're decorative
         // dark-tone fills that don't carry meaning.
@@ -8480,10 +8692,10 @@ triggerPhaseGlitch() {
             <div class="sector-collapse-grid"></div>
             ${decoHTML}
             <div class="sector-collapse-content">
-                <div class="sector-collapse-num">SECTOR <span class="num">${sec}</span></div>
-                <div class="sector-collapse-name">${SECTOR_NAMES[sec] || ''}</div>
+                <div class="sector-collapse-num">SECTOR <span class="num">${this.archiveMode ? 'X' : sec}</span></div>
+                <div class="sector-collapse-name">${spire?.name || (this.archiveMode ? 'THE ARCHIVE' : SECTOR_NAMES[sec]) || ''}</div>
                 <div class="sector-collapse-stripe" aria-hidden="true"></div>
-                <div class="sector-collapse-tag">// ${SECTOR_TAGS[sec] || ''}</div>
+                <div class="sector-collapse-tag">${spire ? 'ENDLESS SPIRE' : '// ' + (SECTOR_TAGS[sec] || '')}</div>
                 <div class="sector-collapse-mech">${mechLine}</div>
             </div>
         `;
@@ -8809,7 +9021,101 @@ triggerSystemCrash() {
                 tactic = '\nFragments destroyed. The boss stays exposed.';
             }
         }
-        return `${indexLine}\n<span style="color:var(--neon-blue); font-weight:bold;">${label}</span>\n${body}${secondaryLine}${randomLine}${modLine}${tactic}`;
+        const inspection = inspectEnemyMove(intent, enemy || { name }, {
+            player: this.player, turn: this.turnCount, hideValues: this._customHideIntentNumbers,
+        });
+        if (this._customHideIntentNumbers) {
+            body = inspection.detail;
+            secondaryLine = '';
+            modLine = '';
+        }
+        return `${indexLine}\n<span style="color:var(--neon-blue); font-weight:bold;">${label}</span>\n${body}${secondaryLine}${randomLine}${modLine}${tactic}\n<strong>Target</strong> ${inspection.target}\n<strong>When</strong> ${inspection.timing}\n<strong>Try this</strong> ${inspection.response}`;
+    },
+
+    _canInspectEnemyMove() {
+        return this.currentState === STATE.COMBAT && this.enemy?.currentHp > 0 && this.turnCount > 0
+            && !this._stagedOnboarding && !this.inputLocked && !this._endTurnRunning
+            && !this._combatActionDepth && !this.qte?.active && !this.paused && !document.hidden
+            && !this.dragState?.active && !this._isCombatHelpOpen();
+    },
+
+    _openEnemyMoveDialog() {
+        const dialog = document.getElementById('enemy-move-dialog');
+        if (!dialog || dialog.open || !this._canInspectEnemyMove()) return false;
+        TooltipMgr.hide();
+        if (dialog.parentElement !== document.body) document.body.append(dialog);
+        this._renderEnemyMoveDialog();
+        dialog.showModal();
+        document.getElementById('btn-inspect-enemy-move')?.setAttribute('aria-expanded', 'true');
+        AudioMgr.playSound('ui-confirm');
+        return true;
+    },
+
+    _closeEnemyMoveDialog(restoreFocus = true) {
+        const dialog = document.getElementById('enemy-move-dialog');
+        if (!dialog?.open) return false;
+        dialog.close();
+        const trigger = document.getElementById('btn-inspect-enemy-move');
+        trigger?.setAttribute('aria-expanded', 'false');
+        if (restoreFocus && trigger?.getClientRects().length) trigger.focus({ preventScroll: true });
+        return true;
+    },
+
+    _renderEnemyMoveDialog() {
+        const enemy = this.enemy;
+        const summary = document.getElementById('enemy-move-summary');
+        if (!enemy || !summary) return;
+        const title = document.getElementById('enemy-move-title');
+        title.textContent = enemy.name;
+        const intents = enemy.nextIntents?.length ? enemy.nextIntents : enemy.nextIntent ? [enemy.nextIntent] : [];
+        const moves = enemy.showIntent === false ? [] : intents.map(intent => inspectEnemyMove(intent, enemy, {
+            player: this.player, turn: this.turnCount, hideValues: this._customHideIntentNumbers,
+            name: this._friendlyIntentName(intent.type),
+        }));
+        const status = [...(document.getElementById('boss-combat-status')?.childNodes || [])]
+            .map(node => node.textContent).filter(Boolean).join(' · ');
+        const modifier = this._activeSectorMech;
+        const modifierVisible = modifier?.spireGuard || modifier?.spireReinforcement;
+        const key = JSON.stringify([enemy.name, moves, intents.map(move => move.secondary), status,
+            modifierVisible && modifier.desc, !!this._customHideIntentNumbers]);
+        if (summary.dataset.content === key) return;
+        summary.dataset.content = key;
+        summary.replaceChildren();
+        const append = (parent, tag, text, label) => {
+            const element = document.createElement(tag);
+            if (label) {
+                const strong = document.createElement('strong');
+                strong.textContent = label;
+                element.append(strong, ' ');
+            }
+            element.append(text);
+            parent.append(element);
+            return element;
+        };
+        if (status) append(summary, 'p', status, 'Current status');
+        if (modifierVisible) append(summary, 'p', modifier.desc, modifier.label);
+        this._intentRulesTab = moves.find(move => move.rules === 'status')?.rules || moves[0]?.rules || 'dice';
+        if (!moves.length) {
+            append(summary, 'p', 'No move is visible right now.');
+            return;
+        }
+        const actionList = document.createElement('ol');
+        summary.append(actionList);
+        for (const [index, move] of moves.entries()) {
+            const item = document.createElement('li');
+            append(item, 'h3', move.name);
+            if (move.detail) append(item, 'p', move.detail);
+            const secondary = intents[index].secondary;
+            if (secondary) {
+                const effect = this._friendlyIntentName(secondary.id || secondary.type);
+                const magnitude = !this._customHideIntentNumbers && secondary.val > 0 ? ` (+${secondary.val} DMG)` : '';
+                append(item, 'p', `${effect}${magnitude}`, 'Also applies');
+            }
+            append(item, 'p', move.target, 'Target');
+            append(item, 'p', move.timing, 'When');
+            append(item, 'p', move.response, 'Try this');
+            actionList.append(item);
+        }
     },
 
     _updateBossCombatStatus() {
@@ -8835,14 +9141,27 @@ triggerSystemCrash() {
                 const turns = Math.max(1, boss._fragmentResummonAt - this.turnCount + 1);
                 text = `Core exposed · Fragments return in ${turns}`;
             } else if (boss._tesseractFragmentsReturned) text = 'Core exposed · No more fragments';
+        } else if (boss?._armedDetonate && !boss._detonated) {
+            text = 'Self-destruct · At the start of your next turn';
+            hint = 'Defeat it now or build Shield';
+        } else if (boss?.name === 'HIVE PROTOCOL' && boss.minionRoster) {
+            const drones = boss.minionRoster.count();
+            text = `${drones} Hive Drone${drones === 1 ? '' : 's'} active`;
+            if (boss.showIntent !== false && boss.nextIntents?.some(move => move.type === 'summon_hive')) hint = 'Hive Surge queued';
+        } else if (boss?.name === 'THE ARCHIVIST' && this.player?.hasEffect('reality_shift')) {
+            text = 'Reality Shift · Use Mana or a defence that cannot heal';
         }
-        if (status.firstChild?.textContent === text && (status.lastElementChild?.textContent || '') === hint) return;
-        status.textContent = text;
-        if (hint) {
-            const tip = document.createElement('small');
-            tip.textContent = hint;
-            status.append(tip);
+        if ((status.firstChild?.textContent || '') !== text || (status.lastElementChild?.textContent || '') !== hint) {
+            status.textContent = text;
+            if (hint) {
+                const tip = document.createElement('small');
+                tip.textContent = hint;
+                status.append(tip);
+            }
         }
+        const trigger = document.getElementById('btn-inspect-enemy-move');
+        trigger?.classList.toggle('hidden', !boss || boss.currentHp <= 0 || !this.turnCount || !!this._stagedOnboarding);
+        if (document.getElementById('enemy-move-dialog')?.open) this._renderEnemyMoveDialog();
     },
 
     describeEffect(eff, entity) {
@@ -10199,6 +10518,8 @@ triggerSystemCrash() {
     renderMap() {
         const titleEl = document.getElementById('map-sector-display');
         const titleTextEl = document.getElementById('map-title-text');
+        const spire = this._spireSector();
+        const spireModifier = spire && SPIRE_MODIFIERS[spire.modifier];
         // Challenge Mode rebrands the whole title so the player can never
         // confuse a Boss Gauntlet run with a normal sector. Subtitle reads
         // BOSS SECTOR <n> to keep progress legible without leaning on the
@@ -10207,7 +10528,10 @@ triggerSystemCrash() {
             if (titleTextEl) titleTextEl.innerText = 'CHALLENGE MAP';
             if (titleEl) titleEl.innerText = `// BOSS SECTOR ${this.sector || 1}`;
         } else if (this.archiveMode) {
-            if (titleTextEl) titleTextEl.innerText = 'SECTOR MAP';
+            if (titleTextEl) titleTextEl.innerText = 'THE ARCHIVE';
+            if (titleEl) titleEl.innerText = '// SECTOR X';
+        } else if (spire) {
+            if (titleTextEl) titleTextEl.innerText = 'ENDLESS SPIRE';
             if (titleEl) titleEl.innerText = `// SECTOR ${this.sector}`;
         } else {
             if (titleTextEl) titleTextEl.innerText = 'SECTOR MAP';
@@ -10225,6 +10549,10 @@ triggerSystemCrash() {
             if (this.challengeMode) screen.dataset.challenge = 'true';
             else delete screen.dataset.challenge;
             this._injectSectorMapBackdrop(screen, this.sector);
+            const routeHelp = screen.querySelector('.map-route-help');
+            if (routeHelp) routeHelp.textContent = spireModifier
+                ? `${spire.name}. ${spireModifier.label} applies to combat and elite nodes. ${spireModifier.desc}`
+                : 'Choose a highlighted node to continue.';
         }
 
         const container = document.getElementById('map-nodes');
@@ -10285,8 +10613,10 @@ triggerSystemCrash() {
             if (node.hot)      tipPrefix += 'HOT (-5 HP) · ';
             if (node.infested) tipPrefix += 'INFESTED · ';
             const nodeLabel = tipPrefix + node.type.toUpperCase();
-            const tipText = frozen ? `FROZEN PATH · ${nodeLabel}` : nodeLabel + (available ? '. Select to enter' : '');
-            if (available) el.setAttribute('aria-label', frozen ? `Frozen path, ${nodeLabel}` : `Enter ${nodeLabel}`);
+            const modifierLabel = spireModifier && ['combat', 'elite'].includes(node.type)
+                ? `. ${spireModifier.label}` : '';
+            const tipText = frozen ? `FROZEN PATH · ${nodeLabel}` : nodeLabel + modifierLabel + (available ? '. Select to enter' : '');
+            if (available) el.setAttribute('aria-label', frozen ? `Frozen path, ${nodeLabel}` : `Enter ${nodeLabel}${modifierLabel}`);
             if (isCurrent) {
                 el.setAttribute('role', 'img');
                 el.setAttribute('aria-label', `You are here, ${nodeLabel}`);
@@ -11128,6 +11458,7 @@ triggerSystemCrash() {
                     if (key.startsWith('mvm_')) storage.removeItem(key);
                 }
             }
+            window.__MVM_PROFILE_SCOPE__?.encounterResults.clear();
         } catch (error) {
             this._resettingProgress = false;
             console.warn('Progress reset failed', error);
@@ -11145,15 +11476,20 @@ triggerSystemCrash() {
                 const el = d.getElementById(id);
                 return el ? (type === 'checked' ? el.checked : el.value) : null;
             };
+            const readVolume = (id, fallback) => {
+                const raw = get(id, 'value');
+                const volume = Number(raw);
+                return raw != null && raw !== '' && Number.isFinite(volume) ? volume : fallback;
+            };
             const settings = {
                 v: 1,
                 music: get('chk-music'),
                 sfx: get('chk-sfx'),
                 godMode: get('chk-godmode'),
-                musicVol: Number(get('sld-music-vol', 'value')) || 30,
+                musicVol: readVolume('sld-music-vol', 30),
                 musicTrack: get('sel-music-track', 'value') || 'synth',
-                sfxVol: Number(get('sld-sfx-vol', 'value')) || 80,
-                ambientVol: Number(get('sld-ambient-vol', 'value')) || 60,
+                sfxVol: readVolume('sld-sfx-vol', 80),
+                ambientVol: readVolume('sld-ambient-vol', 60),
                 textScale: Number(get('sld-text-scale', 'value')) || 100,
                 reducedMotion: get('chk-reduced-motion'),
                 fastPhaseBanners: get('chk-fast-phase-banners'),
@@ -11167,6 +11503,7 @@ triggerSystemCrash() {
                 reducedGlow: get('chk-reduced-glow'),
                 largeTouch: get('chk-large-touch'),
                 autoQTE: get('chk-auto-qte'),
+                selectAndApply: get('chk-select-apply'),
                 qteWiderWindow: get('chk-qte-wider'),
                 perfTier: get('sel-perf-tier', 'value') || 'auto',
                 showFps: get('chk-show-fps'),
@@ -11181,6 +11518,8 @@ triggerSystemCrash() {
 
     loadSettings() {
         this.fastPhaseBanners = false;
+        this.selectAndApply = false;
+        document.body.classList.remove('select-and-apply');
         try {
             const raw = localStorage.getItem('mvm_settings_v1');
             if (!raw) {
@@ -11219,6 +11558,9 @@ triggerSystemCrash() {
             setCheck('chk-reduced-glow', !!s.reducedGlow);
             setCheck('chk-large-touch', !!s.largeTouch);
             setCheck('chk-auto-qte', !!s.autoQTE);
+            this.selectAndApply = !!s.selectAndApply;
+            setCheck('chk-select-apply', this.selectAndApply);
+            document.body.classList.toggle('select-and-apply', this.selectAndApply);
             setCheck('chk-qte-wider', !!s.qteWiderWindow);
             this.qteWiderWindow = !!s.qteWiderWindow;
             setVal('sel-perf-tier', s.perfTier || 'auto');
@@ -11273,6 +11615,7 @@ triggerSystemCrash() {
             };
             syncDisplay('sld-music-vol');
             syncDisplay('sld-sfx-vol');
+            syncDisplay('sld-ambient-vol');
             syncDisplay('sld-text-scale', '%');
             syncDisplay('sld-combat-pace', '%');
             this.combatPaceMult = (typeof s.combatPace === 'number' ? s.combatPace : 100) / 100;
@@ -11555,6 +11898,18 @@ triggerSystemCrash() {
         {
             from: 7, to: 8,
             migrate(data) { data.finale = null; }
+        },
+        {
+            from: 8, to: 9,
+            migrate(data) {
+                // Open encounters in older releases remain as played.
+                const checkpoint = data.checkpoint;
+                if (data.endlessActive && !data.archiveMode && !data.challengeMode
+                    && data.sector >= 6 && checkpoint?.kind === 'combat'
+                    && ['combat', 'elite'].includes(checkpoint.type) && checkpoint.enemyName) {
+                    checkpoint.spireModifier = null;
+                }
+            }
         }
         // Future migrations append here. Example:
         // { from: 2, to: 3, migrate(data) { data.player.bloodTier = data.player.bloodTier || 0; } }
@@ -11720,7 +12075,7 @@ triggerSystemCrash() {
             const node = this.map.nodes.find(item => item.id === checkpoint?.nodeId);
             if (checkpoint && node && node.status !== 'completed') {
                 this._resumeEnemyName = checkpoint.enemyName || null;
-                if (checkpoint.kind === 'combat') this.startCombat(checkpoint.type);
+                if (checkpoint.kind === 'combat') this.startCombat(checkpoint.type, { eventTitle: checkpoint.eventTitle });
                 else this._enterNodeInstance(node, checkpoint);
             } else if (adoptedRunRules) this.saveGame();
 
@@ -11764,7 +12119,7 @@ triggerSystemCrash() {
         const encounterType = recovery.encounterType || node?.type || 'combat';
         const template = Object.values(BOSS_DATA).find(e => e.name === summary?.name)
             || ENEMIES.find(e => e.name === summary?.name)
-            || (encounterType === 'boss' ? BOSS_DATA[this.sector] : null)
+            || (encounterType === 'boss' ? BOSS_DATA[this._spireSector()?.boss || this.sector] : null)
             || { name: 'UNKNOWN', hp: 1, dmg: 0, sector: this.sector };
         this.enemy = new Enemy(template, 0, encounterType === 'elite');
         if (summary) {
@@ -11775,6 +12130,7 @@ triggerSystemCrash() {
         this.changeState(STATE.COMBAT);
         if (recovery.outcome === 'revive' && this.player.currentHp > 0) {
             // Its relic was already consumed and the healed HP was saved.
+            this._resumeEnemyName = this._campaignCheckpoint?.enemyName || summary?.name || null;
             this._scheduleReviveTurn({ restartEncounter: true });
         } else {
             this.player.currentHp = 0;
@@ -14394,7 +14750,7 @@ updateHexBreach(dt) {
         const exitMs = opts.exitMs ?? (isBoss ? 850 : 700);
 
         AudioMgr.duck(0.12, duration + exitMs + 100);
-        AudioMgr.playSound(isBoss ? 'grid_fracture' : 'hex_barrier');
+        AudioMgr.playSound(opts.cue || (isBoss ? 'grid_fracture' : 'hex_barrier'));
 
         return new Promise(resolve => {
             const host = document.getElementById('game-container') || document.body;
@@ -14572,8 +14928,9 @@ updateHexBreach(dt) {
         this.renderRelics();
     },
 
-async startCombat(type) {
+async startCombat(type, { eventTitle = null } = {}) {
         if (this.pendingReward) { this.changeState(STATE.REWARD); return; }
+        const preset = this._encounterPreset;
         if (!validRunRules(this._runRules)) this._captureRunRules();
         const entryData = this._serializeCampaignState();
         // Keep the entry scene inert until its first player hand is ready.
@@ -14633,12 +14990,7 @@ async startCombat(type) {
         this._echoChamberUsedThisCombat = false;
 
         Analytics.emit('combat_start', { sector: this.sector, type: type || 'normal' });
-        // Kick the sector's ambient drone. Cheap synth loop; stops on win/lose.
-        AudioMgr.startSectorAmbient && AudioMgr.startSectorAmbient(this.sector);
-        // Lock the BGM to this sector's track. Idempotent; only swaps if
-        // the sector actually changed AND the player is on the multi-source
-        // synth set (lofi mode is left alone).
-        AudioMgr.setSectorMusic && AudioMgr.setSectorMusic(this.sector);
+        AudioMgr.setSectorMusic(this.sector);
 
         // Register this run's class signature die (tier follows sector progress)
         this._syncSignatureDie();
@@ -14656,6 +15008,12 @@ async startCombat(type) {
         
         const isBoss = type === 'boss';
         const isElite = type === 'elite';
+        const spire = this._spireSector();
+        const savedCheckpoint = this._campaignCheckpoint;
+        const spireModifier = spire && !isBoss
+            ? (savedCheckpoint?.nodeId === this.map.currentIdx && Object.hasOwn(savedCheckpoint, 'spireModifier')
+                ? savedCheckpoint.spireModifier : spire.modifier)
+            : null;
         
         // --- ENEMY GENERATION ---
         let template;
@@ -14664,11 +15022,13 @@ async startCombat(type) {
         const requestedEnemy = this._resumeEnemyName || node?.enemyName;
         const resumed = [...Object.values(BOSS_DATA), ...ENEMIES].find(item => item.name === requestedEnemy);
         this._resumeEnemyName = null;
-        if (resumed && !!resumed.actionsPerTurn === isBoss) template = resumed;
+        if (preset) template = preset.enemy || BOSS_DATA[preset.sector];
+        else if (resumed && !!resumed.actionsPerTurn === isBoss) template = resumed;
         else if (isBoss) {
-            template = BOSS_DATA[this.sector] || BOSS_DATA[1];
+            template = BOSS_DATA[spire?.boss || this.sector] || BOSS_DATA[1];
         } else {
-            let pool = ENEMIES.filter(e => e.sector === this.sector);
+            const spirePool = isElite ? spire?.elite : spire?.regular;
+            let pool = spirePool ? ENEMIES.filter(e => spirePool.includes(e.name)) : ENEMIES.filter(e => e.sector === this.sector);
             if (pool.length === 0) pool = ENEMIES.filter(e => e.sector === 3); 
             if (pool.length === 0) pool = ENEMIES.filter(e => e.sector === 1); 
             template = pool[Math.floor(gameplayRandom() * pool.length)];
@@ -14676,6 +15036,8 @@ async startCombat(type) {
 
         this._campaignCheckpoint = { kind: 'combat', nodeId: this.map.currentIdx,
             type: isBoss ? 'boss' : isElite ? 'elite' : 'combat', enemyName: template.name };
+        if (typeof eventTitle === 'string') this._campaignCheckpoint.eventTitle = eventTitle;
+        if (spire && !isBoss) this._campaignCheckpoint.spireModifier = spireModifier;
         entryData.checkpoint = { ...this._campaignCheckpoint };
         entryData.combatRecovery = null;
         entryData.pendingReward = null;
@@ -14688,7 +15050,9 @@ async startCombat(type) {
         if(isElite) level = 2; 
 
         // UPDATED: Linear Scaling (+20% per sector)
-        let sectorMult = 1.0 + ((this.sector - 1) * 0.2);
+        const sectorMult = spire && !isBoss && spireModifier
+            ? 1.8 + (this.sector - 5) * 0.08
+            : 1.0 + ((this.sector - 1) * 0.2);
 
         // Ascension Scaling — player-facing ladder (legacy corruptionLevel kept as fallback)
         const ascLevel = this._getRunAscension();
@@ -14701,6 +15065,10 @@ async startCombat(type) {
 
         // Create New Enemy
         this.enemy = new Enemy(template, level, isElite);
+        this.enemy.beaconAmbush = eventTitle === 'BROKEN BEACON' && isElite;
+        if (isBoss && spire) {
+            this.enemy.bossData.spireBossVisualSector = Number(Object.keys(BOSS_DATA).find(key => BOSS_DATA[key] === template));
+        }
 
         // v1.9.44 — propagate the damage-type tag from the template /
         // BOSS_DATA entry onto the spawned enemy so entity.takeDamage's
@@ -14711,13 +15079,18 @@ async startCombat(type) {
         // demo runs, etc.).
         if (template && typeof template.dmgType === 'string' && DMG_TYPES && DMG_TYPES[template.dmgType]) {
             this.enemy.dmgType = template.dmgType;
-        } else if (typeof SECTOR_DMG_TYPE !== 'undefined' && SECTOR_DMG_TYPE[this.sector]) {
-            this.enemy.dmgType = SECTOR_DMG_TYPE[this.sector];
+        } else if (SECTOR_DMG_TYPE[spire ? template.sector : this.sector]) {
+            this.enemy.dmgType = SECTOR_DMG_TYPE[spire ? template.sector : this.sector];
         }
 
         // Archivist HP scaling — base 500, +150 per Ascension level
         // (Roadmap Part 24.2). Applied after construction so the standard
         // sector multiplier doesn't compound onto the Sector X bracket.
+        if (isBoss && spire && BOSS_DATA[spire.boss].name === template.name) {
+            this.enemy.maxHp = Math.floor(spire.bossHp * (1 + Math.max(0, this.sector - 10) * 0.04));
+            this.enemy.currentHp = this.enemy.maxHp;
+            this.enemy.baseDmg = Math.floor(spire.bossDmg * (1 + Math.max(0, this.sector - 10) * 0.02));
+        }
         if (this.enemy.name === 'THE ARCHIVIST') {
             const ascSelArch = this._getRunAscension();
             const baseHp = 500 + 150 * ascSelArch;
@@ -14746,7 +15119,7 @@ async startCombat(type) {
             // combat. Briefing follows once the slate has retreated.
             if (this.enemy.isBoss) {
                 try { this._showBossIntro(this.enemy); } catch (e) {}
-            } else {
+            } else if (!this.enemy.beaconAmbush) {
                 try { this._showCombatBriefing(this.enemy); } catch (e) {}
             }
         }
@@ -14792,19 +15165,19 @@ async startCombat(type) {
         // of the combat; cleared on combat end so the map/menu don't get
         // blamed for stray effects. Bosses + tutorial skip the effect so
         // scripted moments stay clean.
-        const sectorMech = SECTOR_MECHANICS[this.sector];
+        const sectorMech = spire ? SPIRE_MODIFIERS[spireModifier] : SECTOR_MECHANICS[this.sector];
         const mechPill = document.getElementById('sector-mech-pill');
         // Only surface the pill when the sector actually changes combat —
         // Sector 1 is labelled "Standard Ops" with no effect fields, so
         // showing that pill is visual noise for an empty rule.
         const hasRealMech = !!(sectorMech && (
             sectorMech.enemyShieldBonus || sectorMech.playerHeatDmg ||
-            sectorMech.minionDmgMult || sectorMech.damageNoiseRange
+            sectorMech.minionDmgMult || sectorMech.damageNoiseRange || spire
         ));
         if (sectorMech && this.currentState !== STATE.TUTORIAL_COMBAT) {
             this._activeSectorMech = sectorMech;
             if (mechPill) {
-                mechPill.textContent = hasRealMech ? (sectorMech.label || '') : '';
+                mechPill.textContent = hasRealMech ? (sectorMech.shortLabel || sectorMech.label || '') : '';
                 if (hasRealMech && sectorMech.desc) {
                     const tipText = `${sectorMech.label}\n${sectorMech.desc}`;
                     mechPill.title = `${sectorMech.label}: ${sectorMech.desc}`;
@@ -14820,8 +15193,7 @@ async startCombat(type) {
                     // tooltip surfaces without a deliberate tap.
                     mechPill.setAttribute('role', 'button');
                     mechPill.setAttribute('tabindex', '0');
-                    mechPill.setAttribute('aria-label',
-                        `${sectorMech.label}. Tap for description.`);
+                    mechPill.setAttribute('aria-label', `${sectorMech.label}. ${sectorMech.desc}`);
                     if (this._mechPillDismissTimer) {
                         clearTimeout(this._mechPillDismissTimer);
                         this._mechPillDismissTimer = null;
@@ -14865,11 +15237,13 @@ async startCombat(type) {
                     // mutating the click-state flag.
                     mechPill.onmouseenter = (e) => showTip(e.clientX, e.clientY);
                     mechPill.onmouseleave = () => hideTip();
+                    mechPill.removeAttribute('aria-hidden');
                     // Drop the legacy touchstart wiring — onclick now
                     // covers mobile via the synthesized click event.
                     mechPill.ontouchstart = null;
                 } else {
                     mechPill.removeAttribute('title');
+                    mechPill.setAttribute('aria-hidden', 'true');
                     mechPill.removeAttribute('role');
                     mechPill.removeAttribute('tabindex');
                     mechPill.removeAttribute('aria-label');
@@ -14915,7 +15289,11 @@ async startCombat(type) {
             if (mechPill) {
                 mechPill.textContent = '';
                 mechPill.removeAttribute('title');
-                mechPill.onmouseenter = mechPill.onmouseleave = mechPill.ontouchstart = null;
+                mechPill.setAttribute('aria-hidden', 'true');
+                mechPill.removeAttribute('role');
+                mechPill.removeAttribute('tabindex');
+                mechPill.removeAttribute('aria-label');
+                mechPill.onclick = mechPill.onkeydown = mechPill.onmouseenter = mechPill.onmouseleave = mechPill.ontouchstart = null;
             }
         }
 
@@ -15023,6 +15401,8 @@ async startCombat(type) {
                         }
                         ParticleSys.createFloatingText(boss.x, boss.y - 200,
                             boss._tesseractFragmentsReturned ? 'FRAGMENTS DESTROYED' : 'FRAGMENTS DOWN. CORE EXPOSED', '#ffd76a');
+                        ParticleSys.createPresentationCue('weak-point-flare', boss.x, boss.y,
+                            Math.max(175, boss.radius * 1.8), game._isReducedMotion());
                         if (game.shake) game.shake(12);
                         AudioMgr.playSound && AudioMgr.playSound('grid_fracture');
                     }
@@ -15043,9 +15423,9 @@ async startCombat(type) {
                 }
             });
 
-            AudioMgr.bossSilence = true;
-            AudioMgr.fadeMusicOut(600);
+            AudioMgr.setBossSilence(true);
         }
+        AudioMgr.startSectorAmbient(this.sector);
 
         // --- PANOPTICON: "Analyse" nullify mechanic ---
         if (this.enemy.name === "THE PANOPTICON") {
@@ -15197,6 +15577,16 @@ async startCombat(type) {
         }
 
         this.enemy.currentHp = this.enemy.maxHp;
+
+        if (preset?.enemy) {
+            this.enemy.maxHp = this.enemy.currentHp = preset.enemy.hp;
+            this.enemy.baseDmg = preset.enemy.dmg;
+            this.enemy.shield = preset.enemy.shield;
+        } else if (preset?.id === 'hive-v1') {
+            this._encounterLeadDrone = this.enemy.minions[0];
+            this._encounterLeadDrone.maxHp = this._encounterLeadDrone.currentHp = 8;
+            for (const drone of this.enemy.minions) drone.dmg = 1;
+        }
 
         // Entropy: -20% enemy starting HP (applied AFTER ascension/sector scaling, before glitch mods).
         if (this.player && this.player.hasRelic('c_entropy')) {
@@ -15379,7 +15769,7 @@ async startCombat(type) {
              });
         }
 
-        if (isBoss && this.sector === 1) {
+        if (isBoss && this.enemy.name === 'THE PANOPTICON' && !preset) {
              const m1 = new Minion(0, 0, 1, false, 3);
              const m2 = new Minion(0, 0, 2, false, 3);
              this.enemy.minions.push(m1, m2);
@@ -15410,12 +15800,20 @@ async startCombat(type) {
         // Class briefing — fires ONCE per class, AFTER the combat scene is
         // fully up so it doesn't overlay the sector map. Skipped during the
         // scripted tutorial combat.
-        if (this.currentState === STATE.COMBAT && this.player && this.player.classId) {
+        if (!preset && this.currentState === STATE.COMBAT && this.player && this.player.classId) {
             try { await ClassBriefing.show(this.player.classId); } catch (e) { /* swallow */ }
             if (!entryCurrent()) return;
         }
 
-        if (isBoss) {
+        if (combatEnemy.beaconAmbush) {
+            ParticleSys.createPresentationCue('alert-ring', combatEnemy.x, combatEnemy.y,
+                Math.max(175, combatEnemy.radius * 1.8), this._isReducedMotion());
+            await this.showPhaseBanner('ELITE AMBUSH', `${combatEnemy.name} · You act first. Inspect its move before ending your turn.`,
+                { variant: 'warning', duration: 1800, exitMs: 260, cue: 'ambush' });
+            if (!entryCurrent()) return;
+        }
+
+        if (isBoss && !preset) {
             // Cinematic post-slate punch — slow-mo + zoom + screen flash
             // + audio sting + shake. The boss name + subtitle are NOT
             // re-shown here: that used to fire showPhaseBanner('boss')
@@ -15446,10 +15844,10 @@ async startCombat(type) {
         // boss path. Non-boss combats (no slate) keep the snappy 500ms
         // pre-turn beat. The user reported the PLAYER PHASE banner
         // landing on top of the slate's title — this is the gap fix.
-        await this.sleep(isBoss ? 2050 : 500);
+        await this.sleep(isBoss && !preset ? 2050 : 500);
         if (!entryCurrent()) return;
 
-        this.enemy.decideTurn();
+        if (!preset) this.enemy.decideTurn();
         ClassAbility.startCombat();
         // Stamp the moment we hand control to the player so endTurn can
         // reject rogue calls during the combat-entry hand-off. Mobile taps
@@ -15775,7 +16173,20 @@ async startCombat(type) {
         enemy.currentHp = 1;
         enemy.shield = 0;
         enemy.nextIntents = [];
-        ParticleSys.createFloatingText(enemy.x, enemy.y - 140, 'DETONATING', '#7fff00');
+
+        // Resolve before shield decay. Retaliation must not award a win
+        // before we know whether the same blast also killed the player.
+        this._resolvingSelfDestruct = true;
+        try {
+            if (boom > 0) player.takeDamage(boom, enemy, false, false, { cause: 'self_destruct' });
+        } finally {
+            this._resolvingSelfDestruct = false;
+        }
+        // Vampiric damage may heal the attacker during takeDamage. The
+        // blast still leaves a survivor at 1 HP, but never revives a kill.
+        if (enemy.currentHp > 0) enemy.currentHp = 1;
+        this._updateBossCombatStatus();
+        ParticleSys.createFloatingText(enemy.x, enemy.y - 140, 'BLAST FIRED', '#7fff00');
         if (!this._isReducedMotion()) {
             ParticleSys.createExplosion(enemy.x, enemy.y, 60, '#7fff00');
             ParticleSys.createShockwave(player.x, player.y, '#7fff00', 60);
@@ -15783,18 +16194,6 @@ async startCombat(type) {
         AudioMgr.playSound('explosion');
         this.shake(16);
         this.triggerScreenFlash('rgba(127, 255, 0, 0.30)', 260);
-
-        // Resolve before shield decay. Retaliation must not award a win
-        // before we know whether the same blast also killed the player.
-        this._resolvingSelfDestruct = true;
-        try {
-            if (boom > 0) player.takeDamage(boom, enemy);
-        } finally {
-            this._resolvingSelfDestruct = false;
-        }
-        // Vampiric damage may heal the attacker during takeDamage. The
-        // blast still leaves a survivor at 1 HP, but never revives a kill.
-        if (enemy.currentHp > 0) enemy.currentHp = 1;
         if (player.currentHp <= 0) {
             this.gameOver();
             return false;
@@ -15969,6 +16368,7 @@ async startTurn() {
         }
 
         this.turnCount++;
+        this._applySpireTurnModifier(enemy, this.turnCount);
 
         // v1.9.35 — Tesseract / Hive / Compiler per-turn passives all
         // route through the BossMinionRoster.tickPassives() chokepoint.
@@ -16362,7 +16762,7 @@ async startTurn() {
              // v1.8.3 — sweep up any 0-HP enemy minions before the boss
              // picks intents, so corpses can't be targeted as if alive.
              this._cullEnemyMinions();
-             this.enemy.decideTurn();
+             if (!this._setEncounterIntent()) this.enemy.decideTurn();
         }
         // Sector 0 Breakout — enemy phase resolved, new turn beginning.
         // Fires beats keyed on `wait: 'enemy_turn'`.
@@ -16503,6 +16903,7 @@ async startTurn() {
         }
 
         this.inputLocked = false;
+        if (this._encounterPreset) this.rerolls = 0;
         this.rollDice(diceToRoll);
 
         const btnEnd = document.getElementById('btn-end-turn');
@@ -17306,6 +17707,14 @@ async startTurn() {
     rollDice(count) {
         this.dicePool = [];
 
+        const encounterHand = this._encounterPreset?.hands[this.turnCount - 1];
+        if (encounterHand) {
+            this.dicePool = encounterHand.map((type, id) => ({ type, id, used: false, selected: false }));
+            this._detectAndApplyCombos();
+            this.renderDiceUI();
+            return;
+        }
+
         // BREAKOUT RIGGING — Sector 0 prologue. Each room declares the
         // hand the player should see (`Breakout.forcedHand()`); we deal
         // exactly that hand. If the room left it null, fall through to
@@ -18042,12 +18451,21 @@ async startTurn() {
 
             if(!die.used) {
                 el.onpointerdown = (e) => this.startDrag(e, die, el);
-                if (this._stagedOnboarding) {
-                    el.onkeydown = (e) => {
-                        if (e.repeat || (e.key !== 'Enter' && e.key !== ' ')) return;
-                        if (this._toggleDieSelection(die)) e.preventDefault();
-                    };
-                }
+                el.tabIndex = 0;
+                el.setAttribute('role', 'button');
+                if (!el.hasAttribute('aria-label')) el.setAttribute('aria-label', this._friendlyDieName(die.type));
+                el.onkeydown = (event) => {
+                    if (this.qte?.active || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return;
+                    event.preventDefault();
+                    if (!this.selectAndApply && this._stagedOnboarding && Breakout.canSelectDie(die)) {
+                        if (this._toggleDieSelection(die)) {
+                            document.querySelector(`#dice-container [data-die-id="${die.id}"]`)?.focus({ preventScroll: true });
+                        }
+                    } else DieActions.open(this, die, el);
+                };
+                el.onclick = (event) => {
+                    if (event.detail === 0) DieActions.open(this, die, el);
+                };
 
                 const describe = () => this._dieCombatDescription(die, data, isUpgraded ? upgradeData : null,
                     this.currentState === STATE.COMBAT ? this.enemy : null);
@@ -18436,6 +18854,10 @@ async startTurn() {
 
         TooltipMgr.hide();
         die.used = true;
+        if (this._encounterPreset?.id === 'archivist-v1' && this.player.hasEffect('reality_shift')) {
+            if (this._dieSlot(die.type) === 'defend' && target === this.player) this._encounterShielded = true;
+            else this._encounterUnsafePlay = true;
+        }
         // Day 4 — turn digest "DICE N" counter.
         try { CombatStats.recordDieUsed(); } catch (_) {}
         this.haptic('die_use');
@@ -19698,6 +20120,7 @@ async startTurn() {
     },
 
     rerollDice() {
+        if (this._encounterPreset || DieActions.dialog) return;
         if (this.inputLocked || this._endTurnRunning || this.qte?.active
             || this._combatActionDepth > 0 || this.paused || document.hidden) return;
         if (this._stagedOnboarding && (this._rerollTimeout != null || this._isCombatHelpOpen())) return;
@@ -23012,7 +23435,9 @@ drawEffects() {
       if (this.currentState === STATE.COMBAT && !(this.turnCount > 0)) return;
       if (this._combatStartedAt && (Date.now() - this._combatStartedAt) < 500) return;
       if (this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT && this.currentState !== STATE.BREAKOUT) return;
+      DieActions.close(false);
       this._endTurnRunning = true;
+        this._closeEnemyMoveDialog(false);
       if (this.dicePool.some(die => die.selected)) {
         this.dicePool.forEach(die => { die.selected = false; });
         this.renderDiceUI();
@@ -23091,7 +23516,7 @@ drawEffects() {
         // before the enemy phase reads the slot.
         if (this._activeSectorMech && this._activeSectorMech.playerHeatDmg && this.player && this.player.currentHp > 0) {
             const burn = this._activeSectorMech.playerHeatDmg;
-            this.player.takeDamage(burn, null, true, /*bypassShield*/ true);
+                this.player.takeDamage(burn, null, true, /*bypassShield*/ true, { cause: 'sector_heat', sourceName: 'Foundry heat' });
             ParticleSys.createFloatingText(this.player.x, this.player.y - 120, `HEAT -${burn}`, '#ff6600');
             ParticleSys.createSparks(this.player.x, this.player.y, '#ff6600', 8);
             if (Array.isArray(this.player.minions) && this.player.minions.length > 0) {
@@ -23132,7 +23557,7 @@ drawEffects() {
             // NULL_POINTER P3 — reality shatters; the world bleeds the operator.
             const shatter = this.enemy.realityShatterDmg;
             if (typeof shatter === 'number' && shatter > 0 && this.enemy.name === 'NULL_POINTER' && this.player.currentHp > 0) {
-                this.player.takeDamage(shatter, this.enemy, true, /*bypassShield*/ true);
+                this.player.takeDamage(shatter, this.enemy, true, /*bypassShield*/ true, { cause: 'reality_shatter' });
                 ParticleSys.createFloatingText(this.player.x, this.player.y - 140, `SHATTER -${shatter}`, '#bc13fe');
                 ParticleSys.createSparks(this.player.x, this.player.y, '#bc13fe', 10);
                 if (this.shake) this.shake(5);
@@ -24149,6 +24574,12 @@ drawEffects() {
         feedback.completed = true;
         feedback.damageTaken = Math.max(0,
             (this.runStats?.damageTaken ?? this.turnStats?.dmgTaken ?? 0) - feedback.damageTakenAtStart);
+        if (this._encounterPreset && this.turnCount >= this._encounterPreset.maxTurns) {
+            const cleared = this._encounterPreset.id === 'hive-v1' ? this._encounterLeadDrone?.currentHp <= 0
+                : this._encounterPreset.id === 'archivist-v1' && this._encounterShielded && !this._encounterUnsafePlay;
+            this._finishEncounterAttempt(cleared);
+            return;
+        }
         this.startTurn();
       } catch (err) {
         this._recoverFromCombatError('endTurn', err, false);
@@ -24204,6 +24635,10 @@ drawEffects() {
         // outer turn loop's post-phase win check (endTurn ~line 9892) would
         // re-enter here and crash on `this.enemy.isBoss`. Bail cleanly.
         if (!this.enemy) return;
+        if (this._encounterPreset) {
+            this._finishEncounterAttempt(this._encounterRoute.shared);
+            return;
+        }
         // Reentrance guard: multiple player-minion darts, reflect damage, or
         // the post-phase win check can all fire winCombat() concurrently. The
         // first call is paused on an await (slow-mo, dissolve) when the second
@@ -24555,7 +24990,7 @@ drawEffects() {
         // --- ARCHIVIST KILL — Sector X gauntlet ends here. Awards a fixed
         // fragment payout and routes back to the menu without the run-end
         // cinematic that's reserved for the canonical Sector 5 win.
-        if (this.enemy && this.enemy.name === "THE ARCHIVIST") {
+        if (this.enemy && this.enemy.name === "THE ARCHIVIST" && !this._spireSector()) {
             this.techFragments += 500;
             this._logRunHistory('win');
             this.encryptedFiles += 1;
@@ -24593,7 +25028,7 @@ drawEffects() {
         }
 
         // --- UPDATED: VICTORY SEQUENCE FOR TESSERACT PRIME ---
-        if (this.enemy && this.enemy.name === "TESSERACT PRIME") {
+        if (this.enemy && this.enemy.name === "TESSERACT PRIME" && this.sector === 5) {
             const wasChallenge = !!this.challengeMode;
             const shareUrl = this._resultShareUrl?.();
             this._logRunHistory('win');
@@ -24673,6 +25108,7 @@ drawEffects() {
             // fresh run starts clean instead of inheriting the final
             // sector's theme on the menu.
             AudioMgr.clearSectorMusic && AudioMgr.clearSectorMusic();
+            AudioMgr.setBossSilence(false, { resume: false });
 
             // ── ARCHIVIST GATE. Ascension 20 requires the Archivist without
             // buying a key. Other standard runs retain optional key access.
@@ -24717,7 +25153,7 @@ drawEffects() {
         }
         // -----------------------------------------------------
 
-        AudioMgr.bossSilence = false;
+        AudioMgr.setBossSilence(false);
         AudioMgr.startMusic();
 
         let frags = 0;
@@ -25488,8 +25924,31 @@ drawEffects() {
         }
         this.pendingReward = null;
         if (this.saveGame() === false) { this.pendingReward = receipt; return false; }
+        this._recordSpireDepth();
         this.changeState(STATE.MAP);
         return true;
+    },
+
+    _applySpireTurnModifier(enemy, turn) {
+        const mechanic = this._activeSectorMech;
+        if (!mechanic || enemy.currentHp <= 0 || this.currentState !== STATE.COMBAT) return;
+        if (mechanic.spireGuard && (turn - 1) % 3 === 0 && enemy.shield <= 0) {
+            enemy.addShield(mechanic.spireGuard, { silent: true });
+            ParticleSys.createFloatingText(enemy.x, enemy.y - 100, 'RELAY GUARD', '#88eaff');
+            if (!this._isReducedMotion()) ParticleSys.createShockwave(enemy.x, enemy.y, '#88eaff', 18);
+        }
+        const reinforcement = mechanic.spireReinforcement;
+        if (reinforcement && turn === reinforcement.turn) {
+            const drone = new Minion(enemy.x, enemy.y, enemy.minions.length + 1, false, 1);
+            drone.name = 'Spire Drone';
+            drone.maxHp = drone.currentHp = reinforcement.hp;
+            drone.dmg = reinforcement.damage;
+            drone.dmgType = 'electric';
+            enemy.minions.push(drone);
+            this.updateMinionPositions();
+            ParticleSys.createFloatingText(drone.x, drone.y - 60, 'REINFORCEMENT', '#ffd76a');
+            if (!this._isReducedMotion()) ParticleSys.createShockwave(drone.x, drone.y, '#ffd76a', 18);
+        }
     },
 
     _scheduleReviveTurn({ restartEncounter = false } = {}) {
@@ -25535,6 +25994,7 @@ drawEffects() {
 
     gameOver() {
         if (this._combatActionDepth > 0) return;
+        if (this._encounterPreset) { this._finishEncounterAttempt(false); return; }
         if (this._revivePending && this._revivePending.gen === this._combatGen
             && this._revivePending.player === this.player && this.player?.currentHp > 0) return;
         // BREAKOUT death-shield. Sector 0 rooms must never end the run;
@@ -25552,7 +26012,6 @@ drawEffects() {
             this._stopArchivistTimeControl({ keepBudget: false });
         }
         AudioMgr.stopSectorAmbient && AudioMgr.stopSectorAmbient();
-        AudioMgr.clearSectorMusic && AudioMgr.clearSectorMusic();
         this._activeSectorMech = null;
         const mechPillGO = document.getElementById('sector-mech-pill');
         if (mechPillGO) {
@@ -25607,6 +26066,7 @@ drawEffects() {
             ParticleSys.createFloatingText(this.player.x, this.player.y - 110, "FULL HP · DEBUFFS CLEARED", COLORS.GOLD);
             if (ParticleSys.createShockwave) ParticleSys.createShockwave(this.player.x, this.player.y, '#ff5577', 64);
             AudioMgr.playSound('upgrade');
+            AudioMgr.startSectorAmbient(this.sector);
             this.player.playAnim('pulse');
             this.renderRelics();
             this.updateHUD();
@@ -25620,6 +26080,7 @@ drawEffects() {
 
             ParticleSys.createFloatingText(this.player.x, this.player.y - 150, "REVIVED!", COLORS.GOLD);
             AudioMgr.playSound('mana');
+            AudioMgr.startSectorAmbient(this.sector);
             this.player.playAnim('pulse');
             this.renderRelics();
             this.updateHUD();
@@ -25630,7 +26091,8 @@ drawEffects() {
         }
 
         // RESET BOSS SILENCE
-        AudioMgr.bossSilence = false;
+        AudioMgr.clearSectorMusic();
+        AudioMgr.setBossSilence(false);
 
         // Week 2 — class-fantasy death cinematic (Roadmap Part 26.3).
         // Plays at the player's last x/y BEFORE the screen transitions
@@ -25695,8 +26157,9 @@ drawEffects() {
         const entries = CombatLog._entries || [];
         const damageTaken = entries.filter(e => e.type === 'damage' && (e.targetSide === 'player'
             || (!e.targetSide && e.targetName === this.player?.name)));
-        const killingBlow = damageTaken.at(-1);
-        const finalSource = killingBlow?.sourceName || killer;
+        const killingBlow = damageTaken.findLast(e => e.lethal || e.afterHp === 0);
+        const finalSource = killingBlow?.cause === 'reality_shift' ? 'Reality Shift'
+            : killingBlow?.sourceName || 'Cause unconfirmed';
         const operator = (Onboarding.getName && Onboarding.getName()) || 'OPERATOR';
         if (title) title.textContent = `OPERATOR ${operator}`;
         // Day 5 — Cause of Death pill replaces the bare "Defeated by NAME"
@@ -25765,7 +26228,8 @@ drawEffects() {
         // (turns survived already lives on its own card) and made the
         // NEW BEST line read as a noisy "Sector X, Turn Y" tuple. Now
         // we just record + display the deepest sector reached.
-        let bestSector = parseInt(localStorage.getItem('mvm_best_sector') || '0', 10);
+        let bestSector = 0;
+        try { bestSector = parseInt(localStorage.getItem('mvm_best_sector') || '0', 10) || 0; } catch (_) {}
         const curSector = this.sector || 1;
         const isNewBest = curSector > bestSector;
         if (isNewBest) {
@@ -25779,93 +26243,33 @@ drawEffects() {
             body: `Sector ${bestSector}`
         };
 
-        cards.innerHTML = [turnsCard, bestCard, hurtCard, bestCard2].map(c => `
-            <div class="death-card${c.title === 'NEW BEST' ? ' death-card-best' : ''}">
-                <div class="death-card-title">${c.title}</div>
-                <div class="death-card-body">${c.body}</div>
-            </div>
-        `).join('');
+        cards.replaceChildren();
+        for (const card of [turnsCard, bestCard, hurtCard, bestCard2]) {
+            const container = document.createElement('div');
+            container.className = card.title === 'NEW BEST' ? 'death-card death-card-best' : 'death-card';
+            const label = document.createElement('div');
+            label.className = 'death-card-title';
+            label.textContent = card.title;
+            const value = document.createElement('div');
+            value.className = 'death-card-body';
+            value.textContent = card.body;
+            container.append(label, value);
+            cards.append(container);
+        }
 
-        // "What just happened" coach card — replaces the single-line
-        // LESSON. Generates a multi-bullet recap covering the run's
-        // shape, what killed you, one specific suggestion, and a
-        // build comment. The earlier one-line version felt like a
-        // fortune cookie; this version reads like a post-match
-        // analyst summarising the fight.
-        try {
-            const manaSpent     = (this.runStats && this.runStats.manaSpent) || 0;
-            const turnsSurvived = this.turnCount || 0;
-            const rerollsUsed   = (this.runStats && this.runStats.rerollsUsed) || 0;
-            const relics        = (this.player && this.player.relics) || [];
-            const relicsHeld    = relics.length;
-            const sectorReached = this.sector || 1;
-            const classId       = (this.player && this.player.classId) || '';
-            const className     = classId ? classId.charAt(0).toUpperCase() + classId.slice(1) : 'Operator';
-            const enemyKind     = this.enemy && this.enemy.isBoss ? 'boss' : (this.enemy && this.enemy.isElite ? 'elite' : 'patrol');
-            const cameClose     = this.player && this.player.maxHp && biggest
-                ? (biggest.amount / this.player.maxHp) > 0.6 : false;
-            const newcomer      = this._isNewcomer && this._isNewcomer();
-
-            // 1. RUN SHAPE — class + how far + tempo (turn count).
-            const shapeLine = `${className} fell in Sector ${sectorReached} after ${turnsSurvived} turn${turnsSurvived === 1 ? '' : 's'}.`;
-            // 2. KILL CONTEXT — who, how hard.
-            const killLine = killingBlow
-                ? `${finalSource} dealt the final ${killingBlow.amount} damage.`
-                : `${finalSource} (${enemyKind}) ended the fight.`;
-            // 3. SUGGESTION — pick the most concrete one applicable.
-            let suggestion;
-            if (killingBlow?.cause === 'reflection') {
-                suggestion = 'Your attack sent damage back immediately. Build Shield before using a heavy attack on a reflective enemy.';
-            } else if (killingBlow?.cause === 'compiler_overheat') {
-                suggestion = 'The Compiler deals heat damage when you end the turn. Shield cannot block it. Finish the fight or heal before ending the turn.';
-            } else if (cameClose) {
-                suggestion = 'One hit took 60%+ of your HP. Open the next fight with a Defend die so the burst lands on shield, not HP.';
-            } else if (biggest && biggest.amount >= 30 && turnsSurvived < 4) {
-                suggestion = 'You went down in under 4 turns. Block the heavy intent first, then commit attacks once the threat clears.';
-            } else if (manaSpent === 0 && turnsSurvived >= 3) {
-                suggestion = 'You spent zero Mana. Skill dice (Meteor, Earthquake, Constrict) can finish fights you are losing.';
-            } else if (rerollsUsed === 0 && turnsSurvived >= 3) {
-                suggestion = 'When you have rerolls available, lock the dice you want and reroll the rest.';
-            } else if (relicsHeld === 0 && turnsSurvived >= 5) {
-                suggestion = 'Zero modules at time of death. Events and shops pay out more than they cost most of the time.';
-            } else if (turnsSurvived >= 12) {
-                suggestion = 'Long fight. Pick up damage-dealers earlier so a single bad hand does not cost the run.';
-            } else {
-                suggestion = 'Note which die patterns drew first this run. Combos that show up twice can be planned around.';
-            }
-            // 4. BUILD COMMENT — a quick read on relics or runStats.
-            let buildLine;
-            if (relicsHeld === 0) {
-                buildLine = 'Build: bare. Lean into shop visits + event picks next run.';
-            } else if (relicsHeld <= 2) {
-                buildLine = `Build: thin (${relicsHeld} module${relicsHeld === 1 ? '' : 's'}). Consider taking lower-rarity over skipping.`;
-            } else if (relicsHeld <= 5) {
-                buildLine = `Build: ${relicsHeld} modules. Look for a synergy theme to anchor next run.`;
-            } else {
-                buildLine = `Build: ${relicsHeld} modules. Check the Loadout summary for active synergies.`;
-            }
-            // 5. NEWCOMER NOTE — present only during the assist window.
-            const newcomerLine = newcomer
-                ? 'Assist on (first 3 runs). Damage taken is reduced 15% until you find your footing.'
-                : null;
-
-            let coachEl = screen.querySelector('.death-coach');
-            if (!coachEl) {
-                coachEl = document.createElement('div');
-                coachEl.className = 'death-coach';
-                cards.after(coachEl);
-            }
-            const lines = [shapeLine, killLine, suggestion, buildLine];
-            if (newcomerLine) lines.push(newcomerLine);
-            coachEl.innerHTML = '<div class="death-coach-label">// WHAT HAPPENED</div><ul class="death-coach-list"></ul>';
-            const list = coachEl.querySelector('ul');
-            lines.forEach((line, i) => {
-                const item = document.createElement('li');
-                item.className = i === 4 ? 'death-coach-line death-coach-line-assist' : 'death-coach-line';
-                item.textContent = line;
-                list.append(item);
-            });
-        } catch (_) { /* coach is cosmetic, never throw into the game-over path */ }
+        const lesson = defeatDebrief({ killer, finalHit: killingBlow,
+            playerMaxHp: this.player?.maxHp, enemyName: this.enemy?.name });
+        const detail = screen.querySelector('#defeat-debrief-detail');
+        const response = screen.querySelector('#defeat-debrief-response');
+        const rules = screen.querySelector('#btn-defeat-quick-rules');
+        const drill = screen.querySelector('#btn-defeat-drill');
+        if (detail) detail.textContent = lesson.detail;
+        if (response) response.textContent = lesson.response;
+        if (rules) rules.onclick = () => this._openGlossary(lesson.rules, rules);
+        if (drill) {
+            drill.classList.toggle('hidden', !lesson.drill || !this.startEncounterDrill);
+            drill.onclick = lesson.drill ? () => this.startEncounterDrill?.(lesson.drill) : null;
+        }
 
         // Ensure buttons are in retry-first order.
         const retryBtn = document.getElementById('btn-retry-class');
@@ -26277,6 +26681,7 @@ drawEffects() {
     },
 
     saveAndReturn() {
+        if (this._encounterPreset) { this._leaveEncounter(); return true; }
         if (this._firstLaunchSession) {
             if (!this._firstLaunchReplay && this._saveFirstLaunchLesson() === false) return false;
             this._exitFirstLaunchTutorial?.();
@@ -26306,8 +26711,9 @@ drawEffects() {
         if (this.player && this._isInActiveRun()) {
             if (this.saveGame() === false) return false;
         }
-        AudioMgr.bossSilence = false;
-        AudioMgr.clearSectorMusic && AudioMgr.clearSectorMusic();
+        AudioMgr.stopSectorAmbient();
+        AudioMgr.clearSectorMusic();
+        AudioMgr.setBossSilence(false);
         this.restoreCombatButtons();
         ClassAbility.endCombat();
         this._newRunConsent = null;
@@ -26317,6 +26723,7 @@ drawEffects() {
     },
 
     abandonRun() {
+        if (this._encounterPreset) { this._leaveEncounter(); return true; }
         if (this._firstLaunchSession) return this.saveAndReturn();
         if (!this._isInActiveRun() && !this._readSaveRaw()) return false;
         if (!window.confirm('Abandon the saved campaign? Its checkpoint, modules and Fragments will be removed. Sparks and permanent upgrades remain.')) return false;
@@ -26325,8 +26732,9 @@ drawEffects() {
             return false;
         }
         this._logRunHistory('abandoned');
-        AudioMgr.bossSilence = false;
-        AudioMgr.clearSectorMusic && AudioMgr.clearSectorMusic();
+        AudioMgr.stopSectorAmbient();
+        AudioMgr.clearSectorMusic();
+        AudioMgr.setBossSilence(false);
         this.restoreCombatButtons();
         ClassAbility.endCombat();
         if (Game._origRandom) Math.random = Game._origRandom;
@@ -27066,7 +27474,7 @@ drawEffects() {
             nextDroneTime: 5 // seconds until first drone
         };
 
-        const type = SECTOR_CONFIG[this.sector] ? SECTOR_CONFIG[this.sector].type : 'city';
+        const type = (this._spireSector()?.backdrop || SECTOR_CONFIG[this.sector] || SECTOR_CONFIG[1]).type;
         const w = CONFIG.CANVAS_WIDTH;
         const h = CONFIG.CANVAS_HEIGHT;
 
@@ -27215,7 +27623,12 @@ drawEffects() {
 
     drawBossBackdrop(ctx, boss, w, h, time) {
         const horizon = h * 0.45;
-        const sector = this.sector;
+        const spire = this._spireSector();
+        if (spire && boss.name !== 'THE ARCHIVIST') {
+            this.drawSectorCelestial(ctx, spire.backdrop, spire.backdrop.type, w, h, time);
+            return;
+        }
+        const sector = boss.name === 'THE ARCHIVIST' ? 6 : this.sector;
 
         if (sector === 1) {
             // --- THE PANOPTICON ARENA ---
@@ -28644,7 +29057,7 @@ drawEffects() {
         const h = CONFIG.CANVAS_HEIGHT;
         const time = Date.now() / 1000;
         
-        let conf = SECTOR_CONFIG[this.sector] || SECTOR_CONFIG[1];
+        let conf = this._spireSector()?.backdrop || SECTOR_CONFIG[this.archiveMode ? 5 : this.sector] || SECTOR_CONFIG[1];
         let type = conf.type;
 
         // Special Override for Sector 5 Boss Reality Shift
@@ -29491,8 +29904,12 @@ drawEffects() {
 
         const bg = document.createElement('div');
         bg.className = `map-sector-bg map-sector-bg-${sector}`;
+        const spireBackdrop = this._spireSector(sector)?.backdrop;
 
-        if (sector === 1) {
+        if (spireBackdrop) {
+            bg.style.background = `radial-gradient(ellipse at 50% 27%, ${spireBackdrop.bgMid}, transparent 65%), linear-gradient(${spireBackdrop.bgTop}, ${spireBackdrop.bgBot})`;
+            bg.innerHTML = '<div class="msb-grid"></div>';
+        } else if (sector === 1) {
             // Neon megacity — parallax silhouettes + data lines sweeping
             bg.innerHTML = `
                 <div class="msb-sky msb-city-sky"></div>
@@ -31845,7 +32262,9 @@ drawEntity(entity) {
             let mGlow = '#ff0055';
             let mFill = '#1a0505';
 
-            if (this.sector === 1) { mColor = '#00ffff'; mGlow = '#00ffff'; mFill = '#001111'; }
+            const spire = this._spireSector();
+            if (spire) { [mColor, mGlow] = spire.backdrop.sun; mFill = spire.backdrop.bgBot; }
+            else if (this.sector === 1) { mColor = '#00ffff'; mGlow = '#00ffff'; mFill = '#001111'; }
             else if (this.sector === 2) { mColor = '#ff00ff'; mGlow = '#ff00ff'; mFill = '#110011'; }
             else if (this.sector === 3) { mColor = '#ff4500'; mGlow = '#ff4500'; mFill = '#1a0500'; }
             else if (this.sector === 4) { mColor = '#32cd32'; mGlow = '#32cd32'; mFill = '#051a05'; }
@@ -31874,8 +32293,9 @@ drawEntity(entity) {
             // BOSS RENDERING
             // =========================================================
             if (entity.isBoss) {
+                const bossSector = spire ? entity.bossData.spireBossVisualSector : this.sector;
                 // --- SECTOR 1: THE PANOPTICON (Wireframe/Bare Metal Mode) ---
-                if (this.sector === 1) {
+                if (bossSector === 1) {
                     ctx.save();
                     const p2 = entity.phase === 2;
                     const cyan = p2 ? '#ff2244' : '#00ffff';
@@ -31957,7 +32377,7 @@ drawEntity(entity) {
                 }
 
                 // --- SECTOR 2: NULL_POINTER ---
-                else if (this.sector === 2) {
+                else if (bossSector === 2) {
                     ctx.save();
                     // Scale the whole boss down — keeps hitbox intact via entity.radius while
                     // shrinking the render footprint (smaller shadowBlur bounds = cheaper pass).
@@ -32102,7 +32522,7 @@ drawEntity(entity) {
                 }
 
                 // --- SECTOR 3: THE COMPILER ---
-                else if (this.sector === 3) {
+                else if (bossSector === 3) {
                     ctx.save(); ctx.scale(1.6, 1.6);
                     const p2 = entity.phase === 2;
                     const orange = p2 ? '#ff1a00' : '#ff4500'; const darkMetal = '#1a0500'; const rust = '#4a1a00'; const heat = p2 ? '#fff0aa' : '#ffcc00';
@@ -32143,7 +32563,7 @@ drawEntity(entity) {
                 }
 
                 // --- SECTOR 4: HIVE PROTOCOL ---
-                else if (this.sector === 4) {
+                else if (bossSector === 4) {
                     ctx.save();
                     const p2 = entity.phase === 2;
                     const lime = p2 ? '#7fff00' : '#32cd32';
@@ -32183,7 +32603,7 @@ drawEntity(entity) {
                 // for a visual spectacle appropriate to the final boss
                 // role; performance gating is permissive (full layers
                 // on high, modest reductions on mid/low).
-                else if (this.sector === 5) {
+                else if (bossSector === 5) {
                     ctx.save();
                     const tier = (typeof Perf !== 'undefined' && Perf.tier) || 'high';
                     const isLow = tier === 'low';
@@ -32742,12 +33162,8 @@ drawEntity(entity) {
                 }
 
                 // --- SECTOR X: THE ARCHIVIST (Roadmap 24.2) ---
-                // Without this branch the Archivist had no body — the boss
-                // backdrop hands off to this block but `this.sector === 6`
-                // matched none of the existing 1-5 cases, leaving the
-                // canvas centre empty. Match by `name` too so any future
-                // archive-mode sector reshuffle still hits the renderer.
-                else if (this.sector === 6 || entity.name === 'THE ARCHIVIST') {
+                // Match by name so Spire Sector 6 draws its own boss.
+                else if (entity.name === 'THE ARCHIVIST') {
                     ctx.save();
                     const _atier = (typeof Perf !== 'undefined' && Perf.tier) || 'high';
                     const _aLow = _atier === 'low';

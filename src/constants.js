@@ -63,6 +63,38 @@ const SECTOR_CONFIG = {
     5: { type: 'source', bgTop: '#3d0015', bgMid: '#82001f', bgBot: '#0a0008', sun: ['#ff3355', '#ffd76a'],  grid: '#ff335555' }
 };
 
+const SPIRE_MODIFIERS = {
+    guard: { label: 'RELAY GUARD', desc: 'On player turns 1, 4, 7 and every third turn after, the main enemy gains 8 Shield if its shield is empty.',
+        spireGuard: 8 },
+    reinforcement: { label: 'INCOMING REINFORCEMENT', shortLabel: 'REINFORCEMENT',
+        desc: 'One drone arrives on player turn 3. It has 18 HP and attacks for 6.',
+        spireReinforcement: { turn: 3, hp: 18, damage: 6 } }
+};
+
+const SPIRE_SECTORS = [
+    { name: 'Relay Bastion', modifier: 'guard', boss: 3, bossHp: 900, bossDmg: 65,
+        regular: ['Praetorian', 'Hive Warden', 'Foundry Bulwark', 'Cargo Hauler'], elite: ['Keeper', 'Furnace Knight'],
+        backdrop: { type: 'city', bgTop: '#07162b', bgMid: '#11445a', bgBot: '#020a17', sun: ['#78ffff', '#719cfd'], grid: '#71aaff55' } },
+    { name: 'Frozen Signal', modifier: 'reinforcement', boss: 2, bossHp: 850, bossDmg: 55,
+        regular: ['Data Phantom', 'Silent Observer', 'Cryo Lord', 'Icicle Sniper'], elite: ['Cryo Wraith', 'Phase Stalker'],
+        backdrop: { type: 'ice', bgTop: '#111637', bgMid: '#243c64', bgBot: '#070b20', sun: ['#d7eaff', '#a97aff'], grid: '#9988ff55' } },
+    { name: 'Copper Brood', modifier: 'guard', boss: 4, bossHp: 980, bossDmg: 30,
+        regular: ['Parasite Carrier', 'Hive Conduit', 'Ember Swarm', 'Hive Stalker'], elite: ['Queen Node', 'Hive Mender'],
+        backdrop: { type: 'fire', bgTop: '#28091a', bgMid: '#73332a', bgBot: '#150710', sun: ['#ffcc7c', '#ec5977'], grid: '#ffac7155' } },
+    { name: 'Mirror Vault', modifier: 'reinforcement', boss: 1, bossHp: 900, bossDmg: 42,
+        regular: ['Echo Phantom', 'Glitch Shard', 'Entropy', 'Phase Stalker'], elite: ['Fatal Error', 'Error Cluster'],
+        backdrop: { type: 'tech', bgTop: '#221333', bgMid: '#4d257a', bgBot: '#110a1d', sun: ['#e1bbff', '#81eaff'], grid: '#ca88ff55' } },
+    { name: 'Last Frequency', modifier: 'guard', boss: 5, bossHp: 1050, bossDmg: 84,
+        regular: ['Void Mender', 'Code Fragment', 'Null Priest', 'Glitch Cascade'], elite: ['Null Pointer', 'Paradox Loop'],
+        backdrop: { type: 'source', bgTop: '#35112c', bgMid: '#761951', bgBot: '#100818', sun: ['#ff9bd6', '#ffec9f'], grid: '#fa8ae055' } }
+];
+
+function getSpireSector(sector) {
+    return Number.isInteger(sector) && sector >= 6 ? SPIRE_SECTORS[(sector - 6) % SPIRE_SECTORS.length] : null;
+}
+
+export { SPIRE_MODIFIERS, getSpireSector };
+
 // Sector signature mechanics — each sector has ONE light-touch rule that
 // colours combat without replacing the base system. Activated per-combat
 // from Game.startCombat and cleared when the fight ends.
@@ -1396,17 +1428,17 @@ const EVENTS_DB = [
     {
         title: "BROKEN BEACON",
         art: 'beacon',
-        desc: "This distress signal could be an Elite ambush. Disable the beacon to leave without a fight.",
+        desc: "The distress signal may be a trap. Choose the chance of an Elite fight or shut it down for 5 recoil damage.",
         options: [
-            { text: "Investigate the beacon", details: ["50% chance of Elite combat", "50% chance of +100 Fragments"],
+            { text: "Investigate the beacon", details: ["50% chance of an Elite ambush", "50% chance of 100 Fragments"],
                 icon: 'sword', risk: true, effect: (g) => {
-                if (Math.random() < 0.5) { g.startCombat('elite'); return "COMBAT_STARTED"; }
+                if (Math.random() < 0.5) { g.startCombat('elite', { eventTitle: 'BROKEN BEACON' }); return "COMBAT_STARTED"; }
                 g.techFragments += 100;
                 return "You find a supply cache.";
             } },
             // Whoever sent the beacon was tracking it. Leaving without
             // disabling it costs you a tail of stalkers — small chip damage.
-            { text: "Disable the signal (No fight. Take 5 recoil damage.)", icon: 'shield', effect: (g) => {
+            { text: "Disable the signal", details: ["No fight", "Take 5 recoil damage"], icon: 'shield', effect: (g) => {
                 g.player.takeDamage(5); return "Beacon silenced. Burn marks on your hand.";
             } }
         ]

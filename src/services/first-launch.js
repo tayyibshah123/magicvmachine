@@ -243,7 +243,14 @@ export const FirstLaunch = {
         instructions.className = 'first-launch-instructions';
         instructions.append(text('p', 'first-launch-story', story));
         card.append(instructions);
-        if (action) card.append(text('p', 'first-launch-action', action));
+        if (action) {
+            card.append(text('p', 'first-launch-action', action));
+            if (/^(Drag|Tap .*keep)/i.test(action)) {
+                const alternative = /^Drag/i.test(action) ? 'You can also tap the die, choose its target and select Apply.'
+                    : 'Tap the die and choose Keep for reroll.';
+                card.append(text('p', 'first-launch-story first-launch-select-instructions', alternative));
+            }
+        }
         const controls = document.createElement('div');
         controls.className = 'first-launch-controls';
         if (canContinue) {

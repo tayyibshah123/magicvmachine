@@ -6,7 +6,7 @@
 // worker context that can't import ES modules, so the version string is
 // duplicated by design. Old caches are deleted on activate.
 const CACHE_PREFIX = 'mvm-stable-shell-v';
-const CACHE_NAME = 'mvm-stable-shell-v1-10-8';
+const CACHE_NAME = 'mvm-stable-shell-v1-11-0';
 const SCOPE = new URL(self.registration.scope);
 const ACTIVE_CACHE = SCOPE.pathname + '|' + CACHE_NAME;
 const SHELL_ASSETS = [
@@ -16,6 +16,8 @@ const SHELL_ASSETS = [
     './main.js',
     './src/version.js',
     './src/services/edition-storage.js',
+    './src/services/encounter-preset.js',
+    './src/ui/die-actions.js',
     // Every stylesheet linked by index.html is required on a cold offline boot.
     './src/styles/tokens.css',
     './src/styles/components.css',
@@ -35,6 +37,9 @@ const SHELL_ASSETS = [
     './src/constants.js',
     './src/audio.js',
     './src/effects/particles.js',
+    './src/effects/presentation/impact-glint.png',
+    './src/effects/presentation/weak-point-flare.png',
+    './src/effects/presentation/alert-ring.png',
     './src/entities/entity.js',
     './src/entities/player.js',
     './src/entities/enemy.js',
@@ -53,6 +58,7 @@ const SHELL_ASSETS = [
     './src/services/hints.js',
     './src/services/unlocks.js',
     './src/services/combat-log.js',
+    './src/services/intent-inspection.js',
     './src/services/loading.js',
     './src/services/share.js',
     './src/services/gauntlet-preset.js',
@@ -108,7 +114,12 @@ const SHELL_ASSETS = [
     './sfx/laser.m4a',       './sfx/mana.m4a',         './sfx/meteor.m4a',
     './sfx/orbital_strike.m4a', './sfx/overclock.m4a', './sfx/print.m4a',
     './sfx/siren.m4a',       './sfx/snap.m4a',         './sfx/ticking.m4a',
-    './sfx/upgrade.m4a',     './sfx/zap.m4a'
+    './sfx/upgrade.m4a',     './sfx/zap.m4a',
+    './sfx/ambush.ogg',      './sfx/ambush.m4a',
+    './sfx/guard-break.ogg', './sfx/guard-break.m4a',
+    './sfx/recap.ogg',       './sfx/recap.m4a',
+    './sfx/timing-success.ogg', './sfx/timing-success.m4a',
+    './sfx/ui-confirm.ogg',  './sfx/ui-confirm.m4a'
 ];
 
 // Music is large and codec-dependent. Install the playable shell first;
@@ -117,9 +128,12 @@ const MUSIC_ASSETS = [
     './music/synth1.ogg', './music/synth2.ogg', './music/synth3.ogg',
     './music/synth4.ogg', './music/lofi.ogg',
     './music/synth1.m4a', './music/synth2.m4a', './music/synth3.m4a',
-    './music/synth4.m4a', './music/lofi.m4a'
+    './music/synth4.m4a', './music/lofi.m4a',
+    './music/loaben-menu.ogg', './music/pondering-sector-5.ogg',
+    './music/loaben-menu.m4a', './music/pondering-sector-5.m4a'
 ];
 const MUSIC_URLS = new Set(MUSIC_ASSETS.map(asset => new URL(asset, SCOPE).href));
+const MUSIC_TRACK_COUNT = new Set(MUSIC_ASSETS.map(asset => asset.replace(/\.(ogg|m4a)$/, ''))).size;
 const musicJobs = new Map();
 
 async function musicCacheResult(urls, download = false) {
@@ -171,7 +185,7 @@ self.addEventListener('message', event => {
     }
     if (event.data && ['CACHE_MUSIC', 'MUSIC_CACHE_STATUS'].includes(event.data.type)) {
         const urls = event.data.urls;
-        const valid = Array.isArray(urls) && urls.length > 0 && urls.length <= 5
+        const valid = Array.isArray(urls) && urls.length > 0 && urls.length <= MUSIC_TRACK_COUNT
             && new Set(urls).size === urls.length && urls.every(url => MUSIC_URLS.has(url));
         if (!valid) {
             event.ports?.[0]?.postMessage({ type: 'MUSIC_CACHE_RESULT', ok: false, cached: [], missing: [], error: 'Invalid music request' });

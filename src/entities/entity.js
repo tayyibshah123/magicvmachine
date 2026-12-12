@@ -281,10 +281,12 @@ class Entity {
             // Shield just broke this hit — pop a glass-shatter VFX/SFX
             // so the collapse reads, and shake for impact.
             if (shieldWas > 0 && this.shield === 0) {
+                ParticleSys.createPresentationCue('impact-glint', this.x, this.y,
+                    Math.max(100, this.radius * 1.8), Game._isReducedMotion());
                 ParticleSys.createShockwave(this.x, this.y, COLORS.SHIELD, 24);
                 ParticleSys.createSparks(this.x, this.y, COLORS.SHIELD, 14);
                 ParticleSys.createFloatingText(this.x, this.y - 120, "SHIELD DOWN", COLORS.SHIELD);
-                AudioMgr.playSound('grid_fracture');
+                AudioMgr.playSound('guard-break');
                 if (Game && Game.shake) Game.shake(4);
                 if (Player && this instanceof Player) Hints.trigger('first_shield_break');
             }
@@ -626,6 +628,7 @@ class Entity {
                      targetSide: this instanceof Player ? 'player' : 'other',
                      amount: actualDmg,
                      tier: dmgTier,
+                     afterHp: this.currentHp,
                      sourceName: attribution?.sourceName ?? source?.name ?? null,
                      cause: attribution?.cause
                  });
@@ -1090,7 +1093,13 @@ class Entity {
             && this.hasEffect && this.hasEffect('reality_shift')
             && amount > 0) {
             const dmg = Math.max(1, Math.floor(amount));
+            const previousHp = this.currentHp;
             this.currentHp = Math.max(0, this.currentHp - dmg);
+            if (Game?.player === this && this.currentHp < previousHp) {
+                Game.logCombatEvent?.({ type: 'damage', targetName: this.name, targetSide: 'player',
+                    amount: previousHp - this.currentHp, afterHp: this.currentHp,
+                    sourceName: 'Reality Shift', cause: 'reality_shift' });
+            }
             let minionLosses = 0;
             (this.minions || []).forEach(m => {
                 if (m && m.currentHp > 0) {

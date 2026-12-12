@@ -1,7 +1,7 @@
 import { AudioMgr } from '../audio.js';
 
 // Rounded sizes of the complete published soundtrack, in decimal MB.
-const FORMATS = { ogg: 'About 107 MB in Ogg Vorbis.', m4a: 'About 72 MB in AAC.' };
+const FORMATS = { ogg: 'About 108 MB in Ogg Vorbis.', m4a: 'About 74 MB in AAC.' };
 
 function activatedWorker(registration) {
     return new Promise((resolve, reject) => {
@@ -46,7 +46,7 @@ export const OfflineAudio = {
         this.init();
         if (!registration || this.status.state === 'bundled') return Promise.resolve(this.status);
         if (this._startup) return this._startup;
-        const sources = Object.values(AudioMgr.TRACKS).flatMap(track => track.sources || [track.src]);
+        const sources = AudioMgr.musicSources();
         this._urls = [...new Set(sources.map(source => new URL(AudioMgr._resolveTrackSrc(source), document.baseURI).href))];
         this._setStatus('checking');
         this._startup = activatedWorker(registration).then(worker => {

@@ -19,10 +19,10 @@
 // This keeps cloud integration a one-day swap instead of a refactor.
 
 const PREFIX = 'mvm_';
-import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_UPGRADES } from '../constants.js';
+import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_UPGRADES, SPIRE_MODIFIERS } from '../constants.js';
 import { validRunRules } from './run-rules.js';
 const RECOVERY_KEY = 'mvm_import_recovery_v1';
-export const CAMPAIGN_SCHEMA_VERSION = 8;
+export const CAMPAIGN_SCHEMA_VERSION = 9;
 const rewardIds = new Set([...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS].map(item => item.id));
 const plain = value => !!value && typeof value === 'object' && !Array.isArray(value)
     && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
@@ -84,6 +84,9 @@ function validate(blob) {
                 || !nodeIds.has(checkpoint.nodeId) || checkpoint.nodeId !== save.currentIdx
                 || !(checkpoint.kind === 'combat' ? ['combat', 'elite', 'boss'] : ['shop', 'rest', 'event', 'pact']).includes(checkpoint.type)
                 || (checkpoint.enemyName !== undefined && typeof checkpoint.enemyName !== 'string')
+                || (checkpoint.spireModifier != null && (!save.endlessActive || save.sector < 6
+                    || save.archiveMode || save.challengeMode || !['combat', 'elite'].includes(checkpoint.type)
+                    || !Object.hasOwn(SPIRE_MODIFIERS, checkpoint.spireModifier)))
                 || (checkpoint.eventTitle != null && typeof checkpoint.eventTitle !== 'string'))) return false;
             if (checkpoint?.shop && (!plain(checkpoint.shop) || !Array.isArray(checkpoint.shop.stock)
                 || checkpoint.shop.stock.length > 12 || checkpoint.shop.stock.some(item =>

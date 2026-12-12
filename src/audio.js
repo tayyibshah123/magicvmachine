@@ -4,9 +4,9 @@
 const AudioMgr = {
     ctx: null,
     bgm: null,
-    musicEnabled: true, 
+    musicEnabled: true,
     sfxEnabled: true,
-    bossSilence: false, // NEW: Flag to suppress music during specific boss encounters
+    bossSilence: false,
 
     init() {
         if (!this.ctx) {
@@ -19,12 +19,11 @@ const AudioMgr = {
             } catch (_) {
                 return;
             }
-            // Master SFX gain — every synth/noise path routes through it so
-            // the SFX volume slider actually scales what the player hears.
-            // Samples keep their own per-play gain (already sfxVolume-scaled).
+            // Samples and synths share one master so the live settings also
+            // affect cues that are already playing.
             try {
                 this._sfxMaster = this.ctx.createGain();
-                this._sfxMaster.gain.value = (this.sfxVolume != null ? this.sfxVolume : 0.8);
+                this._sfxMaster.gain.value = this._sfxMayPlay() ? (this.sfxVolume ?? 0.8) : 0;
                 this._sfxMaster.connect(this.ctx.destination);
             } catch (e) { this._sfxMaster = null; }
             // Defer SFX preload off the gesture stack. The Capacitor WebView
@@ -53,7 +52,7 @@ const AudioMgr = {
                 src.connect(this._sfxMaster || this.ctx.destination);
                 src.start(0);
             } catch (e) { /* unlock is opportunistic */ }
-            this.ctx.resume().catch(() => {});
+            this.resumeContext();
         }
     },
 
@@ -72,15 +71,35 @@ const AudioMgr = {
 
     toggleMusic(enabled) {
         this.musicEnabled = enabled;
-        if (this.bgm) {
-            if (!this.musicEnabled) this.fadeMusicOut(450);
-            else if (!this.bossSilence) {
-                this.bgm.play().catch(e => console.log(e));
-                this.fadeMusicIn(600);
-            }
-        } else if (enabled && !this.bossSilence) {
-            this.startMusic();
+        this._syncAmbient();
+        if (enabled) this.startMusic();
+        else this.fadeMusicOut();
+    },
+
+    setSceneSuspended(suspended) {
+        if (this._sceneSuspended === suspended) return;
+        this._sceneSuspended = suspended;
+        this._syncSfxMaster();
+        this._syncAmbient();
+        if (suspended) {
+            this.fadeMusicOut(250);
+        } else if (this.bgm) {
+            this._syncMusic({ swapDelay: 0, fadeInMs: 500 });
         }
+    },
+
+    resumeContext() {
+        if (this.ctx && this.ctx.state !== 'running') {
+            this.ctx.resume().then(() => this._syncAmbient()).catch(() => {});
+        }
+    },
+
+    setBossSilence(enabled, { resume = true } = {}) {
+        if (this.bossSilence === enabled) return;
+        this.bossSilence = enabled;
+        this._syncAmbient();
+        if (enabled) this.fadeMusicOut(600);
+        else if (resume) this.startMusic();
     },
 
     // Soft music transitions — used for combat start/end, boss silence, and
@@ -114,90 +133,107 @@ const AudioMgr = {
         }
     },
     _cancelFade() {
-        if (this._fadeInterval) {
+        if (this._fadeInterval != null) {
             this._clearFadeInterval(this._fadeInterval);
             this._fadeInterval = null;
         }
     },
-    fadeMusicOut(durationMs = 450) {
-        if (!this.bgm) return;
+    finishSceneFade() {
+        const wasFading = this._fadeInterval != null;
         this._cancelFade();
-        const startVol = this.bgm.volume;
+        if (!wasFading || !this.bgm) return;
+        if (this._fadingOut) {
+            this._setBgmVolume(0);
+            this.bgm.pause();
+        } else {
+            this._setBgmVolume(this._musicTargetVolume());
+        }
+    },
+    _cancelMusicSwap() {
+        clearTimeout(this._musicSwap?.timer);
+        this._musicSwap = null;
+    },
+    _clearMusicDuck() {
+        clearTimeout(this._duckTimeout);
+        this._duckTimeout = null;
+        this._duckVolume = null;
+    },
+    _musicTargetVolume() {
+        return Math.min(this._baseVol ?? 0.3, this._duckVolume ?? 1);
+    },
+    _musicMayPlay() {
+        return this.musicEnabled && !this.bossSilence && !this._sceneSuspended;
+    },
+    fadeMusicOut(durationMs = 450) {
+        this._cancelMusicSwap();
+        this._clearMusicDuck();
+        this._cancelFade();
+        const bgm = this.bgm;
+        if (!bgm || bgm.paused) return;
+        this._fadingOut = true;
+        const startVol = bgm.volume;
         const start = performance.now();
         this._fadeInterval = this._setFadeInterval(() => {
             const t = Math.min(1, (performance.now() - start) / durationMs);
-            this._setBgmVolume(startVol * (1 - t));
+            this._setBgmVolume(Math.min(startVol * (1 - t), this._baseVol ?? 0.3));
             if (t >= 1) {
                 this._cancelFade();
-                if (this.bgm) this.bgm.pause();
+                bgm.pause();
             }
         }, 30);
     },
     fadeMusicIn(durationMs = 600) {
-        if (!this.bgm) return;
+        const bgm = this.bgm;
+        if (!bgm || !this._musicMayPlay()) return;
         this._cancelFade();
-        this._setBgmVolume(0);
-        // Resume the SFX context in the same gesture so the next SFX is
-        // audible; bgm uses plain HTMLAudioElement so it doesn't need it,
-        // but doing it here is harmless and keeps all unlock paths together.
-        if (this.ctx && this.ctx.state !== 'running') {
-            this.ctx.resume().catch(() => {});
-        }
-        this.bgm.play().catch(e => {
-            // Most common cause: iOS autoplay policy revoked the
-            // unlock between the gesture and the fade-in tick.
-            // Log so a player reporting silence can paste the
-            // console output and we can see the rejection name.
-            console.warn('[bgm] play() rejected during fade-in', e && e.name);
-        });
+        this._fadingOut = false;
+        const startVol = bgm.paused ? 0 : bgm.volume;
+        this._setBgmVolume(startVol);
+        if (bgm.paused) bgm.play().catch(() => {});
         const start = performance.now();
         this._fadeInterval = this._setFadeInterval(() => {
             const t = Math.min(1, (performance.now() - start) / durationMs);
-            // Re-read target each tick so a slider drag during the fade
-            // retunes the in-flight fade to the new volume instead of
-            // continuing toward the captured-at-start target.
-            const target = this._baseVol ?? 0.3;
-            this._setBgmVolume(target * t);
+            const target = this._musicTargetVolume();
+            this._setBgmVolume(Math.min(target, startVol + (target - startVol) * t));
             if (t >= 1) this._cancelFade();
         }, 30);
     },
 
     toggleSFX(enabled) {
         this.sfxEnabled = enabled;
+        this._syncSfxMaster();
+    },
+    _sfxMayPlay() {
+        return this.sfxEnabled && !this._sceneSuspended;
+    },
+    _syncSfxMaster() {
+        if (this._sfxMaster) this._sfxMaster.gain.value = this._sfxMayPlay() ? (this.sfxVolume ?? 0.8) : 0;
     },
 
-    // Music library — keyed by short id. `synth` is the default; `lofi` is
-    // the original track. Tracks with multiple `sources` shuffle through
-    // the files (no-repeat) instead of looping a single file.
-    //
-    // Per entry, `sources` / `src` are OGG Vorbis. For App Store / older iOS
-    // (WKWebView before 17.4) we prefer an AAC/MP4 alternative if present:
-    // `_resolveTrackSrc` checks whether a matching .m4a exists and returns
-    // that instead. Drop-in fallback — no code change needed when the files
-    // are added to ./music/.
+    // The soundtrack inventory is shared by scene playback and the optional
+    // offline download. An explicit Lofi preference applies in every scene.
     TRACKS: {
         synth: {
+            src: './music/loaben-menu.ogg',
             sources: [
                 './music/synth1.ogg',
                 './music/synth2.ogg',
                 './music/synth3.ogg',
-                './music/synth4.ogg'
+                './music/synth4.ogg',
+                './music/pondering-sector-5.ogg'
             ],
             label: 'Synth (default)'
         },
-        lofi:  { src: './music/lofi.ogg',  label: 'Lofi' }
+        lofi: { src: './music/lofi.ogg', label: 'Lofi' }
     },
     currentTrack: 'synth',
-    _lastShuffleIdx: -1,
+    _musicSector: null,
+    _sceneSuspended: false,
+    _musicSwap: null,
 
-    // Per-sector synth routing. When the player enters a new sector, lock
-    // the multi-source 'synth' playset to that sector's specific track so
-    // each region of the run has a recognisable theme. Sector 5 wraps to
-    // the same source as Sector 1 (we have 5 sectors but 4 synth tracks).
-    // 'lofi' has a single source — the player explicitly picked the chill
-    // pad, so we don't mess with it.
-    SECTOR_TRACK_IDX: { 1: 0, 2: 1, 3: 2, 4: 3, 5: 0 },
-    _sectorLock: null,
+    musicSources() {
+        return Object.values(this.TRACKS).flatMap(track => [track.src, ...(track.sources || [])]);
+    },
 
     // Pick an alternate file extension for environments that can't play OGG
     // Vorbis (older iOS/WKWebView). Probe the browser once with an <audio>
@@ -234,117 +270,78 @@ const AudioMgr = {
         return oggUrl;
     },
 
-    // Pick a random source that isn't the one we just played. Falls back to
-    // plain random when the playlist only has one entry. With a sector
-    // lock active, returns that sector's specific source so a track that
-    // ends naturally relooops to itself instead of jumping to a new theme.
-    _pickShuffleSrc(sources) {
-        if (!sources || sources.length === 0) return null;
-        if (sources.length === 1) return sources[0];
-        if (this._sectorLock != null && sources[this._sectorLock]) {
-            this._lastShuffleIdx = this._sectorLock;
-            return sources[this._sectorLock];
-        }
-        let idx;
-        do { idx = Math.floor(Math.random() * sources.length); }
-        while (idx === this._lastShuffleIdx);
-        this._lastShuffleIdx = idx;
-        return sources[idx];
-    },
-
-    // When a shuffled track finishes naturally, queue up another random one
-    // at the current volume. Bails if music was turned off mid-track.
-    _onShuffleTrackEnded() {
-        if (!this.musicEnabled || this.bossSilence || typeof Audio !== 'function') return;
-        const track = this.TRACKS[this.currentTrack];
-        if (!track || !track.sources) return;
-        const nextSrc = this._pickShuffleSrc(track.sources);
-        if (!nextSrc) return;
-        const currentVol = this.bgm ? this.bgm.volume : (this._baseVol ?? 0.3);
-        this.bgm = new Audio(this._resolveTrackSrc(nextSrc));
-        this.bgm.loop = false;
-        this._setBgmVolume(currentVol);
-        this.bgm.addEventListener('ended', () => this._onShuffleTrackEnded());
-        this.bgm.play().catch(e => {
-            console.warn('[bgm] shuffle track play failed', e && e.name);
-        });
-    },
-
     _loadTrackPreference() {
         try {
             const saved = localStorage.getItem('mvm_music_track');
-            if (saved && this.TRACKS[saved]) this.currentTrack = saved;
-        } catch (e) {}
+            if (saved && Object.hasOwn(this.TRACKS, saved)) this.currentTrack = saved;
+        } catch (_) {}
+    },
+
+    _sceneMusicSource() {
+        const track = this.TRACKS[this.currentTrack] || this.TRACKS.synth;
+        if (!track.sources || this._musicSector == null) return track.src;
+        return track.sources[Math.min(track.sources.length, this._musicSector) - 1];
+    },
+
+    _syncMusic({ allowCreate = false, swapDelay = 360, fadeInMs = 600 } = {}) {
+        if (!this._musicMayPlay() || typeof Audio !== 'function') return;
+        const bgm = this.bgm;
+        if (!bgm && !allowCreate) return;
+        const src = this._resolveTrackSrc(this._sceneMusicSource());
+        if (this._musicSwap?.src === src) return;
+        this._cancelMusicSwap();
+        if (bgm && this._bgmSceneSource === src) {
+            if (this._fadingOut || bgm.paused) this.fadeMusicIn(fadeInMs);
+            return;
+        }
+
+        const swap = () => {
+            this._cancelFade();
+            bgm?.pause();
+            this.bgm = new Audio(src);
+            this._bgmSceneSource = src;
+            this.bgm.loop = true;
+            this.bgm.muted = this._baseVol === 0;
+            this._setBgmVolume(0);
+            this.fadeMusicIn(fadeInMs);
+        };
+        if (!bgm || bgm.paused || !swapDelay) {
+            swap();
+            return;
+        }
+
+        // A scene change can outlive a combat state. Only the current request
+        // may install a new media element when the departing fade finishes.
+        this.fadeMusicOut(swapDelay - 30);
+        const request = { src, timer: null };
+        this._musicSwap = request;
+        request.timer = setTimeout(() => {
+            if (this._musicSwap !== request) return;
+            this._musicSwap = null;
+            if (this._musicMayPlay()) swap();
+        }, swapDelay);
     },
 
     startMusic() {
-        // Prevent music from starting if Boss Silence is active
-        if (this.bossSilence || typeof Audio !== 'function') return;
-
-        // Honor the stored preference on first play.
-        if (!this._trackPrefLoaded) { this._loadTrackPreference(); this._trackPrefLoaded = true; }
-
-        // Resume in the CURRENT call-stack (user-gesture) so SFX routed
-        // through WebAudio aren't silent on the first interaction.
-        if (this.ctx && this.ctx.state !== 'running') {
-            this.ctx.resume().catch(() => {});
+        if (!this._trackPrefLoaded) {
+            this._loadTrackPreference();
+            this._trackPrefLoaded = true;
         }
-
-        const wasNew = !this.bgm;
-        if (wasNew) {
-            const track = this.TRACKS[this.currentTrack] || this.TRACKS.synth;
-            const isShuffle = Array.isArray(track.sources) && track.sources.length > 1;
-            const rawSrc = isShuffle ? this._pickShuffleSrc(track.sources)
-                                     : (track.sources ? track.sources[0] : track.src);
-            this.bgm = new Audio(this._resolveTrackSrc(rawSrc));
-            this.bgm.loop = !isShuffle;
-            this._setBgmVolume(0);
-            if (isShuffle) {
-                this.bgm.addEventListener('ended', () => this._onShuffleTrackEnded());
-            }
-        }
-        // Only play if music is specifically enabled — fade in gently.
-        if (this.musicEnabled && this.bgm.paused) {
-            this.fadeMusicIn(wasNew ? 900 : 600);
-        }
+        this.resumeContext();
+        this._syncMusic({ allowCreate: true, fadeInMs: this.bgm ? 600 : 900 });
     },
 
-    // Per-sector routing. Lock the synth playset to the sector's specific
-    // source so each sector has its own recognisable theme. lofi (single
-    // source) is left untouched — that's an explicit player choice. Boss
-    // silence wins: if the boss is forcing silence, we don't fight it.
-    //
-    // Idempotent: a second call with the same sector while the right track
-    // is already playing is a no-op, so calling on every node tap is fine.
     setSectorMusic(sector) {
-        if (this.bossSilence) return;
-        const idx = this.SECTOR_TRACK_IDX[sector];
-        if (idx == null) return;
-        const track = this.TRACKS[this.currentTrack];
-        if (!track || !Array.isArray(track.sources) || track.sources.length < 2) return;
-        if (idx >= track.sources.length) return;
-        if (this._sectorLock === idx) return;
-        this._sectorLock = idx;
-
-        const targetResolved = this._resolveTrackSrc(track.sources[idx]);
-        const wasPlaying = this.bgm && !this.bgm.paused;
-        // Already on the target — the lock is set, but no swap needed.
-        const onTarget = this.bgm && this.bgm.src && this.bgm.src.endsWith(targetResolved.replace(/^\.\//, ''));
-        if (!wasPlaying || onTarget) return;
-
-        // Crossfade: same dance setTrack uses — fade out, tear down,
-        // re-init via startMusic which now picks the locked source.
-        this.fadeMusicOut(350);
-        setTimeout(() => {
-            if (this.bgm) { try { this.bgm.pause(); } catch (e) {} }
-            this.bgm = null;
-            this.startMusic();
-        }, 400);
+        if (!Number.isInteger(sector) || sector < 1 || sector === this._musicSector) return;
+        this._musicSector = sector;
+        this._syncMusic();
     },
 
-    // Drop the sector lock — call when the run ends so the next start
-    // doesn't carry over the prior run's theme into the menu / sanctuary.
-    clearSectorMusic() { this._sectorLock = null; },
+    clearSectorMusic() {
+        if (this._musicSector == null) return;
+        this._musicSector = null;
+        this._syncMusic();
+    },
 
     // Beat-phase helper for visual rhythm sync (e.g. menu title pulse).
     // Anchors to the bgm element's currentTime so a tab-resumed track or
@@ -392,57 +389,36 @@ const AudioMgr = {
         return { phase, beatPulse, barPulse, energy };
     },
 
-    // Swap the background track at runtime. Crossfades: old track fades out
-    // over 400ms, new track replaces it and fades in over 600ms. Preference
-    // persists so subsequent launches load the player's choice.
     setTrack(id) {
-        if (!this.TRACKS[id]) return;
-        if (this.currentTrack === id && this.bgm) return;
+        if (!Object.hasOwn(this.TRACKS, id)) return;
+        this._trackPrefLoaded = true;
+        if (this.currentTrack === id) return;
         this.currentTrack = id;
-        try { localStorage.setItem('mvm_music_track', id); } catch (e) {}
-        // If music isn't currently playing there's nothing to swap; the
-        // next startMusic() will pick up the new preference.
-        const wasPlaying = this.bgm && !this.bgm.paused;
-        if (!wasPlaying) {
-            if (this.bgm) { try { this.bgm.pause(); } catch (e) {} this.bgm = null; }
-            return;
-        }
-        // Fade out the existing track, tear it down, then create + fade in
-        // the new one.
-        this.fadeMusicOut(350);
-        setTimeout(() => {
-            if (this.bgm) { try { this.bgm.pause(); } catch (e) {} }
-            this.bgm = null;
-            this.startMusic();
-        }, 400);
+        try { localStorage.setItem('mvm_music_track', id); } catch (_) {}
+        this._syncMusic();
     },
 
-    // Temporarily lower music for dramatic moments (banners, phase transitions).
-    // Restores volume after `durationMs`. Safe to call repeatedly — later calls win.
+    // Dramatic beats can lower the mix. A duck never raises a muted or quiet
+    // slider, and its timeout cannot restore a departing scene's volume.
     duck(toVolume = 0.12, durationMs = 1500) {
-        if (!this.bgm || !this.musicEnabled) return;
-        if (this._duckTimeout) clearTimeout(this._duckTimeout);
-        this._setBgmVolume(toVolume);
+        if (!this.bgm || !this._musicMayPlay() || this._fadingOut) return;
+        this._clearMusicDuck();
+        this._duckVolume = toVolume;
+        this._setBgmVolume(this._musicTargetVolume());
         this._duckTimeout = setTimeout(() => {
-            // Read _baseVol FRESH so a slider drag during the duck window
-            // doesn't get clobbered by a closure-captured stale value.
-            const restore = this._baseVol ?? 0.3;
-            this._setBgmVolume(restore);
-            this._duckTimeout = null;
+            this._clearMusicDuck();
+            this._setBgmVolume(this._musicTargetVolume());
         }, durationMs);
     },
 
-    // Volume setters used by the accessibility menu (Phase 6).
     setMusicVolume(v) {
-        const clamped = Math.max(0, Math.min(1, v));
-        this._baseVol = clamped;
-        this._setBgmVolume(clamped);
+        this._baseVol = Math.max(0, Math.min(1, v));
+        if (this.bgm) this.bgm.muted = this._baseVol === 0;
+        this._setBgmVolume(this._fadingOut ? Math.min(this.bgm?.volume ?? 0, this._baseVol) : this._musicTargetVolume());
     },
     setSFXVolume(v) {
         this.sfxVolume = Math.max(0, Math.min(1, v));
-        if (this._sfxMaster) {
-            try { this._sfxMaster.gain.value = this.sfxVolume; } catch (e) {}
-        }
+        this._syncSfxMaster();
     },
 
     // --- Per-sector ambient loops ---
@@ -450,20 +426,13 @@ const AudioMgr = {
     // Will be swapped for sampled loops when sound design lands. No-ops if
     // the audio context isn't available or music is off.
     _ambientNodes: null,
+    _requestedAmbientSector: null,
     _currentAmbientSector: null,
     _ambientVolume: 0.6, // 0..1; user-tunable via Settings
 
     setAmbientVolume(v) {
         this._ambientVolume = Math.max(0, Math.min(1, v));
-        // Live-update the currently running drone without restarting it.
-        // Important: read p.gain fresh from the profile table — never read
-        // the live gain.value (it would compound on repeated calls).
-        if (this._ambientNodes && this._currentAmbientSector != null) {
-            const p = this._AMBIENT_PROFILES[this._currentAmbientSector];
-            if (p && this._ambientNodes.gain) {
-                try { this._ambientNodes.gain.gain.value = p.gain * this._ambientVolume; } catch (e) {}
-            }
-        }
+        this._syncAmbient();
     },
 
     // Sector → (base freq, waveform, filter freq). Tuned low + soft.
@@ -476,27 +445,43 @@ const AudioMgr = {
     },
 
     startSectorAmbient(sector) {
-        if (!this.ctx || this.ctx.state === 'suspended') return;
-        if (!this.musicEnabled) return;
-        if (this._currentAmbientSector === sector) return;
-        this.stopSectorAmbient();
-        const p = this._AMBIENT_PROFILES[sector];
-        if (!p) return;
+        this._requestedAmbientSector = Number.isInteger(sector) && sector > 0 ? Math.min(5, sector) : null;
+        this._syncAmbient();
+    },
+
+    stopSectorAmbient() {
+        this._requestedAmbientSector = null;
+        this._syncAmbient();
+    },
+
+    _syncAmbient() {
+        const sector = this._requestedAmbientSector;
+        const profile = this._AMBIENT_PROFILES[sector];
+        if (!profile || !this._musicMayPlay() || !this._ambientVolume || this.ctx?.state !== 'running') {
+            this._stopAmbientNodes();
+            return;
+        }
+        if (this._ambientNodes && this._currentAmbientSector === sector) {
+            this._ambientNodes.gain.gain.value = profile.gain * this._ambientVolume;
+            return;
+        }
+        this._stopAmbientNodes();
         try {
             const osc = this.ctx.createOscillator();
             const filter = this.ctx.createBiquadFilter();
             const gain = this.ctx.createGain();
             const lfo = this.ctx.createOscillator();
             const lfoGain = this.ctx.createGain();
+            this._ambientNodes = { osc, filter, gain, lfo, lfoGain };
 
-            osc.type = p.type;
-            osc.frequency.value = p.freq;
+            osc.type = profile.type;
+            osc.frequency.value = profile.freq;
             filter.type = 'lowpass';
-            filter.frequency.value = p.filter;
-            gain.gain.value = p.gain * this._ambientVolume;
+            filter.frequency.value = profile.filter;
+            gain.gain.value = profile.gain * this._ambientVolume;
             // Slow LFO on the filter for subtle movement
             lfo.frequency.value = 0.12;
-            lfoGain.gain.value = p.filter * 0.15;
+            lfoGain.gain.value = profile.filter * 0.15;
             lfo.connect(lfoGain);
             lfoGain.connect(filter.frequency);
 
@@ -506,26 +491,20 @@ const AudioMgr = {
 
             osc.start();
             lfo.start();
-            this._ambientNodes = { osc, filter, gain, lfo };
             this._currentAmbientSector = sector;
-        } catch (e) {
-            // Swallow — ambient is optional.
+        } catch (_) {
+            this._stopAmbientNodes();
         }
     },
 
-    stopSectorAmbient() {
-        if (!this._ambientNodes) { this._currentAmbientSector = null; return; }
-        // Capture node refs in a local so any subsequent start/stop call
-        // that nulls _ambientNodes can't break our cleanup timer.
+    _stopAmbientNodes() {
         const nodes = this._ambientNodes;
         this._ambientNodes = null;
         this._currentAmbientSector = null;
-        try {
-            nodes.gain.gain.linearRampToValueAtTime(0, this.ctx.currentTime + 0.5);
-            setTimeout(() => {
-                try { nodes.osc.stop(); nodes.lfo.stop(); nodes.osc.disconnect(); nodes.lfo.disconnect(); } catch (e) {}
-            }, 560);
-        } catch (e) {}
+        if (!nodes) return;
+        try { nodes.osc.stop(); } catch (_) {}
+        try { nodes.lfo.stop(); } catch (_) {}
+        for (const node of Object.values(nodes)) node.disconnect();
     },
 
     // ============================================================
@@ -536,11 +515,11 @@ const AudioMgr = {
     // the WebAudio synth (`_playSoundSynth`) only if the load failed or
     // the decode is still pending on first request.
     SFX_IDS: new Set([
-        'attack', 'beam', 'buy', 'chains', 'click', 'dart', 'defend',
+        'ambush', 'attack', 'beam', 'buy', 'chains', 'click', 'dart', 'defend',
         'digital_sever', 'earthquake', 'explosion', 'glitch_attack',
-        'grid_fracture', 'heartbeat', 'hex_barrier', 'hit', 'laser',
+        'grid_fracture', 'guard-break', 'heartbeat', 'hex_barrier', 'hit', 'laser',
         'mana', 'meteor', 'orbital_strike', 'overclock', 'print',
-        'siren', 'snap', 'ticking', 'upgrade', 'zap'
+        'recap', 'siren', 'snap', 'ticking', 'timing-success', 'ui-confirm', 'upgrade', 'zap'
     ]),
     _sfxBuffers: {},        // id → AudioBuffer (decoded)
     _sfxStatus: {},         // id → 'pending' | 'loaded' | 'missing'
@@ -588,6 +567,10 @@ const AudioMgr = {
                      //   mana-die use. Two successive 30% cuts (1 → 0.7 → 0.49)
                      //   put it at a background level below attack/defend cues.
     },
+    _sfxFallback: {
+        ambush: 'siren', 'guard-break': 'grid_fracture', recap: 'mana',
+        'timing-success': 'defend', 'ui-confirm': 'click'
+    },
 
     _playSfxSample(id, opts = {}) {
         const buf = this._sfxBuffers[id];
@@ -608,7 +591,7 @@ const AudioMgr = {
             const trim = this._sfxGainTrim[id] ?? 1;
             const volScale = callScale * trim;
             // Slight headroom so samples don't clip when played at full volume.
-            const baseVol = Math.max(0, Math.min(1, this.sfxVolume ?? 0.8)) * 0.9 * volScale;
+            const baseVol = 0.9 * volScale * (this._sfxMaster ? 1 : (this.sfxVolume ?? 0.8));
 
             // Effective buffer duration after playbackRate is applied — the
             // sample finishes faster when sped up, slower when slowed.
@@ -628,7 +611,7 @@ const AudioMgr = {
             }
 
             src.connect(gain);
-            gain.connect(this.ctx.destination);
+            gain.connect(this._sfxMaster || this.ctx.destination);
             src.start(0);
             if (typeof opts.duration === 'number') {
                 try { src.stop(now + capDur); } catch (_) {}
@@ -665,8 +648,8 @@ const AudioMgr = {
     },
 
     // Eager preload — called from AudioMgr.init so the first time each sound
-    // fires in combat it's already decoded. 26 small ogg files (< 2 MB total
-    // typical) — cheap and keeps the first-tap-after-boot feeling instant.
+    // fires in combat it's already decoded. The files are small enough to
+    // fetch after the first gesture without delaying gameplay.
     preloadSfx() {
         if (!this.ctx) return;
         this.SFX_IDS.forEach(id => this._loadSfxSample(id));
@@ -684,6 +667,11 @@ const AudioMgr = {
     // mobile. A short per-id lockout keeps the attack feeling punchy.
     _lastSfxAt: {},
     _POLYPHONY_MS: {
+        ambush: 150,
+        'guard-break': 75,
+        recap: 100,
+        'timing-success': 45,
+        'ui-confirm': 80,
         hit: 30,        // most frequent offender
         attack: 25,
         dart: 25,
@@ -719,9 +707,8 @@ const AudioMgr = {
             { id: 'chains',     delay: 120, opts: { playbackRate: 0.6, volume: 0.6 } }
         ],
         boss_phase: [
-            { id: 'grid_fracture', delay: 0,   opts: { volume: 0.9 } },
-            { id: 'explosion',     delay: 60,  opts: { volume: 0.7 } },
-            { id: 'siren',         delay: 400, opts: { playbackRate: 0.5, volume: 0.7, duration: 0.6 } }
+            { id: 'grid_fracture', delay: 0, opts: { playbackRate: 0.65, volume: 0.85, duration: 0.48, fadeOut: 0.14 } },
+            { id: 'beam', delay: 90, opts: { playbackRate: 0.8, volume: 0.3, duration: 0.5, fadeOut: 0.22 } }
         ],
         crit_pop: [
             { id: 'attack',     delay: 0,   opts: { volume: 0.8 } },
@@ -756,14 +743,17 @@ const AudioMgr = {
     },
 
     playSting(stingId, baseOpts) {
-        if (!this.ctx || !this.sfxEnabled || this.sfxVolume === 0) return;
+        if (!this.ctx || !this._sfxMayPlay() || this.sfxVolume === 0) return;
         const seq = this.STING_REGISTRY[stingId];
         if (!seq || !seq.length) return;
         for (let i = 0; i < seq.length; i++) {
             const step = seq[i];
             const opts = Object.assign({}, step.opts || {}, baseOpts || {});
             if (step.delay > 0) {
-                setTimeout(() => { try { this.playSound(step.id, opts); } catch (_) {} }, step.delay);
+                const play = () => { try { this.playSound(step.id, opts); } catch (_) {} };
+                const game = typeof window !== 'undefined' ? window.Game : null;
+                if (game?.setTimer) game.setTimer(play, step.delay);
+                else setTimeout(play, step.delay);
             } else {
                 try { this.playSound(step.id, opts); } catch (_) {}
             }
@@ -772,7 +762,7 @@ const AudioMgr = {
 
     playSound(type, opts = {}) {
         // Check SFX flag specifically (Phase 6: sfxVolume of 0 acts as mute)
-        if (!this.ctx || !this.sfxEnabled) return;
+        if (!this.ctx || !this._sfxMayPlay()) return;
         if (this.sfxVolume === 0) return;
 
         // Polyphony dedupe — skip if this id fired within its lockout window,
@@ -782,7 +772,7 @@ const AudioMgr = {
             const lockout = this._POLYPHONY_MS[type];
             if (lockout) {
                 const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-                const last = this._lastSfxAt[type] || 0;
+                const last = this._lastSfxAt[type] ?? -Infinity;
                 if (now - last < lockout) return;
                 this._lastSfxAt[type] = now;
             }
@@ -792,7 +782,7 @@ const AudioMgr = {
         // suspended or (iOS Safari) 'interrupted'. Fire-and-forget resume so
         // the next sound lands. Bail for this call only if still not running.
         if (this.ctx.state !== 'running') {
-            this.ctx.resume().catch(() => {});
+            this.resumeContext();
             if (this.ctx.state !== 'running') return;
         }
 
@@ -814,13 +804,13 @@ const AudioMgr = {
             }
         }
 
-        return this._playSoundSynth(type, opts);
+        return this._playSoundSynth(this._sfxFallback[type] || type, opts);
     },
 
     // Original WebAudio-synth implementation — kept as a fallback for any
     // sound-id missing from /sfx/ and as a safety net while samples load.
     _playSoundSynth(type, opts = {}) {
-        if (!this.ctx || !this.sfxEnabled) return;
+        if (!this.ctx || !this._sfxMayPlay()) return;
         if (this.sfxVolume === 0) return;
         if (this.ctx.state !== 'running') return;
 
@@ -1144,7 +1134,7 @@ const AudioMgr = {
     },
 
     playTone(freq, dur, type, vol) {
-        if (!this.ctx || !this.sfxEnabled) return;
+        if (!this.ctx || !this._sfxMayPlay()) return;
         const t = this.ctx.currentTime;
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
@@ -1159,7 +1149,7 @@ const AudioMgr = {
     },
 
     createNoise(duration, volume) {
-        if (!this.ctx || !this.sfxEnabled) return;
+        if (!this.ctx || !this._sfxMayPlay()) return;
         const t = this.ctx.currentTime;
         const bSize = this.ctx.sampleRate * duration;
         const buffer = this.ctx.createBuffer(1, bSize, this.ctx.sampleRate);
