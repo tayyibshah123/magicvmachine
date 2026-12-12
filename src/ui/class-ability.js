@@ -462,16 +462,13 @@ export const ClassAbility = {
         return false;
     },
 
-    // Fired when the widget area is tapped. The widget figures out what was clicked.
-    _onClick(e) {
+    _onClick(e, button) {
         if (!state || !classId) return;
-        const t = e.target.closest('[data-action]');
-        if (!t) return;
-        const action = t.dataset.action;
+        const action = button.dataset.action;
         e.preventDefault(); e.stopPropagation();
         if (AudioMgr.ctx && AudioMgr.ctx.state === 'suspended') AudioMgr.ctx.resume();
         AudioMgr.playSound('click');
-        const result = this._activate(action, t);
+        const result = this._activate(action, button);
         if (result && typeof result.catch === 'function') {
             result.catch(error => Game._recoverFromCombatError('class ability', error, false));
         }
@@ -900,9 +897,11 @@ export const ClassAbility = {
         el.style.setProperty('--ability-color', color);
         el.className = 'class-ability ca-' + (classId || 'none');
         el.innerHTML = this._templateFor(classId);
-        // Delegated click (touch → synthetic click, matching attachButtonEvent pattern)
-        el.onclick = (e) => this._onClick(e);
-        el.addEventListener('touchstart', (e) => { e.stopPropagation(); }, { passive: true });
+        for (const button of el.querySelectorAll('button[data-action]')) {
+            button.addEventListener('touchstart', event => { event.stopPropagation(); }, { passive: true });
+            button.onclick = event => this._onClick(event, button);
+            Game._bindCombatButtonTouch(button);
+        }
         // Cache the per-widget node refs once at build time. Renderers used
         // to call `el.querySelectorAll('.ca-pip')` (and friends) on every
         // event tick — Sentinel's plate buffer alone fires shield_gained

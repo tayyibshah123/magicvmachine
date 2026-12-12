@@ -93,6 +93,7 @@ test('fresh profile learns the first three campaign fights through touch control
     await expect(labeledDice).toHaveCount(third.dice.length);
     const commandShield = page.locator('#class-ability-widget [data-action="tact-shield"]');
     await playUntil(page, s => s.state === s.states.COMBAT && !s.locked && !s.qte
+      && !s.running && !s.depth && !s.paused
       && commandShield.isEnabled(), options);
     await expect(hint).toHaveText('COMMAND TRACK READY');
     await expect(page.locator('.hint-toast.open .hint-toast-body')).toContainText('reroll, Shield or a stronger attack');
@@ -100,7 +101,8 @@ test('fresh profile learns the first three campaign fights through touch control
     await captureLesson('command-track-360', commandShield);
     const beforeCommand = await page.evaluate(() => Game.player.shield);
     await commandShield.tap();
-    expect(await page.evaluate(() => Game.player.shield)).toBeGreaterThan(beforeCommand);
+    await expect.poll(() => page.evaluate(() => Game.player.shield)).toBe(beforeCommand + 8);
+    await expect(commandShield).toBeDisabled();
     await playUntil(page, rewardScreen, options);
   } finally {
     await testInfo.attach('journey-state-changes', { body: JSON.stringify(events, null, 2), contentType: 'application/json' });

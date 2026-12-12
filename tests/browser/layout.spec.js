@@ -206,12 +206,20 @@ for (const width of [360, 390]) {
     const end = page.getByRole('button', { name: 'End turn', exact: true });
     await expect(end).toBeEnabled();
     await expect.poll(() => page.evaluate(() => Game.turnCount === 1 && !Game.inputLocked)).toBe(true);
+    // Keep this layout fixture independent of randomly rolled enemy attacks
+    // and minion timing. A shield-only phase leaves the player's shield in
+    // place so the following turn produces the real Shield Decays hint.
+    await page.evaluate(() => {
+      Game.player.minions = [];
+      Game.player.addShield(10);
+      Game.enemy.nextIntents = [{ type: 'shield', val: 3 }];
+    });
     await end.tap();
-    await expect(phase.locator('.banner-sub')).toHaveText(/INCOMING DATA STREAM|FRIENDLY REINFORCEMENTS/);
+    await expect(phase.locator('.banner-sub')).toHaveText('INCOMING DATA STREAM');
     await expect(phase).toHaveCSS('opacity', '1');
     const enemy = await capture(page, testInfo, `first-enemy-phase-${width}`, selectors);
     expectInside(enemy['.banner-sub'], enemy['#phase-banner']);
-    await expect(phase).toHaveClass(/compact-notice/);
+    await expect(phase).toHaveClass(/compact-notice/, { timeout: 20000 });
     await expect(phase).toHaveCSS('opacity', '1');
     await expect.poll(() => page.evaluate(() => !Game.inputLocked
       && document.querySelector('#phase-banner').matches('.compact-notice.active:not(.exit)'))).toBe(true);
@@ -226,7 +234,9 @@ for (const width of [360, 390]) {
 
     const modules = page.getByRole('button', { name: 'Modules', exact: true });
     const dismissHint = page.getByRole('button', { name: 'Dismiss hint' });
-    await expect(dismissHint).toBeVisible();
+    const activeHint = page.locator('.hint-toast.open');
+    await expect(activeHint.locator('.hint-toast-title')).toHaveText('SHIELD DECAYS');
+    await expect(activeHint).toHaveCSS('opacity', '1');
     const hint = await capture(page, testInfo, `combat-hint-keeps-toolbar-clear-${width}`,
       ['#game-container', '.top-bar', '.hint-toast', '.hint-toast-body', '.hint-toast-dismiss', '#btn-relics']);
     expectTapTarget(hint['.hint-toast-dismiss'], hint['.hint-toast']);

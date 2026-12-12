@@ -479,3 +479,90 @@ test('a lethal native class-widget attack settles HP before its full visual and 
   await expect.poll(() => page.evaluate(() => Game.currentState)).toBe(STATE.COMBAT_WIN);
   expect(await page.evaluate(() => Game.effects.some(e => e.type === 'lightning'))).toBe(false);
 });
+
+test('all class widgets accept one native touch action even without a compatibility click', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await openGame(page, { returning: true });
+  await page.evaluate(async () => {
+    const { ClassAbility } = await import('/src/ui/class-ability.js');
+    const activate = ClassAbility._activate;
+    window.__widgetActions = [];
+    window.__suppressWidgetClicks = true;
+    ClassAbility._activate = function (action, button) {
+      window.__widgetActions.push(action);
+      return activate.call(this, action, button);
+    };
+    document.addEventListener('click', event => {
+      if (window.__suppressWidgetClicks && event.target.closest('#class-ability-widget button')) {
+        event.stopImmediatePropagation();
+      }
+    }, true);
+  });
+
+  const widget = page.locator('#class-ability-widget');
+  const ability = action => widget.locator(`[data-action="${action}"]`);
+  const actions = () => page.evaluate(() => window.__widgetActions);
+  const setup = async (classId, event, payload, options = {}) => {
+    await configureEncounter(page, { classId, ...options });
+    await page.evaluate(async ({ event, payload }) => {
+      window.__widgetActions.length = 0;
+      if (event) {
+        const { ClassAbility } = await import('/src/ui/class-ability.js');
+        ClassAbility.onEvent(event, payload);
+      }
+    }, { event, payload });
+  };
+
+  await setup('tactician');
+  await page.evaluate(async () => {
+    const { ClassAbility } = await import('/src/ui/class-ability.js');
+    for (let i = 0; i < 3; i++) ClassAbility.onEvent('dice_used', { type: 'TAC_DEFEND' });
+  });
+  await ability('tact-shield').tap();
+  expect(await actions()).toEqual(['tact-shield']);
+  expect(await page.evaluate(() => Game.player.shield)).toBe(8);
+  await expect(ability('tact-shield')).toBeDisabled();
+
+  await setup('arcanist');
+  // The active glyph moves under a single native button as the wheel cycles.
+  const rotatingGlyph = ability('arc-tap').locator('.ca-glyph[data-idx="1"]');
+  await expect(rotatingGlyph).toHaveClass(/active/);
+  await rotatingGlyph.tap();
+  expect(await actions()).toEqual(['arc-tap']);
+  await expect(widget.locator('.ca-used-label')).toHaveText('USED');
+
+  await setup('sentinel', 'shield_gained', { amount: 18 });
+  await ability('wall-ready').tap();
+  expect(await actions()).toEqual(['wall-ready']);
+  expect(await page.evaluate(async () => (await import('/src/ui/class-ability.js')).ClassAbility.consumeAttackBlock())).toBe(true);
+
+  await setup('summoner', 'minion_summoned', {}, { minions: [] });
+  await ability('plot-0').tap();
+  expect(await actions()).toEqual(['plot-0']);
+  await expect.poll(() => page.evaluate(() => Game.player.minions.length)).toBe(1);
+
+  await setup('bloodstalker', 'damage_taken', { amount: 10 });
+  await ability('tribute-minor').tap();
+  expect(await actions()).toEqual(['tribute-minor']);
+  expect(await page.evaluate(() => Game.player.currentHp)).toBe(95);
+
+  await setup('annihilator', 'heat_add', { amount: 80 }, { hp: 3 });
+  const vent = ability('heat-vent');
+  await page.evaluate(() => { window.__suppressWidgetClicks = false; });
+  await vent.tap();
+  // Deliver the matching compatibility click explicitly as well. Chrome may
+  // omit its own after earlier touch gestures, which is the original bug.
+  await vent.evaluate(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    button.dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true,
+      pointerType: 'touch', clientX: x + width / 2, clientY: y + height / 2 }));
+  });
+  expect(await actions()).toEqual(['heat-vent']);
+  expect(await page.evaluate(() => Game.player.currentHp)).toBe(3);
+  // A keyboard confirmation still works inside the touch click dedupe window.
+  await vent.focus();
+  await vent.press('Enter');
+  expect(await actions()).toEqual(['heat-vent', 'heat-vent']);
+  await expect.poll(() => page.evaluate(() => Game.player.currentHp)).toBe(0);
+});
