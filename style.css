@@ -974,19 +974,18 @@ body.cosmetic-title-centurion h1.title {
  * Day 4 — End-of-turn digest (TurnDigest)
  *
  * Top-centre 2s glass floater. Compact horizontal layout with pip +
- * stat pills. Pointer-events on so a tap can skip it; doesn't block
- * the canvas because it's parked above the safe-area top.
+ * stat pills. It sits below the header inside the portrait shell.
  * ───────────────────────────────────────────────────────────────── */
 .turn-digest {
-    position: fixed;
-    top: max(56px, calc(56px + env(safe-area-inset-top, 0px)));
-    /* Centred horizontally, but constrained to the game-container
-       width so the floater doesn't overflow on a 360-wide phone. */
+    position: absolute;
+    top: max(88px, 18%);
     left: 50%;
     transform: translateX(-50%) translateY(-12px);
-    z-index: 10500;
+    z-index: 7800;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: center;
     gap: 8px;
     padding: 7px 12px;
     max-width: calc(100% - 24px);
@@ -2438,6 +2437,32 @@ body[data-transition-dir] .screen.active {
 }
 .sector-mech-pill:empty { display: none; }
 
+.boss-combat-status {
+    position: absolute;
+    top: 39%;
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100% - 32px);
+    padding: 4px 9px;
+    border: 1px solid rgba(255, 215, 106, 0.65);
+    border-radius: 6px;
+    background: #120e1c;
+    color: #ffe29f;
+    font: 600 var(--text-sm)/1.16 var(--font-main);
+    text-align: center;
+    opacity: 1;
+    transition: opacity 160ms ease;
+    pointer-events: none;
+}
+.boss-combat-status:empty { opacity: 0; }
+.boss-combat-status small { display: block; font-size: 0.8em; }
+body.reality-shift-active .boss-combat-status {
+    border-color: #d693ff;
+    color: #f3d6ff;
+}
+body.reduced-motion .boss-combat-status { transition: none; }
+
 /* Disabled button state (works for both .disabled class and [disabled] attr) */
 .btn.disabled,
 .btn[disabled],
@@ -2987,6 +3012,7 @@ h2 {
 /* HUD & UI */
 #hud { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; z-index: 5; }
 .top-bar {
+    position: relative;
     padding: calc(14px + env(safe-area-inset-top, 0px)) 12px 14px 12px;
     display: flex;
     justify-content: space-between;
@@ -10362,11 +10388,13 @@ body.tutorial-auto-run #tutorial-overlay { background: transparent !important; }
 
 .relic-dropdown {
     position: absolute;
-    top: 120%;
-    right: -50px;
-    width: 280px;
-    max-height: 400px;
+    top: 100%;
+    left: 50%;
+    translate: -50% 0;
+    width: min(280px, calc(100% - 20px));
+    max-height: min(400px, 65cqh);
     overflow-y: auto;
+    overscroll-behavior: contain;
     background: rgba(5, 10, 20, 0.98);
     border: 1px solid var(--neon-blue);
     border-radius: 8px;
@@ -10375,6 +10403,12 @@ body.tutorial-auto-run #tutorial-overlay { background: transparent !important; }
     box-shadow: 0 0 25px rgba(0,0,0,0.9);
     backdrop-filter: blur(10px);
     text-align: center;
+}
+.relic-dropdown h3 {
+    margin: 0 0 10px;
+    border-bottom: 1px solid #333;
+    padding-bottom: 5px;
+    font: 700 var(--text-base)/1.2 var(--font-cyber);
 }
 
 .relic-dropdown.active {
@@ -11332,22 +11366,6 @@ body.breakout-active #tutorial-spotlight { transition: none; }
         box-shadow: 0 0 10px rgba(0, 243, 255, 0.3) !important;
     }
 
-    /* --- MOBILE BANNER FIXES --- */
-    #phase-banner {
-        height: 100px !important; /* Smaller height */
-        top: 40% !important;
-    }
-
-    .banner-text {
-        font-size: 2rem !important; /* Significantly smaller font */
-        letter-spacing: 3px !important;
-    }
-
-    .banner-sub {
-        font-size: 0.8rem !important;
-        letter-spacing: 2px !important;
-    }
-
 }
 
 /* --- TUTORIAL FOCUS HIGHLIGHT --- */
@@ -11380,10 +11398,10 @@ body.breakout-active #tutorial-spotlight { transition: none; }
 /* --- PHASE BANNERS --- */
 #phase-banner {
     position: absolute;
-    top: 35%;
+    top: 40%;
     left: -150%; /* Start off-screen left */
-    width: 120%; /* Reduced width to fit better on PC/Tablet */
-    height: 110px; /* Reduced height by ~30% */
+    width: 120%;
+    padding: clamp(8px, 2.4cqw, 14px) 14%;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -11402,26 +11420,31 @@ body.breakout-active #tutorial-spotlight { transition: none; }
 
 .banner-text {
     font-family: 'Orbitron', sans-serif;
-    font-size: 2.5rem; /* Reduced from 3.5rem */
+    font-size: calc(clamp(1.1rem, 5.7cqw, 2rem) * var(--text-scale-multiplier));
     font-weight: 900;
-    letter-spacing: 4px; /* Reduced from 8px */
+    line-height: 1.2;
+    letter-spacing: 0.08em;
     color: #fff;
     text-shadow: 0 0 20px currentColor;
     transform: skewX(20deg); 
-    white-space: nowrap; 
     text-align: center;
     width: 100%;
+    overflow-wrap: anywhere;
 }
 
 .banner-sub {
     font-family: 'Rajdhani', sans-serif;
-    font-size: 1rem; /* Reduced from 1.2rem */
-    letter-spacing: 3px; /* Reduced from 5px */
+    font-size: var(--text-sm);
+    letter-spacing: 0.08em;
+    line-height: 1.25;
+    text-align: center;
+    overflow-wrap: anywhere;
     color: #fff;
     opacity: 0.8;
     transform: skewX(20deg);
     margin-top: 5px;
 }
+.banner-sub:empty { display: none; }
 
 /* Player Phase Variant */
 #phase-banner.player-phase {
@@ -11469,6 +11492,18 @@ body.breakout-active #tutorial-spotlight { transition: none; }
 #phase-banner.routine-phase .banner-text { font-size: var(--text-base); white-space: normal; }
 #phase-banner.routine-phase .banner-sub { font-size: var(--text-sm); text-align: center; margin-top: 2px; }
 body.reduced-motion #phase-banner.routine-phase { transition: none; }
+
+#phase-banner.routine-phase.compact-notice {
+    top: 13%;
+    left: 50%;
+    width: max-content;
+    max-width: calc(100% - 24px);
+    min-height: 0;
+    padding: 5px 12px;
+    transform: translateX(-50%);
+}
+#phase-banner.routine-phase.compact-notice .banner-text { font-size: var(--text-sm); }
+#phase-banner.routine-phase.compact-notice .banner-sub { display: none; }
 
 /* Keep the turn label in the tutorial's unused footer, below the coaching
    card and the dice. The guide remains readable during the whole turn. */
@@ -14993,21 +15028,11 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
 /* =========================================
    HINT OVERLAY (contextual first-time tooltips)
    ========================================= */
-/* Non-blocking hint overlay — the card sits at the bottom of the viewport
-   but the rest of the screen stays fully interactive. No darkening, no
-   backdrop blur. Only the hint card itself captures pointer events; the
-   wrapper is pass-through so the player can still tap dice / reroll / etc
-   while a hint is visible. GOT IT is the only dismissal path. */
-/* Compact hint toast — replaces the legacy hint-overlay/hint-card
-   modal. Sits as a small chip near the top of the canvas, slides in
-   from above, auto-dismisses after a few seconds. Tap anywhere on
-   the toast to dismiss early. The toast occupies a sliver of the
-   screen (≈54px tall) instead of the half-screen modal the old
-   design used, so first-time-see-X notifications no longer commandeer
-   the play area. */
+/* Keep the combat toolbar clear while a first-time hint is visible.
+   Only the close button receives pointer input. */
 .hint-toast {
     position: absolute;
-    top: 14px;
+    top: max(80px, 13%);
     left: 50%;
     transform: translate(-50%, -28px);
     z-index: 20000;
@@ -15022,8 +15047,7 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
     max-width: min(340px, calc(100% - 28px));
     width: max-content;
     opacity: 0;
-    pointer-events: auto;
-    cursor: pointer;
+    pointer-events: none;
     transition: opacity 200ms ease-out, transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
     font-family: var(--font-cyber);
 }
@@ -15031,9 +15055,25 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
     opacity: 1;
     transform: translate(-50%, 0);
 }
+#game-container:has(.compact-notice.active:not(.exit)) > .hint-toast {
+    transform: translate(-50%, 40px);
+}
+#game-container:has(#relic-dropdown.active) > .hint-toast {
+    opacity: 0;
+    visibility: hidden;
+}
 .hint-toast.hidden {
     display: none;
 }
+.hint-toast .hint-toast-dismiss {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    color: var(--text-primary);
+    font: 1.4rem/1 system-ui, sans-serif;
+}
+.hint-toast.open .hint-toast-dismiss { pointer-events: auto; }
 .hint-toast-icon {
     flex: 0 0 auto;
     width: 22px;
@@ -15070,13 +15110,7 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
     font-size: 0.78rem;
     letter-spacing: 0.01em;
     margin-top: 2px;
-    /* Cap to one or two lines so the chip stays compact even with
-       longer body strings. Overflow is clipped with an ellipsis. */
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    overflow-wrap: anywhere;
 }
 body.reduced-motion .hint-toast {
     transition: opacity 120ms linear;
@@ -18695,13 +18729,11 @@ body.reduced-motion .turn-timer-overlay {
      ::before  full-viewport magenta radial overlay, mix-blend
                screen so the canvas tints rather than darkens.
                Pulses 1.6s.
-     ::after   centred top banner reading REALITY SHIFT ACTIVE
-               with a neon glow.
      #gameCanvas filter: subtle hue rotate + saturation lift on
                high/mid tier so the canvas itself shifts. Skipped
                on body.perf-low to keep the GPU clear.
 
-   Reduced-motion strips the pulse and banner blink but keeps
+   Reduced-motion strips the pulse but keeps
    the overlay tint visible (the colour shift is gameplay
    information, not decoration).
    =========================================================== */
@@ -18718,30 +18750,9 @@ body.reality-shift-active::before {
     mix-blend-mode: screen;
     animation: realityShiftPulse 1.6s ease-in-out infinite;
 }
-body.reality-shift-active::after {
-    content: 'REALITY SHIFT ACTIVE';
-    position: fixed;
-    top: max(14px, env(safe-area-inset-top, 14px));
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 9001;
-    pointer-events: none;
-    font-family: 'Orbitron', 'Audiowide', sans-serif;
-    font-size: 0.95rem;
-    letter-spacing: 0.32em;
-    color: #ffaaff;
-    text-shadow:
-        0 0 12px rgba(188, 19, 254, 0.95),
-        0 0 28px rgba(255, 0, 170, 0.7);
-    animation: realityShiftBanner 1.2s ease-in-out infinite;
-}
 @keyframes realityShiftPulse {
     0%, 100% { opacity: 0.78; }
     50%      { opacity: 1; }
-}
-@keyframes realityShiftBanner {
-    0%, 100% { opacity: 0.7; transform: translateX(-50%) scale(1); }
-    50%      { opacity: 1;   transform: translateX(-50%) scale(1.04); }
 }
 /* Canvas hue shift. Cyan/magenta crosstalk that makes the whole
    playfield read as inverted reality. Skipped under perf-low so
@@ -18750,8 +18761,7 @@ body.reality-shift-active::after {
 body.reality-shift-active:not(.perf-low) #gameCanvas {
     filter: hue-rotate(35deg) saturate(1.15);
 }
-body.reduced-motion.reality-shift-active::before,
-body.reduced-motion.reality-shift-active::after {
+body.reduced-motion.reality-shift-active::before {
     animation: none;
 }
 

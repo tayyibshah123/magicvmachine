@@ -37,20 +37,32 @@
  * gives the underlying screen a moment to settle without moving
  * controls away from their tap targets.
  * ────────────────────────────────────────────────────────── */
-#modal-settings.modal {
-    position: fixed;
+#modal-settings.modal,
+#modal-glossary.modal {
+    --ui-text-multiplier: var(--text-scale-multiplier);
+    position: absolute;
     inset: 0;
     z-index: 9600;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: var(--ui-space-4);
-    padding-top: max(var(--ui-space-4), env(safe-area-inset-top));
-    padding-bottom: max(var(--ui-space-4), env(safe-area-inset-bottom));
+    padding: clamp(8px, 3cqw, 16px);
     background: rgba(2, 4, 10, 0.78);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     pointer-events: auto;
+    overflow: hidden;
+    overflow: clip;
+}
+
+/* Only the dialog's content pane should scroll. Focus and a viewport resize
+   can otherwise scroll the clipped shell and shift the entire panel. */
+#game-container:has(:is(#modal-settings, #modal-glossary).modal:not(.hidden)) {
+    overflow: hidden;
+    overflow: clip;
+}
+#game-container:has(:is(#modal-settings, #modal-glossary).modal:not(.hidden)) > .hint-toast {
+    visibility: hidden;
 }
 /* Centred fall-through — when hidden, no painting at all. */
 #modal-settings.modal.hidden {
@@ -68,14 +80,7 @@
  * ────────────────────────────────────────────────────────── */
 #modal-settings .modal-content.settings-modal {
     width: 100%;
-    max-width: 460px;
-    /* dvh tracks the *visible* viewport on mobile (excludes the address bar
-       when it slides in/out). Was 100vh, which referred to the EXPANDED
-       viewport — on a 360-wide phone with the URL bar showing, the modal
-       could overflow off the bottom and the close button would scroll out
-       of reach. Subtracting both safe-area insets keeps the panel above
-       the home-indicator gesture zone too. */
-    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--ui-space-8));
+    max-height: 100%;
     margin: 0;
     padding: var(--ui-space-5) var(--ui-space-5) var(--ui-space-4);
     background: var(--ui-glass-3);
@@ -87,24 +92,11 @@
     color: var(--ui-text-90);
     /* Neutralise any legacy linear-gradient / heavy outline. */
     background-image: none;
-    /* Internal scrolling — the modal can outgrow viewport on small
-       phones. We hide the body's overflow when the modal opens (no
-       body scroll-lock JS needed). */
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    overflow: hidden;
+    overflow: clip;
     display: flex;
     flex-direction: column;
     gap: var(--ui-space-3);
-    /* Custom scrollbar */
-    scrollbar-width: thin;
-    scrollbar-color: var(--ui-border-strong) transparent;
-}
-#modal-settings .modal-content.settings-modal::-webkit-scrollbar {
-    width: 6px;
-}
-#modal-settings .modal-content.settings-modal::-webkit-scrollbar-thumb {
-    background: var(--ui-border-strong);
-    border-radius: var(--ui-radius-pill);
 }
 
 
@@ -190,11 +182,30 @@
 #modal-settings .settings-body {
     display: flex;
     flex-direction: column;
-    gap: 0;
-    padding: 0;
+    gap: var(--ui-space-2);
+    padding: 0 4px 0 0;
     background: none;
     border: none;
     box-shadow: none;
+}
+#modal-settings .settings-body,
+#modal-glossary .glossary-body {
+    /* One vertical scroll region keeps the close control and categories in reach. */
+    min-height: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ui-border-strong) transparent;
+}
+#modal-settings .settings-tabs,
+#modal-settings #btn-glossary,
+#modal-glossary :is(.modal-glossary-head, .glossary-tabs) {
+    flex-shrink: 0;
+}
+#modal-settings .settings-pane,
+#modal-settings .settings-run-actions {
+    flex-shrink: 0;
 }
 #modal-settings .settings-pane {
     display: none;
@@ -243,7 +254,10 @@
     border-bottom: none;
 }
 #modal-settings .setting-row > label {
+    display: block;
     flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-family: var(--ui-font-body);
     font-size: var(--ui-text-body);
     font-weight: var(--ui-weight-medium);
@@ -451,8 +465,9 @@
 #modal-settings .setting-row.setting-select > select {
     -webkit-appearance: none;
     appearance: none;
-    flex: 0 0 auto;
-    min-width: 140px;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     padding: var(--ui-space-2) var(--ui-space-7) var(--ui-space-2) var(--ui-space-3);
     background: var(--ui-surface-2);
     color: var(--ui-text-90);
@@ -549,6 +564,7 @@
 }
 #modal-settings .setting-confirm-actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--ui-space-2);
 }
@@ -620,9 +636,7 @@
  * sticky-bottom so the buttons stay reachable on long settings
  * panes.
  * ────────────────────────────────────────────────────────── */
-#modal-settings > .modal-content > #btn-glossary,
-#modal-settings > .modal-content > #btn-resume,
-#modal-settings > .modal-content > #btn-quit {
+#modal-settings :is(#btn-glossary, #btn-quit) {
     width: 100%;
     margin: 0;
     padding: var(--ui-space-3) var(--ui-space-4);
@@ -644,51 +658,16 @@
     box-shadow: var(--ui-elev-1), var(--ui-inset-highlight);
 }
 /* QUICK RULES — ghost (low emphasis tertiary). */
-#modal-settings > .modal-content > #btn-glossary {
+#modal-settings #btn-glossary {
     background: transparent;
     border-color: var(--ui-border-base);
     color: var(--ui-text-70);
     box-shadow: none;
 }
-#modal-settings > .modal-content > #btn-glossary:hover {
+#modal-settings #btn-glossary:hover {
     background: rgba(255, 255, 255, 0.06);
     color: var(--ui-text-90);
     border-color: var(--ui-border-strong);
-}
-/* RESUME — primary brand. The hero CTA of the modal. */
-#modal-settings > .modal-content > #btn-resume {
-    background: var(--ui-brand);
-    color: var(--ui-text-on-brand);
-    border-color: transparent;
-    box-shadow: var(--ui-elev-2), var(--ui-glow-brand);
-    font-weight: var(--ui-weight-bold);
-}
-#modal-settings > .modal-content > #btn-resume:hover {
-    background: #5fdfff;
-    box-shadow: var(--ui-elev-3), 0 0 16px rgba(74, 216, 255, 0.55);
-    transform: translateY(-1px);
-}
-#modal-settings > .modal-content > #btn-resume:active {
-    transform: translateY(0) scale(0.985);
-}
-/* ABORT RUN — destructive (paired with primary). */
-#modal-settings > .modal-content > #btn-quit {
-    background: rgba(46, 12, 24, 0.72);
-    color: #ffd0d8;
-    border-color: var(--ui-border-alert);
-}
-#modal-settings > .modal-content > #btn-quit:hover {
-    background: rgba(64, 16, 32, 0.85);
-    border-color: rgba(255, 93, 122, 0.7);
-    box-shadow: var(--ui-elev-2), var(--ui-glow-alert);
-}
-#modal-settings > .modal-content > #btn-quit:active {
-    transform: scale(0.985);
-}
-/* The legacy markup has a `.spacer` between the buttons and the
-   panes. Hide it inside our v2 modal — our flex gap handles spacing. */
-#modal-settings > .modal-content > .spacer {
-    display: none;
 }
 
 
@@ -700,18 +679,7 @@
  * tabs to match the settings modal language.
  * ────────────────────────────────────────────────────────── */
 #modal-glossary.modal {
-    position: fixed;
-    inset: 0;
     z-index: 9601;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: var(--ui-space-4);
-    padding-top: max(var(--ui-space-4), env(safe-area-inset-top));
-    padding-bottom: max(var(--ui-space-4), env(safe-area-inset-bottom));
-    background: rgba(2, 4, 10, 0.78);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
 }
 #modal-glossary.modal.hidden { display: none; }
 
@@ -759,11 +727,7 @@ body.reduced-motion #modal-glossary .modal-glossary {
 
 #modal-glossary .modal-content.modal-glossary {
     width: 100%;
-    max-width: 520px;
-    /* dvh + safe-area insets — vh ignores the iOS URL bar shrink so
-       the modal overflowed the visible viewport on phones. dvh
-       reflects the live viewport height. */
-    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--ui-space-8));
+    max-height: 100%;
     margin: 0;
     padding: var(--ui-space-5);
     background: var(--ui-glass-3);
@@ -774,8 +738,8 @@ body.reduced-motion #modal-glossary .modal-glossary {
     -webkit-backdrop-filter: blur(var(--ui-blur-lg));
     color: var(--ui-text-90);
     background-image: none;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    overflow: hidden;
+    overflow: clip;
     display: flex;
     flex-direction: column;
     gap: var(--ui-space-3);
@@ -790,7 +754,8 @@ body.reduced-motion #modal-glossary .modal-glossary {
     margin: 0;
     font-family: var(--ui-font-display);
     font-weight: var(--ui-weight-bold);
-    font-size: var(--ui-text-title);
+    font-size: calc(clamp(1rem, 5.6cqw, 1.5rem) * var(--text-scale-multiplier));
+    overflow-wrap: anywhere;
     letter-spacing: var(--ui-tracking-tight);
     color: var(--ui-text-100);
     text-shadow: 0 0 12px rgba(74, 216, 255, 0.32);
@@ -800,8 +765,9 @@ body.reduced-motion #modal-glossary .modal-glossary {
     -webkit-text-fill-color: var(--ui-text-100);
 }
 #modal-glossary .btn-icon {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
     padding: 0;
     background: transparent;
     border: 1px solid var(--ui-border-base);

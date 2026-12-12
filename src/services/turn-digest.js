@@ -32,7 +32,7 @@ function perfLow() {
 }
 
 function ensureHost() {
-    if (host) return host;
+    if (host?.isConnected) return host;
     const el = document.createElement('div');
     el.className = 'turn-digest hidden';
     el.setAttribute('role', 'status');
@@ -46,7 +46,7 @@ function ensureHost() {
     `;
     // Tap anywhere on the floater to skip out early.
     el.addEventListener('click', () => TurnDigest.dismiss());
-    document.body.appendChild(el);
+    (document.getElementById('game-container') || document.body).appendChild(el);
     host = el;
     return el;
 }

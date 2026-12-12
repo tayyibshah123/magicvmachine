@@ -6,6 +6,7 @@
 // Content is data-driven so designers can add/tweak hints without touching
 // game code.
 
+import { STATE } from '../constants.js';
 import { Analytics } from './analytics.js';
 
 const STORAGE_KEY = 'mvm_hints_seen';
@@ -43,7 +44,8 @@ const HINTS = {
 
     // Class-ability tutorial stubs — fire the first time each class's widget
     // becomes actionable so players learn the beat without reading a wiki.
-    first_tactic_ready:    { title: "TACTIC READY",   body: "Tap the widget. Pick a bonus." },
+    first_volley:         { title: "VOLLEY",         body: "Drag SPECIAL onto the enemy for a free attack and +1 reroll next turn." },
+    first_tactic_ready:   { title: "COMMAND TRACK READY", body: "Spend the three lights on a reroll, Shield or a stronger attack." },
     first_overheat_yellow: { title: "YELLOW ZONE",    body: "Tap to vent for ×1.4 damage." },
     first_overheat_red:    { title: "RED ZONE",       body: "Tap to blast 20 DMG + 5 self." },
     first_blood_pool:      { title: "BLOOD POOL",     body: "Tribute blood for a bonus." },
@@ -138,8 +140,22 @@ export const Hints = {
             && !document.getElementById('onboarding-overlay');
     },
 
+    _appliesHere(id) {
+        if (id !== 'first_volley' && id !== 'first_tactic_ready') return true;
+        const game = globalThis.window?.Game;
+        if (game?.currentState !== STATE.COMBAT) return false;
+        if (id === 'first_tactic_ready') return game.player?.classId === 'tactician'
+            && !!document.querySelector('#class-ability-widget.ready:not(.hidden)');
+        return game._firstCampaignStage?.() === 'special-die'
+            && game.dicePool?.some(die => die.type === 'SIGNATURE' && !die.used);
+    },
+
     resume() {
-        if (this._active && !this._closing && !this._canShow()) this._dismiss(false);
+        if (this._queue.some(id => !this._appliesHere(id))) {
+            this._queue = this._queue.filter(id => this._appliesHere(id));
+            this._persistPending();
+        }
+        if (this._active && !this._closing && (!this._canShow() || !this._appliesHere(this._activeId))) this._dismiss(false);
         else if (!this._active && this._canShow()) this._showNext();
     },
 
@@ -150,10 +166,24 @@ export const Hints = {
         if (!HINTS[id]) return;
         // Suppressed teaching stays eligible for the next relevant action;
         // do not drain a backlog of obsolete combat tips onto the first map.
-        if (!this._canShow()) return;
-        if (this._activeId !== id && !this._queue.includes(id)) this._queue.push(id);
+        if (!this._appliesHere(id)) return;
+        if (!this._canShow() && (id !== 'first_volley' || !document.getElementById('intro-overlay')
+            || globalThis.window?.Game?.tutorialHintsEnabled === false)) return;
+        if (this._activeId !== id && !this._queue.includes(id)) {
+            if (id === 'first_volley' || id === 'first_tactic_ready') this._queue.unshift(id);
+            else this._queue.push(id);
+        }
         this._persistPending();
         this.resume();
+    },
+
+    acknowledge(id) {
+        if (this._activeId === id && !this._closing) { this._dismiss(true); return; }
+        if (!this._queue.includes(id)) return;
+        this._queue = this._queue.filter(pending => pending !== id);
+        this._seen.add(id);
+        writeSeen(this._seen);
+        this._persistPending();
     },
 
     // Clear a seen flag (useful for re-tutorial setting).
@@ -183,25 +213,27 @@ export const Hints = {
     _render(hint) {
         // Lazy-create the overlay root. Compact toast-style: title +
         // single-line body in a small chip, top-anchored, auto-dismissing
-        // after a few seconds. Tap to dismiss early. The previous design
+        // after a few seconds. A close button can dismiss it early. The previous design
         // was a centred full-width modal with a GOT IT button which
         // commandeered half the screen the moment a player ran into a
         // new mechanic mid-combat — too disruptive.
         if (!this._root) {
             this._root = document.createElement('div');
             this._root.className = 'hint-toast hidden';
+            this._root.setAttribute('role', 'status');
             this._root.innerHTML = `
                 <div class="hint-toast-icon">!</div>
                 <div class="hint-toast-text">
                     <div class="hint-toast-title"></div>
                     <div class="hint-toast-body"></div>
                 </div>
+                <button class="hint-toast-dismiss btn-icon" type="button" aria-label="Dismiss hint">×</button>
             `;
             // Anchor to the game container so the toast stays inside
             // the mobile-shaped canvas frame.
             const parent = document.getElementById('game-container') || document.body;
             parent.appendChild(this._root);
-            this._root.addEventListener('click', () => this._dismiss(true));
+            this._root.querySelector('.hint-toast-dismiss').addEventListener('click', () => this._dismiss(true));
         }
         this._root.querySelector('.hint-toast-title').textContent = hint.title;
         this._root.querySelector('.hint-toast-body').textContent = hint.body;
@@ -224,7 +256,7 @@ export const Hints = {
         if (id && acknowledged) {
             this._seen.add(id);
             writeSeen(this._seen);
-        } else if (id && !this._queue.includes(id)) this._queue.unshift(id);
+        } else if (id && this._appliesHere(id) && !this._queue.includes(id)) this._queue.unshift(id);
         this._activeId = null;
         this._persistPending();
         this._root.classList.remove('open');

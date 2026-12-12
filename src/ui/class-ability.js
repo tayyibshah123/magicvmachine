@@ -222,7 +222,11 @@ export const ClassAbility = {
                     ParticleSys.createTacticianBurst(Game.player.x, Game.player.y - 40);
                     AudioMgr.playSound('beam');
                 }
-                Hints.trigger && Hints.trigger('first_tactic_ready');
+                const lesson = Game._firstCampaignStage?.();
+                if (lesson !== 'first-fight' && lesson !== 'special-die') {
+                    this.render();
+                    Hints.trigger && Hints.trigger('first_tactic_ready');
+                }
             }
         }
         // Summoner: player-minion SUMMON or UPGRADE (from any source — MINION
@@ -458,16 +462,13 @@ export const ClassAbility = {
         return false;
     },
 
-    // Fired when the widget area is tapped. The widget figures out what was clicked.
-    _onClick(e) {
+    _onClick(e, button) {
         if (!state || !classId) return;
-        const t = e.target.closest('[data-action]');
-        if (!t) return;
-        const action = t.dataset.action;
+        const action = button.dataset.action;
         e.preventDefault(); e.stopPropagation();
         if (AudioMgr.ctx && AudioMgr.ctx.state === 'suspended') AudioMgr.ctx.resume();
         AudioMgr.playSound('click');
-        const result = this._activate(action, t);
+        const result = this._activate(action, button);
         if (result && typeof result.catch === 'function') {
             result.catch(error => Game._recoverFromCombatError('class ability', error, false));
         }
@@ -523,6 +524,7 @@ export const ClassAbility = {
                     ParticleSys.createFloatingText(p.x, p.y - 80, "ATTACK PRIMED", "#00f3ff");
                 } else return;
                 state.pips = 0;
+                Hints.acknowledge('first_tactic_ready');
                 // Class rework: drawOnPipSpend — every 3-pip spend adds an
                 // extra die to next turn's hand. Capped at +3 so a player who
                 // cascades multiple pip-spends in a single turn can't inflate
@@ -895,9 +897,11 @@ export const ClassAbility = {
         el.style.setProperty('--ability-color', color);
         el.className = 'class-ability ca-' + (classId || 'none');
         el.innerHTML = this._templateFor(classId);
-        // Delegated click (touch → synthetic click, matching attachButtonEvent pattern)
-        el.onclick = (e) => this._onClick(e);
-        el.addEventListener('touchstart', (e) => { e.stopPropagation(); }, { passive: true });
+        for (const button of el.querySelectorAll('button[data-action]')) {
+            button.addEventListener('touchstart', event => { event.stopPropagation(); }, { passive: true });
+            button.onclick = event => this._onClick(event, button);
+            Game._bindCombatButtonTouch(button);
+        }
         // Cache the per-widget node refs once at build time. Renderers used
         // to call `el.querySelectorAll('.ca-pip')` (and friends) on every
         // event tick — Sentinel's plate buffer alone fires shield_gained
