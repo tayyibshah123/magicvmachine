@@ -426,7 +426,8 @@ const Game = {
         // Listen on every gesture type we might see (including pointerdown and
         // keydown for keyboard users) so the first interaction unlocks no
         // matter where the user taps.
-        const unlockAudio = () => {
+        const unlockAudio = event => {
+            if (event.target?.closest?.('#sw-update-banner')) return;
             // AudioMgr.init() is intentionally on the gesture stack — the
             // 1-sample silent buffer + ctx.resume() inside it must fire
             // synchronously for iOS / Brave-iOS to treat the context as

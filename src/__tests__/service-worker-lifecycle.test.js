@@ -162,9 +162,9 @@ describe('browser service-worker lifecycle', () => {
         finishInstallingWorker();
 
         document.getElementById('btn-sw-refresh').click();
+        expect(registration.waiting.postMessage).toHaveBeenCalledTimes(1);
         await vi.advanceTimersByTimeAsync(1000);
         expect(reload).not.toHaveBeenCalled();
-        document.getElementById('btn-sw-refresh').click();
         expect(registration.waiting.postMessage).toHaveBeenCalledTimes(2);
 
         const replacement = Object.assign(new EventTarget(), { state: 'activating' });

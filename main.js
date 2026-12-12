@@ -287,8 +287,23 @@ function showUpdateBanner(reg) {
         updateBannerTimeout = setTimeout(() => banner.classList.add('hidden'), 240);
     };
     clearTimeout(updateBannerTimeout);
-    if (refreshBtn) refreshBtn.onclick = () => {
-        try { reg.waiting?.postMessage({ type: 'SKIP_WAITING' }); } catch (_) {}
+    if (refreshBtn) refreshBtn.onclick = async () => {
+        // The registration's waiting slot can lag the installing worker's
+        // statechange. Read it again if Refresh arrived during that handoff.
+        const getWaiting = async () => {
+            try { return (await navigator.serviceWorker.getRegistration())?.waiting; } catch (_) { return null; }
+        };
+        const waiting = reg.waiting || await getWaiting();
+        if (!waiting) return;
+        const requestActivation = () => {
+            try { waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (_) {}
+        };
+        requestActivation();
+        // An installed worker can have been stopped by the browser. Retry
+        // its activation message instead of reloading the still-old shell.
+        setTimeout(async () => {
+            if (reg.waiting === waiting || await getWaiting() === waiting) requestActivation();
+        }, 600);
     };
     if (dismissBtn) dismissBtn.onclick = onDismiss;
 }

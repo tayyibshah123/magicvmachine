@@ -190,7 +190,11 @@ test('a real worker update refreshes once and preserves a representative saved r
         await expect.poll(() => page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration()).waiting))).toBe(true);
         expect(navigations).toHaveLength(1);
         const navigation = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
-        await page.locator('#btn-sw-refresh').click();
+        await page.locator('#btn-sw-refresh').tap();
+        await expect.poll(() => page.evaluate(async () => {
+            const reg = await navigator.serviceWorker.getRegistration();
+            return { waiting: reg.waiting?.state || null, active: reg.active?.state, controller: navigator.serviceWorker.controller?.state };
+        }), { message: 'the Refresh action asks the waiting worker to activate' }).toMatchObject({ waiting: null });
         await page.waitForTimeout(1000);
         expect(navigations, 'refresh waits for the replacement worker to activate').toHaveLength(1);
         await navigation;
@@ -199,7 +203,7 @@ test('a real worker update refreshes once and preserves a representative saved r
         await expect.poll(() => page.evaluate(async () => (await import('/src/version.js')).APP_VERSION)).toMatch(/-qa-update$/);
         await expect.poll(async () => (await cacheSnapshot(page)).some(cache => cache.name.endsWith('-qa-update'))).toBe(true);
         await page.waitForTimeout(1200);
-        expect(navigations, 'worker takeover and the fallback must share one refresh').toHaveLength(2);
+        expect(navigations, 'worker takeover must refresh only once').toHaveLength(2);
         expect(await page.evaluate(() => localStorage.getItem('mvm_qa_pwa_seed_count'))).toBe('1');
         expect(await readProfile(page)).toEqual(before);
         await testInfo.attach('pwa-cache-after-update', { body: JSON.stringify(await cacheSnapshot(page), null, 2), contentType: 'application/json' });
