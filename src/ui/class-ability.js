@@ -945,6 +945,11 @@ export const ClassAbility = {
         }
     },
 
+    getArcanistAbilitySummary() {
+        const cfg = CFG.arcanist;
+        return `Tap the lit glyph once per turn. The glyph changes every ${cfg.cycleMs / 1000}s. Fire deals ${cfg.fireDmg} base damage. Ice grants ${cfg.iceShield} shield plus ${cfg.iceShieldPerMana} per mana held and applies Weak for ${cfg.iceWeakTurns} turn. Lightning grants +${cfg.lightningRerolls} reroll.`;
+    },
+
     _glyphDescriptions() {
         const cfg = CFG.arcanist;
         const mana = Game?.player?.mana || 0;

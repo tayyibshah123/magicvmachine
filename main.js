@@ -1,6 +1,7 @@
 // Install the edition's storage view before any game module reads its profile.
 import './src/services/edition-storage.js';
 import { Game } from './src/game.js';
+import { AudioMgr } from './src/audio.js';
 import { STATE } from './src/constants.js';
 import { Analytics } from './src/services/analytics.js';
 import { Perf } from './src/services/perf.js';
@@ -181,11 +182,12 @@ if (document.readyState === 'loading') {
 //   3. When the installing worker reaches `installed` AND there's an
 //      existing controller (i.e., this is an UPDATE, not a fresh
 //      install), show the #sw-update-banner
-//   4. Refresh button posts SKIP_WAITING + reloads the page
+//   4. Refresh button asks the waiting worker to activate
 //   5. controllerchange ignores the first worker claiming this page,
 //      then reloads when an existing worker is replaced (including
 //      updates triggered by another tab) to keep code in sync
 let reloadingForServiceWorkerUpdate = false;
+let updateBannerTimeout;
 const ownWorkerUrl = new URL('./service-worker.js', import.meta.url).href;
 function isOwnController(controller) {
     // A first visit to /guided/ can initially be controlled by Stable's
@@ -194,10 +196,9 @@ function isOwnController(controller) {
     return !!controller && (!controller.scriptURL || controller.scriptURL === ownWorkerUrl);
 }
 function reloadForServiceWorkerUpdate() {
-    // The activation event and Refresh's fallback can arrive in either
-    // order. They must share a guard so one update only reloads once.
     if (reloadingForServiceWorkerUpdate) return;
     reloadingForServiceWorkerUpdate = true;
+    clearTimeout(updateBannerTimeout);
     window.location.reload();
 }
 
@@ -207,6 +208,7 @@ if ('serviceWorker' in navigator) {
             // A browser can disable registration while exposing the API.
             if (!reg) return;
             OfflineAudio.start(reg);
+            if (reg.waiting && isOwnController(navigator.serviceWorker.controller)) showUpdateBanner(reg);
             // An existing Guided installation needs its own retirement update.
             const retiredScope = new URL('guided/', import.meta.url).href;
             navigator.serviceWorker.getRegistration?.(retiredScope).then(retired => {
@@ -256,9 +258,19 @@ if ('serviceWorker' in navigator) {
         navigator.serviceWorker.addEventListener('controllerchange', () => {
             const previousController = currentController;
             currentController = navigator.serviceWorker.controller;
-            if (!isOwnController(previousController) || !currentController
+            if (!isOwnController(previousController) || !isOwnController(currentController)
                 || previousController === currentController) return;
-            reloadForServiceWorkerUpdate();
+            const replacement = currentController;
+            const finishTakeover = () => {
+                if (replacement.state === 'activated') {
+                    replacement.removeEventListener('statechange', finishTakeover);
+                    if (navigator.serviceWorker.controller === replacement) reloadForServiceWorkerUpdate();
+                } else if (replacement.state === 'redundant') {
+                    replacement.removeEventListener('statechange', finishTakeover);
+                }
+            };
+            replacement.addEventListener('statechange', finishTakeover);
+            finishTakeover();
         });
     });
 }
@@ -270,22 +282,31 @@ function showUpdateBanner(reg) {
     requestAnimationFrame(() => banner.classList.add('active'));
     const refreshBtn = document.getElementById('btn-sw-refresh');
     const dismissBtn = document.getElementById('btn-sw-dismiss');
-    const onRefresh = () => {
-        // Tell the waiting SW to take over. Once it does,
-        // controllerchange fires and the page reloads.
-        if (reg && reg.waiting) {
-            try { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (_) {}
-        }
-        // Fallback: if the SW didn't respond, force a reload after
-        // a short window so the player isn't stuck staring at the
-        // banner.
-        setTimeout(reloadForServiceWorkerUpdate, 600);
-    };
     const onDismiss = () => {
         banner.classList.remove('active');
-        setTimeout(() => banner.classList.add('hidden'), 240);
+        clearTimeout(updateBannerTimeout);
+        updateBannerTimeout = setTimeout(() => banner.classList.add('hidden'), 240);
     };
-    if (refreshBtn) refreshBtn.addEventListener('click', onRefresh, { once: true });
-    if (dismissBtn) dismissBtn.addEventListener('click', onDismiss, { once: true });
+    clearTimeout(updateBannerTimeout);
+    if (refreshBtn) refreshBtn.onclick = async () => {
+        // The registration's waiting slot can lag the installing worker's
+        // statechange. Read it again if Refresh arrived during that handoff.
+        const getWaiting = async () => {
+            try { return (await navigator.serviceWorker.getRegistration())?.waiting; } catch (_) { return null; }
+        };
+        const waiting = reg.waiting || await getWaiting();
+        if (!waiting) return;
+        AudioMgr.releaseMusicForUpdate();
+        const requestActivation = () => {
+            try { waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (_) {}
+        };
+        requestActivation();
+        // An installed worker can have been stopped by the browser. Retry
+        // its activation message instead of reloading the still-old shell.
+        setTimeout(async () => {
+            if (reg.waiting === waiting || await getWaiting() === waiting) requestActivation();
+        }, 600);
+    };
+    if (dismissBtn) dismissBtn.onclick = onDismiss;
 }
 

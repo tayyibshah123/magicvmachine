@@ -426,7 +426,8 @@ const Game = {
         // Listen on every gesture type we might see (including pointerdown and
         // keydown for keyboard users) so the first interaction unlocks no
         // matter where the user taps.
-        const unlockAudio = () => {
+        const unlockAudio = event => {
+            if (event.target?.closest?.('#sw-update-banner')) return;
             // AudioMgr.init() is intentionally on the gesture stack — the
             // 1-sample silent buffer + ctx.resume() inside it must fire
             // synchronously for iOS / Brave-iOS to treat the context as
@@ -2189,7 +2190,7 @@ startDrag(e, die, el) {
         // 1. Prevent default browser behavior (scrolling/zooming)
         if (e.cancelable) e.preventDefault();
         
-        if (die.used || this.qte.active) return;
+        if (die.used || die.archived || this.qte.active) return;
 
         // 2. FAILSAFE: If a previous drag got stuck, clean it up now.
         this._cancelDrag();
@@ -2264,7 +2265,7 @@ startDrag(e, die, el) {
     _canSelectDie(die) {
         // Locking a useful die is free, even when its eventual reroll will
         // cost HP or use a class token. Only rerollDice commits that cost.
-        return !!die && !die.used && (!this._stagedOnboarding || (!this.inputLocked && !this.qte?.active
+        return !!die && !die.used && !die.archived && (!this._stagedOnboarding || (!this.inputLocked && !this.qte?.active
             && !this._endTurnRunning && this._combatActionDepth === 0 && !this.paused && !document.hidden
             && !this._isCombatHelpOpen() && this._rerollTimeout == null && Breakout.canSelectDie(die)));
     },
@@ -5671,7 +5672,7 @@ startQTE(type, x, y, callback, opts) {
             description: "A mana-rich caster whose payoff lives entirely on the player's timing.",
             style: "Big mana economy, glyph-wheel rhythm, punishes panic taps.",
             minion: "Mana Wisp. Grants +1 mana on the turn after it dies.",
-            ability: "Glyph Wheel cycles Fire, Ice, Lightning every 0.7s. Tap when the glyph you want is lit. Fire: 12 damage. Ice: 5 shield plus Weak. Lightning: +1 reroll. Once per turn.",
+            ability: ClassAbility.getArcanistAbilitySummary(),
             attack: "Spark, Hex, Rite. Arcane bolt that refunds mana and applies Weak at higher tiers.",
             combo:  "CONVERGENCE (3 MANA dice). Instantly gain +2 mana at climax.",
             difficulty: 3,
@@ -9132,11 +9133,14 @@ triggerSystemCrash() {
             const statusText = boss._bolsterDamageMult ? 'Next Sweep ×2' : `Bolster in ${bolster}`;
             text = `${mechs ? statusText : 'Bolster offline'} · Recompile in ${recompile}`;
             if (mechs) hint = 'Target the Mechs';
+        } else if ((boss?.name === 'TESSERACT PRIME' || boss?.name === 'THE ARCHIVIST') && this.player?.hasEffect('reality_shift')) {
+            text = 'Reality Shift';
+            if (this.player.classId === 'summoner') hint = 'Use DEFEND. MANA harms your side.';
+            else if (this.player.classId === 'bloodstalker') hint = 'DEFEND hurts. MANA can cost HP.';
+            else hint = 'Hold attacks and healing.';
         } else if (boss?.name === 'TESSERACT PRIME' && boss.minionRoster) {
             const fragments = boss.minionRoster.count();
-            const shifted = this.player?.hasEffect('reality_shift');
-            if (shifted) text = 'Reality Shift · Guard or gain Mana';
-            else if (fragments) text = `Core protected · ${fragments} fragment${fragments === 1 ? '' : 's'}`;
+            if (fragments) text = `Core protected · ${fragments} fragment${fragments === 1 ? '' : 's'}`;
             else if (boss._fragmentResummonAt > 0) {
                 const turns = Math.max(1, boss._fragmentResummonAt - this.turnCount + 1);
                 text = `Core exposed · Fragments return in ${turns}`;
@@ -9148,8 +9152,6 @@ triggerSystemCrash() {
             const drones = boss.minionRoster.count();
             text = `${drones} Hive Drone${drones === 1 ? '' : 's'} active`;
             if (boss.showIntent !== false && boss.nextIntents?.some(move => move.type === 'summon_hive')) hint = 'Hive Surge queued';
-        } else if (boss?.name === 'THE ARCHIVIST' && this.player?.hasEffect('reality_shift')) {
-            text = 'Reality Shift · Use Mana or a defence that cannot heal';
         }
         if ((status.firstChild?.textContent || '') !== text || (status.lastElementChild?.textContent || '') !== hint) {
             status.textContent = text;
@@ -17512,9 +17514,10 @@ async startTurn() {
         const launchY = (typeof sy === 'number') ? sy : bomb.y;
         const launchSource = { x: launchX, y: launchY };
         const targets = [enemy, ...this._enemyMinions()];
+        const damage = bomb.level >= 2 && bomb.currentHp <= 0 ? 15 : 10;
         return this._runCombatAction(() => {
             targets.forEach(target => {
-                if (target && target.currentHp > 0) target.takeDamage(10);
+                if (target && target.currentHp > 0) target.takeDamage(damage);
             });
             if (enemy === this.enemy) this._cullEnemyMinions();
         }, current => this._presentCombatHits('bomb_missile', launchSource, enemy, 1, current));
@@ -17897,19 +17900,19 @@ async startTurn() {
             });
         }
 
-        // Archivist — seal every die that matches the type the boss archived
+        // Archivist — lock every die that matches the type the boss archived
         // last turn. The flag is consumed (one-turn lockout) so the player
         // gets the die back on the following turn, but the boss can stack
         // archives on consecutive turns by re-archiving fresh plays.
         if (this.player && this.player._archivedDieType) {
             const sealType = this.player._archivedDieType;
-            let sealedCount = 0;
+            let archivedCount = 0;
             this.dicePool.forEach(d => {
-                if (d.type === sealType) { d.sealed = true; sealedCount++; }
+                if (d.type === sealType) { d.archived = true; archivedCount++; }
             });
-            if (sealedCount > 0) {
+            if (archivedCount > 0) {
                 ParticleSys.createFloatingText(this.player.x, this.player.y - 130,
-                    `ARCHIVED. ${sealedCount} DIE LOCKED`, '#ffd76a');
+                    `ARCHIVED. ${archivedCount} ${archivedCount === 1 ? 'DIE' : 'DICE'} LOCKED`, '#ffd76a');
             }
             this.player._archivedDieType = null;
         }
@@ -17942,11 +17945,12 @@ async startTurn() {
 
         const bySlot = { attack: [], defend: [], mana: [], minion: [] };
         for (const d of this.dicePool) {
-            const slot = Game._dieSlot(d.type);
-            if (slot && bySlot[slot]) bySlot[slot].push(d.id);
             // Clear last-roll's Tactician's Eye flag so a reroll that
             // breaks the matching-slot pair correctly drops the buff.
             d._tacticiansEye = false;
+            if (d.archived) continue;
+            const slot = Game._dieSlot(d.type);
+            if (slot && bySlot[slot]) bySlot[slot].push(d.id);
         }
         // Module: TACTICIAN'S EYE — every die rolled with a matching-
         // slot peer (2+ same slot) earns a +2 effect bonus. Set a flag
@@ -17954,6 +17958,7 @@ async startTurn() {
         // read. No-op when the player doesn't own the module.
         if (this.player && this.player.hasRelic && this.player.hasRelic('tacticians_eye')) {
             for (const d of this.dicePool) {
+                if (d.archived) continue;
                 const slot = Game._dieSlot(d.type);
                 if (slot && bySlot[slot] && bySlot[slot].length >= 2) {
                     d._tacticiansEye = true;
@@ -18276,7 +18281,7 @@ async startTurn() {
 
     _updateRelentlessDice() {
         const ready = this._isRelentlessAttack((this.attacksThisTurn || 0) + 1);
-        for (const die of document.querySelectorAll('#dice-container .die[data-slot="attack"]:not(.used):not(.die-sealed)')) {
+        for (const die of document.querySelectorAll('#dice-container .die[data-slot="attack"]:not(.used):not(.die-sealed):not(.die-archived)')) {
             die.classList.toggle('die-relentless', ready);
         }
     },
@@ -18293,7 +18298,7 @@ async startTurn() {
             if (chainHits > 1) desc = desc.replace(/at \d+ DMG each/, `at ${power} DMG each`);
             const valueLabel = chainHits > 1 ? `${power} per hit · up to ${chainHits} hits` : power;
             desc += `\n\n<strong style="color:#ffd700;">POWER BEFORE TIMING: ${valueLabel}</strong>`;
-            if (data.slot === 'attack' && !die.used && !die.sealed && this._isRelentlessAttack((this.attacksThisTurn || 0) + 1)) {
+            if (data.slot === 'attack' && !die.used && !die.sealed && !die.archived && this._isRelentlessAttack((this.attacksThisTurn || 0) + 1)) {
                 desc += '\n<strong>Relentless:</strong> Your next Attack deals triple damage.';
             }
             if (target?.minionRoster?.shouldGateBossDamage()) desc += '\nInvulnerable while its fragments live. Target fragments first.';
@@ -18351,7 +18356,7 @@ async startTurn() {
             const upgradeData = DICE_UPGRADES[die.type];
 
             // Affordability: visually dim the die if player cannot pay (Phase 4c).
-            const unaffordable = !die.used && data.cost > 0 && this.player && this.player.mana < data.cost;
+            const unaffordable = !die.used && !die.archived && data.cost > 0 && this.player && this.player.mana < data.cost;
 
             // Crescent arc slot
             const slot = document.createElement('div');
@@ -18378,7 +18383,7 @@ async startTurn() {
             }
 
             const el = document.createElement('div');
-            el.className = `die die-entering ${die.selected ? 'selected' : ''} ${die.used ? 'used' : ''} ${die.sealed ? 'die-sealed' : ''} ${unaffordable ? 'die--unaffordable' : ''} ${comboColor ? 'die-combo' : ''}`;
+            el.className = `die die-entering ${die.selected ? 'selected' : ''} ${die.used ? 'used' : ''} ${die.sealed && !die.archived ? 'die-sealed' : ''} ${die.archived ? 'die-archived' : ''} ${unaffordable ? 'die--unaffordable' : ''} ${comboColor ? 'die-combo' : ''}`;
             if (comboColor) el.style.setProperty('--combo-color', comboColor);
             // Trigger transition from die-entering → resting state with a small stagger.
             setTimeout(() => el.classList.remove('die-entering'), 30 + idx * 70);
@@ -18449,7 +18454,16 @@ async startTurn() {
                 el.style.setProperty('--class-color', data.color);
             }
 
-            if(!die.used) {
+            if (die.archived) {
+                el.dataset.dieId = String(die.id);
+                el.setAttribute('role', 'button');
+                el.setAttribute('aria-disabled', 'true');
+                el.setAttribute('aria-label', `${this._friendlyDieName(die.type)}, archived for this turn`);
+                const badge = document.createElement('span');
+                badge.className = 'die-archive-label';
+                badge.textContent = 'Archived';
+                el.appendChild(badge);
+            } else if (!die.used) {
                 el.onpointerdown = (e) => this.startDrag(e, die, el);
                 el.tabIndex = 0;
                 el.setAttribute('role', 'button');
@@ -18522,7 +18536,7 @@ async startTurn() {
         // pulse on presence of any QTE token.
         const badge = document.getElementById('reroll-badge');
         if (badge) {
-            const unused = this.dicePool.filter(d => !d.used);
+            const unused = this.dicePool.filter(d => !d.used && !d.sealed && !d.archived);
             const willReroll = unused.filter(d => !d.selected).length || unused.length;
             const isAnnihilator = this.player && this.player.classId === 'annihilator';
             const qteTokens = isAnnihilator ? (this.player.qteRerolls || 0) : 0;
@@ -18545,7 +18559,7 @@ async startTurn() {
         if (btnEnd && this.player) {
             const mana = this.player.mana || 0;
             const playable = this.dicePool.some(d => {
-                if (d.used) return false;
+                if (d.used || d.archived) return false;
                 const cost = (DICE_TYPES[d.type] && DICE_TYPES[d.type].cost) || 0;
                 return mana >= cost;
             });
@@ -18733,7 +18747,7 @@ async startTurn() {
         // An invalid self-drop can still land on a living ally. Reject every
         // die while the player is dead, before any cost or HP floor can run.
         if (stopForPlayerDeath()) return;
-        if(die.used) return;
+        if (die.used || die.archived) return;
         const data = DICE_TYPES[die.type];
         const isUpgraded = this.player.hasDiceUpgrade(die.type);
         if (this._stagedOnboarding) {
@@ -19332,9 +19346,10 @@ async startTurn() {
                         // wrote currentHp directly and silently bypassed it.
                         const healAmt = isUpgraded ? 5 : 3;
                         const before = this.player.currentHp;
+                        const inverted = this.player.hasEffect('reality_shift');
                         this.player.heal(healAmt);
                         const actualHeal = this.player.currentHp - before;
-                        const overflow = Math.max(0, healAmt - actualHeal);
+                        const overflow = inverted ? 0 : Math.max(0, healAmt - actualHeal);
                         if (overflow > 0) {
                             ClassAbility.onEvent('damage_taken', { amount: overflow, source: 'sanguine_overflow' });
                             ParticleSys.createFloatingText(this.player.x, this.player.y - 140, `+${overflow} BLOOD POOL`, "#ff2244");
@@ -19353,7 +19368,7 @@ async startTurn() {
                         this.player.ricochetReflectAmt = isUpgraded ? 5 : 0;
                         const pct = Math.min(100, this.player.ricochetStacks * this.player.ricochetPctPerStack);
                         if (this.player.ricochetStacks >= 3) {
-                            ParticleSys.createFloatingText(this.player.x, this.player.y - 170, "FULL IMMUNITY!", "#ff8800");
+                            ParticleSys.createFloatingText(this.player.x, this.player.y - 170, "RICOCHET READY", "#ff8800");
                         } else {
                             ParticleSys.createFloatingText(this.player.x, this.player.y - 170, `RICOCHET -${pct}%`, "#ff6600");
                         }
@@ -19473,16 +19488,19 @@ async startTurn() {
                         // Grove Tap: heal player + all minions. Base 1 HP,
                         // upgraded (Deep Roots) 2 HP.
                         const healAmt = isUpgraded ? 2 : 1;
+                        const inverted = this.player.hasEffect('reality_shift');
                         this.player.heal(healAmt);
-                        ParticleSys.createFloatingText(this.player.x, this.player.y - 110, `+${healAmt} HP`, '#00ff66');
-                        if (this.player.minions) {
-                            this.player.minions.forEach(m => {
+                        // Reality Shift already applies the same damage to every living ally.
+                        if (!inverted) {
+                            ParticleSys.createFloatingText(this.player.x, this.player.y - 110, `+${healAmt} HP`, '#00ff66');
+                            for (const m of this.player.minions || []) {
                                 if (m && m.currentHp > 0) {
                                     m.currentHp = Math.min(m.maxHp, m.currentHp + healAmt);
                                     ParticleSys.createFloatingText(m.x, m.y - 50, `+${healAmt} HP`, '#00ff66');
                                 }
-                            });
+                            }
                         }
+                        if (this.player.currentHp <= 0) return;
                         // Grove Tap also progresses the sacred grove — broadcasts
                         // as a summon-like event so the youngest plot blooms to
                         // stage 2. Keeps the mana die relevant into mid-late
@@ -20178,7 +20196,7 @@ async startTurn() {
 
         // New semantics (§2.5): SELECTED = locked (don't reroll). Reroll everything else.
         // Sealed dice (from events/relics) are always locked regardless of selection.
-        const unused = this.dicePool.filter(d => !d.used && !d.sealed);
+        const unused = this.dicePool.filter(d => !d.used && !d.sealed && !d.archived);
         let toReroll = unused.filter(d => !d.selected);
         if (toReroll.length === 0 && unused.length > 0) {
             toReroll = unused;
@@ -24242,7 +24260,7 @@ drawEffects() {
                                 let stacksConsumed = 0;
                                 if (this.player.ricochetStacks >= 3) {
                                     dmg = 0;
-                                    ParticleSys.createFloatingText(this.player.x, this.player.y - 170, "RICOCHET IMMUNE!", "#ff8800");
+                                    ParticleSys.createFloatingText(this.player.x, this.player.y - 170, "RICOCHET BLOCKED HIT", "#ff8800");
                                     stacksConsumed = 3;
                                 } else {
                                     const ricochetPct = Math.min(100, this.player.ricochetStacks * pctPerStack);
