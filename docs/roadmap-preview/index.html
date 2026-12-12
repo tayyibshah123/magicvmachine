@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Magic v Machine | Sound and effects preview</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      background: #0a0c15;
+      color: #e9f2fe;
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-inline-size: 64rem; margin-inline: auto; padding: clamp(1rem, 4vw, 2.5rem); }
+    h1 { font-size: clamp(1.75rem, 6vw, 3rem); line-height: 1.15; }
+    h2 { font-size: 1.25rem; }
+    h1, h2, h3, p { margin-block: 0; }
+    a { color: #a4eaf6; overflow-wrap: anywhere; }
+    section { margin-block: 2rem; }
+    .intro, .note { color: #c1ccdf; margin-block-start: .75rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+      gap: .75rem;
+      margin-block-start: .75rem;
+    }
+    article { min-width: 0; padding: .875rem; border: 1px solid #39425c; border-radius: .75rem; background: #121727; }
+    article p { color: #c1ccdf; margin-block: .3rem .875rem; }
+    article h3 { font-size: 1rem; }
+    audio { display: block; width: 100%; }
+    a:focus-visible, button:focus-visible { outline: 2px solid #92e8f4; outline-offset: 3px; }
+    button {
+      min-block-size: 44px;
+      max-inline-size: 100%;
+      padding: .375rem .75rem;
+      border: 1px solid #5691a1;
+      border-radius: .4rem;
+      background: #162a3b;
+      color: #e9f2fe;
+      font: inherit;
+      cursor: pointer;
+    }
+    .effect {
+      display: grid;
+      place-items: center;
+      min-block-size: 7rem;
+      margin-block-end: .75rem;
+      border-radius: .5rem;
+      background: #080d1a;
+      color: #7fe6f5;
+    }
+    .effect img { block-size: 5.25rem; inline-size: 5.25rem; filter: drop-shadow(0 0 .4rem currentColor); }
+    .impact { color: #fe768e; }
+    .alert { color: #f3bb64; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Magic v Machine sound and effects preview</h1>
+      <p class="intro">Play the proposed combat cues and audition two candidate themes. This page plays locally and stops the previous sample when you start another.</p>
+    </header>
+
+    <section aria-labelledby="cues">
+      <h2 id="cues">Sound effects</h2>
+      <div class="grid">
+        <article>
+          <h3 id="ui-confirm">UI confirmation</h3>
+          <p>A 0.12-second click for an accepted menu or settings action.</p>
+          <audio controls preload="none" aria-labelledby="ui-confirm">
+            <source src="audio/ui-confirm.ogg" type="audio/ogg">
+            <source src="audio/ui-confirm.m4a" type="audio/mp4">
+            <a href="audio/ui-confirm.m4a">Open AAC audio</a>
+          </audio>
+        </article>
+        <article>
+          <h3 id="timing-success">Timing success</h3>
+          <p>A 0.30-second cue to confirm a successful timed action.</p>
+          <audio controls preload="none" aria-labelledby="timing-success">
+            <source src="audio/timing-success.ogg" type="audio/ogg">
+            <source src="audio/timing-success.m4a" type="audio/mp4">
+            <a href="audio/timing-success.m4a">Open AAC audio</a>
+          </audio>
+        </article>
+        <article>
+          <h3 id="guard-break">Guard break</h3>
+          <p>A 0.48-second metallic impact for a shield reaching zero.</p>
+          <audio controls preload="none" aria-labelledby="guard-break">
+            <source src="audio/guard-break.ogg" type="audio/ogg">
+            <source src="audio/guard-break.m4a" type="audio/mp4">
+            <a href="audio/guard-break.m4a">Open AAC audio</a>
+          </audio>
+        </article>
+        <article>
+          <h3 id="ambush">Ambush warning</h3>
+          <p>A 0.55-second mechanical sweep to accompany the ambush warning.</p>
+          <audio controls preload="none" aria-labelledby="ambush">
+            <source src="audio/ambush.ogg" type="audio/ogg">
+            <source src="audio/ambush.m4a" type="audio/mp4">
+            <a href="audio/ambush.m4a">Open AAC audio</a>
+          </audio>
+        </article>
+        <article>
+          <h3 id="recap">Combat recap</h3>
+          <p>A 1.13-second low electronic accent for the recap.</p>
+          <audio controls preload="none" aria-labelledby="recap">
+            <source src="audio/recap.ogg" type="audio/ogg">
+            <source src="audio/recap.m4a" type="audio/mp4">
+            <a href="audio/recap.m4a">Open AAC audio</a>
+          </audio>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="music">
+      <h2 id="music">Music loop candidates</h2>
+      <div class="grid">
+        <article>
+          <h3 id="loaben-menu">Loaben</h3>
+          <p>35-second menu or Sanctuary mix by James Gargette.</p>
+          <audio controls preload="none" loop aria-labelledby="loaben-menu">
+            <source src="audio/loaben-menu.ogg" type="audio/ogg">
+            <source src="audio/loaben-menu.m4a" type="audio/mp4">
+            <a href="audio/loaben-menu.m4a">Open AAC audio</a>
+          </audio>
+        </article>
+        <article>
+          <h3 id="pondering-sector-5">Pondering the Cosmos</h3>
+          <p>90.5-second Sector 5 edit of Ruskerdax's dark synth track.</p>
+          <audio controls preload="none" loop aria-labelledby="pondering-sector-5">
+            <source src="audio/pondering-sector-5.ogg" type="audio/ogg">
+            <source src="audio/pondering-sector-5.m4a" type="audio/mp4">
+            <a href="audio/pondering-sector-5.m4a">Open AAC audio</a>
+          </audio>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="effects">
+      <h2 id="effects">Visual effect candidates</h2>
+      <div class="grid">
+        <article>
+          <div class="effect impact"><img src="fx/impact-glint.png" width="84" height="84" alt="Short four-point glint"></div>
+          <h3>Impact glint</h3>
+          <p>Mark where a shield breaks or a strong hit lands.</p>
+          <button type="button" data-effect="impact">Play impact</button>
+        </article>
+        <article>
+          <div class="effect"><img src="fx/weak-point-flare.png" width="84" height="84" alt="Fine four-point reticle"></div>
+          <h3>Weak-point flare</h3>
+          <p>Show where an exposed target can be attacked.</p>
+          <button type="button" data-effect="weakPoint">Play weak-point flare</button>
+        </article>
+        <article>
+          <div class="effect alert"><img src="fx/alert-ring.png" width="84" height="84" alt="Thin bright ring"></div>
+          <h3>Ambush ring</h3>
+          <p>Mark the source of an incoming ambush alongside the intent text.</p>
+          <button type="button" data-effect="ambush">Play ambush ring</button>
+        </article>
+      </div>
+      <p class="note">See the <a href="CREDITS.md">asset credits and edit notes</a> for original files, licences and playback measurements.</p>
+    </section>
+  </main>
+  <script>
+    const players = Array.from(document.querySelectorAll('audio'));
+    for (const player of players) {
+      player.addEventListener('play', () => {
+        for (const other of players) {
+          if (other !== player) other.pause();
+        }
+      });
+    }
+
+    const effects = {
+      impact: { scale: [.58, 1.18, 1], duration: 360 },
+      weakPoint: { scale: [.85, 1.1, 1], duration: 620 },
+      ambush: { scale: [.68, 1.25, 1], duration: 680 },
+    };
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    for (const button of document.querySelectorAll('[data-effect]')) {
+      const target = button.closest('article').querySelector('.effect img');
+      const { scale, duration } = effects[button.dataset.effect];
+      button.addEventListener('click', () => {
+        for (const previous of target.getAnimations()) previous.cancel();
+        const keyframes = reducedMotion.matches
+          ? [{ opacity: 1 }, { opacity: .68 }, { opacity: 1 }]
+          : scale.map(value => ({ transform: `scale(${value})` }));
+        target.animate(keyframes, { duration, easing: 'ease-out' });
+      });
+    }
+  </script>
+</body>
+</html>

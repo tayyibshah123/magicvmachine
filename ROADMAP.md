@@ -1,9 +1,230 @@
 # Magic v Machine. Roadmap
 
-**Live tracker.** Edit when items ship; archive completed sections every
-quarter. Replaces AUDIT_2026-05.md, SESSION_NOTES_2026-05.md,
-WEEKLY_ROADMAP.md, and PRODUCTION_ROADMAP.md, all of which are now
-in `docs/archive/`.
+The next releases build on [Magic v Machine v1.10.8](https://tayyibshah123.github.io/magicvmachine/).
+Players should be able to read an enemy's plan, make a decision on a phone,
+and understand why it worked. Once that loop is easier to learn, give them a
+short encounter worth sharing and stronger reasons to return after Sector 5.
+Earlier plans and release evidence are preserved below.
+
+## Next releases
+
+| Order | Release | Player outcome | Scope | Planning estimate |
+| --- | --- | --- | --- | --- |
+| 0 | Mobile baseline | A reliable first session on a real phone | Five to eight first-time players, physical device checks, six-class balance baseline | 2 to 4 working days once devices and players are available |
+| 1 | Clearer combat | Read the threat, choose a die and understand the result | Intent and counter panel, defeat debrief, first combat cues, audio settings fixes | 5 to 8 working days |
+| 2 | Combat controls and practice | Play without dragging and practise a difficult mechanic | Select and apply, keyboard support, two optional drills | 7 to 12 working days |
+| 3 | One challenge worth sharing | Start a short challenge from a link and replay it immediately | One fixed encounter, local personal best and versioned share link | 4 to 7 working days |
+| 4 | Endless Spire variety | Earn distinct encounters after the campaign | Authored Sectors 6 to 10, readable modifiers and a checkpoint-safe rotation | 7 to 12 working days |
+
+Estimates cover implementation and release checks for one developer. Stages
+1 and 2 can share design and testing work. The sound and visual effects can be
+auditioned alongside the baseline. The estimates exclude device procurement
+and participant scheduling.
+
+### 0. Establish the baseline
+
+1. Observe five to eight people starting from cleared game data. Ask them to
+   open the link, complete the tutorial and pick their first map node without
+   coaching. Record the first intentional die use, lesson retries, any request
+   for help and how they explain why an enemy is about to act. Ask them to
+   close and reopen the game once. Collect observations in a local test log.
+2. Verify iPhone Safari and the installed iOS web app, Android Chrome and
+   the Capacitor wrapper, and tablet portrait. Use 360px and 390px Brave and
+   Chrome runs for repeatable comparison. Include browser bars expanding,
+   keyboard focus, large text, reduced motion, mute, background and resume,
+   offline reopen, and a return from Settings or a system share sheet.
+3. Keep the six lessons and staged first fights as the control. Retest rapid
+   taps, off-target drops, pointer cancellation, refresh during lesson 4's
+   lethal hit, and refresh before and after each tutorial transition. Retest
+   the same boundaries at a map node, in combat, during victory, on the
+   reward screen and from the campaign ending.
+4. Play a fixed route for each of the six classes and a second varied route
+   for classes with unusually long stalls or repeated losses. Record turns,
+   incoming damage, discarded rolls and why turns stalled at named encounters.
+   Keep the previously tuned Tesseract shield and healing cycle as a
+   regression case. Use the results to decide whether to tune an encounter,
+   improve a prompt, or make it available in practice.
+
+Pilot targets are at least four of the first five participants reaching the
+first campaign node without coaching, and every tested refresh returning to
+the expected checkpoint with the same payout or offer. Use the small sample
+to identify mistakes, hesitations and steps that need clearer instructions.
+
+### 1. Make combat easier to read
+
+- **Enemy intent.** Extend the current tap and focus interaction. Show the
+  next action, who it targets, when it happens, and an available counter in
+  plain text. Start with the Sector 3 ambush, a large shield or heal, the
+  Hive's summon and the Archivist's Reality Shift. Draw from the actual
+  queued action and present conditional or unknown targets as such. Keep
+  status and intent distinct. Use labels and shapes alongside colour.
+- **Resolution.** Show shield damage, HP damage and status changes through
+  distinct cues. Use one cue at a meaningful transition when enemies summon
+  or bank several actions together. For self-destruct, show the countdown
+  and clear the primed state after detonation. Retain the current defeat and
+  victory handling and use the settled result as the source for every cue.
+- **Defeat debrief.** Extend the existing cause-of-death and combat recap
+  data. Show the decisive event and one specific action the player could try
+  next time. Use a neutral summary when the cause is ambiguous. Offer a
+  link to the relevant Quick Rules entry and, when available, a practice
+  drill. Keep the existing retry or return action directly reachable.
+- **Audio lifecycle.** Fix persistent zero values for music, SFX and ambient
+  volume. Replace stale fades with a single scene transition that honours
+  the last request, including while paused. Route ambient playback through
+  mute, save-and-return, abandon and resume consistently. Add distinct
+  guard-break and timing-confirmation sounds after these checks pass.
+
+**Acceptance.** A first-time tester can explain one named threat and choose a
+valid response with the sound off. Intent stays current after a phase change,
+and the action and dismiss controls remain reachable at 360px and 390px.
+Verify that saving and reopening with each slider at zero preserves zero,
+and that changing scenes rapidly leaves a single correct track playing.
+
+### 2. Add accessible controls and optional practice
+
+- Add an optional select-and-apply path. Select a die, choose a legal target
+  when the action needs one, then apply. Give Keep its own control. Support
+  touch, keyboard and observable focus, with escape or tapping outside to
+  cancel. Keep drag and drop. Use the same `Game.useDie` validation for both
+  paths, including mana, target, phase and timing. Describe the valid
+  selection, result and errors through the DOM for assistive technology.
+- Start with normal combat and the existing auto and wider timing settings.
+  Add equivalent tutorial instructions and gates before offering alternate
+  controls during the lessons. Test moving focus, invalid targets, repeated
+  apply, a turn change during selection, and an interruption during a
+  timing prompt. Verify settings and panel controls at 140% large text.
+- Add two drills to the existing practice entry point. Start with a Hive
+  summon drill that teaches target priority and an Archivist drill that
+  exposes Reality Shift before the danger turn. Each uses a fixed loadout,
+  one optional hint, a clear objective and one-step retry. Offer a relevant
+  drill after a loss or clear. Keep the encounter short enough to repeat.
+- Scope the practice state like the existing tutorial and Gauntlet. Enter,
+  refresh, retry, win and exit with an active campaign and a settled offer
+  in storage. Confirm the campaign checkpoint, currency, achievements and
+  unlocks are identical after practice.
+
+**Acceptance.** Complete one fight with each input method, including a hostile
+target, an ally and a support action. Verify the same damage and resource
+use for identical choices, a finite prompt and one committed action per die.
+An early lethal hit must still display all hits of the committed attack.
+
+### 3. Ship one short share challenge
+
+- Build one two- to four-turn encounter with a fixed class, hand sequence
+  and clear constraint. Prototype a three-turn defensive counter against a
+  named shielded enemy. Start most players within 15 seconds of opening the
+  link in a timed mobile trial, including the objective screen and first
+  usable die. Record the connection and trial conditions.
+- Reuse Gauntlet isolation via a versioned encounter ID on the main game
+  URL. A supported link leads to the same scenario after an update. A
+  retired or mistyped ID should explain what happened and offer a way into
+  the base game. Keep older share URLs and the Guided redirect working.
+- Report the objective, turns used and personal best with a replay action.
+  Copy Link and native Share should send the scenario URL, with no private
+  save state. Maintain the base game's link preview and test two real
+  messaging apps. Gate campaign prompts until the result is visible.
+
+**Acceptance.** Two clean profiles open the forwarded link and get the same
+initial choices. A player with an active campaign can finish or exit the
+challenge and resume their original checkpoint. Verify cancelled share,
+clipboard denial, offline replay of a cached game and unsupported versions.
+
+### 4. Give Endless Spire its own rotation
+
+- Author Sectors 6 to 10 with specific regular pools, elites, boss rotation
+  and backgrounds. The audit found the regular pool falls back to Sector 3,
+  while unconfigured boss and background slots fall back to Sector 1. Keep
+  the Archive encounter distinct when introducing Spire-specific selection.
+- Pilot two visible encounter modifiers, such as a recurring guard that can
+  be broken and one forecasted reinforcement. Show each before entry and
+  in the same intent inspector during battle. Compare time to finish and
+  resources required across all six classes before scaling the numbers.
+- Persist the resolved encounter identity and modifier before entry. Test
+  old Spire saves, retry, fresh seeds, boss rewards and milestones with the
+  current checkpoint model. Expand the rotation after the initial five
+  sectors hold up across varied routes.
+
+**Acceptance.** Complete the campaign and enter the new rotation with all six
+classes. Verify mixed-generation saves resume the right encounter and each
+reward can be claimed once. Keep the five-sector campaign ending and Archive
+progression available on an unmodified campaign route.
+
+### Release checks shared across these features
+
+- Use `npm run check` on the release source and the comprehensive variant
+  if fixtures or test organisation change. Add focused regression cases for
+  new rules, real touch actions, checkpoint reload and any known gap.
+- Preserve the combat settlement order. Finish timing input, settle damage
+  and deaths, present the complete committed animation, then allow the
+  next action or completion. Check low frame rate, reduced motion, tab
+  suspension and pointer cancellation through the real action path.
+- Inspect named native browser screenshots at 360px and 390px. Check touch
+  targets, focus, contrast and wrapping at increased text size. Verify
+  offline use, old saves, retired share links and cache upgrades. Record the
+  browser, device and exact tested version with the evidence.
+
+Prioritise these releases over a new mandatory tutorial, a seventh class,
+five new boss themes, leaderboards or a broad combat refactor. The current
+build already has six tutorial lessons, timing assists, achievement counts,
+dice pity, a shared boss-minion roster, daily and boss rush modes, and an
+isolated Gauntlet. Extend those systems where the new feature needs them.
+
+## Sound and visual effects plan
+
+The current five music mixes run for roughly 145 minutes in total. The
+optional soundtrack is about 102 MiB in Ogg Vorbis or 69 MiB in AAC. Sector 5
+currently reuses the Sector 1 music and the title draws from the general
+playlist. Focus the next additions on shorter cues and distinct scene music.
+
+Open the [sound and effects preview](docs/roadmap-preview/index.html) from a
+local checkout to play five cues and two loop edits, and inspect three effect
+masks. The files are prepared in Vorbis and AAC, with sources, edits and
+measurements in the [asset credits](docs/roadmap-preview/CREDITS.md). The
+preview lives alongside this roadmap in the source repository.
+
+| Priority | Cue or visual | Trigger and presentation | Implementation check |
+| --- | --- | --- | --- |
+| 1 | Guard break | A quick electrical crack and outline break when a shield reaches zero | Once per depletion event, with a text and shape cue in reduced motion |
+| 1 | Timing success | A short, bright confirmation after timing input resolves | Clear over music, with a matching label, including auto timing |
+| 1 | Ambush | A brief warning with an attacker and target marker before the response window | One warning per opening, with no audio dependency for fair response |
+| 1 | UI confirmation | A short click on a confirmed selection or setting | Distinct from combat, with no cue for blocked rapid taps |
+| 2 | Recap sting | A low, short accent when the recap actually appears | Once per visible recap, with no playback when the recap is skipped |
+| 2 | Sanctuary or menu | A quiet synth loop beneath menu interactions | Fade using the same controller, preserve explicit music choice and check the loop seam |
+| 2 | Sector 5 | A darker synth theme for the approach and combat scene | Honour pause and mute, preserve Tesseract's deliberate silence and confirm the optional download inventory |
+| 3 | Boss phase accent | One short signature cue where the phase text and state already change | Respect reduced motion, preserve action timing and avoid stacking with shield and recap cues |
+
+Use the existing particle pool for small sparks, rings and shield fragments.
+Keep the foreground readable at the lowest effects tier. Aim for under
+150 KiB across both formats for the first four new cues and under 5 MiB per
+selected codec for the first two new tracks combined. Keep music out of the
+initial cache and count any shipped additions in the optional download.
+Audition on a phone speaker and headphones, with music and SFX playing
+together. Check deliberate silence, muted play, rapid navigation,
+headphone or device interruptions, and the same impression after resuming.
+
+### Audio issues to fix before adding cues
+
+| Reproduction | Expected result |
+| --- | --- |
+| Set each slider to zero, save Settings and reopen | Music, effects and ambient each preserve their own zero value |
+| Request a different sector while the previous music is paused, then resume | The new sector's track plays from the expected start |
+| Switch scenes twice within the 400ms fade, including a manual playlist choice | Only the final request starts playback |
+| Leave combat for the menu, or toggle music off during ambient playback | The departing scene's music and ambient sound stop and the current scene takes ownership |
+
+The audit found the zero-value fallback in `src/game.js`. A direct test of
+the production audio manager reproduced a paused track surviving a sector
+change, two rapid requests starting the same track twice, and an old sector
+track surviving return to the menu. Check ambient playback through defeat,
+victory, Save and Return, Abandon Run and app suspension before changing it.
+
+In `src/audio.js`, let one request own each scene change and cancel pending
+fades when the scene changes again. Route both `Game.useDie` and enemy
+actions through their existing presentation hooks so new sounds and effects
+need neither a damage callback nor an audio download to finish. Wire recap
+audio to the visible recap in `src/services/combat-recap.js`. Keep each
+shipped cue's codec pair in the browser bundle and worker shell. Connect
+new tracks to `src/services/offline-audio.js`, the worker inventory and the
+build validator so Settings can report the actual download size by codec.
 
 ## Magic v Machine v1.10.0
 
@@ -549,11 +770,10 @@ deciding versus waiting. These are proposed targets, not measured results.
 Include physical iPhone Safari and Android testing before rollout. Keep
 all such observations local or manually supplied; add no telemetry.
 
-## Buckets
+## Historical backlog
 
-Six buckets, ordered roughly by priority. Asset-bound work (Bucket 4)
-runs in parallel because it's user-bound. Bucket 7 is the new Intel
-Codex deep dive. see its dedicated section below.
+These notes record the earlier audit and release decisions. Use Next releases
+and the sound and visual effects plan above for current priorities.
 
 ### 1 · Perf & UX blockers ✅ CLOSED
 
@@ -620,10 +840,10 @@ Carryover from AUDIT §6, SESSION_NOTES.
 - Tablet/iPad portrait pass. `@media (min-width: 768px) and
   (pointer: coarse)` rule never QA'd
 
-### 4 · Audio asset queue (user-bound)
+### 4 · Original audio asset queue
 
-Carryover from WEEKLY_ROADMAP §5. These need user-procured drops; the
-hooks already exist in code.
+Carryover from WEEKLY_ROADMAP §5. The current effects plan above replaces the
+original user-supplied asset queue.
 
 **Critical (8):**
 
@@ -750,8 +970,7 @@ distribution decision lands.
 
 ## Intel Codex deep dive (Bucket 7)
 
-> **Status: PROPOSAL. needs user sign-off before implementation chunks
-> get split into commits.**
+> Historical design notes. The Intel Codex shipped in v1.9.8.
 
 ### Problem
 
@@ -976,13 +1195,9 @@ in-world fiction.
 
 ## Conventions
 
-- New roadmap items go into the most-fitting bucket above. New buckets
-  only when an item doesn't fit any existing one.
-- Shipped items get crossed out with a one-line "shipped <version>,
-  <commit>" annotation, then archived to a `## Shipped` section once
-  per quarter.
-- Stale claims found during ship work get an `~~strikethrough~~` with
-  a one-line explanation pointing at the actual code.
-- This file is the source of truth. PRODUCTION_ROADMAP / AUDIT /
-  SESSION_NOTES / WEEKLY_ROADMAP are archived at `docs/archive/` for
-  historical reference only. do not edit them.
+- Put upcoming work under Next releases or the sound and visual effects
+  plan. Add a version and commit reference when an item ships.
+- Keep earlier plans as historical notes. When an old claim matters to a
+  current decision, link to the current implementation in the active plan.
+- Keep the prior audit and planning documents in `docs/archive/` for
+  historical reference.

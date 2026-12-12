@@ -223,13 +223,11 @@ checks, and keep the image paths and bounds in the browser evidence.
 
 If the user says "continue work" or "do the next thing":
 
-1. Read `ROADMAP.md` and pick the highest-priority **open** item from
-   the lowest-numbered bucket. Bucket 1 (Perf & UX blockers) is closed.
-   Bucket 2 (Combat balance) is currently the live front-line.
-2. Skip Bucket 4 (Audio asset queue) — those are user-procured drops.
-3. Skip Bucket 10 (Post-launch deferred) — those need a distribution
-   decision that hasn't landed.
-4. Confirm the scope in writing before starting if the item is bigger
+1. Read Next releases in `ROADMAP.md` and pick the first open item with
+   its dependencies met. The historical backlog records earlier decisions.
+2. Follow the sound and visual effects plan for asset work. Record exact
+   sources, licences and edits before shipping an asset.
+3. Confirm the scope in writing before starting if the item is bigger
    than ~200 lines of churn. Otherwise just ship.
 
 Prefer **small, verifiable** changes over sweeping refactors. The
