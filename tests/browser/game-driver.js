@@ -100,26 +100,30 @@ export async function tapQTE(page, { quality = 'perfect' } = {}) {
     const r = Game.canvas.getBoundingClientRect();
     return { id: q.id, x: r.x + q.targetX / 1080 * r.width, y: r.y + q.targetY / 1920 * r.height };
   });
-    let handle;
-    try {
-    handle = await page.waitForFunction(({ quality, id }) => {
+    const handle = await page.waitForFunction(({ quality, id }) => {
       const q = Game.qte;
-      if (!q.active || q.id !== id) throw new Error('QTE_WINDOW_ENDED');
-      if (!q.active || q.phase !== 'active' || Game.inputCooldown > 0
+      if (!q.active || q.id !== id) {
+        window.__qaQualifiedTouch = null;
+        return true;
+      }
+      if (q.phase !== 'active' || Game.inputCooldown > 0
         || q.radius > (quality === 'good' ? (Game.qteWiderWindow ? 62 : 50) : 35)
         || q.radius < (quality === 'perfect' ? 22 : 15)) return false;
       window.__qaQualifiedTouch = { radius: q.radius, type: q.type, phase: q.phase,
         wave: q.waveIdx, id: q.id, observedAt: performance.now() };
       return true;
     }, { quality, id: point.id }, { polling: 'raf', timeout: 8000 });
-    } catch (error) {
-      if (error.message.includes('QTE_WINDOW_ENDED')) error.name = 'TimeoutError';
+    const qualified = await page.evaluate(() => window.__qaQualifiedTouch);
+    if (!qualified) {
+      await handle.dispose();
+      const error = new Error('QTE_WINDOW_ENDED');
+      error.name = 'TimeoutError';
       throw error;
     }
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x, y: point.y, id: 1 }] });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await handle.dispose();
-    return { ...point, ...await page.evaluate(() => window.__qaQualifiedTouch) };
+    return { ...point, ...qualified };
 }
 
 export async function playUntil(page, predicate, { timeout = 360000, events = [] } = {}) {
@@ -274,7 +278,11 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       const slot = s.wait.slice('die_selected:'.length);
       const keep = s.dice.find(die => !die.used && die.slot === slot);
       if (!keep) throw new Error('Missing kept die for lesson ' + s.wait);
-      if (keep.canKeep) await tap(page, '#dice-container .die[data-die-id="' + keep.id + '"]');
+      if (keep.canKeep) {
+        const button = page.locator('#dice-container .die[data-die-id="' + keep.id + '"]');
+        await expect(button).not.toHaveClass(/die-entering/);
+        await button.tap();
+      }
       await page.waitForTimeout(50);
       continue;
     }
