@@ -77,6 +77,7 @@ test('compact combat toolbar preserves Settings and boss intent touch targets', 
   try {
     for (const profile of [compactPhone, { width: 360, height: 640 }, { width: 390, height: 664 }]) {
       await page.setViewportSize(profile);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const layout = await page.evaluate(() => {
         const rect = element => element.getBoundingClientRect().toJSON();
         const buttons = ['#btn-relics', '#btn-loadout', '#btn-combat-log', '#btn-settings'];
@@ -104,10 +105,13 @@ test('compact combat toolbar preserves Settings and boss intent touch targets', 
       const { x, y } = layout.intent;
       const tooltip = page.locator('#tooltip');
       await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
-      try { await expect(tooltip).toBeVisible(); }
-      finally { await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
       const file = testInfo.outputPath(`compiler-${profile.width}-compact.png`);
-      await page.screenshot({ path: file });
+      try {
+        await expect(tooltip).toBeVisible();
+        await expect(tooltip).toContainText(/the compiler/i);
+        expect(await page.evaluate(() => Game.enemy.showIntent)).toBe(true);
+        await page.screenshot({ path: file, timeout: 15000 });
+      } finally { await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
       await testInfo.attach(`compiler-${profile.width}-compact`, { path: file, contentType: 'image/png' });
       await testInfo.attach(`compiler-${profile.width}-bounds`, { body: JSON.stringify(layout), contentType: 'application/json' });
       await page.locator('#btn-settings').tap();

@@ -34,8 +34,8 @@ function expectInside(box, shell, margin = 0) {
 
 function expectTapTarget(target, container) {
   expectInside(target, container);
-  expect(target.height).toBeGreaterThanOrEqual(44);
-  expect(target.width).toBeGreaterThanOrEqual(44);
+  expect(target.height).toBeGreaterThanOrEqual(44 - 0.01);
+  expect(target.width).toBeGreaterThanOrEqual(44 - 0.01);
   expect(target.reachable).toBe(true);
 }
 

@@ -1236,9 +1236,12 @@ const Game = {
         // same handler at the touch position; releasing or moving past
         // 12px cancels and lets the normal tap/drag take over.
         let canvasLpTimer = null;
+        let canvasTooltipDismissTimer = null;
         let canvasLpStartX = 0, canvasLpStartY = 0;
         this._longPressFired = false;
         this.canvas.addEventListener('touchstart', (e) => {
+            this.clearTimer(canvasTooltipDismissTimer);
+            canvasTooltipDismissTimer = null;
             if (this.qte.active || this.dragState.active) return;
             const t = e.touches && e.touches[0];
             if (!t) return;
@@ -1269,7 +1272,11 @@ const Game = {
             // Hide tooltip shortly after release so the player has a
             // moment to read it without it lingering forever.
             if (this._longPressFired) {
-                setTimeout(() => TooltipMgr.hide(), 1500);
+                this.clearTimer(canvasTooltipDismissTimer);
+                canvasTooltipDismissTimer = this.setTimer(() => {
+                    canvasTooltipDismissTimer = null;
+                    TooltipMgr.hide();
+                }, 1500);
             }
         };
         this.canvas.addEventListener('touchend', cancelCanvasLp);
@@ -1339,7 +1346,8 @@ const Game = {
              if ((this.currentState === STATE.COMBAT || this.currentState === STATE.TUTORIAL_COMBAT || this.currentState === STATE.BREAKOUT) && this.enemy && this.enemy.currentHp > 0) {
                 const _edx = this.mouseX - this.enemy.x, _edy = this.mouseY - this.enemy.y;
                 const _er = this.enemy.radius;
-                if (_edx * _edx + _edy * _edy < _er * _er) {
+                if (_edx * _edx + _edy * _edy < _er * _er
+                    && !this._enemyIntentAt(this.enemy, this.mouseX, this.mouseY)) {
                     this.enemy.showIntent = !this.enemy.showIntent;
                     if (this.enemy.showIntent) {
                         ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 120, "INTENT REVEALED", COLORS.MANA);
@@ -1927,29 +1935,35 @@ const Game = {
         return Number.isFinite(left) ? { left, top, width: right - left, height: bottom - top } : null;
     },
 
+    _enemyIntentAt(enemy, x, y) {
+        if (enemy.showIntent === false || !Breakout.allowsFeature('endTurn')) return null;
+        const count = enemy.nextIntents?.length || 0;
+        const intents = count ? enemy.nextIntents : [enemy.nextIntent];
+        let closest = -1;
+        let distance = Infinity;
+        for (const [index, intent] of intents.entries()) {
+            if (!intent) continue;
+            const box = this._enemyIntentHitRect(enemy, count, index, intent);
+            if (x < box.left || x > box.right || y < box.top || y > box.bottom) continue;
+            const fromCentre = (x - box.x) ** 2 + (y - box.y) ** 2;
+            if (fromCentre < distance) {
+                closest = index;
+                distance = fromCentre;
+            }
+        }
+        return closest === -1 ? null : { intent: intents[closest], index: closest + 1, total: intents.length };
+    },
+
     handleCanvasHover(screenX, screenY) {
         if(this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT && this.currentState !== STATE.BREAKOUT) { TooltipMgr.hide(); return; }
         if (this.dragState.active || this.qte.active) { TooltipMgr.hide(); return; }
 
         // Touch holds and mouse hover both use the same positions as the badges.
         const enemy = this.enemy;
-        if (enemy && enemy.currentHp > 0 && enemy.showIntent !== false && Breakout.allowsFeature('endTurn')) {
-            const count = enemy.nextIntents?.length || 0;
-            const intents = count ? enemy.nextIntents : [enemy.nextIntent];
-            let closest = -1;
-            let distance = Infinity;
-            for (const [index, intent] of intents.entries()) {
-                if (!intent) continue;
-                const { x, y, left, top, right, bottom } = this._enemyIntentHitRect(enemy, count, index, intent);
-                if (this.mouseX < left || this.mouseX > right || this.mouseY < top || this.mouseY > bottom) continue;
-                const fromCentre = (this.mouseX - x) ** 2 + (this.mouseY - y) ** 2;
-                if (fromCentre < distance) {
-                    closest = index;
-                    distance = fromCentre;
-                }
-            }
-            if (closest !== -1) {
-                TooltipMgr.show(this.describeIntent(intents[closest], enemy, closest + 1, intents.length), screenX, screenY);
+        if (enemy && enemy.currentHp > 0) {
+            const hit = this._enemyIntentAt(enemy, this.mouseX, this.mouseY);
+            if (hit) {
+                TooltipMgr.show(this.describeIntent(hit.intent, enemy, hit.index, hit.total), screenX, screenY);
                 if (this.currentHoverEntity !== 'intent') {
                     this.currentHoverEntity = 'intent';
                     AudioMgr.playSound('click');
