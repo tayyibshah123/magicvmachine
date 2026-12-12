@@ -140,6 +140,16 @@ for (const viewport of profiles) {
           expect(bounds.labelRight).toBeLessThanOrEqual(bounds.right);
         }
       }
+      if (width === 320) {
+        for (const tab of ['classes', 'combos']) {
+          await activate(`.glossary-tab[data-tab="${tab}"]`);
+          const visibleEntries = await capture(page, testInfo, `quick-rules-${tab}-${width}`,
+            ['#glossary-body', '.glossary-item-name']);
+          const body = visibleEntries['#glossary-body'];
+          expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth + 1);
+          expect(visibleEntries['.glossary-item-name'].labelRight).toBeLessThanOrEqual(body.right);
+        }
+      }
       if (width === 360 || width === 390) {
         await swipeUp(page, glossary['#glossary-body']);
         await expect.poll(() => page.locator('#glossary-body').evaluate(element => element.scrollTop)).toBeGreaterThan(20);
@@ -161,6 +171,68 @@ for (const viewport of profiles) {
     });
   });
 }
+
+test('operator selection, class details and Custom Run fit small touch screens', async ({ page }, testInfo) => {
+  test.setTimeout(75000);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript(prefix => {
+    localStorage.setItem(prefix + 'mvm_first_run_done', '1');
+    localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
+    localStorage.setItem(prefix + 'mvm_ascension_unlocked', '3');
+  }, storagePrefix);
+  await page.goto('/');
+  await page.locator('#btn-intro-continue').tap();
+  await expect(page.locator('#screen-start')).toHaveCSS('opacity', '1');
+  await page.locator('#btn-start').tap();
+  for (let scene = 1; scene <= 5; scene++) await page.locator('#sb-btn-next').tap();
+  await page.locator('#sb-btn-begin').tap();
+  await expect(page.locator('#screen-char-select')).toHaveCSS('opacity', '1');
+
+  const selectTitle = '#screen-char-select > h2';
+  const title = await capture(page, testInfo, 'operator-title-320', ['#game-container', selectTitle]);
+  expect(title[selectTitle].labelLeft).toBeGreaterThanOrEqual(title[selectTitle].left - 1);
+  expect(title[selectTitle].labelRight).toBeLessThanOrEqual(title[selectTitle].right + 1);
+  await page.evaluate(() => document.documentElement.style.setProperty('--text-scale-multiplier', '1.4'));
+  await page.locator('.char-card[data-class-id="bloodstalker"]').tap();
+  await expect(page.locator('#char-detail-overlay')).toHaveCSS('opacity', '1');
+  const detail = await capture(page, testInfo, 'class-detail-320', ['#game-container',
+    '.char-detail-content', '.char-detail-body', '.char-detail-actions', '#btn-char-detail-back', '#btn-char-detail-confirm']);
+  const panel = detail['.char-detail-content'];
+  const detailBody = detail['.char-detail-body'];
+  expectInside(panel, detail['#game-container'], 8);
+  expect(detailBody.scrollWidth).toBeLessThanOrEqual(detailBody.clientWidth + 1);
+  expect(detailBody.bottom).toBeLessThanOrEqual(detail['.char-detail-actions'].top);
+  expectTapTarget(detail['#btn-char-detail-back'], panel);
+  expectTapTarget(detail['#btn-char-detail-confirm'], panel);
+  await swipeUp(page, detailBody);
+  await expect.poll(() => page.locator('.char-detail-body').evaluate(element => element.scrollTop)).toBeGreaterThan(20);
+  await page.locator('#btn-char-detail-back').tap();
+  await expect(page.locator('#char-detail-overlay')).toBeHidden();
+
+  await page.locator('#btn-custom-run').tap();
+  const controls = ['#btn-custom-run-clear', '#btn-custom-run-apply'];
+  await expect(page.locator('.custom-run-panel')).toHaveCSS('opacity', '1');
+  const custom = await capture(page, testInfo, 'custom-run-320',
+    ['#game-container', '.custom-run-panel', '.custom-run-scroll', ...controls]);
+  expectInside(custom['.custom-run-panel'], custom['#game-container'], 8);
+  const customScroll = custom['.custom-run-scroll'];
+  expect(customScroll.scrollWidth).toBeLessThanOrEqual(customScroll.clientWidth + 1);
+  expect(customScroll.scrollHeight).toBeGreaterThan(customScroll.clientHeight);
+  for (const selector of controls) {
+    expectTapTarget(custom[selector], custom['.custom-run-panel']);
+    const lineCount = await page.locator(selector).evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    });
+    expect(lineCount).toBe(1);
+  }
+  await swipeUp(page, customScroll);
+  await expect.poll(() => page.locator('.custom-run-scroll').evaluate(element => element.scrollTop)).toBeGreaterThan(20);
+  await page.locator('#btn-custom-run-clear').tap();
+  await page.locator('#btn-custom-run-apply').tap();
+  await expect(page.locator('#custom-run-modal')).toBeHidden();
+});
 
 for (const width of [360, 390]) {
   test(`combat phase text and built-in panels fit a ${width}px touch screen`, async ({ page }, testInfo) => {
@@ -254,6 +326,19 @@ for (const width of [360, 390]) {
     for (const selector of toolbar) expectTapTarget(dropdown[selector], dropdown['#game-container']);
     await modules.tap();
     await expect(modules).toHaveAttribute('aria-expanded', 'false');
+    await page.locator('#btn-loadout').tap();
+    const loadout = await capture(page, testInfo, `combat-loadout-${width}`,
+      ['#game-container', '.loadout-panel', '.loadout-body', '.loadout-header', '#btn-loadout-close']);
+    expectInside(loadout['.loadout-panel'], loadout['#game-container'], 8);
+    expectTapTarget(loadout['#btn-loadout-close'], loadout['.loadout-panel']);
+    expect(loadout['.loadout-body'].top).toBeGreaterThanOrEqual(loadout['.loadout-header'].bottom);
+    await page.locator('#btn-loadout-close').tap();
+    await expect(page.locator('#loadout-modal')).toBeHidden();
+    await page.locator('#btn-combat-log').tap();
+    const combatLog = await measure(page, ['.combat-log-panel', '.combat-log-close']);
+    expectTapTarget(combatLog['.combat-log-close'], combatLog['.combat-log-panel']);
+    await page.locator('.combat-log-close').tap();
+    await expect(page.locator('.combat-log-panel')).toBeHidden();
     await page.locator('#btn-settings').tap();
     await expect(page.locator('#btn-resume')).toBeFocused();
     await expect(dismissHint).toBeHidden();

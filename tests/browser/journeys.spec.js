@@ -64,10 +64,8 @@ test('fresh profile learns the first three campaign fights through touch control
     await nanoShield.tap();
     await playUntil(page, mapScreen, options);
     expect(await page.evaluate(id => Game.map.nodes.find(node => node.id === id)?.status, combatNode)).toBe('completed');
-    if (!await page.evaluate(() => localStorage.getItem('mvm_analytics_consent'))) {
-      await tap(page, '[data-consent="denied"]');
-    }
-    expect(await page.evaluate(() => localStorage.getItem('mvm_analytics_consent'))).toBe('denied');
+    await expect(page.locator('#analytics-consent-banner')).toBeHidden();
+    expect(await page.evaluate(() => window.MVMConsent.read())).toBeNull();
 
     const second = await playUntil(page, openingHand, options);
     expect(second.dice.filter(die => die.type === 'SIGNATURE')).toHaveLength(1);
@@ -283,7 +281,7 @@ test('a lethal Lesson 4 attack survives an immediate native reload into the Mana
   await page.keyboard.press('r');
   await page.keyboard.press('Space');
   expect((await readState(page)).dice.every(die => !die.used && !die.selected)).toBe(true);
-  await expect(page.locator('#first-launch-coach')).toContainText('Tap ATTACK once');
+  await expect(page.locator('#first-launch-coach')).toContainText('Tap ATTACK to keep it');
   await expect(page.locator(attack)).not.toHaveClass(/die-entering/);
   await tap(page, attack);
   await expect(page.locator('#first-launch-coach')).toContainText('Press REROLL');
@@ -351,6 +349,7 @@ test('a lethal Lesson 4 attack survives an immediate native reload into the Mana
 });
 
 test('timing lesson keeps Continue reachable with large text on a short phone', async ({ page }, testInfo) => {
+  test.setTimeout(75000);
   await page.setViewportSize({ width: 320, height: 568 });
   await page.addInitScript(() => {
     localStorage.setItem('mvm_first_launch_v1', JSON.stringify({ v: 1, roomIndex: 2, roomId: 'optional-timing' }));
@@ -410,6 +409,17 @@ test('timing lesson keeps Continue reachable with large text on a short phone', 
     return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
   })).toBe(true);
   await next.focus();
+  await page.evaluate(old => {
+    window.__qaCoachFadeOverlap = false;
+    const expires = performance.now() + 1200;
+    const check = () => {
+      const current = document.getElementById('first-launch-coach');
+      if (current && current !== old && old.isConnected && Number(getComputedStyle(current).opacity) > 0.02
+          && Number(getComputedStyle(old).opacity) > 0.02) window.__qaCoachFadeOverlap = true;
+      if (performance.now() < expires) requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  }, oldCoach);
   await page.keyboard.press('Space');
   for (let index = 0; index < 4; index++) {
     await page.touchscreen.tap(geometry.target.x + geometry.target.width / 2, geometry.target.y + geometry.target.height / 2);
@@ -420,11 +430,13 @@ test('timing lesson keeps Continue reachable with large text on a short phone', 
     .toEqual({ wait: 'die_used:attack', turn: 0, hp: 16 });
   expect(await oldCoach.evaluate(old => old.isConnected ? old.matches('[inert][aria-hidden="true"]:not([id])') : true)).toBe(true);
   await expect(page.locator('.first-launch-coach.coach-leaving')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__qaCoachFadeOverlap)).toBe(false);
   await expectTutorialSpotlight(page, testInfo, '#dice-container .die[data-slot="attack"]');
   await page.touchscreen.tap(settings.x, settings.y);
   await expect(page.locator('#modal-settings')).toBeVisible();
   await tap(page, '.settings-tab[data-tab="display"]');
-  await page.locator('#chk-reduced-motion').check();
+  await tap(page, 'label[for="chk-reduced-motion"]');
+  await expect(page.locator('#chk-reduced-motion')).toBeChecked();
   await tap(page, '#btn-resume');
   await expect(page.locator('#modal-settings')).toBeHidden();
   await expect(page.locator('#first-launch-coach')).toHaveCSS('animation-name', 'none');

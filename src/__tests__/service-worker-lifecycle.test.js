@@ -205,7 +205,7 @@ describe('browser service-worker lifecycle', () => {
 });
 
 describe('real analytics bootstrap consent', () => {
-    it('waits through callsign and training before offering local diagnostics at a safe map', async () => {
+    it('waits through callsign, training and the map before offering local diagnostics in the title menu', async () => {
         localStorage.removeItem('mvm_analytics_consent');
         const { Game } = await import('../game.js');
         Game.currentState = 10;
@@ -222,6 +222,9 @@ describe('real analytics bootstrap consent', () => {
         expect(document.getElementById('analytics-consent-banner')).toBeNull();
         document.body.classList.remove('breakout-active');
         Game.currentState = 2;
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(document.getElementById('analytics-consent-banner')).toBeNull();
+        Game.currentState = 1;
         await vi.advanceTimersByTimeAsync(1500);
         expect(document.querySelector('.analytics-consent-text').textContent).toContain('Nothing is sent automatically');
         expect(localStorage.getItem('mvm_analytics_install')).toBeNull();

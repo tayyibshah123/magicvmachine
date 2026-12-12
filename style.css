@@ -3018,12 +3018,19 @@ h2 {
     justify-content: space-between;
     align-items: center;
     gap: 8px;
-    pointer-events: auto;
+    pointer-events: none;
     /* Prevent the row ever bleeding past the game-container edge — the
        settings cog was slipping off the right on narrow phones. */
     max-width: 100%;
     overflow: visible;
 }
+.top-bar > .btn-icon,
+.top-bar #btn-relics,
+.top-bar .relic-dropdown,
+.top-bar .sector-mech-pill { pointer-events: auto; }
+/* Leave the gaps to the canvas and keep stacked status pills from shifting
+   the tap targets down over the enemy. */
+.top-bar .resources { min-width: 0; }
 .sector-turn-group {
     display: flex;
     flex-direction: column;
@@ -3054,6 +3061,23 @@ h2 {
 .btn-modules-toggle { padding: 4px 6px !important; gap: 2px; }
 .top-bar .btn-icon { padding: 4px; }
 .top-bar { gap: 6px; padding-left: 10px; padding-right: 10px; }
+@container gc (max-width: 400px) {
+    .top-bar {
+        align-items: flex-start;
+        gap: 4px;
+        padding: calc(8px + env(safe-area-inset-top, 0px)) 8px 8px;
+    }
+    .top-bar > .btn-icon,
+    #relic-menu-wrapper { flex: 0 0 auto; }
+    .top-bar #btn-relics { gap: 2px; padding: 4px !important; }
+    .top-bar :is(.sector-turn-group, .pact-pill-strip) { max-width: 100%; }
+    .top-bar .sector-turn-group { padding-inline: 5px; }
+    .top-bar :is(.sector-mech-pill, .run-status-pill, .pact-pill) { overflow-wrap: anywhere; }
+    .top-bar #sector-display {
+        font-size: min(var(--text-sm), 4.5cqw) !important;
+        white-space: nowrap;
+    }
+}
 .turn-display {
     font-family: var(--font-cyber);
     font-size: var(--text-xs);
@@ -3204,6 +3228,11 @@ body.reduced-motion .die-use-burst { animation-duration: 180ms; }
     transform: translateY(-6px) scale(1.06);
     box-shadow: 0 0 18px currentColor, 0 10px 22px rgba(0,0,0,0.55);
     z-index: 10;
+}
+
+.die.die-relentless {
+    outline: 2px solid #fff3a7;
+    outline-offset: -5px;
 }
 
 .die.selected {
@@ -4133,10 +4162,12 @@ body.reduced-motion .victory-tally * {
 }
 .glossary-item-icon {
     font-size: 1.3rem;
-    width: 28px;
+    flex: 0 0 28px;
     text-align: center;
 }
 .glossary-item-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-family: var(--font-cyber);
     font-weight: 800;
     letter-spacing: 0.14em;
@@ -4149,8 +4180,15 @@ body.reduced-motion .victory-tally * {
     color: var(--text-muted);
     font-size: var(--text-sm);
     line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 .glossary-item-body strong { color: #ffe6a8; }
+@container gc (max-width: 360px) {
+    .glossary-item-name {
+        font-size: var(--text-sm);
+        letter-spacing: 0.06em;
+    }
+}
 
 /* =========================================
    PAUSE OVERLAY — fires when the player returns to the tab during a
@@ -7452,22 +7490,14 @@ body.perf-low      .map-node-abs.map-special-infested { animation: none; }
     cursor: default;
 }
 
-/* First-launch analytics consent banner. Non-blocking — lives at the bottom
-   of the viewport, above the home indicator, and is dismissed on either
-   button click. Styling matches the cyberpunk palette. */
+/* Optional diagnostics is an inline title menu choice. */
 .analytics-consent {
-    position: fixed;
-    inset: auto 0 max(0px, env(safe-area-inset-bottom)) 0;
-    width: min(100%, 440px);
-    max-width: 100%;
-    margin-inline: auto;
-    z-index: 12000;
-    padding: 12px 14px;
+    min-width: 0;
+    padding: 8px 10px;
     background: linear-gradient(180deg, rgba(5, 0, 17, 0.95) 0%, rgba(0, 0, 0, 0.98) 100%);
-    border-top: 1px solid rgba(0, 243, 255, 0.35);
-    border-radius: 10px 10px 0 0;
-    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.8);
-    animation: fadeInUp 260ms var(--ease-out-smart);
+    border: 1px solid rgba(0, 243, 255, 0.35);
+    border-radius: 8px;
+    animation: firstLaunchFadeIn 180ms ease-out both;
 }
 .analytics-consent-inner {
     max-width: 720px;
@@ -7493,6 +7523,8 @@ body.perf-low      .map-node-abs.map-special-infested { animation: none; }
     flex: 1 1 0;
     min-width: 0;
     min-height: 44px;
+    width: auto;
+    margin: 0;
     padding: 8px;
     font-size: 0.82rem;
 }
@@ -8042,20 +8074,19 @@ body.reduced-motion .hack-title { animation: none; }
     border: 2px solid #fff;
 }
 
-/* Character Selection — fill viewport. Title pushed up + sized so
-   "SELECT OPERATOR" fits on a single line inside the scaled container. */
+/* Character selection fills the frame and leaves the title room to wrap. */
 #screen-char-select {
     justify-content: flex-start;
     padding: 8px 12px 12px;
     gap: 8px;
 }
-#screen-char-select h2 {
+#screen-char-select > h2 {
     margin: 0;
-    /* clamp scales with container width so the title always fits */
-    font-size: clamp(0.85rem, 5.4cqw, 1.15rem);
+    font-size: var(--text-lg) !important;
     letter-spacing: 0.12em;
     line-height: 1.1;
-    white-space: nowrap;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
     text-align: center;
     width: 100%;
 }
@@ -8203,13 +8234,13 @@ body.reduced-motion .hack-title { animation: none; }
 }
 
 .custom-run-modal {
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 9500;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: var(--space-3);
+    padding: clamp(8px, 3cqw, 16px);
     background: var(--modal-backdrop);
     backdrop-filter: var(--modal-blur);
     -webkit-backdrop-filter: var(--modal-blur);
@@ -8217,12 +8248,7 @@ body.reduced-motion .hack-title { animation: none; }
 .custom-run-modal.hidden { display: none; }
 .custom-run-panel {
     width: 100%;
-    max-width: 760px;
-    /* 92dvh tracks the visible viewport but doesn't reserve room for the
-       notch / home-indicator gesture zone on iOS. Subtracting both safe-
-       area insets keeps the modal close button reachable on every device.
-       The 92% factor is preserved as the inner gap from each edge. */
-    max-height: calc(92dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    max-height: 100%;
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
@@ -8247,12 +8273,22 @@ body.reduced-motion .hack-title { animation: none; }
     letter-spacing: 0.02em;
 }
 .custom-run-sections {
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 14px;
-    overflow-y: auto;
+}
+.custom-run-panel > .custom-run-scroll {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
     padding-right: 4px;
 }
+.custom-run-scroll > * { flex: 0 0 auto; }
 .custom-run-section-head {
     font-family: var(--font-cyber);
     font-size: 0.76rem;
@@ -8263,10 +8299,12 @@ body.reduced-motion .hack-title { animation: none; }
 }
 .custom-run-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
     gap: 8px;
 }
 .custom-run-card {
+    min-width: 0;
+    overflow-wrap: anywhere;
     background: linear-gradient(180deg, rgba(20, 10, 30, 0.85), rgba(8, 4, 14, 0.9));
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 8px;
@@ -8309,10 +8347,9 @@ body.reduced-motion .hack-title { animation: none; }
 }
 
 .custom-run-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    display: grid;
+    gap: 8px;
+    flex: 0 0 auto;
     padding-top: 10px;
     border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
@@ -8329,16 +8366,19 @@ body.reduced-motion .hack-title { animation: none; }
 .custom-run-net span.payout-up      { color: #ff6b9b; text-shadow: 0 0 10px rgba(255, 107, 155, 0.5); }
 .custom-run-net span.payout-down    { color: #5ad864; text-shadow: 0 0 10px rgba(90, 216, 100, 0.5); }
 .custom-run-net span.payout-neutral { color: #ffffff; text-shadow: 0 0 8px rgba(255, 255, 255, 0.4); }
-/* Modal action footer — identical rhythm across save-slot/custom-run/
-   char-detail/sanctuary-npc/loadout. Tokenised so a future modal just
-   composes from .modal-actions in the unified utilities block. */
 .custom-run-actions {
-    display: flex;
-    justify-content: center;
-    gap: var(--space-3);
-    padding-top: var(--space-2);
-    border-top: 1px solid rgba(0, 243, 255, 0.18);
-    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+}
+.custom-run-actions .btn {
+    margin: 0;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px !important;
+    white-space: nowrap;
+    font-size: var(--text-sm);
 }
 /* Challenge Mode — daily twist pill rendered above the gauntlet button. */
 .challenge-twist-pill {
@@ -8484,53 +8524,43 @@ body.reduced-motion .hack-title { animation: none; }
     outline-offset: -2px;
 }
 
-/* Detail overlay — full-viewport, canvas on top, rich text below, no scrollbars.
-   Uses the shared modal-backdrop tokens so backdrop opacity + blur match
-   save-slot / custom-run / loadout. Original radial-gradient backdrop
-   replaced with the standard solid-with-blur for consistency; the
-   character cards already provide visual interest. */
+/* The class details scroll independently inside the card. */
 .char-detail-overlay {
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 9500;
     background: var(--modal-backdrop);
     backdrop-filter: var(--modal-blur);
     -webkit-backdrop-filter: var(--modal-blur);
-    display: flex;
-    flex-direction: column;
-    padding: var(--space-5);
-    overflow: hidden;
-    animation: fadeInUp var(--t-slow) var(--ease-out-smart);
+    display: grid;
+    place-items: center;
+    padding: clamp(8px, 3cqw, 16px);
+    overflow: clip;
+    animation: classDetailFadeIn var(--t-slow) var(--ease-out-smart);
 }
 .char-detail-overlay.hidden { display: none; }
+@keyframes classDetailFadeIn { from { opacity: 0; } }
 .char-detail-content {
     width: 100%;
-    height: 100%;
-    max-width: 1000px;
-    margin: 0 auto;
-    padding: 14px 18px 14px !important;
+    max-height: 100%;
+    min-height: 0;
+    padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    gap: 10px !important;
+    gap: 10px;
     text-align: left;
-    /* Scrollable as a safety net for very long copy, but the scrollbar is
-       hidden visually — text wraps naturally and there's plenty of space
-       for every current class. Sticky actions below keep CONFIRM/BACK
-       reachable no matter what. */
-    overflow-y: auto;
-    overflow-x: hidden;
-    box-sizing: border-box;
     border-color: var(--neon-blue) !important;
     box-shadow: 0 0 30px rgba(0, 243, 255, 0.35) !important;
-    -webkit-overflow-scrolling: touch;
-    /* Hide the scrollbar — Firefox, then WebKit/Blink. */
-    scrollbar-width: none;
-    -ms-overflow-style: none;
 }
-.char-detail-content::-webkit-scrollbar {
-    width: 0;
-    height: 0;
-    display: none;
+.char-detail-body {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    scrollbar-width: thin;
 }
 .char-detail-header {
     display: flex;
@@ -8554,6 +8584,7 @@ body.reduced-motion .hack-title { animation: none; }
 }
 .char-detail-canvas-slot {
     flex: 1 1 0;
+    min-width: 0;
     min-height: 220px;
     display: flex;
     justify-content: center;
@@ -8581,6 +8612,7 @@ body.reduced-motion .hack-title { animation: none; }
 }
 .char-detail-minion-slot {
     flex: 1 1 0;
+    min-width: 0;
     min-height: 220px;
     display: flex;
     justify-content: center;
@@ -8608,13 +8640,16 @@ body.reduced-motion .hack-title { animation: none; }
     align-items: center;
     gap: 4px;
     flex: 0 0 auto;
+    max-width: 100%;
 }
 .char-detail-name {
     font-family: var(--font-cyber);
-    font-size: clamp(1.6rem, 8cqw, 2.4rem);
-    letter-spacing: 0.2em;
+    font-size: clamp(1.2rem, 7.5cqw, 2.4rem);
+    letter-spacing: 0.12em;
     margin: 0;
     text-transform: uppercase;
+    text-align: center;
+    overflow-wrap: anywhere;
 }
 .char-detail-difficulty {
     font-family: var(--font-cyber);
@@ -8663,35 +8698,29 @@ body.reduced-motion .hack-title { animation: none; }
 }
 .char-detail-value {
     color: var(--text-primary);
+    overflow-wrap: anywhere;
 }
 .char-detail-actions {
-    display: flex;
-    justify-content: center;
-    gap: var(--space-3);
-    margin-top: var(--space-1);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
     flex: 0 0 auto;
-    /* Pin BACK / CONFIRM to the bottom of the scrollable panel so they
-       stay reachable even when the description runs long on small screens.
-       Sticky + gradient fade is unique to this modal — the panel is the
-       only one that scrolls long-form copy. */
-    position: sticky;
-    bottom: 0;
-    padding: var(--space-2) 0 var(--space-1);
-    background: linear-gradient(to top, rgba(5, 0, 17, 0.98) 55%, rgba(5, 0, 17, 0));
+    padding-top: var(--space-2);
     border-top: 1px solid rgba(0, 243, 255, 0.18);
-    z-index: 2;
 }
 .char-detail-actions .btn {
-    flex: 1;
-    margin: 0 !important;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    margin: 0;
+    padding: 8px !important;
+    font-size: var(--text-sm);
     animation: none !important;
 }
 
 /* Char-card / detail-overlay sizing — applied universally so the PC
    preview matches the mobile experience identically. */
 .char-card { padding: 8px; }
-.char-detail-overlay { padding: 10px; }
-.char-detail-content { padding: 12px 14px !important; gap: 10px !important; }
 .char-detail-row { grid-template-columns: 1fr; gap: 2px; }
 .char-detail-label { font-size: var(--text-xs); }
 .char-detail-desc { font-size: var(--text-sm); }
@@ -9067,6 +9096,36 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
 }
 #screen-event[data-event-risk] .event-desc {
     margin-bottom: var(--space-2);
+}
+@container (max-height: 640px) {
+    #screen-event[data-event-risk] {
+        padding: 10px 12px 16px;
+        gap: 8px;
+    }
+    #screen-event[data-event-risk] .event-hero {
+        width: clamp(52px, 17cqh, 90px);
+        margin: 0 auto;
+        flex: 0 0 auto;
+    }
+    #screen-event[data-event-risk] .event-title {
+        margin: 0;
+        letter-spacing: 0.1em;
+    }
+    #screen-event[data-event-risk] .event-desc {
+        margin: 0 0 4px;
+        padding: 0;
+        line-height: 1.3;
+    }
+    #screen-event[data-event-risk] .event-options {
+        flex: 0 0 auto;
+        padding: 0;
+        gap: 8px;
+    }
+    #screen-event[data-event-risk] .event-option-card {
+        min-height: 44px;
+        padding: 8px;
+        column-gap: 8px;
+    }
 }
 
 /* Hero illustration container — the inline SVG fills it. Glow ring
@@ -9700,6 +9759,7 @@ body.first-launch-active .die[aria-disabled="true"]:not(.used) {
 body.first-launch-active #tooltip,
 body:has(#modal-settings:not(.hidden), #modal-glossary:not(.hidden)) #tooltip { display: none !important; }
 .first-launch-coach {
+    --coach-fade-out: 160ms;
     position: absolute;
     top: 36%;
     left: 5%;
@@ -9718,22 +9778,22 @@ body:has(#modal-settings:not(.hidden), #modal-glossary:not(.hidden)) #tooltip { 
     animation: firstLaunchFadeIn 180ms ease-out both;
 }
 .first-launch-coach.coach-entering {
-    animation-delay: 65ms;
+    animation-delay: var(--coach-fade-out);
 }
 @media (max-height: 680px) {
     .first-launch-coach.coach-reading { max-height: 44%; }
     .first-launch-coach.coach-reading p:last-child { margin-bottom: 0; }
 }
 .first-launch-coach.coach-leaving {
-    z-index: 6501;
-    animation: firstLaunchFadeOut 160ms ease-out both;
+    animation: firstLaunchFadeOut var(--coach-fade-out) ease-out both;
     pointer-events: none;
 }
 .first-launch-coach .first-launch-instructions {
-    min-height: 0;
+    min-height: 1.4em;
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
+    touch-action: pan-y;
 }
 .first-launch-coach .first-launch-controls {
     display: grid;
@@ -9744,18 +9804,34 @@ body:has(#modal-settings:not(.hidden), #modal-glossary:not(.hidden)) #tooltip { 
     flex: none;
 }
 .first-launch-coach h2 {
+    flex: none;
     margin: 0 0 6px;
     font: 700 calc(1.05 * var(--text-base))/1.3 var(--font-main);
     letter-spacing: 0.065em;
     color: #8deeff;
 }
 .first-launch-coach p { margin: 0 0 6px; }
-.first-launch-coach .first-launch-action { font-weight: 700; }
+.first-launch-coach .first-launch-action {
+    flex: none;
+    margin: 5px 0 0;
+    padding-top: 5px;
+    border-top: 1px solid rgba(101, 214, 235, 0.3);
+    font-weight: 700;
+    line-height: 1.25;
+}
+@container gc (max-height: 680px) {
+    .first-launch-coach:not(.coach-reading) {
+        top: 30%;
+        max-height: 37%;
+    }
+    .first-launch-coach h2 { line-height: 1.18; letter-spacing: 0.035em; }
+    .first-launch-coach .first-launch-action { line-height: 1.18; }
+}
 .first-launch-coach .first-launch-feedback { color: #ffd78a; font-weight: 700; animation: firstLaunchFadeIn 180ms ease-out both; }
 .first-launch-coach .btn { min-height: 44px; margin: 6px 0 0; width: 100%; }
 .first-launch-coach .first-launch-exit { min-height: 44px; padding: 6px; border: 0; color: #bdcfdf; background: transparent; font: inherit; }
 @keyframes firstLaunchFadeIn { from { opacity: 0; } to { opacity: 1; } }
-@keyframes firstLaunchFadeOut { from { opacity: 1; } to { opacity: 0; } }
+@keyframes firstLaunchFadeOut { from { opacity: var(--coach-leaving-opacity, 1); } to { opacity: 0; } }
 body.reduced-motion .first-launch-coach,
 body.reduced-motion .first-launch-coach .first-launch-feedback { animation: none; }
 body.reduced-motion .first-launch-coach.coach-leaving { display: none; }
@@ -15055,11 +15131,25 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
     opacity: 1;
     transform: translate(-50%, 0);
 }
+:is(#screen-shop, #screen-reward, #screen-start .db-bottom-block) > .hint-toast {
+    position: relative;
+    inset: auto;
+    flex: 0 0 auto;
+    max-width: 100%;
+    margin: 0 auto 6px;
+    transform: none;
+}
+#game-container:has(:is(#screen-rest.active, #screen-module-pick.active, #screen-event.active[data-event-risk])) > .hint-toast {
+    visibility: hidden;
+}
 #game-container:has(.compact-notice.active:not(.exit)) > .hint-toast {
     transform: translate(-50%, 40px);
 }
 #game-container:has(#relic-dropdown.active) > .hint-toast {
     opacity: 0;
+    visibility: hidden;
+}
+#game-container:has(#tooltip:not(.hidden)) > .hint-toast {
     visibility: hidden;
 }
 .hint-toast.hidden {
@@ -15171,8 +15261,9 @@ body.reduced-motion .hint-toast {
     color: #fff;
     font-size: 1.6rem;
     line-height: 1;
-    width: 32px;
-    height: 32px;
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
     cursor: pointer;
 }
 .combat-log-filters {
@@ -16479,15 +16570,22 @@ body:has(#hack-minigame-overlay:not(.hidden)) #gameCanvas {
 
 /* === LOADOUT MODAL (audit F8) ============================================ */
 .loadout-modal {
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 9700;
     display: flex;
     align-items: center;
     justify-content: center;
+    padding: clamp(8px, 3cqw, 16px);
     pointer-events: auto;
 }
 .loadout-modal.hidden { display: none; }
+#game-container:has(> .loadout-modal:not(.hidden), .combat-log-overlay.open) > .hint-toast {
+    visibility: hidden;
+}
+#game-container:has(> :is(.char-detail-overlay, .custom-run-modal, .loadout-modal):not(.hidden)) {
+    overflow: clip;
+}
 .loadout-backdrop {
     position: absolute;
     inset: 0;
@@ -16498,15 +16596,10 @@ body:has(#hack-minigame-overlay:not(.hidden)) #gameCanvas {
 .loadout-panel {
     position: relative;
     z-index: 1;
-    width: min(640px, 94vw);
-    /* 92dvh tracks the visible viewport but doesn't reserve room for the
-       notch / home-indicator gesture zone on iOS. Subtracting both safe-
-       area insets keeps the modal close button reachable on every device.
-       The 92% factor is preserved as the inner gap from each edge. */
-    max-height: calc(92dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
-    overflow-y: auto;
-    overflow-x: hidden;
-    overscroll-behavior: contain;
+    width: 100%;
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
     padding: var(--modal-pad);
     border-radius: var(--modal-radius);
     border: var(--modal-border);
@@ -16516,6 +16609,7 @@ body:has(#hack-minigame-overlay:not(.hidden)) #gameCanvas {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex: 0 0 auto;
     margin-bottom: 10px;
     padding-bottom: 8px;
     border-bottom: 1px solid rgba(0, 243, 255, 0.25);
@@ -16525,6 +16619,14 @@ body:has(#hack-minigame-overlay:not(.hidden)) #gameCanvas {
     font-size: 1.4rem;
     letter-spacing: 0.18em;
     font-family: 'Orbitron', monospace;
+}
+.loadout-body {
+    min-height: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    scrollbar-width: thin;
+    overflow-wrap: anywhere;
 }
 .loadout-section {
     margin-top: 14px;
@@ -16594,7 +16696,7 @@ body:has(#hack-minigame-overlay:not(.hidden)) #gameCanvas {
 .loadout-pill.custom   { border-color: #aa66ff; color: #d6a8ff; background: rgba(170, 102, 255, 0.1); }
 .loadout-dice-list {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
     gap: 6px;
     margin-top: 4px;
 }

@@ -5,7 +5,7 @@ const BLOCKERS = '#intro-overlay, #onboarding-overlay, #cipher-intro, #sector-in
     + '.modal, [role="dialog"], [aria-modal="true"]';
 
 export function isConsentSurfaceSafe(state, doc = document) {
-    if (doc.hidden || ![STATE.MENU, STATE.MAP].includes(state)
+    if (doc.hidden || state !== STATE.MENU
         || doc.body.classList.contains('breakout-active')) return false;
     return ![...doc.querySelectorAll(BLOCKERS)].some(node => {
         if (node.closest('.hidden, [hidden], [aria-hidden="true"]')) return false;
@@ -17,20 +17,16 @@ export function isConsentSurfaceSafe(state, doc = document) {
     });
 }
 
-// Automatic consent belongs to a quiet menu/map, never a committed game
-// action. Both the display lifetime and a queued click recheck that rule.
+// Offer automatic consent in the quiet title menu. Queued clicks recheck
+// that surface before they can record a decision.
 export function createConsentController({ read, write, render, getState,
     doc = document, win = window, idleMs = 1200, pollMs = 250 }) {
     let banner = null, timer = null, observer = null, started = false, settled = false;
     let surface = getState(), safeSince = null, lastInteraction = Date.now();
     const hide = () => { banner?.remove(); banner = null; };
-    const interaction = event => {
-        if (event.target?.nodeType && banner?.contains(event.target)) return;
-        // Keyboard users must be able to reach the offered buttons without
-        // the first Tab or Shift removing them from the focus order.
-        if (banner && event.type === 'keydown' && ['Tab', 'Shift'].includes(event.key)) return;
-        lastInteraction = Date.now();
-        hide();
+    const interaction = () => {
+        // Keep the inline layout stable throughout a menu tap or scroll.
+        if (!banner) lastInteraction = Date.now();
         refresh();
     };
     const changedVisibility = () => refresh({ resetIdle: true });

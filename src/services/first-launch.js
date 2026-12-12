@@ -238,11 +238,12 @@ export const FirstLaunch = {
         card.className = replacing ? 'first-launch-coach coach-entering' : 'first-launch-coach';
         card.classList.toggle('coach-reading', !!canContinue);
         card.setAttribute('aria-label', 'Current lesson');
+        card.append(text('h2', 'first-launch-title', title));
         const instructions = document.createElement('div');
         instructions.className = 'first-launch-instructions';
-        instructions.append(text('h2', 'first-launch-title', title), text('p', 'first-launch-story', story),
-            text('p', 'first-launch-action', action));
+        instructions.append(text('p', 'first-launch-story', story));
         card.append(instructions);
+        if (action) card.append(text('p', 'first-launch-action', action));
         const controls = document.createElement('div');
         controls.className = 'first-launch-controls';
         if (canContinue) {
@@ -283,12 +284,14 @@ export const FirstLaunch = {
         const destination = target === 'enemy' ? 'the enemy above' : target === 'ally' ? 'your ally'
             : target === 'player' ? 'your operator below' : target || 'the highlighted target';
         feedback.textContent = `Drag ${dieName || 'this die'} onto ${destination}.`;
+        feedback.parentElement.scrollTop = feedback.parentElement.scrollHeight;
     },
 
     clearCoach(removeClass = true) {
         const card = document.getElementById('first-launch-coach');
         const animate = card && !document.body.classList.contains('reduced-motion');
         if (animate) {
+            card.style.setProperty('--coach-leaving-opacity', getComputedStyle(card).opacity);
             card.parentElement.querySelector('.coach-leaving')?.remove();
             card.removeAttribute('id');
             card.querySelector('#first-launch-continue')?.removeAttribute('id');

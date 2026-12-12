@@ -140,6 +140,26 @@ export const Hints = {
             && !document.getElementById('onboarding-overlay');
     },
 
+    _screenDefersHints() {
+        return !!document.querySelector('#screen-rest:not(.hidden), #screen-module-pick:not(.hidden), #screen-event[data-event-risk]:not(.hidden)');
+    },
+
+    _place() {
+        if (!this._root) return;
+        const anchor = document.querySelector('#screen-shop:not(.hidden) > .shop-header, #screen-reward:not(.hidden) > #reward-instruction');
+        if (anchor) {
+            if (anchor.nextElementSibling !== this._root) anchor.after(this._root);
+            return;
+        }
+        const footer = document.querySelector('#screen-start:not(.hidden) .db-footer');
+        if (footer) {
+            if (footer.previousElementSibling !== this._root) footer.before(this._root);
+            return;
+        }
+        const parent = document.getElementById('game-container') || document.body;
+        if (this._root.parentElement !== parent) parent.appendChild(this._root);
+    },
+
     _appliesHere(id) {
         if (id !== 'first_volley' && id !== 'first_tactic_ready') return true;
         const game = globalThis.window?.Game;
@@ -151,12 +171,14 @@ export const Hints = {
     },
 
     resume() {
+        this._place();
         if (this._queue.some(id => !this._appliesHere(id))) {
             this._queue = this._queue.filter(id => this._appliesHere(id));
             this._persistPending();
         }
-        if (this._active && !this._closing && (!this._canShow() || !this._appliesHere(this._activeId))) this._dismiss(false);
-        else if (!this._active && this._canShow()) this._showNext();
+        const canShow = this._canShow() && !this._screenDefersHints();
+        if (this._active && !this._closing && (!canShow || !this._appliesHere(this._activeId))) this._dismiss(false);
+        else if (!this._active && canShow) this._showNext();
     },
 
     // Call this from game code when a condition is first met.
@@ -199,7 +221,7 @@ export const Hints = {
     },
 
     _showNext() {
-        if (!this._canShow()) return;
+        if (!this._canShow() || this._screenDefersHints()) return;
         if (this._queue.length === 0) { this._active = false; return; }
         this._active = true;
         const id = this._queue.shift();
@@ -229,12 +251,9 @@ export const Hints = {
                 </div>
                 <button class="hint-toast-dismiss btn-icon" type="button" aria-label="Dismiss hint">×</button>
             `;
-            // Anchor to the game container so the toast stays inside
-            // the mobile-shaped canvas frame.
-            const parent = document.getElementById('game-container') || document.body;
-            parent.appendChild(this._root);
             this._root.querySelector('.hint-toast-dismiss').addEventListener('click', () => this._dismiss(true));
         }
+        this._place();
         this._root.querySelector('.hint-toast-title').textContent = hint.title;
         this._root.querySelector('.hint-toast-body').textContent = hint.body;
         this._root.classList.remove('hidden');
@@ -242,7 +261,7 @@ export const Hints = {
         // Auto-dismiss after a generous reading window. Body copy is
         // ~8 words so 4 seconds is comfortable.
         if (this._dismissTimer) clearTimeout(this._dismissTimer);
-        this._dismissTimer = setTimeout(() => this._dismiss(this._canShow()), 4000);
+        this._dismissTimer = setTimeout(() => this._dismiss(this._canShow() && !this._screenDefersHints()), 4000);
     },
 
     _dismiss(acknowledged = true) {

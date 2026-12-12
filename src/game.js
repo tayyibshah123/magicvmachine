@@ -797,9 +797,9 @@ const Game = {
         attachButtonEvent('btn-menu', () => this.changeState(STATE.MENU));
         attachButtonEvent('btn-retry-class', () => this.retrySameClass());
         attachButtonEvent('btn-combat-log', () => CombatLog.toggle());
-        attachButtonEvent('btn-share-run', () => {
+        attachButtonEvent('btn-share-run', event => {
             Share.shareRun(this._resultShareSummary?.win === false
-                ? this._resultShareSummary : this._buildShareSummary({ win: false }));
+                ? this._resultShareSummary : this._buildShareSummary({ win: false }), { returnFocus: event.currentTarget });
         });
         d.getElementById('chk-music').onchange = (e) => { AudioMgr.toggleMusic(e.target.checked); this.saveSettings(); };
         d.getElementById('chk-sfx').onchange = (e) => { AudioMgr.toggleSFX(e.target.checked); this.saveSettings(); };
@@ -1117,9 +1117,9 @@ const Game = {
             this._setCampaignFinaleStage('victory');
             this.changeState(STATE.VICTORY);
         });
-        attachButtonEvent('btn-share-victory', () => {
+        attachButtonEvent('btn-share-victory', event => {
             Share.shareRun(this._resultShareSummary?.win === true
-                ? this._resultShareSummary : this._buildShareSummary({ win: true }));
+                ? this._resultShareSummary : this._buildShareSummary({ win: true }), { returnFocus: event.currentTarget });
         });
         attachButtonEvent('btn-victory-sanctuary', () => {
             if (this._sharedGauntletStarted) return this.changeState(STATE.MENU);
@@ -5706,14 +5706,9 @@ startQTE(type, x, y, callback, opts) {
         AudioMgr.playSound('click');
         const overlay = document.getElementById('char-detail-overlay');
         if (!overlay) { this.selectClass(cls); return; }
-        // Reparent to <body> so `position: fixed` resolves to the actual
-        // viewport rather than the .screen ancestor (which has transform
-        // + filter + will-change set, all of which create a containing
-        // block for fixed positioning — same defect we patched on the
-        // save-slot picker). Idempotent — only moves once.
-        if (overlay.parentNode !== document.body) {
-            document.body.appendChild(overlay);
-        }
+        // Anchor to the game frame, outside the animated class selection screen.
+        const frame = document.getElementById('game-container');
+        if (frame && overlay.parentNode !== frame) frame.appendChild(overlay);
         const meta = (this._classMeta && this._classMeta[cls.id]) || {};
 
         // Stop any previously-running preview animation before rebinding canvases.
@@ -5751,6 +5746,8 @@ startQTE(type, x, y, callback, opts) {
 
         overlay.dataset.selected = cls.id;
         overlay.classList.remove('hidden');
+        const detailBody = overlay.querySelector('.char-detail-body');
+        if (detailBody) detailBody.scrollTop = 0;
 
         // Kick off the live animation (player + minion) for this class.
         this._startCharDetailAnim(cls.id);
@@ -10496,6 +10493,7 @@ triggerSystemCrash() {
 
     _enterNodeInstance(node, checkpoint = null) {
         // Resume enters directly so traversal costs and path locking run once.
+        TooltipMgr.hide();
         // 4. Trigger Node Action
         if(node.type === 'combat' || node.type === 'elite' || node.type === 'boss') {
             // Challenge / Archive boss nodes carry their own sector index
@@ -10580,6 +10578,7 @@ triggerSystemCrash() {
 
             document.getElementById('screen-rest').classList.remove('hidden');
             document.getElementById('screen-rest').classList.add('active');
+            Hints.resume();
         } else {
             this.renderMap();
         }
@@ -10598,6 +10597,7 @@ triggerSystemCrash() {
             AudioMgr.playSound('mana');
             this.completeCurrentNode();
             this.renderMap();
+            Hints.resume();
         } else if (action === 'meditate') {
             rest.classList.remove('active');
             rest.classList.add('hidden');
@@ -10606,6 +10606,7 @@ triggerSystemCrash() {
             AudioMgr.playSound('mana');
             this.completeCurrentNode();
             this.renderMap();
+            Hints.resume();
         } else if (action === 'module') {
             // Pick 1 of 3 modules — default for every run. Hand off to
             // _openModulePicker which builds the eligible pool, renders
@@ -10624,6 +10625,7 @@ triggerSystemCrash() {
                 AudioMgr.playSound('mana');
                 this.completeCurrentNode();
                 this.renderMap();
+                Hints.resume();
             } else {
                 // NEW: All skills upgraded -> Access Shop Logic
                 // Hide rest screen
@@ -10832,17 +10834,11 @@ triggerSystemCrash() {
         const modal = document.getElementById('loadout-modal');
         const body  = document.getElementById('loadout-body');
         if (!modal || !body) return;
-        // Reparent to <body> so `position: fixed` resolves to the actual
-        // viewport rather than #game-container (which has
-        // container-type: size, creating a containing block for fixed
-        // descendants). Mirrors the save-slot / char-detail / custom-run
-        // pattern so every modal feels like the same UI surface.
-        // Idempotent — only moves on first open.
-        if (modal.parentNode !== document.body) {
-            document.body.appendChild(modal);
-        }
+        const frame = document.getElementById('game-container');
+        if (frame && modal.parentNode !== frame) frame.appendChild(modal);
         body.innerHTML = this._renderLoadoutHtml();
         modal.classList.remove('hidden');
+        body.scrollTop = 0;
         AudioMgr.playSound && AudioMgr.playSound('click');
     },
     closeLoadout() {
@@ -11793,8 +11789,6 @@ triggerSystemCrash() {
             if (this._recentEvents.length > 2) this._recentEvents.shift();
         }
 
-        this.changeState(STATE.EVENT);
-
         // Wire the per-event hero illustration. The art key on the event
         // record (e.g. 'medbay', 'relic-shrine', 'merchant') resolves to
         // an inline SVG via getEventArt; same key is mirrored to a data
@@ -11820,6 +11814,7 @@ triggerSystemCrash() {
         const renderable = classOpt ? [{ ...classOpt, _class: true }, ...event.options]
                                     : event.options;
         screen?.toggleAttribute('data-event-risk', renderable.some(opt => opt.risk));
+        this.changeState(STATE.EVENT);
         let chosen = false;
 
         renderable.forEach((opt, idx) => {
@@ -12608,7 +12603,7 @@ triggerSystemCrash() {
         shard_reactor:      'Shard yield doubled. Every break pays.',
         data_miner:         'Frag yield doubled per kill. The grind compresses.',
         c_void_siphon:      'Siphon ratio doubled. The void feeds you twice as well.',
-        relentless:         'Relentless scaling doubled. The 3rd-attack ramp hits harder.',
+        relentless:         'Your first Attack each turn deals triple damage.',
         venom_edge:         'Poison stacks doubled per strike. Bleed becomes inevitable.',
         dervish_mode:       'Dervish bonus doubled. The whirl never stops.',
         brutalize:          'Brutalize damage doubled. Followups reduce them to nothing.',
@@ -13432,14 +13427,8 @@ triggerSystemCrash() {
     _openCustomRunModal() {
         const modal = document.getElementById('custom-run-modal');
         if (!modal) return;
-        // Reparent to <body> — modal lives inside #screen-char-select which
-        // has transform/filter/will-change on .screen, creating a containing
-        // block that breaks `position: fixed` (panel sizes to the screen
-        // rect, not the viewport). Same fix as save-slot-picker and
-        // char-detail-overlay. Idempotent — only moves once.
-        if (modal.parentNode !== document.body) {
-            document.body.appendChild(modal);
-        }
+        const frame = document.getElementById('game-container');
+        if (frame && modal.parentNode !== frame) frame.appendChild(modal);
         if (!this.customRunModifiers) this.customRunModifiers = new Set();
         ['negative', 'chaotic', 'positive'].forEach(kind => {
             const grid = modal.querySelector(`.custom-run-grid[data-kind="${kind}"]`);
@@ -13468,6 +13457,8 @@ triggerSystemCrash() {
         });
         this._refreshCustomRunNet();
         modal.classList.remove('hidden');
+        const settings = modal.querySelector('.custom-run-scroll');
+        if (settings) settings.scrollTop = 0;
     },
     _closeCustomRunModal() {
         const modal = document.getElementById('custom-run-modal');
@@ -16808,10 +16799,8 @@ async startTurn() {
         // stacked Titan Modules (1.5625x). Now 1.50x per stack so
         // a single Tyrant beats single Titan handily, two Tyrants
         // (2.25x) dominate any Titan stack arrangement, and the
-        // fused trade always feels like an upgrade. Relentless
-        // triple-crit moves to "every 3rd attack" (existing branch
-        // below reads hasRelic('fusion_tyrant_engine') as the
-        // stand-in for the legacy 1-stack relentless behaviour).
+        // fused trade always feels like an upgrade. The triple-damage
+        // trigger also advances with Tyrant Engine stacks.
         if (this.player.hasRelic('fusion_tyrant_engine')) {
             const tyrantStacks = this.stackCount('fusion_tyrant_engine') || 1;
             dmg = Math.floor(dmg * Math.pow(1.5, tyrantStacks));
@@ -17855,6 +17844,20 @@ async startTurn() {
         }
     },
 
+    _isRelentlessAttack(attackNumber) {
+        const relentless = this.stackCount('relentless');
+        const tyrant = this.stackCount('fusion_tyrant_engine');
+        return (relentless > 0 && attackNumber === Math.max(1, 4 - relentless))
+            || (tyrant > 0 && attackNumber === Math.max(1, 4 - tyrant));
+    },
+
+    _updateRelentlessDice() {
+        const ready = this._isRelentlessAttack((this.attacksThisTurn || 0) + 1);
+        for (const die of document.querySelectorAll('#dice-container .die[data-slot="attack"]:not(.used):not(.die-sealed)')) {
+            die.classList.toggle('die-relentless', ready);
+        }
+    },
+
     _dieCombatDescription(die, data, upgrade, target) {
         const label = data.isSignature ? (data.signatureName || 'ATTACK') : (data.name || die.type);
         let desc = upgrade ? `<strong>${upgrade.name}</strong>\n${upgrade.desc}` : `<strong>${label}</strong>\n${data.desc}`;
@@ -17867,6 +17870,9 @@ async startTurn() {
             if (chainHits > 1) desc = desc.replace(/at \d+ DMG each/, `at ${power} DMG each`);
             const valueLabel = chainHits > 1 ? `${power} per hit · up to ${chainHits} hits` : power;
             desc += `\n\n<strong style="color:#ffd700;">POWER BEFORE TIMING: ${valueLabel}</strong>`;
+            if (data.slot === 'attack' && !die.used && !die.sealed && this._isRelentlessAttack((this.attacksThisTurn || 0) + 1)) {
+                desc += '\n<strong>Relentless:</strong> Your next Attack deals triple damage.';
+            }
             if (target?.minionRoster?.shouldGateBossDamage()) desc += '\nInvulnerable while its fragments live. Target fragments first.';
             else if (target?.shield > 0) {
                 if (chainHits > 1 || target.kind === 'phase_shift' || target.kind === 'armored' || target.armorPlating > 0 || target.blindProtocol) {
@@ -18020,12 +18026,6 @@ async startTurn() {
                 el.style.setProperty('--class-color', data.color);
             }
 
-            if(data.slot === 'attack' && !die.used && this.player && this.player.hasRelic('relentless') && this.attacksThisTurn === 2) {
-                 el.style.boxShadow = `0 0 25px ${data.color}`;
-                 el.style.borderColor = "#fff";
-                 el.style.transform = "scale(1.1)";
-            }
-
             if(!die.used) {
                 el.onpointerdown = (e) => this.startDrag(e, die, el);
                 if (this._stagedOnboarding) {
@@ -18078,6 +18078,7 @@ async startTurn() {
             slot.appendChild(el);
             container.appendChild(slot);
         });
+        this._updateRelentlessDice();
         this._syncFirstLaunchDice();
         if (showOpeningLabels === 'special-die') {
             if (this.dicePool.some(die => die.type === 'SIGNATURE' && die.used)) Hints.acknowledge('first_volley');
@@ -18527,30 +18528,11 @@ async startTurn() {
                 }
                 if (this._dieSlot(type) === 'attack') {
                     this.attacksThisTurn++;
-                    const rStacks = this.stackCount('relentless');
-                    let triggerRelentless = false;
-                    if (rStacks === 1 && this.attacksThisTurn === 3) triggerRelentless = true;
-                    else if (rStacks === 2 && this.attacksThisTurn === 2) triggerRelentless = true;
-                    else if (rStacks >= 3 && this.attacksThisTurn === 1) triggerRelentless = true;
-                    // FUSION: TYRANT ENGINE — scales the triple-attack
-                    // timing with Tyrant Engine stacks (mirrors the
-                    // Relentless input's stacking semantics so a
-                    // player who fused multiple Relentless stacks
-                    // doesn't lose progression). 1 stack triples on
-                    // the 3rd attack, 2 stacks on the 2nd, 3+ on the
-                    // 1st. Combines additively with Relentless if the
-                    // player still owns base Relentless copies.
-                    if (this.player.hasRelic('fusion_tyrant_engine')) {
-                        const tStacks = this.stackCount('fusion_tyrant_engine') || 1;
-                        if (tStacks === 1 && this.attacksThisTurn === 3) triggerRelentless = true;
-                        else if (tStacks === 2 && this.attacksThisTurn === 2) triggerRelentless = true;
-                        else if (tStacks >= 3 && this.attacksThisTurn === 1) triggerRelentless = true;
-                    }
-
-                    if (triggerRelentless) {
+                    if (this._isRelentlessAttack(this.attacksThisTurn)) {
                         qteMultiplier *= 3.0;
                         ParticleSys.createFloatingText(this.player.x, this.player.y - 150, "RELENTLESS!", COLORS.GOLD);
                     }
+                    this._updateRelentlessDice();
 
                     // Quantum Core: every 3rd attack of a turn is a guaranteed crit.
                     if (this.player.hasRelic('c_quantum_core') && this.attacksThisTurn % 3 === 0) {

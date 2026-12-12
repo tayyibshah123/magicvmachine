@@ -144,6 +144,47 @@ function addBossStatus() {
 
 describe('attack previews and lethal attribution', () => {
     it.each([
+        [[], 0, [false, false, false]],
+        [[{ id: 'relentless' }], 0, [false, false, true]],
+        [[{ id: 'relentless' }, { id: 'relentless' }], 0, [false, true, false]],
+        [[{ id: 'relentless' }, { id: 'relentless' }, { id: 'relentless' }], 0, [true, false, false]],
+        [[{ id: 'relentless', fused: true }], 0, [true, false, false]],
+        [[{ id: 'fusion_tyrant_engine' }], 1, [false, false, true]],
+        [[{ id: 'fusion_tyrant_engine' }, { id: 'fusion_tyrant_engine' }], 2, [false, true, false]],
+        [[{ id: 'relentless', fused: true }, { id: 'fusion_tyrant_engine' }], 1, [true, false, true]],
+        [[{ id: 'relentless' }, { id: 'fusion_tyrant_engine' }], 1, [false, false, true]]
+    ])('updates Relentless cues across a hand with relics %j', async (relics, tyrantStacks, tripleRounds) => {
+        Game.renderDiceUI.mockRestore();
+        vi.spyOn(Math, 'random').mockReturnValue(0.99);
+        Game.player.relics = relics;
+        Game.invalidateStackCache();
+        Game.enemy.currentHp = Game.enemy.maxHp = 500;
+        const attacks = [0, 1, 2].map(id => ({ type: 'TAC_ATTACK', id, used: false }));
+        Game.dicePool = [...attacks, { type: 'TAC_ATTACK', id: 3, sealed: true }, { type: 'TAC_DEFEND', id: 4 }];
+        Game.renderDiceUI();
+        let finish;
+        vi.spyOn(Game, 'startQTE').mockImplementation((kind, x, y, callback) => {
+            finish = callback;
+            return Promise.resolve();
+        });
+        for (const [index, die] of attacks.entries()) {
+            const element = document.querySelector(`[data-die-id="${die.id}"]`);
+            expect(element.classList.contains('die-relentless')).toBe(tripleRounds[index]);
+            const tooltip = Game._dieCombatDescription(die, DICE_TYPES[die.type], null, Game.enemy);
+            expect(tooltip.includes('Your next Attack deals triple damage.')).toBe(tripleRounds[index]);
+            expect(document.querySelector('.die-relentless.die-sealed, .die-relentless.used, .die-relentless[data-slot="defend"]')).toBeNull();
+            const hp = Game.enemy.currentHp;
+            Game.useDie(die, element, Game.enemy);
+            const action = finish(1);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(hp - Game.enemy.currentHp).toBe(Math.floor(5 * 1.5 ** tyrantStacks) * (tripleRounds[index] ? 3 : 1));
+            await renderFor(1500);
+            await action;
+        }
+        expect(document.querySelector('.die-relentless')).toBeNull();
+    });
+
+    it.each([
         ['METEOR', false, 50, 50], ['EARTHQUAKE', true, 12, 12], ['METEOR', true, 30, 90]
     ])('matches the settled power of %s (upgrade %s)', async (type, upgraded, power, total) => {
         Game.enemy.currentHp = Game.enemy.maxHp = 150;

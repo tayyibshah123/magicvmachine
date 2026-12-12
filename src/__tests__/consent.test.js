@@ -11,7 +11,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     document.body.innerHTML = '<button id="gameplay">Map node</button>';
     document.body.className = '';
-    state = STATE.MAP;
+    state = STATE.MENU;
     choice = null;
     write = vi.fn(value => { choice = value; });
     controller = createConsentController({ getState: () => state, read: () => choice, write,
@@ -50,7 +50,7 @@ describe('automatic consent stays outside gameplay and active input', () => {
         expect(banner()).toBeNull();
     });
 
-    it('removes map consent immediately on combat entry and rejects a previously queued Allow click', async () => {
+    it('removes menu consent immediately on combat entry and rejects a previously queued Allow click', async () => {
         await vi.advanceTimersByTimeAsync(1000);
         const stale = allow();
         state = STATE.COMBAT;
@@ -79,7 +79,7 @@ describe('automatic consent stays outside gameplay and active input', () => {
         expect(banner()).toBeNull();
     });
 
-    it('defers while repeated map input is in progress and hides before the next outside tap', async () => {
+    it('defers while repeated menu input is in progress and keeps the inline layout stable during a tap', async () => {
         for (let i = 0; i < 3; i++) {
             await vi.advanceTimersByTimeAsync(900);
             document.getElementById('gameplay').dispatchEvent(new Event('pointerdown', { bubbles: true }));
@@ -88,11 +88,15 @@ describe('automatic consent stays outside gameplay and active input', () => {
         await vi.advanceTimersByTimeAsync(1000);
         expect(banner()).not.toBeNull();
         document.getElementById('gameplay').click();
-        expect(banner()).toBeNull();
+        expect(banner()).not.toBeNull();
         expect(write).not.toHaveBeenCalled();
     });
 
-    it('starts a fresh quiet interval when moving between two otherwise safe screens', async () => {
+    it('stays off the run map and starts a fresh quiet interval on returning to the menu', async () => {
+        state = STATE.MAP;
+        controller.refresh({ resetIdle: true });
+        await vi.advanceTimersByTimeAsync(1600);
+        expect(banner()).toBeNull();
         await vi.advanceTimersByTimeAsync(900);
         state = STATE.MENU;
         controller.refresh({ resetIdle: true });
@@ -127,7 +131,7 @@ describe('automatic consent stays outside gameplay and active input', () => {
         expect(banner()).not.toBeNull();
     });
 
-    it('rejects a same-tick click when a new teaching dialog has covered the map', async () => {
+    it('rejects a same-tick click when a new teaching dialog has covered the menu', async () => {
         await vi.advanceTimersByTimeAsync(1000);
         const stale = allow();
         const dialog = document.createElement('div');

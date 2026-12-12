@@ -313,8 +313,87 @@ test('first campaign dice and shop prices remain readable and actionable on narr
   await expect(page.locator('#btn-leave-shop')).toBeFocused();
 });
 
+test('screen hints leave reward, Fabricator and Rest actions unobstructed', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 588 });
+  await page.addInitScript(prefix => {
+    localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({ textScale: 140 }));
+    localStorage.setItem(prefix + 'mvm_hints_seen', JSON.stringify(['first_reward', 'first_shop']));
+  }, storagePrefix);
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'tactician', hp: 100 });
+  await page.evaluate(async ({ rewardState }) => {
+    const { Hints } = await import('/src/services/hints.js');
+    Game.changeState(rewardState);
+    Hints.trigger('first_sparks');
+  }, { rewardState: STATE.REWARD });
+  const rewardHint = page.locator('#screen-reward > .hint-toast.open');
+  await expect(rewardHint.locator('.hint-toast-title')).toContainText('SPARKS');
+  const separation = (screen, top, bottom) => screen.evaluate((node, [top, bottom]) => {
+    return node.querySelector(bottom).getBoundingClientRect().top - node.querySelector(top).getBoundingClientRect().bottom;
+  }, [top, bottom]);
+  const reward = page.locator('#screen-reward');
+  await expect.poll(() => separation(reward, '.hint-toast', '.reward-card')).toBeGreaterThanOrEqual(4);
+  const dismiss = rewardHint.getByRole('button', { name: 'Dismiss hint' });
+  await expect.poll(() => dismiss.evaluate(button => {
+    const rect = button.getBoundingClientRect();
+    const x = rect.x + rect.width / 2;
+    const y = rect.y + rect.height / 2;
+    return button.contains(document.elementFromPoint(x, y));
+  })).toBe(true);
+  const closePosition = await dismiss.boundingBox();
+  await page.touchscreen.tap(closePosition.x + closePosition.width / 2, closePosition.y + closePosition.height / 2);
+  await expect(rewardHint).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_hints_seen')).includes('first_sparks'))).toBe(true);
+  await page.evaluate(async ({ shopState }) => {
+    const { Hints } = await import('/src/services/hints.js');
+    Game.generateShop();
+    Game.changeState(shopState);
+    Hints.trigger('sector_rule_3');
+  }, { shopState: STATE.SHOP });
+  const shop = page.locator('#screen-shop');
+  const shopHint = shop.locator('.hint-toast.open');
+  await expect(shopHint.locator('.hint-toast-title')).toHaveText('HEAT TILES');
+  await expect.poll(() => separation(shop, '.shop-header', '.hint-toast')).toBeGreaterThanOrEqual(0);
+  await expect.poll(() => separation(shop, '.hint-toast', '#shop-grid .shop-item')).toBeGreaterThanOrEqual(4);
+  await testInfo.attach('fabricator-hint-layout', { body: await page.screenshot(), contentType: 'image/png' });
+  await page.evaluate(async ({ mapState }) => {
+    const { TooltipMgr } = await import('/src/ui/tooltip.js');
+    Game.changeState(mapState);
+    TooltipMgr.show('REST. Select to enter', 180, 480);
+  }, { mapState: STATE.MAP });
+  await expect(page.locator('#tooltip')).toBeVisible();
+  await page.evaluate(() => Game._enterNodeInstance({ type: 'rest' }));
+  await expect(page.locator('#screen-rest.active')).toBeVisible();
+  await expect(page.locator('#game-container > .hint-toast')).toBeHidden();
+  await expect(page.locator('#tooltip')).toBeHidden();
+  await testInfo.attach('rest-no-overlap', { body: await page.screenshot(), contentType: 'image/png' });
+});
+
+test('closing a shared result returns focus to the actual defeat or victory share action', async ({ page }) => {
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'tactician', hp: 100 });
+  await page.evaluate(() => Object.defineProperty(navigator, 'share', { configurable: true, value: undefined }));
+  for (const [state, selector] of [[STATE.GAMEOVER, '#screen-gameover.active #btn-share-run'], [STATE.VICTORY, '#screen-victory.active #btn-share-victory']]) {
+    await page.evaluate(state => Game.changeState(state), state);
+    const share = page.locator(selector);
+    const panel = page.locator('#run-share-dialog');
+    await expect(share).toBeVisible();
+    await share.focus();
+    await expect(share).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(panel).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect(share).toBeFocused();
+    await share.tap();
+    await panel.getByRole('button', { name: 'Close' }).tap();
+    await expect(panel).toBeHidden();
+    await expect(share).toBeFocused();
+  }
+});
+
 for (const { width, height, hp, roll } of [
-  { width: 360, height: 740, hp: 1, roll: null },
+  { width: 320, height: 588, hp: 1, roll: null },
   { width: 390, height: 844, hp: 30, roll: 0.49 },
   { width: 390, height: 844, hp: 30, roll: 0.5 }
 ]) {
@@ -339,7 +418,7 @@ for (const { width, height, hp, roll } of [
       localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(snapshot));
       localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
       if (largeText) localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({ textScale: 140 }));
-    }, { snapshot, prefix: storagePrefix, largeText: width === 360 });
+    }, { snapshot, prefix: storagePrefix, largeText: width === 320 });
     await page.goto('/');
     const event = page.locator('#screen-event');
     const warning = event.getByText(/this distress signal could be an elite ambush/i);

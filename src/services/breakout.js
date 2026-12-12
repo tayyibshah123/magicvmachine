@@ -890,11 +890,11 @@ const STAGED_ROOMS = [
         diceFn: () => ['TAC_DEFEND', 'TAC_ATTACK'],
         sequence: [
             { story: 'The red 4 above the drone means it will attack for 4 when you end your turn.',
-                action: 'Drag DEFEND onto yourself. Its 5 Shield will absorb the hit.', spot: 'die:defend', wait: 'die_used:defend' },
-            { story: 'Shield is ready. Enemies wait until you finish your turn.',
-                action: 'Press END TURN to let the drone act and receive a fresh hand.', spot: 'end_turn', wait: 'enemy_turn' },
-            { story: 'The enemy phase is complete. Your unused dice have been replaced.',
-                action: 'Use ATTACK on the drone. Defend and End Turn again when you need a new hand.',
+                action: 'Drag DEFEND onto yourself for 5 Shield.', spot: 'die:defend', wait: 'die_used:defend' },
+            { story: 'Shield is ready. The drone acts before you get fresh dice.',
+                action: 'Press END TURN.', spot: 'end_turn', wait: 'enemy_turn' },
+            { story: 'Unused dice were replaced. Defend and end the turn any time you need a new hand.',
+                action: 'Use ATTACK on the drone.',
                 spot: 'die:attack', wait: 'enemy_dies', play: ['attack', 'defend'], freeTurn: true }
         ]
     },
@@ -904,16 +904,16 @@ const STAGED_ROOMS = [
         intents: [{ type: 'attack', val: 4, label: 'STRIKE 4' }],
         diceFn: () => ['TAC_ATTACK', 'TAC_DEFEND'],
         sequence: [
-            { story: 'Watch the shrinking ring. A miss still hits.',
-                action: 'Tap at the inner ring. Perfect timing adds 60% damage.', spot: 'enemy', wait: 'tap' },
+            { story: 'A miss still hits. Perfect timing adds 60% damage.',
+                action: 'Tap at the inner ring.', spot: 'enemy', wait: 'tap' },
             { story: 'You can practise without needing a Perfect result.',
                 action: 'Drag ATTACK onto the sentry, then try the timing tap.', spot: 'die:attack', wait: 'die_used:attack' },
             { story: 'The enemy attack will show a defensive ring after End Turn.',
                 action: 'Use DEFEND on yourself first.', spot: 'die:defend', wait: 'die_used:defend' },
             { story: 'Defensive timing reduces damage. Perfect timing also counterattacks.',
                 action: 'Press END TURN, then try tapping the defensive ring.', spot: 'end_turn', wait: 'enemy_turn' },
-            { story: 'Keep practising. A miss does not stop this lesson.', defenceFeedback: true,
-                action: 'Finish the sentry with ATTACK. Use DEFEND and End Turn for fresh dice.',
+            { story: 'A miss won’t stop the lesson. Defend and end the turn if you need fresh dice.', defenceFeedback: true,
+                action: 'Finish the sentry with ATTACK.',
                 wait: 'enemy_dies', play: ['attack', 'defend'], freeTurn: true }
         ]
     },
@@ -924,7 +924,7 @@ const STAGED_ROOMS = [
         diceFn: () => ['TAC_ATTACK', 'TAC_DEFEND'], rerollTypes: ['TAC_ATTACK'],
         sequence: [
             { story: 'A tap keeps an unused die. Reroll changes the unused dice you have not kept.',
-                action: 'Tap ATTACK once to keep it. Do not drag it yet.', spot: 'die:attack', wait: 'die_selected:attack' },
+                action: 'Tap ATTACK to keep it. Don’t drag it yet.', spot: 'die:attack', wait: 'die_selected:attack' },
             { story: 'The kept ATTACK stays. This practice reroll will turn the other die into ATTACK.',
                 action: 'Press REROLL on the left.', spot: 'reroll', wait: 'reroll' },
             { story: 'You now have two attacks. Kept dice can still be played.',
@@ -960,8 +960,8 @@ const STAGED_ROOMS = [
                 action: 'Use DEFEND on yourself.', spot: 'die:defend', wait: 'die_used:defend' },
             { story: 'Your Pawn attacks first. Its short timing prompt offers a bonus, and a miss keeps its base damage.',
                 action: 'Press END TURN and watch your ally act.', spot: 'end_turn', wait: 'enemy_turn' },
-            { story: 'You have used the tools for your first real run.',
-                action: 'Finish the sentry. Summon another Pawn if yours falls, and defend before End Turn.',
+            { story: 'Summon another Pawn if yours falls. Defend before ending your turn.',
+                action: 'Finish the sentry.',
                 wait: 'enemy_dies', play: ['attack', 'defend', 'minion'], freeTurn: true }
         ]
     }

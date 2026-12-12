@@ -234,6 +234,63 @@ test('automatic consent cannot survive combat or accept queued gameplay taps and
     expect(await page.evaluate(() => window.MVMConsent.read())).toBe(false);
 });
 
+test('the first map remains playable with diagnostics unset and the menu offer never covers an action', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.addInitScript(({ profile, prefix }) => {
+        if (sessionStorage.getItem('mvm_qa_optional_diagnostics')) return;
+        sessionStorage.setItem('mvm_qa_optional_diagnostics', '1');
+        const save = JSON.parse(profile.mvm_save_v1__A);
+        save.sector = 1;
+        save.currentIdx = save.map.currentIdx = 'start';
+        save.map.nodes[1].x = 25;
+        save.map.nodes[1].y = 92;
+        for (const [key, value] of Object.entries(profile)) {
+            if (key !== 'mvm_analytics_consent') localStorage.setItem(prefix + key, value);
+        }
+        localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(save));
+    }, { profile, prefix: storagePrefix });
+    await page.goto('/');
+    await expect(page.locator('#intro-overlay')).toHaveCount(0);
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    await page.waitForTimeout(1400);
+    await expect(page.locator('#analytics-consent-banner')).toBeHidden();
+    const node = page.locator('#map-nodes button.available');
+    const position = await node.boundingBox();
+    expect(await node.evaluate(element => {
+        const bounds = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+    })).toBe(true);
+    await testInfo.attach('map-without-consent-overlay', { body: await page.screenshot(), contentType: 'image/png' });
+    await page.touchscreen.tap(position.x + position.width / 2, position.y + position.height / 2);
+    await expect(page.locator('#hud')).toBeVisible();
+    await page.locator('#cb-dismiss').tap();
+    expect(await page.evaluate(() => [window.MVMConsent.read(), localStorage.getItem('mvm_analytics_install')])).toEqual([null, null]);
+
+    await page.evaluate(() => Game.saveAndReturn());
+    const banner = page.locator('.db-bottom-block > #analytics-consent-banner');
+    await expect(banner).toBeVisible();
+    await page.evaluate(async () => {
+        const { Hints } = await import('/src/services/hints.js');
+        Hints.trigger('low_refresh');
+    });
+    await expect(page.locator('.db-bottom-block > .hint-toast.open')).toBeVisible();
+    for (const id of ['btn-load-save', 'btn-start', 'btn-menu-tutorial']) {
+        const action = page.locator(`#${id}`);
+        await action.scrollIntoViewIfNeeded();
+        expect(await action.evaluate((el, bannerId) => {
+            const rect = el.getBoundingClientRect();
+            const choice = document.getElementById(bannerId).getBoundingClientRect();
+            return choice.top >= rect.bottom && el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        }, 'analytics-consent-banner')).toBe(true);
+    }
+    await banner.scrollIntoViewIfNeeded();
+    await testInfo.attach('inline-menu-consent', { body: await page.screenshot(), contentType: 'image/png' });
+    await page.locator('#btn-load-save').tap();
+    await expect(page.locator('#hud')).toBeVisible();
+    await expect(banner).toBeHidden();
+    expect(await page.evaluate(() => window.MVMConsent.read())).toBeNull();
+});
+
 
 test('the retired Guided link opens the campaign and clears only its old worker cache', async ({ page, context }, info) => {
     await page.goto('/');
