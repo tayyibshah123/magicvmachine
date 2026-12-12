@@ -142,10 +142,14 @@ describe('final campaign result recovery', () => {
         continueButton.click();
         expect(firstReload.Game.currentState).toBe(STATE.MAP);
         expect(firstReload.Game.techFragments).toBe(620);
-        expect(firstReload.Game.sector).toBe(7);
+        expect(firstReload.Game.sector).toBe(6);
+        expect(firstReload.Game._endlessActive).toBe(true);
+        expect(firstReload.Game.archiveMode).toBe(false);
         const secondReload = await reload(firstReload);
         expect(secondReload.Game.currentState).toBe(STATE.MAP);
         expect(secondReload.Game._campaignFinale).toBeNull();
+        expect(secondReload.Game.sector).toBe(6);
+        expect(secondReload.Game._endlessActive).toBe(true);
         expect(secondReload.Game.techFragments).toBe(620);
         expect(localStorage.getItem('mvm_encrypted')).toBe('1');
         expect(JSON.parse(localStorage.getItem('mvm_archive_history'))).toHaveLength(1);

@@ -1,12 +1,16 @@
 # Magic v Machine. Roadmap
 
-The next releases build on [Magic v Machine v1.10.8](https://tayyibshah123.github.io/magicvmachine/).
+The v1.11.0 feature release builds on v1.10.8. [Play Magic v Machine](https://tayyibshah123.github.io/magicvmachine/).
 Players should be able to read an enemy's plan, make a decision on a phone,
 and understand why it worked. Once that loop is easier to learn, give them a
 short encounter worth sharing and stronger reasons to return after Sector 5.
 Earlier plans and release evidence are preserved below.
 
 ## Next releases
+
+The v1.11.0 implementation covers stages 1 through 4 below. Stage 0 is the
+physical-device and first-time player study. The release checks use the
+existing automated gate and installed Brave and Chrome touch emulation.
 
 | Order | Release | Player outcome | Scope | Planning estimate |
 | --- | --- | --- | --- | --- |
@@ -180,7 +184,10 @@ Open the [sound and effects preview](docs/roadmap-preview/index.html) from a
 local checkout to play five cues and two loop edits, and inspect three effect
 masks. The files are prepared in Vorbis and AAC, with sources, edits and
 measurements in the [asset credits](docs/roadmap-preview/CREDITS.md). The
-preview lives alongside this roadmap in the source repository.
+preview lives alongside this roadmap in the source repository. The
+v1.11.0 build uses all five cues, both music edits, and the three masks with
+reduced-motion alternatives. Phone speaker and interruption checks belong
+to the physical-device pass.
 
 | Priority | Cue or visual | Trigger and presentation | Implementation check |
 | --- | --- | --- | --- |
@@ -202,7 +209,7 @@ Audition on a phone speaker and headphones, with music and SFX playing
 together. Check deliberate silence, muted play, rapid navigation,
 headphone or device interruptions, and the same impression after resuming.
 
-### Audio issues to fix before adding cues
+### Audio issues covered in v1.11.0
 
 | Reproduction | Expected result |
 | --- | --- |
@@ -211,11 +218,11 @@ headphone or device interruptions, and the same impression after resuming.
 | Switch scenes twice within the 400ms fade, including a manual playlist choice | Only the final request starts playback |
 | Leave combat for the menu, or toggle music off during ambient playback | The departing scene's music and ambient sound stop and the current scene takes ownership |
 
-The audit found the zero-value fallback in `src/game.js`. A direct test of
-the production audio manager reproduced a paused track surviving a sector
-change, two rapid requests starting the same track twice, and an old sector
-track surviving return to the menu. Check ambient playback through defeat,
-victory, Save and Return, Abandon Run and app suspension before changing it.
+The audit found a zero-value fallback in `src/game.js`. A direct test also
+reproduced a paused track surviving a sector change, rapid requests starting
+the same track twice, and a sector track surviving return to the menu.
+The release fixes these cases and ties ambient playback to the active fight
+and page visibility.
 
 In `src/audio.js`, let one request own each scene change and cancel pending
 fades when the scene changes again. Route both `Game.useDie` and enemy

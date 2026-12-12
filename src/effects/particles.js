@@ -19,6 +19,22 @@ const POOL_SIZE = 384;
 // runtime multiplies by `color` via globalCompositeOperation = 'source-in'.
 let _softSprite = null;
 const SOFT_SPRITE_RES = 64;
+const PRESENTATION_CUES = {
+    'impact-glint': new URL('./presentation/impact-glint.png', import.meta.url).href,
+    'weak-point-flare': new URL('./presentation/weak-point-flare.png', import.meta.url).href,
+    'alert-ring': new URL('./presentation/alert-ring.png', import.meta.url).href,
+};
+const cueImages = new Map();
+
+function cueImage(cue) {
+    if (!cueImages.has(cue) && PRESENTATION_CUES[cue] && typeof Image === 'function') {
+        const image = new Image();
+        image.src = PRESENTATION_CUES[cue];
+        cueImages.set(cue, image);
+    }
+    return cueImages.get(cue);
+}
+
 function _buildSoftSprite() {
     const c = (typeof OffscreenCanvas === 'function')
         ? new OffscreenCanvas(SOFT_SPRITE_RES, SOFT_SPRITE_RES)
@@ -89,6 +105,25 @@ const ParticleSys = {
         this._tintCache = {};
     },
 
+    preloadPresentationCues() {
+        Object.keys(PRESENTATION_CUES).forEach(cueImage);
+    },
+
+    createPresentationCue(cue, x, y, size, reducedMotion) {
+        const image = cueImage(cue);
+        if (!image?.complete || !image.naturalWidth || this.activeCount >= this.maxParticles) return false;
+        const particle = this._acquire();
+        particle.cue = image;
+        particle.x = x;
+        particle.y = y;
+        particle.size = size;
+        particle.life = particle.maxLife = reducedMotion ? 0.38 : 0.62;
+        particle.alpha = 0.9;
+        particle.cueStatic = reducedMotion || this.quality < 0.5;
+        particle.vx = particle.vy = particle.gravity = particle.spin = 0;
+        return true;
+    },
+
     // Backwards-compat: code that iterates `particles` still works (returns active subset).
     // Also supports `ParticleSys.particles = []` (legacy "clear everything") by
     // releasing all pool slots — avoids "property has only a getter" errors.
@@ -107,6 +142,7 @@ const ParticleSys = {
         for (let i = this.pool.length - 1; i >= 0; i--) {
             this.pool[i].active = false;
             this.pool[i].text = null;
+            this.pool[i].cue = null;
             fl.push(i);
         }
         this.activeCount = 0;
@@ -119,6 +155,7 @@ const ParticleSys = {
             const p = this.pool[idx];
             p.active = true;
             p.text = null;
+            p.cue = null;
             this.activeCount++;
             return p;
         }
@@ -133,6 +170,7 @@ const ParticleSys = {
         this._evictIdx = (this._evictIdx + 1) % this.pool.length;
         const p = this.pool[this._evictIdx];
         p.text = null;
+        p.cue = null;
         return p;
     },
 
@@ -179,7 +217,7 @@ const ParticleSys = {
             ctx.globalCompositeOperation = 'lighter';
             for (let i = 0; i < this.pool.length; i++) {
                 const p = this.pool[i];
-                if (!p.active || p.text || !p.glow) continue;
+                if (!p.active || p.text || p.cue || !p.glow) continue;
                 ctx.globalAlpha = p.alpha;
                 // Adapt at draw time so CB mode changes mid-combat are
                 // respected without having to re-spawn particles.
@@ -198,7 +236,7 @@ const ParticleSys = {
         lastColor = null;
         for (let i = 0; i < this.pool.length; i++) {
             const p = this.pool[i];
-            if (!p.active || p.text || p.glow) continue;
+            if (!p.active || p.text || p.cue || p.glow) continue;
             ctx.globalAlpha = p.alpha;
             const c = Palette.adapt(p.color);
             if (c !== lastColor) {
@@ -208,6 +246,14 @@ const ParticleSys = {
             // Still use the soft sprite — even non-glow particles look better
             // with anti-aliased falloff than a hard arc.
             this._drawSoftDot(ctx, p, c);
+        }
+
+        for (const p of this.pool) {
+            if (!p.active || !p.cue) continue;
+            const progress = 1 - p.life / p.maxLife;
+            const size = p.size * (p.cueStatic ? 1 : 0.8 + progress * 0.55);
+            ctx.globalAlpha = p.alpha;
+            ctx.drawImage(p.cue, p.x - size / 2, p.y - size / 2, size, size);
         }
 
         // Pass 3 — text particles. Shared state (textAlign, strokeStyle,

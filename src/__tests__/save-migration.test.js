@@ -38,6 +38,20 @@ describe('save schema migration', () => {
         expect(Game._migrateSave(old)).toMatchObject({ v: Game.SAVE_SCHEMA_VERSION, checkpoint, finale: null });
         expect(old).not.toHaveProperty('finale');
     });
+
+    it('keeps an open v8 Spire fight and its original rules', async () => {
+        const { Game } = await import('../game.js');
+        const { SaveSync } = await import('../services/save-sync.js');
+        const checkpoint = { kind: 'combat', nodeId: 'fight', type: 'combat', enemyName: 'Slag Mech' };
+        const old = saveFixture(V2_SAVE, { v: 8, sector: 6, endlessActive: true, checkpoint });
+        const migrated = Game._migrateSave(old);
+        expect(migrated.v).toBe(Game.SAVE_SCHEMA_VERSION);
+        expect(migrated.checkpoint).toEqual({ ...checkpoint, spireModifier: null });
+        expect(SaveSync.isValidSave(migrated)).toBe(true);
+        expect(old.checkpoint).toEqual(checkpoint);
+        const tampered = { ...migrated, checkpoint: { ...checkpoint, spireModifier: 'unknown' } };
+        expect(SaveSync.isValidSave(tampered)).toBe(false);
+    });
     it('migrates a pre-versioning (no `v`) save to current schema', async () => {
         const { Game } = await import('../game.js');
         const v1Save = {

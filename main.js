@@ -12,6 +12,7 @@ import { NativeBack } from './src/services/native-back.js';
 import { NativeSplash } from './src/services/native-splash.js';
 import { OfflineAudio } from './src/services/offline-audio.js';
 import { readGauntletPreset } from './src/services/gauntlet-preset.js';
+import { readEncounterRoute } from './src/services/encounter-preset.js';
 import { createConsentController } from './src/services/consent.js';
 
 // Detect device perf tier BEFORE Game.init so the game can read `Perf.tier`.
@@ -93,7 +94,7 @@ function showConsentWhenReady() {
     } else start();
 }
 
-if (consent === null && !readGauntletPreset(window.location.href)) {
+if (consent === null && !readGauntletPreset(window.location.href) && !readEncounterRoute(window.location.href)?.preset) {
     showConsentWhenReady();
 }
 

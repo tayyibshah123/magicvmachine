@@ -487,12 +487,17 @@ describe('browser visibility and audio integration', () => {
     beforeEach(() => {
         hidden = false;
         vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
-        audio = { ctx: AudioMgr.ctx, bgm: AudioMgr.bgm, musicEnabled: AudioMgr.musicEnabled,
-            wasPlaying: AudioMgr._wasPlaying };
+        audio = Object.fromEntries(['ctx', 'bgm', 'musicEnabled', 'bossSilence', '_sceneSuspended',
+            '_bgmSceneSource', '_musicSector', 'currentTrack', '_preferredFmt', '_fadingOut'].map(key => [key, AudioMgr[key]]));
         AudioMgr.ctx = { state: 'suspended', resume: vi.fn().mockResolvedValue() };
-        AudioMgr.bgm = { paused: false };
+        AudioMgr.bgm = { paused: true };
         AudioMgr.musicEnabled = true;
-        AudioMgr._wasPlaying = false;
+        AudioMgr.bossSilence = false;
+        AudioMgr._sceneSuspended = false;
+        AudioMgr.currentTrack = 'synth';
+        AudioMgr._preferredFmt = 'ogg';
+        AudioMgr._musicSector = null;
+        AudioMgr._bgmSceneSource = './music/loaben-menu.ogg';
         Game._audioResumeArmed = false;
         vi.spyOn(AudioMgr, 'fadeMusicOut').mockImplementation(() => {});
         vi.spyOn(AudioMgr, 'fadeMusicIn').mockImplementation(() => {});
@@ -502,8 +507,7 @@ describe('browser visibility and audio integration', () => {
 
     afterEach(() => {
         cleanupListeners();
-        Object.assign(AudioMgr, { ctx: audio.ctx, bgm: audio.bgm,
-            musicEnabled: audio.musicEnabled, _wasPlaying: audio.wasPlaying });
+        Object.assign(AudioMgr, audio);
         Game._audioResumeArmed = false;
     });
 

@@ -199,6 +199,18 @@
                 </section>
             </template>
 
+            <template id="encounter-intro-template">
+                <section class="onb-card encounter-panel">
+                    <h1 class="onb-title" data-encounter-title></h1>
+                    <p data-encounter-message></p>
+                    <div class="encounter-panel-actions">
+                        <button class="btn primary" type="button" data-encounter-start>Start encounter</button>
+                        <button class="btn secondary" type="button" data-encounter-share>Share challenge</button>
+                        <button class="btn ghost" type="button" data-encounter-exit>Return to game</button>
+                    </div>
+                </section>
+            </template>
+
             <!-- Tooltip -->
             <div id="tooltip" class="tooltip hidden"></div>
 
@@ -452,6 +464,8 @@
                     </div>
 
                     <button id="btn-gauntlet-preset" class="db-gauntlet-preset feature-locked-hidden" type="button">TACTICIAN GAUNTLET</button>
+                    <button id="btn-short-encounter" class="db-gauntlet-preset" type="button">HOLD THE LINE</button>
+                    <button id="btn-encounter-practice" class="db-gauntlet-preset" type="button">BOSS PRACTICE</button>
 
                     <!-- FOOTER — streak chip + version stamp. -->
                     <div class="db-footer">
@@ -771,10 +785,17 @@
                 </div>
                 
                 <div id="boss-combat-status" class="boss-combat-status" role="status" aria-live="polite"></div>
+                <button id="btn-inspect-enemy-move" class="enemy-move-trigger hidden" type="button"
+                    aria-haspopup="dialog" aria-controls="enemy-move-dialog" aria-expanded="false">Inspect move</button>
 
                 <!-- Bottom Area: Dice & Controls -->
                 <div class="bottom-controls">
                     <div id="dice-container"></div>
+                <div id="combat-action-announcement" class="visually-hidden" role="status" aria-atomic="true"></div>
+                <details id="encounter-coach" hidden>
+                    <summary>Objective</summary>
+                    <p></p>
+                </details>
                     
                     <div class="control-bar">
                         <!-- Reroll Button (Circular with Badge) -->
@@ -1073,6 +1094,15 @@
                     <!-- Enemy portrait canvas injected on death. -->
                 </div>
                 <p id="go-desc" style="font-family: 'Orbitron'; font-size: 1.2rem;">System integrity compromised.</p>
+                <section id="defeat-debrief" class="death-coach" aria-labelledby="defeat-debrief-title">
+                    <h3 id="defeat-debrief-title" class="death-coach-label">WHAT HAPPENED</h3>
+                    <p id="defeat-debrief-detail"></p>
+                    <p><strong>Try next time</strong> <span id="defeat-debrief-response"></span></p>
+                    <div class="death-coach-actions">
+                        <button id="btn-defeat-quick-rules" type="button">Quick Rules</button>
+                        <button id="btn-defeat-drill" class="hidden" type="button">Practise this fight</button>
+                    </div>
+                </section>
                 <div class="currency-display neon-text-gold" style="margin-top: 20px;">Fragments: <span id="run-fragments">0</span></div>
                 <button id="btn-retry-class" class="btn secondary">RETRY SAME CLASS</button>
                 <button id="btn-menu" class="btn primary">REBOOT SYSTEM</button>
@@ -1080,6 +1110,17 @@
             </div>
             
         </div>
+
+            <dialog id="enemy-move-dialog" class="enemy-move-dialog" aria-label="Enemy intent">
+                <div class="enemy-move-card">
+                    <header>
+                        <h2 id="enemy-move-title">Enemy intent</h2>
+                        <button id="btn-enemy-move-close" type="button" aria-label="Close enemy intent" autofocus>×</button>
+                    </header>
+                    <div id="enemy-move-summary" class="enemy-move-summary" aria-live="polite"></div>
+                    <footer><button id="btn-enemy-move-rules" type="button">Quick Rules</button></footer>
+                </div>
+            </dialog>
 
             <!-- Settings overlays the game shell outside its animated screens. -->
             <div id="modal-settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
@@ -1214,6 +1255,10 @@
                                 <input type="checkbox" id="chk-auto-qte">
                             </div>
                             <div class="setting-row">
+                                <label for="chk-select-apply">Tap dice to choose an action</label>
+                                <input type="checkbox" id="chk-select-apply">
+                            </div>
+                            <div class="setting-row">
                                 <label for="chk-qte-wider">Wider QTE window (+50% tolerance)</label>
                                 <input type="checkbox" id="chk-qte-wider">
                             </div>
@@ -1316,7 +1361,15 @@
                                 </div>
                                 <div class="credits-entry">
                                     <span class="credits-name">Kenney</span>
-                                    <span class="credits-role">Sound effects (kenney.nl, CC0)</span>
+                                    <span class="credits-role">Interface Sounds, Sci-fi Sounds and Particle Pack (CC0)</span>
+                                </div>
+                                <div class="credits-entry">
+                                    <span class="credits-name">James Gargette</span>
+                                    <span class="credits-role">Loaben, edited for the menu and Sanctuary (CC0)</span>
+                                </div>
+                                <div class="credits-entry">
+                                    <span class="credits-name">Ruskerdax</span>
+                                    <span class="credits-role">Pondering the Cosmos, edited for Sector 5 (CC0)</span>
                                 </div>
                                 <div class="credits-entry">
                                     <span class="credits-name">Sonniss &middot; GDC Game Audio Bundle</span>

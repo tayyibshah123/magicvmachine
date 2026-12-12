@@ -2463,6 +2463,88 @@ body.reality-shift-active .boss-combat-status {
 }
 body.reduced-motion .boss-combat-status { transition: none; }
 
+.enemy-move-trigger {
+    position: absolute;
+    top: min(calc(64px + env(safe-area-inset-top, 0px)), 18%);
+    right: 8px;
+    min-height: 44px;
+    max-width: 48%;
+    padding: 5px 9px;
+    border: 1px solid #6bacc6;
+    border-radius: 6px;
+    background: #10152a;
+    color: #ddf5ff;
+    font: 600 var(--text-sm)/1.15 var(--font-main);
+    overflow-wrap: anywhere;
+    pointer-events: auto;
+}
+
+.enemy-move-dialog {
+    width: calc(100% - 24px);
+    max-width: 410px;
+    position: fixed;
+    inset: 0;
+    height: auto;
+    height: max-content;
+    max-height: min(calc(100dvh - 28px), 740px);
+    margin: auto;
+    padding: 0;
+    border: 1px solid #6bacc6;
+    border-radius: 12px;
+    background: #0c1222;
+    color: #f0f7ff;
+    font: 400 calc(.9rem * var(--text-scale-multiplier, 1))/1.4 var(--font-main);
+    overflow: hidden;
+}
+
+.enemy-move-dialog::backdrop { background: rgba(3, 5, 14, 0.75); }
+.enemy-move-dialog[open] { animation: enemy-move-fade 160ms ease both; }
+@keyframes enemy-move-fade { from { opacity: 0; } to { opacity: 1; } }
+body.reduced-motion .enemy-move-dialog[open] { animation: none; }
+
+.enemy-move-card {
+    display: flex;
+    flex-direction: column;
+    max-height: min(calc(100dvh - 30px), 738px);
+}
+
+.enemy-move-card :is(header, footer) {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+}
+
+.enemy-move-card header { justify-content: space-between; border-bottom: 1px solid #435b72; }
+.enemy-move-card footer { border-top: 1px solid #435b72; }
+.enemy-move-card h2 { margin: 0; font-size: 1.2em; overflow-wrap: anywhere; }
+.enemy-move-card button, .death-coach-actions button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 5px 10px;
+    border: 1px solid #6bacc6;
+    border-radius: 6px;
+    background: #151d32;
+    color: #e7f2ff;
+    font: inherit;
+    cursor: pointer;
+}
+
+.enemy-move-card button:focus-visible, .death-coach-actions button:focus-visible,
+.enemy-move-trigger:focus-visible { outline: 2px solid #e7f2ff; outline-offset: 2px; }
+.enemy-move-summary { min-height: 0; padding: 12px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+.enemy-move-summary ol { display: grid; gap: 10px; padding-inline-start: 1.5em; margin: 0; }
+.enemy-move-summary li { padding: 7px; border: 1px solid #405470; border-radius: 6px; }
+.enemy-move-summary li::marker { font-weight: 700; }
+.enemy-move-summary h3 { margin: 0 0 4px; font-size: 1em; }
+.enemy-move-summary p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.enemy-move-summary li p:last-child { margin-bottom: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+    .enemy-move-dialog[open] { animation: none; }
+}
+
 /* Disabled button state (works for both .disabled class and [disabled] attr) */
 .btn.disabled,
 .btn[disabled],
@@ -15771,6 +15853,81 @@ body.perf-low      .go-cause.stutter { animation: none; }
     border: 1px solid #66758c;
     font: inherit;
 }
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.action-dialog {
+    width: min(94vw, 29rem);
+    max-height: 85dvh;
+    overflow: auto;
+    padding: 1.15rem;
+    border: 1px solid #6be1f7;
+    border-radius: .75rem;
+    background: #101725;
+    color: #ecf7ff;
+    box-shadow: 0 0 22px #00f3ff30;
+    font: calc(1rem * var(--text-scale-multiplier, 1))/1.45 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+    animation: action-dialog-in 130ms ease-out both;
+}
+.action-dialog::backdrop { background: #04060bd9; }
+@keyframes action-dialog-in { from { opacity: 0; } to { opacity: 1; } }
+.action-dialog.action-dialog-exit {
+    display: block;
+    position: fixed;
+    inset: 50% auto auto 50%;
+    margin: 0;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 149;
+    animation: action-dialog-out 120ms ease-in both;
+}
+@keyframes action-dialog-out { to { opacity: 0; } }
+.action-dialog h2 { font-size: 1.2em; margin: 0 0 .45rem; }
+.action-dialog p { margin: .35rem 0 .75rem; white-space: pre-line; }
+.action-dialog label { display: block; }
+.action-dialog select {
+    width: 100%;
+    min-height: 44px;
+    padding: .35rem;
+    color: inherit;
+    background: #172234;
+    border: 1px solid #86a6b8;
+    font: inherit;
+}
+.action-dialog [hidden], .encounter-panel [hidden], #encounter-coach[hidden] { display: none; }
+.encounter-panel-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .75rem; }
+.encounter-panel-actions .btn { flex: 1 1 auto; margin: 0; min-height: 44px; }
+.encounter-panel-actions form { display: flex; }
+.encounter-panel .onb-title { line-height: 1.25; }
+#intro-overlay .encounter-panel { width: min(90%, 420px); max-height: 88%; overflow: auto; }
+.first-launch-select-instructions { display: none; }
+body.select-and-apply .first-launch-select-instructions { display: block; }
+#encounter-coach {
+    position: absolute;
+    z-index: 20;
+    top: 13%;
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 90%;
+    border: 1px solid #6be1f7;
+    border-radius: .55rem;
+    background: #101725;
+    color: #ecf7ff;
+    pointer-events: auto;
+}
+#encounter-coach summary { min-height: 44px; padding: .65rem .8rem; cursor: pointer; }
+#encounter-coach p { margin: 0; padding: 0 .8rem .75rem; max-width: 29rem; }
+body.encounter-play #btn-reroll { visibility: hidden; }
+#dice-container .die:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 #run-share-dialog .btn {
     display: inline-flex;
     align-items: center;
@@ -15914,42 +16071,18 @@ body.perf-low      .share-trigger-pulse {
     text-shadow: 0 0 6px rgba(0, 243, 255, 0.55);
     margin-bottom: 8px;
 }
-.death-coach-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-.death-coach-line {
+.death-coach p {
+    margin: 0 0 8px;
     font-family: var(--font-main);
-    font-size: 0.9rem;
+    font-size: var(--text-sm);
     line-height: 1.4;
     color: #e8eef7;
-    padding-left: 14px;
-    position: relative;
 }
-.death-coach-line::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 0.55em;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--neon-blue);
-    box-shadow: 0 0 6px rgba(0, 243, 255, 0.7);
-}
-.death-coach-line-assist {
-    color: #9be7ff;
-    font-style: italic;
-    font-size: 0.84rem;
-    opacity: 0.92;
-}
-.death-coach-line-assist::before {
-    background: var(--neon-gold);
-    box-shadow: 0 0 6px rgba(255, 215, 0, 0.7);
+.death-coach-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: var(--text-sm);
 }
 /* Retry button emphasised on death screen. */
 #screen-gameover #btn-retry-class {

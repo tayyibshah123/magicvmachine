@@ -217,7 +217,8 @@ describe('attack previews and lethal attribution', () => {
         CombatLog.clear();
         const screen = document.createElement('div');
         screen.id = 'screen-gameover';
-        screen.innerHTML = '<div id="go-desc"></div>';
+        screen.innerHTML = `<div id="go-desc"></div>
+            <section class="death-coach"><p id="defeat-debrief-detail"></p><p id="defeat-debrief-response"></p></section>`;
         document.body.append(screen);
         const enemy = Game.enemy;
         const other = new Minion(260, 500, 1, false);

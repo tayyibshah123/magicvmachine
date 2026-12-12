@@ -1,5 +1,6 @@
 import { APP_EDITION } from '../version.js';
 import { readGauntletPreset } from './gauntlet-preset.js';
+import { readEncounterRoute } from './encounter-preset.js';
 
 // Two editions can share a hosting origin without sharing a wallet, saves,
 // settings, learning records, imports or resets. Keep the native stores only
@@ -114,7 +115,8 @@ export function installEditionStorage(win, edition = APP_EDITION) {
     });
     Object.defineProperty(win, '__MVM_STORAGE_EDITION__', { configurable: true, value: edition });
     Object.defineProperty(win, '__MVM_PROFILE_SCOPE__', { configurable: true, value: {
-        beginPractice: options => beginPracticeStorage(win.localStorage, win.sessionStorage, options)
+        beginPractice: options => beginPracticeStorage(win.localStorage, win.sessionStorage, options),
+        encounterResults: createEditionStorage(native.local, `${edition}-encounter-results`)
     } });
     const label = () => {
         if (edition === 'stable') return;
@@ -135,7 +137,11 @@ export function installEditionStorage(win, edition = APP_EDITION) {
 
 if (typeof window !== 'undefined') {
     installEditionStorage(window);
-    if (APP_EDITION === 'stable' && readGauntletPreset(window.location.href)) {
+    const encounter = readEncounterRoute(window.location.href);
+    if (APP_EDITION === 'stable' && (encounter ? encounter.preset : readGauntletPreset(window.location.href))) {
+        let settings = null;
+        try { settings = window.localStorage.getItem('mvm_settings_v1'); } catch (_) {}
         window.__MVM_PROFILE_SCOPE__.beginPractice({ empty: true });
+        if (encounter?.preset && settings) window.localStorage.setItem('mvm_settings_v1', settings);
     }
 }

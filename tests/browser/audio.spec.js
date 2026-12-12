@@ -43,7 +43,7 @@ async function enterMenu(page, path = '/') {
 
 async function inspectActualAudio(page, extension) {
     const tracks = [];
-    for (const id of ['synth1', 'synth2', 'synth3', 'synth4', 'lofi']) {
+    for (const id of ['loaben-menu', 'synth1', 'synth2', 'synth3', 'synth4', 'pondering-sector-5', 'lofi']) {
         await page.evaluate(async id => {
             const { AudioMgr } = await import('/src/audio.js');
             AudioMgr.musicEnabled = true;
@@ -51,7 +51,8 @@ async function inspectActualAudio(page, extension) {
             if (id === 'lofi') AudioMgr.setTrack('lofi');
             else {
                 AudioMgr.setTrack('synth');
-                AudioMgr.setSectorMusic(Number(id.slice(-1)));
+                if (id === 'loaben-menu') AudioMgr.clearSectorMusic();
+                else AudioMgr.setSectorMusic(Number(id.slice(-1)));
             }
             AudioMgr.startMusic();
         }, id);
@@ -87,20 +88,57 @@ async function inspectActualAudio(page, extension) {
         const { AudioMgr } = await import('/src/audio.js');
         return [...AudioMgr.SFX_IDS].every(id => AudioMgr._sfxStatus[id] === 'loaded'
             && AudioMgr._sfxBuffers[id]?.duration > 0);
-    }), { timeout: 20000, message: 'all 26 real SFX ids fetch and decode into fresh Web Audio buffers' }).toBe(true);
+    }), { timeout: 20000, message: 'all 31 real SFX ids fetch and decode into fresh Web Audio buffers' }).toBe(true);
     const sfx = await page.evaluate(async () => {
         const { AudioMgr } = await import('/src/audio.js');
         return [...AudioMgr.SFX_IDS].map(id => ({ id, src: AudioMgr._resolveTrackSrc('./sfx/' + id + '.ogg'),
             status: AudioMgr._sfxStatus[id], duration: AudioMgr._sfxBuffers[id].duration }));
     });
-    expect(sfx).toHaveLength(26);
+    expect(sfx).toHaveLength(31);
     expect(sfx.every(sample => sample.src.endsWith(extension))).toBe(true);
     expect(await page.evaluate(() => window.__qaMediaErrors)).toEqual([]);
     return { tracks, sfx };
 }
 
-for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceAAC: false, width: 390, size: 'About 107 MB in Ogg Vorbis.' },
-    { name: 'AAC-only codec policy', extension: '.m4a', forceAAC: true, width: 360, size: 'About 72 MB in AAC.' }]) {
+test('all three zero volume settings survive a cold reload and only the latest music scene plays', async ({ page, context }) => {
+    await prepareProfile(context, false);
+    await enterMenu(page);
+    await page.locator('#btn-settings-main').tap();
+    await expect(page.locator('#modal-settings')).toBeVisible();
+    const sliders = ['music', 'sfx', 'ambient'];
+    for (const id of sliders) {
+        const slider = page.locator(`#sld-${id}-vol`);
+        await slider.scrollIntoViewIfNeeded();
+        await slider.press('Home');
+        await expect(slider).toHaveValue('0');
+    }
+    await page.locator('#btn-resume').tap();
+    await enterMenu(page);
+    const restored = await page.evaluate(async () => {
+        const { AudioMgr } = await import('/src/audio.js');
+        return { music: AudioMgr._baseVol, effects: AudioMgr.sfxVolume, ambient: AudioMgr._ambientVolume,
+            audioMuted: AudioMgr.bgm?.muted };
+    });
+    expect(restored).toEqual({ music: 0, effects: 0, ambient: 0, audioMuted: true });
+
+    await page.evaluate(async () => {
+        const { AudioMgr } = await import('/src/audio.js');
+        AudioMgr.setSectorMusic(2);
+        AudioMgr.setSectorMusic(4);
+        AudioMgr.setTrack('lofi');
+        AudioMgr.clearSectorMusic();
+        AudioMgr.setTrack('synth');
+        AudioMgr.setSectorMusic(5);
+        AudioMgr.startMusic();
+    });
+    await expect.poll(() => page.evaluate(async () => {
+        const { AudioMgr } = await import('/src/audio.js');
+        return AudioMgr.bgm?.currentSrc;
+    })).toMatch(/\/pondering-sector-5\.ogg$/);
+});
+
+for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceAAC: false, width: 390, size: 'About 108 MB in Ogg Vorbis.' },
+    { name: 'AAC-only codec policy', extension: '.m4a', forceAAC: true, width: 360, size: 'About 74 MB in AAC.' }]) {
     test(`music plays on demand and an explicit soundtrack download survives an offline cold launch (${codec.name})`, async ({ page, context }, testInfo) => {
         await page.setViewportSize({ width: codec.width, height: 844 });
         await prepareProfile(context, codec.forceAAC);
@@ -178,7 +216,7 @@ for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceA
             await expect(page.locator('#offline-audio-status')).toHaveText('The full soundtrack is ready to play offline.');
             await expect(download).toBeDisabled();
             const ready = await page.evaluate(() => window.MVMOfflineAudio.status);
-            expect(ready.cached).toHaveLength(5);
+            expect(ready.cached).toHaveLength(7);
             expect(ready.cached.every(url => url.endsWith(codec.extension))).toBe(true);
             expect(ready.missing).toEqual([]);
             expect([...musicRequests].sort()).toEqual(ready.cached.map(url => new URL(url).pathname).sort());

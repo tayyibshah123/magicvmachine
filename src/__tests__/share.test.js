@@ -50,6 +50,18 @@ describe('result share destinations and fallbacks', () => {
             text: 'Won the First Fight as Tactician in Magic v Machine. 1 turn.' });
     });
 
+    it('uses the single-fight stats and versioned root link for Hold the Line', async () => {
+        const share = vi.fn().mockResolvedValue();
+        vi.stubGlobal('navigator', { share });
+        const image = vi.spyOn(Share, 'buildDataUrl').mockReturnValue(png);
+        const url = Share.buildPlayUrl({ encounterId: 'guard-line-v1' });
+        const result = { win: true, turns: 2, hp: 28, maxHp: 30, className: 'Tactician' };
+        expect(await Share.shareRun(result, { url })).toBe('shared');
+        expect(url).toBe(stable + '?encounter=guard-line-v1');
+        expect(share.mock.calls[0][0].text).toBe('Beat Hold the Line as Tactician in Magic v Machine. 2 turns. 28/30 HP remaining.');
+        expect(image).toHaveBeenCalledWith({ ...result, firstFight: false, encounter: true });
+    });
+
     it('offers image download and an actual copy action when native sharing fails', async () => {
         const writeText = vi.fn().mockResolvedValue();
         vi.stubGlobal('navigator', { share: vi.fn().mockRejectedValue(new Error('Not allowed')), clipboard: { writeText } });

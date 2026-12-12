@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Game } from '../game.js';
 import { Minion } from '../entities/minion.js';
+import { inspectEnemyMove, defeatDebrief } from '../services/intent-inspection.js';
 import { TooltipMgr } from '../ui/tooltip.js';
 import { installCanvasContext, setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 
@@ -58,6 +59,64 @@ describe('production boss intent selection', () => {
         Game.enemy._lastBossMove = 'shield';
         expect(Game.enemy._pickBossMove(['shield', 'buff', 'debuff'])).toBe('buff');
         expect(Game.enemy._lastBossMove).toBe('buff');
+    });
+});
+
+describe('combat explanation UI', () => {
+    it('uses the queued moves and keeps explicit hidden numbers out of the panel and canvas tooltip', () => {
+        const { enemy, player } = Game;
+        enemy.name = 'TESSERACT PRIME';
+        enemy.dimensionActive = true;
+        const minion = new Minion(player.x, player.y, 1, true);
+        player.minions.push(minion);
+        const intent = { type: 'multi_attack', hits: 3, val: 16, effectiveVal: 13, target: minion };
+        const explanation = inspectEnemyMove(intent, enemy, { player });
+        expect(explanation.detail).toBe('3 hits for 13 damage each.');
+        expect(explanation.target).toContain(minion.name);
+        expect(explanation.target).toContain('redirect');
+        Game._customHideIntentNumbers = true;
+        try {
+            const tooltip = Game.describeIntent(intent, enemy, 1, 1);
+            expect(tooltip).not.toContain('13 damage');
+            expect(tooltip).not.toContain('16 raw');
+        } finally {
+            Game._customHideIntentNumbers = false;
+        }
+    });
+
+    it('shows the pending player-turn blast and clears it after damage settles', () => {
+        const { enemy, player } = Game;
+        enemy.kind = 'detonator';
+        enemy.currentHp = 25;
+        const status = document.createElement('div');
+        status.id = 'boss-combat-status';
+        document.body.append(status);
+        expect(enemy.tryArmSelfDestruct()).toBe(true);
+        expect(status.textContent).toContain('At the start of your next turn');
+        const move = inspectEnemyMove(enemy.nextIntents[0], enemy, { player, turn: Game.turnCount });
+        expect(move.timing).toBe('At the start of your next turn.');
+        const damage = vi.spyOn(player, 'takeDamage');
+        expect(Game._resolvePendingSelfDestruct()).toBe(true);
+        expect(damage).toHaveBeenCalledOnce();
+        expect(status.textContent).toBe('');
+        expect(enemy.currentHp).toBe(1);
+    });
+
+    it('differentiates support, Hive Surge and Reality Shift', () => {
+        const { enemy, player } = Game;
+        const inspect = (type, options = {}) => inspectEnemyMove({ type, ...options }, enemy, { player });
+        expect(inspect('heal', { val: 12 }).detail).toBe('Restores up to 12 HP.');
+        expect(inspect('shield', { val: 20 }).detail).toBe('Gains 20 Shield.');
+        expect(inspect('summon_hive').response).toContain('defeated drone heals');
+        expect(inspect('reality_overwrite').response).toContain('Use Mana');
+        expect(inspect('reality_overwrite').rules).toBe('status');
+    });
+
+    it('leaves an unrecorded final hit unassigned and links the relevant drill', () => {
+        const lesson = defeatDebrief({ killer: 'THE ARCHIVIST', enemyName: 'THE ARCHIVIST' });
+        expect(lesson.detail).toContain('no recorded final hit');
+        expect(lesson.detail).not.toContain('ARCHIVIST');
+        expect(lesson.drill).toBe('archivist');
     });
 });
 

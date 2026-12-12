@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Game } from '../game.js';
-import { PLAYER_CLASSES, STATE } from '../constants.js';
+import { BOSS_DATA, ENEMIES, getSpireSector, PLAYER_CLASSES, SPIRE_MODIFIERS, STATE } from '../constants.js';
 import { Player } from '../entities/player.js';
 import { Enemy } from '../entities/enemy.js';
 import { AudioMgr } from '../audio.js';
 import { ParticleSys } from '../effects/particles.js';
 import { ClassAbility } from '../ui/class-ability.js';
+import { ClassBriefing } from '../services/class-briefing.js';
 import { Ascension } from '../services/ascension.js';
 import { Challenge } from '../services/dailies.js';
 import { Achievements } from '../services/achievements.js';
@@ -18,7 +19,8 @@ beforeEach(() => {
     document.body.className = '';
     Object.assign(Game, {
         currentState: STATE.COMBAT, _combatGen: 7, _winCombatRunning: false,
-        player: null, enemy: null, sector: 1, challengeMode: false, archiveMode: false,
+        player: null, enemy: null, sector: 1, challengeMode: false, archiveMode: false, _endlessActive: false,
+        _campaignCheckpoint: null, _encounterCheckpoint: null, _campaignFinale: null, pendingReward: null,
         customRunModifiers: new Set(), activePacts: new Set(), map: { nodes: [], currentIdx: 'start' },
         techFragments: 0, encryptedFiles: 0, corruptionLevel: 0, godMode: false,
         _challengeTwist: null, _archivistFacedThisRun: false, _activeSectorMech: null, _ascEffects: {},
@@ -176,5 +178,108 @@ describe('final run routing', () => {
             expect(Game.map.nodes.find(node => node.id === 'boss-x')).toMatchObject({ type: 'boss', nodeSector: 6 });
             expect(Game.techFragments).toBe(100);
         }
+    });
+});
+
+describe('Endless Spire', () => {
+    function stageFight(sector, type) {
+        makePlayer();
+        Game.sector = sector;
+        Game._endlessActive = true;
+        Game.currentState = STATE.MAP;
+        Game.map = { currentIdx: 'fight', nodes: [{ id: 'fight', type, connections: [], status: 'available' }] };
+        vi.spyOn(ClassBriefing, 'show').mockResolvedValue();
+        vi.spyOn(Game, 'sleep').mockResolvedValue();
+        vi.spyOn(Game, '_showBossIntro').mockImplementation(() => {});
+        vi.spyOn(Game, '_showCombatBriefing').mockImplementation(() => {});
+        vi.spyOn(Game, 'startTurn').mockResolvedValue();
+        vi.spyOn(Game, 'renderMap').mockImplementation(() => {});
+    }
+
+    it.each([6, 7, 8, 9, 10, 11])('uses an authored roster and preserves the exact fight in Sector %i', async sector => {
+        const type = sector % 2 ? 'elite' : 'combat';
+        stageFight(sector, type);
+        await Game.startCombat(type);
+        const spire = getSpireSector(sector);
+        const names = spire[type === 'elite' ? 'elite' : 'regular'];
+        expect(names.every(name => ENEMIES.some(enemy => enemy.name === name))).toBe(true);
+        expect(names).toContain(Game.enemy.name);
+        expect(Game._activeSectorMech).toEqual(SPIRE_MODIFIERS[spire.modifier]);
+        const checkpoint = JSON.parse(Game._readSaveRaw()).checkpoint;
+        expect(checkpoint).toMatchObject({ enemyName: Game.enemy.name, spireModifier: spire.modifier });
+        const start = vi.spyOn(Game, 'startCombat');
+        expect(Game.loadGame()).toBe(true);
+        await start.mock.results.at(-1).value;
+        expect(Game.enemy.name).toBe(checkpoint.enemyName);
+        expect(Game._campaignCheckpoint).toEqual(checkpoint);
+        expect(Game._activeSectorMech).toEqual(SPIRE_MODIFIERS[checkpoint.spireModifier]);
+    });
+
+    it.each([6, 7, 8, 9, 10])('uses the intended Spire boss at Sector %i', async sector => {
+        stageFight(sector, 'boss');
+        await Game.startCombat('boss');
+        const spire = getSpireSector(sector);
+        expect(Game.enemy.name).toBe(BOSS_DATA[spire.boss].name);
+        expect(Game.enemy.bossData.spireBossVisualSector).toBe(spire.boss);
+        expect(Game._activeSectorMech).toBeNull();
+    });
+
+    it('keeps the Archive boss in Sector X and continues into the first Spire sector', async () => {
+        stageFight(6, 'boss');
+        Game.archiveMode = true;
+        Game._endlessActive = false;
+        await Game.startCombat('boss');
+        expect(Game.enemy.name).toBe('THE ARCHIVIST');
+        Game.archiveMode = false;
+        vi.spyOn(Game, 'playSectorIntro').mockImplementation(() => {});
+        expect(Game._enterEndlessSector()).toBe(true);
+        expect(Game.sector).toBe(6);
+        expect(Game.map.nodes.some(node => node.id === 'boss-x')).toBe(false);
+        expect(localStorage.getItem('mvm_endless_best')).toBe('6');
+    });
+
+    it('saves a Spire boss receipt and advances only once after the game is reopened', async () => {
+        stageFight(10, 'boss');
+        await Game.startCombat('boss');
+        Game._rewardContext = { encounterType: 'boss', killName: Game.enemy.name };
+        Game.generateRewards({ prepareOnly: true });
+        const receipt = structuredClone(Game.pendingReward);
+        expect(receipt).toMatchObject({ encounterType: 'boss', payoutState: 'settled', status: 'offered' });
+        expect(Game.saveGame()).toBe(true);
+        expect(Game.loadGame()).toBe(true);
+        expect(Game.pendingReward).toEqual(receipt);
+        expect(Game.currentState).toBe(STATE.REWARD);
+        vi.spyOn(Game, 'playSectorIntro').mockImplementation(() => {});
+        Game.pendingReward.status = 'committed';
+        expect(Game._finishPendingReward()).toBe(true);
+        expect(Game.sector).toBe(11);
+        expect(localStorage.getItem('mvm_endless_best')).toBe('11');
+        expect(Game.loadGame()).toBe(true);
+        expect(Game.sector).toBe(11);
+        expect(Game.pendingReward).toBeNull();
+        expect(Game._finishPendingReward()).toBe(false);
+    });
+
+    it('applies the guard cadence and the announced reinforcement', () => {
+        const player = makePlayer();
+        Game._activeSectorMech = SPIRE_MODIFIERS.guard;
+        const enemy = Game.enemy = new Enemy({ name: 'Guard test', hp: 100, dmg: 7 }, 1);
+        Game._applySpireTurnModifier(enemy, 1);
+        expect(enemy.shield).toBe(8);
+        Game._applySpireTurnModifier(enemy, 4);
+        expect(enemy.shield).toBe(8);
+        enemy.shield = 0;
+        Game._applySpireTurnModifier(enemy, 5);
+        expect(enemy.shield).toBe(0);
+        Game._applySpireTurnModifier(enemy, 7);
+        expect(enemy.shield).toBe(8);
+        Game._activeSectorMech = SPIRE_MODIFIERS.reinforcement;
+        Game._applySpireTurnModifier(enemy, 2);
+        expect(enemy.minions).toHaveLength(0);
+        Game._applySpireTurnModifier(enemy, 3);
+        Game._applySpireTurnModifier(enemy, 4);
+        expect(enemy.minions).toHaveLength(1);
+        expect(enemy.minions[0]).toMatchObject({ currentHp: 18, dmg: 6 });
+        expect(player.currentHp).toBe(player.maxHp);
     });
 });

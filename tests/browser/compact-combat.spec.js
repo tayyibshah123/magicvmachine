@@ -114,6 +114,42 @@ test('compact combat toolbar preserves Settings and boss intent touch targets', 
       } finally { await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
       await testInfo.attach(`compiler-${profile.width}-compact`, { path: file, contentType: 'image/png' });
       await testInfo.attach(`compiler-${profile.width}-bounds`, { body: JSON.stringify(layout), contentType: 'application/json' });
+      const inspect = page.getByRole('button', { name: 'Inspect move' });
+      await inspect.tap();
+      const intentDialog = page.getByRole('dialog', { name: 'Enemy intent' });
+      await expect(intentDialog).toBeVisible();
+      await expect(intentDialog.getByRole('heading', { name: 'THE COMPILER' })).toBeVisible();
+      await expect(intentDialog).toContainText('Current status');
+      await expect(intentDialog).toContainText('When After you end this turn.');
+      await expect(intentDialog.getByRole('button', { name: 'Close enemy intent' })).toBeFocused();
+      await expect(intentDialog).toHaveCSS('opacity', '1');
+      const intentEvidence = await intentDialog.evaluate(dialog => {
+        const rect = element => element.getBoundingClientRect().toJSON();
+        const visibleControls = [...dialog.querySelectorAll('button')];
+        return { box: rect(dialog), summary: rect(dialog.querySelector('.enemy-move-summary')),
+          controls: visibleControls.map(control => {
+            const box = rect(control);
+            return { box, reachable: control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) };
+          }) };
+      });
+      expect(intentEvidence.box.left).toBeGreaterThanOrEqual(0);
+      expect(intentEvidence.box.right).toBeLessThanOrEqual(profile.width);
+      expect(intentEvidence.box.bottom).toBeLessThanOrEqual(profile.height);
+      for (const { box, reachable } of intentEvidence.controls) {
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(reachable).toBe(true);
+      }
+      expect(intentEvidence.controls[0].box.bottom).toBeLessThan(intentEvidence.controls[1].box.top);
+      const intentFile = testInfo.outputPath(`enemy-intent-${profile.width}.png`);
+      await page.screenshot({ path: intentFile });
+      await testInfo.attach(`enemy-intent-${profile.width}`, { path: intentFile, contentType: 'image/png' });
+      await testInfo.attach(`enemy-intent-${profile.width}-bounds`, { body: JSON.stringify(intentEvidence), contentType: 'application/json' });
+      await intentDialog.getByRole('button', { name: 'Quick Rules' }).tap();
+      await expect(intentDialog).toBeHidden();
+      await expect(page.getByRole('dialog', { name: 'QUICK RULES' })).toBeVisible();
+      await page.getByRole('button', { name: 'Close glossary' }).tap();
+      await expect(inspect).toBeFocused();
       await page.locator('#btn-settings').tap();
       await expect(page.locator('#modal-settings')).toBeVisible();
       await page.locator('#btn-resume').tap();

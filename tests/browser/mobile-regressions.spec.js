@@ -3,6 +3,62 @@ import { test, expect, storagePrefix } from './fixtures.js';
 import { openGame, configureEncounter, tap, dragDie } from './game-driver.js';
 import { STATE } from '../../src/constants.js';
 
+for (const width of [360, 390]) {
+  test(`Spire previews the incoming modifier and restores the named encounter at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openGame(page, { returning: true });
+    await page.evaluate(async () => {
+      const { STATE, PLAYER_CLASSES } = await import('/src/constants.js');
+      const { Player } = await import('/src/entities/player.js');
+      Game.player = new Player(PLAYER_CLASSES[0]);
+      Game.player.classId = PLAYER_CLASSES[0].id;
+      Game.sector = 7;
+      Game._endlessActive = true;
+      Game._campaignCheckpoint = null;
+      Game.pendingReward = null;
+      Game.map = { currentIdx: 'start', nodes: [
+        { id: 'start', status: 'completed', type: 'start', x: 50, y: 92, connections: ['fight'] },
+        { id: 'fight', status: 'available', type: 'combat', x: 50, y: 50, connections: [] }
+      ] };
+      if (!Game.saveGame() || !Game.hasCampaignSave()) throw new Error('Spire fixture did not create a valid campaign');
+      Game.changeState(STATE.MAP);
+    });
+    const forecast = page.locator('.map-route-help');
+    const node = page.getByRole('button', { name: /Enter combat.*incoming reinforcement/i });
+    await expect(forecast).toContainText('Frozen Signal');
+    await expect(forecast).toContainText('One drone arrives on player turn 3');
+    await expect(node).toBeVisible();
+    await page.waitForFunction(() => {
+      const screen = document.getElementById('screen-map');
+      return screen.classList.contains('active') && getComputedStyle(screen).transform === 'matrix(1, 0, 0, 1, 0, 0)';
+    });
+    const bounds = await node.evaluate(element => {
+      const screen = document.getElementById('screen-map').getBoundingClientRect();
+      const forecast = document.querySelector('.map-route-help').getBoundingClientRect();
+      const control = element.getBoundingClientRect();
+      return { screen: screen.toJSON(), forecast: forecast.toJSON(), control: control.toJSON(),
+        reachable: element.contains(document.elementFromPoint(control.x + control.width / 2, control.y + control.height / 2)) };
+    });
+    expect(bounds.forecast.left).toBeGreaterThanOrEqual(bounds.screen.left);
+    expect(bounds.forecast.right).toBeLessThanOrEqual(bounds.screen.right);
+    expect(bounds.control.top).toBeGreaterThan(bounds.forecast.bottom);
+    expect(bounds.reachable).toBe(true);
+    await testInfo.attach(`spire-forecast-${width}-bounds`, { body: JSON.stringify(bounds), contentType: 'application/json' });
+    await testInfo.attach(`spire-forecast-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await node.tap();
+    await tap(page, '#cb-dismiss');
+    await page.waitForFunction(() => Game.currentState === 3 && Game.turnCount === 1 && !Game.inputLocked, null, { timeout: 10000 });
+    const encounter = await page.evaluate(() => JSON.parse(Game._readSaveRaw()).checkpoint);
+    expect(encounter).toMatchObject({ nodeId: 'fight', spireModifier: 'reinforcement' });
+    await page.reload();
+    await expect(page.locator('#intro-overlay')).toHaveCount(0, { timeout: 12000 });
+    await page.waitForFunction(() => Game.currentState === 3 && Game.turnCount === 1 && !Game.inputLocked, null, { timeout: 12000 });
+    expect(await page.evaluate(() => JSON.parse(Game._readSaveRaw()).checkpoint)).toEqual(encounter);
+    expect(await page.evaluate(() => Game.enemy.name)).toBe(encounter.enemyName);
+    await expect(page.locator('#sector-mech-pill')).toHaveText('REINFORCEMENT');
+  });
+}
+
 test('all six class controls leave every die reachable at narrow phone widths', async ({ page }, testInfo) => {
   test.setTimeout(240000);
   await openGame(page, { returning: true });
@@ -421,8 +477,8 @@ for (const { width, height, hp, roll } of [
     }, { snapshot, prefix: storagePrefix, largeText: width === 320 });
     await page.goto('/');
     const event = page.locator('#screen-event');
-    const warning = event.getByText(/this distress signal could be an elite ambush/i);
-    const investigate = event.getByRole('button', { name: /Investigate the beacon.*50% chance of Elite combat.*50% chance of \+100 Fragments/i });
+    const warning = event.getByText(/the distress signal may be a trap/i);
+    const investigate = event.getByRole('button', { name: /Investigate the beacon.*50% chance of an Elite ambush.*50% chance of 100 Fragments/i });
     const retreat = event.getByRole('button', { name: /Disable the signal.*No fight.*5 recoil damage/i });
     await expect(warning).toBeVisible();
     await expect(investigate).toHaveCSS('opacity', '1');
@@ -469,11 +525,18 @@ for (const { width, height, hp, roll } of [
       await expect.poll(() => page.evaluate(() => Game.currentState)).toBe(STATE.COMBAT);
       const before = await encounter();
       expect(before).toMatchObject({ elite: true, hp, fragments: 12,
-        checkpoint: { kind: 'combat', type: 'elite', nodeId: 'beacon' }, nodes: ['completed', 'available', 'locked'] });
+        checkpoint: { kind: 'combat', type: 'elite', nodeId: 'beacon', eventTitle: 'BROKEN BEACON' }, nodes: ['completed', 'available', 'locked'] });
       expect(before.checkpoint.enemyName).toBe(before.enemy);
+      await page.getByRole('button', { name: 'FIGHT', exact: true }).tap();
+      const notice = page.locator('.dramatic-banner.warning-banner').filter({ hasText: 'ELITE AMBUSH' });
+      await expect(notice).toContainText(`${before.enemy} · You act first.`);
+      const openingScreenshot = testInfo.outputPath(`elite-ambush-opening-${width}.png`);
+      await page.screenshot({ path: openingScreenshot });
+      await testInfo.attach(`elite-ambush-opening-${width}`, { path: openingScreenshot, contentType: 'image/png' });
       await page.reload();
       await expect.poll(() => page.evaluate(() => window.Game?.currentState)).toBe(STATE.COMBAT);
       expect(await encounter()).toEqual(before);
+      await expect(notice).toContainText(`${before.enemy} · You act first.`);
     } else {
       const settled = () => page.evaluate(() => ({ hp: Game.player.currentHp, fragments: Game.techFragments,
         checkpoint: Game._campaignCheckpoint, nodes: Game.map.nodes.map(node => node.status) }));

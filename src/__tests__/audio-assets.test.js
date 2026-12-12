@@ -10,7 +10,7 @@ import { AudioMgr } from '../audio.js';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const workerSource = readFileSync(resolve(root, 'service-worker.js'), 'utf8');
 const origin = 'https://game.example';
-const music = Object.values(AudioMgr.TRACKS).flatMap(track => track.sources || [track.src]);
+const music = AudioMgr.musicSources();
 const media = [...music, ...[...AudioMgr.SFX_IDS].map(id => './sfx/' + id + '.ogg')];
 
 function codecPolicy(ogg, aac, native = false) {
@@ -104,7 +104,7 @@ describe('published audio and offline codec compatibility', () => {
         ['native WebView', 'probably', 'probably', true, '.m4a']
     ])('%s resolves every actual music and SFX id to an existing valid container', (name, ogg, aac, native, extension) => {
         codecPolicy(ogg, aac, native);
-        expect(media).toHaveLength(31);
+        expect(media).toHaveLength(38);
         for (const input of media) {
             const url = AudioMgr._resolveTrackSrc(input);
             expect(url.endsWith(extension), input).toBe(true);
@@ -120,7 +120,7 @@ describe('published audio and offline codec compatibility', () => {
         await worker.dispatch('activate');
         expect(worker.self.clients.claim).toHaveBeenCalledOnce();
         expect(worker.downloads.filter(url => url.includes('/music/'))).toEqual([]);
-        expect(worker.downloads.filter(url => url.includes('/sfx/'))).toHaveLength(52);
+        expect(worker.downloads.filter(url => url.includes('/sfx/'))).toHaveLength(AudioMgr.SFX_IDS.size * 2);
         expect(worker.downloads).toContain(origin + '/src/services/run-rules.js');
         worker.offline();
         for (const path of ['/main.js', '/src/services/offline-audio.js', '/src/services/run-rules.js', '/sfx/attack.ogg', '/sfx/attack.m4a']) {
@@ -217,7 +217,9 @@ describe('published audio and offline codec compatibility', () => {
         const guidedName = '/guided/|mvm-guided-shell-v0-0-0';
         const urls = music.map(input => new URL(input, origin + '/').href);
         const previous = await worker.caches.open(previousName);
-        for (const url of urls) await previous.put(url, new Response('old track'));
+        const alreadyPublished = urls.filter(url => !url.includes('loaben-') && !url.includes('pondering-'));
+        const newTracks = urls.filter(url => !alreadyPublished.includes(url));
+        for (const url of alreadyPublished) await previous.put(url, new Response('old track'));
         await (await worker.caches.open(guidedName)).put(origin + '/guided/music/synth1.ogg', new Response('other edition'));
         await worker.dispatch('install');
         await worker.dispatch('activate');
@@ -227,8 +229,8 @@ describe('published audio and offline codec compatibility', () => {
         const replies = [];
         await worker.dispatch('message', { data: { type: 'MUSIC_CACHE_STATUS', urls },
             ports: [{ postMessage: data => replies.push(data) }] });
-        expect(replies[0]).toMatchObject({ ok: true, cached: urls, pending: false });
-        const response = await worker.dispatch('fetch', { request: { url: urls[0], method: 'GET' } });
+        expect(replies[0]).toMatchObject({ ok: false, cached: alreadyPublished, missing: newTracks, pending: false });
+        const response = await worker.dispatch('fetch', { request: { url: alreadyPublished[0], method: 'GET' } });
         expect(await response.text()).toBe('old track');
         expect(worker.downloads.filter(download => download.includes('/music/'))).toEqual([]);
     });
@@ -265,7 +267,7 @@ describe('page-to-worker music readiness acknowledgement', () => {
         expect(OfflineAudio.status.state).toBe('downloading');
         expect(OfflineAudio.download()).toBe(download);
         expect((await download).state).toBe('ready');
-        expect(OfflineAudio.status.cached).toHaveLength(5);
+        expect(OfflineAudio.status.cached).toHaveLength(music.length);
         expect(postMessage.mock.calls.map(([data]) => data.type)).toEqual(['MUSIC_CACHE_STATUS', 'CACHE_MUSIC']);
     });
 
@@ -277,8 +279,8 @@ describe('page-to-worker music readiness acknowledgement', () => {
         let attempts = 0;
         const worker = Object.assign(new EventTarget(), { state: 'installing', postMessage: vi.fn((data, ports) => {
             if (data.type === 'CACHE_MUSIC') attempts++;
-            const count = attempts === 0 ? 0 : attempts === 1 ? 4 : 5;
-            ports[0].postMessage({ type: 'MUSIC_CACHE_RESULT', ok: count === 5,
+            const count = attempts === 0 ? 0 : attempts === 1 ? data.urls.length - 1 : data.urls.length;
+            ports[0].postMessage({ type: 'MUSIC_CACHE_RESULT', ok: count === data.urls.length,
                 cached: data.urls.slice(0, count), missing: data.urls.slice(count) });
             ports[0].close();
         }) });

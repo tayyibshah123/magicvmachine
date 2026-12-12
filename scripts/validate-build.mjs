@@ -110,7 +110,7 @@ for (const path of sourceClosure) {
 // them. Exercise the real resolver for browser codec policies and native.
 const native = process.argv.includes('--native');
 const { AudioMgr } = await import(pathToFileURL(join(bundle, 'src/audio.js')).href);
-const media = [...Object.values(AudioMgr.TRACKS).flatMap(track => track.sources || [track.src]),
+const media = [...AudioMgr.musicSources(),
   ...[...AudioMgr.SFX_IDS].map(id => './sfx/' + id + '.ogg')];
 const policies = native ? [{ name: 'native AAC', ogg: 'probably', aac: 'probably', native: true }]
   : [{ name: 'browser Vorbis', ogg: 'probably', aac: 'probably' },

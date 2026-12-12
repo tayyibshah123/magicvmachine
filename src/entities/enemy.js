@@ -148,7 +148,8 @@ class Enemy extends Entity {
         // Replace the queued attack immediately. This is a warning for a
         // turn-start event, not an AI action or an invulnerability state.
         this.decideTurn();
-        ParticleSys.createFloatingText(this.x, this.y - 140, 'SELF-DESTRUCT ARMED', '#7fff00');
+        Game._updateBossCombatStatus();
+        ParticleSys.createFloatingText(this.x, this.y - 140, 'BLAST AT START OF NEXT TURN', '#7fff00');
         if (!Game._isReducedMotion()) ParticleSys.createShockwave(this.x, this.y, '#7fff00', 36);
         AudioMgr.playSound('siren');
         return true;
