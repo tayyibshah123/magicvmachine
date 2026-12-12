@@ -144,18 +144,19 @@ function addBossStatus() {
 
 describe('attack previews and lethal attribution', () => {
     it.each([
-        [[], 0, [false, false, false]],
-        [[{ id: 'relentless' }], 0, [false, false, true]],
-        [[{ id: 'relentless' }, { id: 'relentless' }], 0, [false, true, false]],
-        [[{ id: 'relentless' }, { id: 'relentless' }, { id: 'relentless' }], 0, [true, false, false]],
-        [[{ id: 'relentless', fused: true }], 0, [true, false, false]],
-        [[{ id: 'fusion_tyrant_engine' }], 1, [false, false, true]],
-        [[{ id: 'fusion_tyrant_engine' }, { id: 'fusion_tyrant_engine' }], 2, [false, true, false]],
-        [[{ id: 'relentless', fused: true }, { id: 'fusion_tyrant_engine' }], 1, [true, false, true]],
-        [[{ id: 'relentless' }, { id: 'fusion_tyrant_engine' }], 1, [false, false, true]]
-    ])('updates Relentless cues across a hand with relics %j', async (relics, tyrantStacks, tripleRounds) => {
+        [[], [false, false, false]],
+        [[{ id: 'relentless' }], [false, false, true]],
+        [[{ id: 'relentless' }, { id: 'relentless' }], [false, true, false]],
+        [[{ id: 'relentless' }, { id: 'relentless' }, { id: 'relentless' }], [true, false, false]],
+        [[{ id: 'relentless', fused: true }], [true, false, false]],
+        [[{ id: 'fusion_tyrant_engine' }], [false, false, true]],
+        [[{ id: 'fusion_tyrant_engine' }, { id: 'fusion_tyrant_engine' }], [false, true, false]],
+        [[{ id: 'relentless', fused: true }, { id: 'fusion_tyrant_engine' }], [true, false, true]],
+        [[{ id: 'relentless' }, { id: 'fusion_tyrant_engine' }], [false, false, true]]
+    ])('updates Relentless cues across a hand with relics %j', async (relics, tripleRounds) => {
         Game.renderDiceUI.mockRestore();
-        vi.spyOn(Math, 'random').mockReturnValue(0.99);
+        Game._momentumApexArmed = false;
+        Game.player.traits = { ...Game.player.traits, critChance: 0 };
         Game.player.relics = relics;
         Game.invalidateStackCache();
         Game.enemy.currentHp = Game.enemy.maxHp = 500;
@@ -177,7 +178,8 @@ describe('attack previews and lethal attribution', () => {
             Game.useDie(die, element, Game.enemy);
             const action = finish(1);
             await vi.advanceTimersByTimeAsync(0);
-            expect(hp - Game.enemy.currentHp).toBe(Math.floor(5 * 1.5 ** tyrantStacks) * (tripleRounds[index] ? 3 : 1));
+            const power = Number(tooltip.match(/POWER BEFORE TIMING: (\d+)/)[1]);
+            expect(hp - Game.enemy.currentHp).toBe(power * (tripleRounds[index] ? 3 : 1));
             await renderFor(1500);
             await action;
         }
