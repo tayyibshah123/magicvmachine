@@ -65,7 +65,7 @@ export function inspectEnemyMove(intent, enemy, {
         }
         case 'reality_overwrite':
             return { ...move, target: 'You and your allies.', detail: 'For one turn, your attacks heal enemies and your healing damages you and your allies.',
-                response: 'Use Mana or a defensive die that does not heal. Save attacks and healing until the effect clears.', rules: 'status' };
+                response: 'Save attacks and healing until the effect clears. Use a support die that does not heal, or end the turn.', rules: 'status' };
         case 'debuff':
             return { ...move, target: 'You.', detail: `${value > 0 ? `Deals ${amount(value, 'damage')}. ` : ''}Applies Weak for two turns. Weak halves your damage.`,
                 response: value > 0 ? guard : 'Protect yourself and save your biggest attacks until Weak wears off.', rules: 'status' };
@@ -118,7 +118,7 @@ export function defeatDebrief({ killer, finalHit, playerMaxHp, enemyName }) {
         reality_shatter: ['Reality Shatter bypasses Shield at the end of your turn. Recover HP or finish the fight first.', 'sectors'],
         sector_heat: ['Foundry heat hits at the end of your turn and bypasses Shield. Heal or finish the fight first.', 'sectors'],
         self_destruct: ['A primed enemy explodes before your next hand. Defeat it or build Shield with your current hand.', 'status'],
-        reality_shift: ['Reality Shift turns healing into damage. Gain Mana or use a defence that does not heal until it wears off.', 'status'],
+        reality_shift: ['Reality Shift turns healing into damage. Save attacks and healing until it wears off.', 'status'],
     }[cause];
     const [response, rules] = next || (drill === 'hive'
         ? ['Inspect Hive Surge before deciding whether to target a drone or the Hive itself.', 'sectors']

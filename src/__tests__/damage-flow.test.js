@@ -41,6 +41,29 @@ describe('real shield and HP damage pipeline', () => {
         expect(target.currentHp).toBe(40);
     });
 
+    it('never turns an immune hit into damage under newcomer assist', () => {
+        Game._isNewcomer.mockReturnValue(true);
+        Game.assistDisabled = false;
+        Game.runStats = { damageTaken: 0 };
+        const { player } = Game;
+        const before = player.currentHp;
+        const attacker = enemy();
+        player.shield = 2;
+
+        expect(player.takeDamage(0, attacker)).toBe(false);
+        expect(player.currentHp).toBe(before);
+        expect(player.shield).toBe(2);
+        expect(Game.runStats.damageTaken).toBe(0);
+
+        player.shield = 0;
+        expect(player.takeDamage(0, attacker)).toBe(false);
+        expect(player.currentHp).toBe(before);
+        expect(Game.runStats.damageTaken).toBe(0);
+        expect(player.takeDamage(1, attacker)).toBe(false);
+        expect(player.currentHp).toBe(before - 1);
+        expect(Game.runStats.damageTaken).toBe(1);
+    });
+
     it.each([
         ['pressure_valve', 'End of turn: each unspent Mana deals 4 damage to a random enemy.'],
         ['siphon_blade', 'Killing an enemy heals 8 HP and refunds 1 Mana.'],

@@ -13,6 +13,6 @@ export default defineConfig({
         allowOnly: false,
         globals: true,
         ...(Number.isSafeInteger(configuredTestTimeout) && configuredTestTimeout >= 5000
-            ? { testTimeout: configuredTestTimeout } : {})
+            ? { testTimeout: configuredTestTimeout, hookTimeout: configuredTestTimeout } : {})
     }
 });

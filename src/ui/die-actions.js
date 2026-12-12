@@ -4,7 +4,7 @@ import { Breakout } from '../services/breakout.js';
 const combatStates = [STATE.COMBAT, STATE.TUTORIAL_COMBAT, STATE.BREAKOUT];
 
 function available(game, die) {
-    return !!die && game.dicePool?.includes(die) && !die.used && !!DICE_TYPES[die.type]
+    return !!die && game.dicePool?.includes(die) && !die.used && !die.archived && !!DICE_TYPES[die.type]
         && combatStates.includes(game.currentState) && game.player?.currentHp > 0 && game.enemy?.currentHp > 0
         && !game.paused && !document.hidden && !game.inputLocked && !game.qte?.active
         && !game._endTurnRunning && !game._combatActionDepth && game._rerollTimeout == null
@@ -138,7 +138,7 @@ export const DieActions = {
 };
 
 function focusNext(game, slot) {
-    const remaining = [...game.dicePool.slice(slot + 1), ...game.dicePool.slice(0, slot)].filter(die => !die.used);
+    const remaining = [...game.dicePool.slice(slot + 1), ...game.dicePool.slice(0, slot)].filter(die => !die.used && !die.archived);
     const next = remaining.map(die => document.querySelector(`#dice-container [data-die-id="${die.id}"]`))
         .find(node => node && node.tabIndex >= 0);
     (next || document.getElementById('btn-end-turn'))?.focus({ preventScroll: true });

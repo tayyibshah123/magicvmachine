@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCombatPlayer, setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { Game } from '../game.js';
 import { Minion } from '../entities/minion.js';
+import { ParticleSys } from '../effects/particles.js';
 import { STATE } from '../constants.js';
 import { ClassAbility } from '../ui/class-ability.js';
 
@@ -50,6 +51,21 @@ afterEach(teardownCombatFixture);
 
 
 describe('Reality Shift support actions', () => {
+    it('does not charge Blood Pool as healing overflow when Sanguine Pact inverts', async () => {
+        const event = vi.spyOn(ClassAbility, 'onEvent');
+        Game.player.currentHp = Game.player.maxHp;
+        play('BLD_DEFEND');
+        await settleActions();
+        expect(event).toHaveBeenCalledWith('damage_taken', { amount: 3, source: 'sanguine_overflow' });
+        event.mockClear();
+
+        shift();
+        play('BLD_DEFEND');
+        await settleActions();
+        expect(Game.player.currentHp).toBe(Game.player.maxHp - 3);
+        expect(event.mock.calls.some(([, detail]) => detail?.source === 'sanguine_overflow')).toBe(false);
+    });
+
     it('settles lethal Sanguine Pact exactly once and rejects Blood Price on a surviving ally', async () => {
         shift();
         Game.player.currentHp = 3;
@@ -88,6 +104,27 @@ describe('Reality Shift support actions', () => {
         expect(Game.currentState).toBe(STATE.COMBAT);
         expect(Game.inputLocked).toBe(false);
         expect(Game.gameOver).not.toHaveBeenCalled();
+    });
+
+    it.each([[false, 1, 1], [true, 3, 2]])('settles Grove Tap healing and inversion for each ally (upgraded: %s)', async (upgraded, playerHeal, allyHeal) => {
+        Game.player.classId = 'summoner';
+        if (upgraded) Game.player.diceUpgrades.push('SUM_MANA');
+        const ally = minion(7 + allyHeal);
+        ally.currentHp = 7;
+        const text = vi.spyOn(ParticleSys, 'createFloatingText');
+
+        expect(play('SUM_MANA').used).toBe(true);
+        expect(Game.player.currentHp).toBe(50 + playerHeal);
+        expect(ally.currentHp).toBe(7 + allyHeal);
+        await settleActions();
+        text.mockClear();
+
+        shift();
+        expect(play('SUM_MANA').used).toBe(true);
+        expect(Game.player.currentHp).toBe(50);
+        expect(ally.currentHp).toBe(upgraded ? 6 : 7);
+        await settleActions();
+        expect(text).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), `+${allyHeal} HP`, '#00ff66');
     });
 
     it('allows the Summoner survival trait to handle an inverted minion death', async () => {

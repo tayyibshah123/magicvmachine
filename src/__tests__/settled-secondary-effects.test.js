@@ -69,6 +69,28 @@ describe('Bomb Bot settled damage', () => {
         expect(Game.winCombat).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+        [1, 0, 10],
+        [2, 3, 10],
+        [2, 0, 15]
+    ])('settles a level %i Bomb Bot blast with %i HP for %i damage', async (level, currentHp, damage) => {
+        const minion = new Minion(0, 0, 1, false, 1);
+        minion.currentHp = minion.maxHp = 30;
+        Game.enemy.minions = [minion];
+        const bomb = new Minion(0, 0, 1, true);
+        if (level > 1) bomb.upgrade();
+        bomb.currentHp = currentHp;
+
+        const action = Game._detonateBombBot(bomb);
+
+        expect(Game.enemy.currentHp).toBe(40 - damage);
+        expect(minion.currentHp).toBe(30 - damage);
+        await renderMissile();
+        await action;
+        expect(Game.enemy.currentHp).toBe(40 - damage);
+        expect(minion.currentHp).toBe(30 - damage);
+    });
+
     it('cannot damage a replacement enemy when the player quits during missile presentation', async () => {
         const oldEnemy = Game.enemy;
         const damage = vi.spyOn(oldEnemy, 'takeDamage');

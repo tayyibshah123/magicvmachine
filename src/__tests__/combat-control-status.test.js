@@ -5,6 +5,7 @@ import { Minion } from '../entities/minion.js';
 import { STATE } from '../constants.js';
 import { ParticleSys } from '../effects/particles.js';
 import { Hints } from '../services/hints.js';
+import { DieActions } from '../ui/die-actions.js';
 import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { mountGamePage, trackBrowserListeners } from './helpers/browser-events.js';
 
@@ -318,6 +319,48 @@ describe('Archivist turn clock', () => {
         Game._startArchivistTimeControl();
 
         expect(Game._archivistTimerBudget).toBe(30000);
+    });
+});
+
+describe('Archivist hand lock', () => {
+    it('locks the archived die for exactly one hand across drag, select, Apply and reroll', async () => {
+        const type = 'TAC_DEFEND';
+        Game.sealDice('DEFEND', 2);
+        Game.player._archivedDieType = type;
+        vi.spyOn(Game, '_pickDiceType').mockReturnValue('TAC_ATTACK');
+        Game.rollDice(2);
+
+        const archived = Game.dicePool[0];
+        const tile = document.querySelector('#dice-container [data-die-id="0"]');
+        expect(archived).toMatchObject({ type, sealed: true, archived: true, used: false });
+        expect(tile.getAttribute('aria-disabled')).toBe('true');
+        expect(tile.getAttribute('aria-label')).toContain('archived for this turn');
+        expect(tile.querySelector('.die-archive-label').textContent).toBe('Archived');
+        expect(Game._toggleDieSelection(archived)).toBe(false);
+        expect(DieActions.open(Game, archived, tile)).toBe(false);
+        Game.startDrag({ button: 0 }, archived, tile);
+        expect(Game.dragState.active).toBe(false);
+        const startingShield = Game.player.shield;
+        Game.useDie(archived, tile, Game.player);
+        expect(archived.used).toBe(false);
+        expect(Game.player.shield).toBe(startingShield);
+        expect(document.getElementById('reroll-badge').dataset.reroll).toBe('1');
+        Game.rerollDice();
+        await advance(520);
+        expect(Game.dicePool[0]).toBe(archived);
+        expect(archived.type).toBe(type);
+
+        Game.rollDice(2);
+        const nextHand = Game.dicePool[0];
+        const nextTile = document.querySelector('#dice-container [data-die-id="0"]');
+        expect(nextHand).toMatchObject({ type, sealed: true, used: false });
+        expect(nextHand.archived).toBeFalsy();
+        expect(nextTile.getAttribute('aria-disabled')).toBeNull();
+        expect(DieActions.open(Game, nextHand, nextTile)).toBe(true);
+        document.querySelector('#die-action-dialog [data-apply]').click();
+        await advance(1000);
+        expect(nextHand.used).toBe(true);
+        expect(Game.player.shield).toBeGreaterThan(startingShield);
     });
 });
 

@@ -3407,6 +3407,25 @@ body.reduced-motion .die.die-sealed { animation: none; }
     box-shadow: 0 0 12px var(--neon-pink);
     z-index: 2;
 }
+.die.die-archived {
+    border-color: #947248 !important;
+    box-shadow: none !important;
+    cursor: not-allowed;
+}
+.die.die-archived .die-face { opacity: 0.35; }
+.die-archive-label {
+    position: absolute;
+    inset-inline: 1px;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 2px 0;
+    background: #372b20;
+    color: #ffe4a8;
+    font: bold clamp(7px, 2cqw, 10px) / 1.15 sans-serif;
+    text-align: center;
+    text-transform: uppercase;
+    pointer-events: none;
+}
 .die.used {
     opacity: 0.3 !important;
     filter: grayscale(1) brightness(0.7) !important;
@@ -6083,7 +6102,7 @@ body[data-hand="left"] .control-bar #btn-end-turn {
     overflow: hidden;
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
 }
 .ca-annihilator .ca-heat-fill {
     position: absolute;
@@ -6148,6 +6167,8 @@ body[data-hand="left"] .control-bar #btn-end-turn {
    is now an actual button you can press. */
 .ca-annihilator .ca-heat-label {
     position: relative;
+    margin-inline-start: 10px;
+    transform-origin: left center;
     z-index: 3;
     font-family: var(--font-cyber);
     font-size: 0.95rem;
@@ -11663,6 +11684,20 @@ body.reduced-motion #phase-banner.routine-phase { transition: none; }
 #phase-banner.routine-phase.compact-notice .banner-text { font-size: var(--text-sm); }
 #phase-banner.routine-phase.compact-notice .banner-sub { display: none; }
 
+@media (max-width: 600px) {
+    /* Leave separate space for the transient notice and the live inspect control. */
+    #game-container:has(#btn-inspect-enemy-move:not(.hidden)) #phase-banner.routine-phase.compact-notice {
+        top: min(calc(64px + env(safe-area-inset-top, 0px)), 18%);
+        left: 8px;
+        max-width: calc(58% - 24px);
+        transform: none;
+    }
+    #game-container:has(#btn-inspect-enemy-move:not(.hidden)) #phase-banner.routine-phase.compact-notice .banner-text {
+        font-size: min(var(--text-sm), 4.1cqw);
+    }
+    .enemy-move-trigger { max-width: calc(42% - 8px); }
+}
+
 /* Keep the turn label in the tutorial's unused footer, below the coaching
    card and the dice. The guide remains readable during the whole turn. */
 body.first-launch-active #phase-banner {
@@ -15926,6 +15961,16 @@ body.select-and-apply .first-launch-select-instructions { display: block; }
 }
 #encounter-coach summary { min-height: 44px; padding: .65rem .8rem; cursor: pointer; }
 #encounter-coach p { margin: 0; padding: 0 .8rem .75rem; max-width: 29rem; }
+@media (max-width: 600px) {
+    #encounter-coach { top: 6px; max-width: calc(100% - 160px); }
+    #encounter-coach[open] {
+        top: auto;
+        bottom: calc(100% + 6px);
+        max-width: calc(100% - 22px);
+        max-height: min(230px, 30cqh);
+        overflow-y: auto;
+    }
+}
 body.encounter-play #btn-reroll { visibility: hidden; }
 #dice-container .die:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 #run-share-dialog .btn {

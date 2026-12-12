@@ -108,8 +108,32 @@ describe('combat explanation UI', () => {
         expect(inspect('heal', { val: 12 }).detail).toBe('Restores up to 12 HP.');
         expect(inspect('shield', { val: 20 }).detail).toBe('Gains 20 Shield.');
         expect(inspect('summon_hive').response).toContain('defeated drone heals');
-        expect(inspect('reality_overwrite').response).toContain('Use Mana');
+        expect(inspect('reality_overwrite').response).toContain('support die that does not heal');
         expect(inspect('reality_overwrite').rules).toBe('status');
+    });
+
+    it.each(['TESSERACT PRIME', 'THE ARCHIVIST'])('shows class-aware Reality Shift advice against %s', boss => {
+        Game.enemy.name = boss;
+        Game.player.effects.push({ id: 'reality_shift', duration: 1, val: 1 });
+        const status = document.createElement('div');
+        status.id = 'boss-combat-status';
+        document.body.append(status);
+
+        Game.player.classId = 'summoner';
+        Game._updateBossCombatStatus();
+        expect(status.firstChild.textContent).toBe('Reality Shift');
+        expect(status.querySelector('small').textContent).toContain('MANA harms your side');
+
+        Game.player.classId = 'bloodstalker';
+        Game._updateBossCombatStatus();
+        expect(status.querySelector('small').textContent).toContain('DEFEND hurts');
+        expect(status.querySelector('small').textContent).toContain('MANA can cost HP');
+    });
+
+    it('recommends holding attacks and healing after a Reality Shift defeat', () => {
+        const lesson = defeatDebrief({ finalHit: { cause: 'reality_shift', amount: 1 } });
+        expect(lesson.response).toContain('Save attacks and healing');
+        expect(lesson.rules).toBe('status');
     });
 
     it('leaves an unrecorded final hit unassigned and links the relevant drill', () => {

@@ -114,7 +114,7 @@ class Entity {
         // enemies, doesn't apply after run 3, doesn't apply during
         // the Sector 0 prologue (already takedamage-clamped to 1 HP),
         // doesn't apply if the player has manually disabled assist.
-        if (this instanceof Player && Game._isNewcomer && Game._isNewcomer()
+        if (amount > 0 && this instanceof Player && Game._isNewcomer && Game._isNewcomer()
             && !Game.assistDisabled
             && Game.currentState !== STATE.BREAKOUT) {
             amount = Math.max(1, Math.floor(amount * 0.85));

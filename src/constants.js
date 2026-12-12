@@ -373,7 +373,7 @@ const DICE_TYPES = {
 
     // ─── ANNIHILATOR ───
     ANH_ATTACK: { name: "Overheat Salvo",   icon: ICONS.anhAttack, color: '#ff8800', desc: 'Deal 8 DMG. +10 Heat.', cost: 0, target: 'enemy', classId: 'annihilator', slot: 'attack' },
-    ANH_DEFEND: { name: "Ricochet Plate",   icon: ICONS.anhDefend, color: '#ff6600', desc: 'Ricochet: -20% incoming DMG next turn. x3 = immunity.', cost: 0, target: 'self', classId: 'annihilator', slot: 'defend' },
+    ANH_DEFEND: { name: "Ricochet Plate",   icon: ICONS.anhDefend, color: '#ff6600', desc: 'Ricochet reduces direct hits by 20% per stack. Three stacks block the next direct hit.', cost: 0, target: 'self', classId: 'annihilator', slot: 'defend' },
     ANH_MANA:   { name: "Core Surge",       icon: ICONS.anhMana,   color: '#ff4400', desc: '+1 Mana. +5 Heat.', cost: 0, target: 'self', classId: 'annihilator', slot: 'mana' },
     ANH_MINION: { name: "Deploy Bomb Bot",  icon: ICONS.anhMinion, color: '#ff8800', desc: 'Deploy Bomb Bot.', cost: 0, target: 'any', classId: 'annihilator', slot: 'minion' },
 
@@ -792,7 +792,7 @@ const DICE_UPGRADES = {
 
     // ─── ANNIHILATOR ───
     ANH_ATTACK: { name: "Plasma Cannon",      desc: "Deal 12 DMG. +15 Heat. 20% AoE splash.", cost: 190, icon: ICONS.anhAttack },
-    ANH_DEFEND: { name: "Deflector Array",    desc: "Ricochet: -30% incoming DMG next turn. x3 = immunity + 5 DMG reflect.", cost: 175, icon: ICONS.anhDefend },
+    ANH_DEFEND: { name: "Deflector Array",    desc: "Ricochet reduces direct hits by 30% per stack. Three stacks block the next direct hit. Reflect 5 damage when stacks are spent.", cost: 175, icon: ICONS.anhDefend },
     ANH_MANA:   { name: "Reactor Core",       desc: "+2 Mana. +8 Heat. If Heat > 50, +1 extra Mana.", cost: 200, icon: ICONS.anhMana },
     ANH_MINION: { name: "Heavy Bomb Bot",     desc: "Deploy L2 Bomb Bot (+5 Block, 15 DMG on death).", cost: 200, icon: ICONS.anhMinion },
 
@@ -805,7 +805,7 @@ const DICE_UPGRADES = {
     // ─── SUMMONER ───
     SUM_ATTACK: { name: "Wrath of the Wild",  desc: "Deal 6 DMG + 3 per alive minion. Heal self 1 per minion.", cost: 190, icon: ICONS.sumAttack },
     SUM_DEFEND: { name: "Living Fortress",    desc: "6 Shield self + 4 Shield each minion. Minions gain 1 Thorns.", cost: 175, icon: ICONS.sumDefend },
-    SUM_MANA:   { name: "Deep Roots",         desc: "+2 Mana. Heal player and all minions 2 HP.", cost: 200, icon: ICONS.sumMana },
+    SUM_MANA:   { name: "Deep Roots",         desc: "+2 Mana. Heal yourself 3 HP and each ally 2 HP.", cost: 200, icon: ICONS.sumMana },
     SUM_MINION: { name: "Elder Spirit",       desc: "Call L2 Spirit (+5 Block, +5 DMG, 30% Revive).", cost: 200, icon: ICONS.sumMinion },
 
     // ─── SHARED SKILL UPGRADES (unchanged) ───
