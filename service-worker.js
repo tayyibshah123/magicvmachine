@@ -207,8 +207,10 @@ self.addEventListener('message', event => {
 });
 
 self.addEventListener('activate', event => {
+    // Take control before retiring the previous shell. Older pages can
+    // still ask to reload on a timer while the music cache is migrating.
     event.waitUntil(
-        caches.keys().then(keys => Promise.all(keys.map(async key => {
+        self.clients.claim().then(() => caches.keys()).then(keys => Promise.all(keys.map(async key => {
             const sameEdition = key.startsWith(SCOPE.pathname + '|' + CACHE_PREFIX);
             const legacy = CACHE_PREFIX === 'mvm-stable-shell-v' && key.startsWith('mvm-shell-v')
                 && await (await caches.open(key)).match(new URL('index.html', SCOPE));
@@ -223,7 +225,7 @@ self.addEventListener('activate', event => {
                 }
                 await caches.delete(key);
             }
-        }))).then(() => self.clients.claim())
+        })))
     );
 });
 

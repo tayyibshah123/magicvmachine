@@ -77,6 +77,9 @@ async function loadBootstrap(controller = null) {
 }
 
 function takeControl(controller) {
+    if (!(controller instanceof EventTarget)) {
+        controller = Object.assign(new EventTarget(), { state: 'activated' }, controller);
+    }
     workers.controller = controller;
     workers.dispatchEvent(new Event('controllerchange'));
 }
@@ -110,7 +113,7 @@ describe('browser service-worker lifecycle', () => {
     });
 
     it('ignores notifications that leave the same worker in control', async () => {
-        const controller = { version: 'current build' };
+        const controller = Object.assign(new EventTarget(), { state: 'activated' });
         await loadBootstrap(controller);
 
         takeControl(controller);
@@ -153,18 +156,34 @@ describe('browser service-worker lifecycle', () => {
         expect(reload).toHaveBeenCalledTimes(1);
     });
 
-    it('does not reload again when takeover arrives after the refresh fallback', async () => {
+    it('waits for activation before reloading and leaves refresh retryable', async () => {
         await loadBootstrap({ version: 'previous build' });
         registration.waiting = { postMessage: vi.fn() };
         finishInstallingWorker();
 
         document.getElementById('btn-sw-refresh').click();
-        await vi.advanceTimersByTimeAsync(600);
-        expect(reload).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(reload).not.toHaveBeenCalled();
+        document.getElementById('btn-sw-refresh').click();
+        expect(registration.waiting.postMessage).toHaveBeenCalledTimes(2);
 
-        takeControl({ version: 'slow update' });
+        const replacement = Object.assign(new EventTarget(), { state: 'activating' });
+        takeControl(replacement);
+        expect(reload).not.toHaveBeenCalled();
+        replacement.state = 'activated';
+        replacement.dispatchEvent(new Event('statechange'));
+        replacement.dispatchEvent(new Event('statechange'));
 
         expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('offers an already waiting worker on an existing controlled launch', async () => {
+        registration.waiting = { postMessage: vi.fn() };
+        await loadBootstrap({ version: 'previous build' });
+        expect(document.getElementById('sw-update-banner').classList.contains('hidden')).toBe(false);
+        document.getElementById('btn-sw-refresh').click();
+        expect(registration.waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+        expect(reload).not.toHaveBeenCalled();
     });
 
     it('dismisses an update without activating or reloading it', async () => {

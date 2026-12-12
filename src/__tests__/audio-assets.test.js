@@ -63,7 +63,7 @@ function workerHarness() {
     };
     const self = {
         registration: { scope: origin + '/' }, location: { origin },
-        clients: { claim: vi.fn() }, skipWaiting: vi.fn(),
+        clients: { claim: vi.fn().mockResolvedValue() }, skipWaiting: vi.fn().mockResolvedValue(),
         addEventListener: (name, callback) => listeners.set(name, callback)
     };
     runInNewContext(workerSource, { self, caches, URL, Set, Promise, fetch: network });

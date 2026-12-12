@@ -24,8 +24,8 @@ const profile = {
     mvm_lore: '[1,2]', mvm_frag_to_spark_migrated: '1'
 };
 
-async function setRevision(page, revision) {
-    const response = await page.request.post('/.__qa__/revision', { data: { revision } });
+async function setRevision(page, revision, activationDelayMs = 0) {
+    const response = await page.request.post('/.__qa__/revision', { data: { revision, activationDelayMs } });
     expect(response.ok(), `test deployment revision ${revision || 'original'} accepted`).toBe(true);
 }
 
@@ -184,15 +184,18 @@ test('a real worker update refreshes once and preserves a representative saved r
         await waitForInstalledWorker(page);
         const before = await readProfile(page);
         expectMigratedProfile(before);
-        await setRevision(page, 'qa-update');
+        await setRevision(page, 'qa-update', 2400);
         await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update(); });
         await expect(page.locator('#sw-update-banner')).toBeVisible({ timeout: 45000 });
         await expect.poll(() => page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration()).waiting))).toBe(true);
         expect(navigations).toHaveLength(1);
         const navigation = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
         await page.locator('#btn-sw-refresh').click();
+        await page.waitForTimeout(1000);
+        expect(navigations, 'refresh waits for the replacement worker to activate').toHaveLength(1);
         await navigation;
         await waitForGame(page);
+        expect(await page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated');
         await expect.poll(() => page.evaluate(async () => (await import('/src/version.js')).APP_VERSION)).toMatch(/-qa-update$/);
         await expect.poll(async () => (await cacheSnapshot(page)).some(cache => cache.name.endsWith('-qa-update'))).toBe(true);
         await page.waitForTimeout(1200);
@@ -201,6 +204,9 @@ test('a real worker update refreshes once and preserves a representative saved r
         expect(await readProfile(page)).toEqual(before);
         await testInfo.attach('pwa-cache-after-update', { body: JSON.stringify(await cacheSnapshot(page), null, 2), contentType: 'application/json' });
         await expect(page.locator('#screen-map')).toBeVisible();
+        await expect(page.locator('#game-container')).toHaveCSS('position', 'relative');
+        expect(await page.evaluate(() => [...document.querySelectorAll('link[rel="stylesheet"]')]
+            .filter(link => new URL(link.href).origin === location.origin && !link.sheet).map(link => link.href))).toEqual([]);
         expect(await page.evaluate(() => window.Game.player.currentHp)).toBe(17);
     } finally {
         await setRevision(page, '');
