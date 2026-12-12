@@ -313,6 +313,13 @@ const PLAYER_CLASSES = [
     }
 ];
 
+const SKILL_DAMAGE = {
+    EARTHQUAKE: { base: 5, upgraded: 12, hits: 1 },
+    METEOR: { base: 50, upgraded: 30, hits: 3 }
+};
+
+const REFLECT_DAMAGE = { elite: 0.5, mirror: 0.4 };
+
 const DICE_TYPES = {
     // ─── TACTICIAN ───
     TAC_ATTACK: { name: "Tactical Strike",  icon: ICONS.tacAttack, color: '#00f3ff', desc: 'Deal 5 DMG. If enemy intends attack, +1 Reroll.', cost: 0, target: 'enemy', classId: 'tactician', slot: 'attack' },
@@ -351,8 +358,8 @@ const DICE_TYPES = {
     SUM_MINION: { name: "Call Spirit",      icon: ICONS.sumMinion, color: '#00ff99', desc: 'Call Spirit.', cost: 0, target: 'any', classId: 'summoner', slot: 'minion' },
 
     // ─── SHARED SKILL DICE ───
-    EARTHQUAKE:      { name: "Earthquake",      icon: ICONS.earthquake,    color: '#ff8800', desc: 'Deal 5 DMG to ALL enemies.\n[QTE]: Crit for x1.3', cost: 2, isSkill: true, target: 'all_enemies' },
-    METEOR:          { name: "Meteor",          icon: ICONS.meteor,        color: '#bc13fe', desc: 'Deal 30 DMG to target.\n[QTE]: Crit for x1.3', cost: 5, isSkill: true, target: 'enemy' },
+    EARTHQUAKE:      { name: "Earthquake",      icon: ICONS.earthquake,    color: '#ff8800', desc: `Deal ${SKILL_DAMAGE.EARTHQUAKE.base} DMG to all enemies.\n[QTE]: Perfect ×1.6.`, cost: 2, isSkill: true, target: 'all_enemies' },
+    METEOR:          { name: "Meteor",          icon: ICONS.meteor,        color: '#bc13fe', desc: `Deal ${SKILL_DAMAGE.METEOR.base} DMG to target.\n[QTE]: Perfect ×1.6.`, cost: 5, isSkill: true, target: 'enemy' },
     CONSTRICT:       { name: "Constrict",       icon: ICONS.constrict,     color: '#ff0055', desc: 'Reduce Enemy Atk and Healing by 50% for 3 turns.', cost: 3, isSkill: true, target: 'enemy' },
     VOODOO:          { name: "Voodoo Hex",      icon: ICONS.voodoo,        color: '#ff0000', desc: 'Apply Curse: Deal 150 Base DMG after 3 turns.', cost: 9, isSkill: true, locked: true, target: 'enemy' },
     OVERCHARGE:      { name: "Overcharge",      icon: ICONS.overcharge,    color: '#ff4400', desc: 'Enemy takes +50% Damage from all sources (3 turns).', cost: 1, isSkill: true, locked: true, target: 'enemy' },
@@ -770,8 +777,8 @@ const DICE_UPGRADES = {
     SUM_MINION: { name: "Elder Spirit",       desc: "Call L2 Spirit (+5 Block, +5 DMG, 30% Revive).", cost: 200, icon: ICONS.sumMinion },
 
     // ─── SHARED SKILL UPGRADES (unchanged) ───
-    EARTHQUAKE:      { name: "Cataclysm",      desc: "Deal 12 DMG to ALL. Apply WEAK.\n[QTE]: Crit x1.3.", cost: 225, icon: ICONS.upgCataclysm },
-    METEOR:          { name: "Starfall",       desc: "3-hit chain: 30 DMG per part.\n[Chain QTE]: each part crits x1.6.", cost: 350, icon: ICONS.upgStarfall },
+    EARTHQUAKE:      { name: "Cataclysm",      desc: `Deal ${SKILL_DAMAGE.EARTHQUAKE.upgraded} DMG to all enemies. Apply WEAK.\n[QTE]: Perfect ×1.6.`, cost: 225, icon: ICONS.upgCataclysm },
+    METEOR:          { name: "Starfall",       desc: `Up to ${SKILL_DAMAGE.METEOR.hits} hits at ${SKILL_DAMAGE.METEOR.upgraded} DMG each.\n[Chain QTE]: Perfect ×1.6 per hit.`, cost: 350, icon: ICONS.upgStarfall },
     CONSTRICT:       { name: "Digital Rot",    desc: "Reduce Atk/Heal by 75% for 4 turns.", cost: 250, icon: ICONS.upgDigitalRot },
     VOODOO:          { name: "Void Curse",     desc: "Apply Curse: After 3 turns, 150 Base DMG (50% chance for 500).", cost: 350, icon: ICONS.upgVoid },
     OVERCHARGE:      { name: "Hyper Beam",     desc: "Enemy takes +100% Damage from all sources (3 turns).", cost: 300, icon: ICONS.upgHyperBeam },
@@ -922,6 +929,9 @@ const BOSS_DATA = {
         color: '#ff4500', // Neon Orange-Red
         moves: ['attack', 'shield', 'buff'],
         shieldVal: 100,
+        shieldCaps: { initiate: 60, operator: 90 },
+        bolsterCadence: 3,
+        recompileCadence: 3,
         dmgType: 'fire'
     },
     4: {
@@ -1745,3 +1755,4 @@ const CUSTOM_RUN_MODIFIERS = [
 const FEATURE_CUSTOM_RUNS = true;
 
 export { CONFIG, COLORS, IMPACT_COLORS, SECTOR_CONFIG, SECTOR_MECHANICS, STATE, LORE_DATABASE, TUTORIAL_PAGES, POST_TUTORIAL_PAGES, TUTORIAL_NARRATION, PLAYER_CLASSES, DICE_TYPES, META_UPGRADES, SPARKS_UPGRADES, UPGRADES_POOL, CORRUPTED_RELICS, GLITCH_MODIFIERS, DICE_UPGRADES, SIGNATURE_DICE, ENEMIES, BOSS_DATA, EVENTS_DB, SYNERGIES, MODULE_FUSIONS, CUSTOM_RUN_MODIFIERS, FEATURE_CUSTOM_RUNS, DMG_TYPES, SECTOR_DMG_TYPE };
+export { SKILL_DAMAGE, REFLECT_DAMAGE };

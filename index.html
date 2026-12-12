@@ -752,10 +752,10 @@
                         </div>
                     </div>
                     <!-- Relic/Upgrade Dropdown -->
-                    <div id="relic-menu-wrapper" style="position: relative;">
-                        <button id="btn-relics" class="btn-icon btn-modules-toggle" aria-label="Modules"><svg viewBox="0 0 24 24" class="game-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="13" y="3" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="3" y="13" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="13" y="13" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/></svg><span class="btn-modules-label">MODULES</span><svg viewBox="0 0 24 24" class="game-icon btn-modules-chevron" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9 L12 16 L19 9"/></svg></button>
+                    <div id="relic-menu-wrapper">
+                        <button id="btn-relics" class="btn-icon btn-modules-toggle" aria-label="Modules" aria-controls="relic-dropdown" aria-expanded="false"><svg viewBox="0 0 24 24" class="game-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="13" y="3" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="3" y="13" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="13" y="13" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/></svg><span class="btn-modules-label">MODULES</span><svg viewBox="0 0 24 24" class="game-icon btn-modules-chevron" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9 L12 16 L19 9"/></svg></button>
                         <div id="relic-dropdown" class="relic-dropdown hidden">
-                            <h3 class="neon-text-blue" style="margin: 0 0 10px 0; font-size: 1rem; border-bottom: 1px solid #333; padding-bottom: 5px; font-family: 'Orbitron';">MODULES</h3>
+                            <h3 class="neon-text-blue">MODULES</h3>
                             <div id="relic-list" class="relic-grid"></div>
                         </div>
                     </div>
@@ -766,6 +766,8 @@
                     <button id="btn-settings" class="btn-icon" aria-label="Settings"><svg viewBox="0 0 24 24" class="game-icon" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 L20 7 L20 17 L12 21.5 L4 17 L4 7 Z" fill="currentColor" fill-opacity="0.14"/><circle cx="12" cy="12" r="4.5" fill="none"/><path d="M12 5.5 L12 7.5 M12 16.5 L12 18.5 M5.5 12 L7.5 12 M16.5 12 L18.5 12 M7.6 7.6 L9 9 M15 15 L16.4 16.4 M16.4 7.6 L15 9 M7.6 16.4 L9 15" stroke-width="1.4"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg></button>
                 </div>
                 
+                <div id="boss-combat-status" class="boss-combat-status" role="status" aria-live="polite"></div>
+
                 <!-- Bottom Area: Dice & Controls -->
                 <div class="bottom-controls">
                     <div id="dice-container"></div>
@@ -1056,7 +1058,7 @@
             <div id="screen-reward" class="screen hidden">
                 <h2 id="reward-title" class="neon-text-gold">COMBAT WON</h2>
                 <div id="reward-boss-destroyed" class="reward-boss-destroyed hidden"></div>
-                <p style="font-family: 'Orbitron'; margin-bottom: 20px;">Choose a module</p>
+                <p id="reward-instruction" style="font-family: 'Orbitron'; margin-bottom: 20px;">Choose a module</p>
                 <div id="reward-options" class="card-container"></div>
             </div>
 
@@ -1074,9 +1076,8 @@
             </div>
             
         </div>
-    </div>
 
-            <!-- Settings is viewport-fixed and sits outside the game container. -->
+            <!-- Settings overlays the game shell outside its animated screens. -->
             <div id="modal-settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
                 <div class="modal-content glass-panel neon-border-white settings-modal">
                     <div class="settings-heading">
@@ -1366,28 +1367,37 @@
                                 <button id="btn-dev-kill-enemy" class="btn-inline btn-dev">KILL</button>
                             </div>
                         </div>
+                        <div id="settings-save-actions" class="settings-run-actions" hidden>
+                            <button id="btn-quit" class="btn secondary">SAVE AND RETURN</button>
+                            <p class="run-exit-help">Return to the menu. When you resume, an unfinished fight starts from the beginning.</p>
+                        </div>
+                        <div id="settings-abandon-actions" class="settings-run-actions" hidden>
+                            <button id="btn-abandon-run" class="btn danger">ABANDON RUN</button>
+                            <p class="run-exit-help">Delete this campaign. You keep your Sparks and permanent upgrades.</p>
+                        </div>
                     </div>
-
-                    <div class="spacer"></div>
                     <button id="btn-glossary" class="btn secondary">QUICK RULES</button>
-                    <div id="settings-save-actions" class="settings-run-actions" hidden>
-                        <button id="btn-quit" class="btn secondary">SAVE AND RETURN</button>
-                        <p class="run-exit-help">Return to the menu. When you resume, an unfinished fight starts from the beginning.</p>
-                    </div>
-                    <div id="settings-abandon-actions" class="settings-run-actions" hidden>
-                        <button id="btn-abandon-run" class="btn danger">ABANDON RUN</button>
-                        <p class="run-exit-help">Delete this campaign. You keep your Sparks and permanent upgrades.</p>
-                    </div>
                 </div>
             </div>
+            <div id="modal-glossary" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="glossary-title">
+                <div class="modal-content modal-glossary glass-panel glass-panel--premium">
+                    <div class="modal-glossary-head">
+                        <h2 id="glossary-title" class="neon-text-blue">QUICK RULES</h2>
+                        <button id="btn-glossary-close" class="btn-icon" aria-label="Close glossary">×</button>
+                    </div>
+                    <div class="glossary-tabs" role="tablist">
+                        <button class="glossary-tab active" data-tab="status">STATUS</button>
+                        <button class="glossary-tab" data-tab="combos">COMBOS</button>
+                        <button class="glossary-tab" data-tab="sectors">SECTORS</button>
+                        <button class="glossary-tab" data-tab="dice">DICE</button>
+                        <button class="glossary-tab" data-tab="qte">QTE</button>
+                        <button class="glossary-tab" data-tab="classes">CLASSES</button>
+                    </div>
+                    <div id="glossary-body" class="glossary-body"></div>
+                </div>
+            </div>
+    </div>
 
-<!-- Quick Rules / Glossary modal — accessible from the settings
-         menu. Tabbed reference (STATUS / COMBOS / SECTORS / DICE /
-         QTE / CLASSES) so a player can look up any system without
-         leaving the run. Content is pulled from runtime data where
-         possible (status from describeEffect, sectors from
-         SECTOR_MECHANICS) so the glossary stays in sync with the
-         live mechanics. -->
     <!-- Ascension panel modal — vertical ladder of all 21 tiers (0-20).
          Cleared tiers gold, current pulsing, future locked + teaser.
          Opened from the ASCENSION main-menu tile (Roadmap Part 28.2). -->
@@ -1402,24 +1412,6 @@
                 <span id="ascension-current-value" class="ascension-current-value">A0 · STANDARD</span>
             </div>
             <div id="ascension-ladder" class="ascension-ladder" role="listbox" aria-label="Ascension difficulty ladder"></div>
-        </div>
-    </div>
-
-    <div id="modal-glossary" class="modal hidden">
-        <div class="modal-content modal-glossary glass-panel glass-panel--premium">
-            <div class="modal-glossary-head">
-                <h2 class="neon-text-blue">QUICK RULES</h2>
-                <button id="btn-glossary-close" class="btn-icon" aria-label="Close glossary">×</button>
-            </div>
-            <div class="glossary-tabs" role="tablist">
-                <button class="glossary-tab active" data-tab="status">STATUS</button>
-                <button class="glossary-tab" data-tab="combos">COMBOS</button>
-                <button class="glossary-tab" data-tab="sectors">SECTORS</button>
-                <button class="glossary-tab" data-tab="dice">DICE</button>
-                <button class="glossary-tab" data-tab="qte">QTE</button>
-                <button class="glossary-tab" data-tab="classes">CLASSES</button>
-            </div>
-            <div id="glossary-body" class="glossary-body"></div>
         </div>
     </div>
 

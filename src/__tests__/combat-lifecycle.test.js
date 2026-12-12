@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Game } from '../game.js';
 import { Enemy } from '../entities/enemy.js';
+import { Minion } from '../entities/minion.js';
 import { STATE } from '../constants.js';
 import { AudioMgr } from '../audio.js';
 import { ClassAbility } from '../ui/class-ability.js';
@@ -86,6 +87,68 @@ describe('combat lifecycle cancellation', () => {
         expect(Game.turnCount).toBe(3);
         expect(Game.rollDice).not.toHaveBeenCalled();
         expect(Game._recoverFromCombatError).not.toHaveBeenCalled();
+    });
+
+    it('lets a repeat notice fade while the next hand is playable and clears it on leaving combat', async () => {
+        const banner = document.createElement('div');
+        banner.id = 'phase-banner';
+        banner.innerHTML = '<div class="banner-text"></div><div class="banner-sub"></div>';
+        document.getElementById('game-container').appendChild(banner);
+        Game.showPhaseBanner.mockRestore();
+        Game.turnCount = 1;
+
+        await Game.startTurn();
+
+        expect(Game.turnCount).toBe(2);
+        expect(Game.inputLocked).toBe(false);
+        expect(banner.className).toContain('compact-notice');
+        expect(banner.className).toContain('active');
+        expect(banner.querySelector('.banner-sub').textContent).toBe('');
+
+        await vi.advanceTimersByTimeAsync(549);
+        expect(banner.className).not.toContain('exit');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(banner.className).toContain('exit');
+        await vi.advanceTimersByTimeAsync(200);
+        expect(banner.className).toBe('hidden');
+
+        await Game.startTurn();
+        expect(banner.className).toContain('active');
+        Game.quitRun();
+        expect(banner.className).toBe('hidden');
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(banner.className).toBe('hidden');
+    });
+
+    it('settles a Void Spawn consume before presenting the full tendril animation', async () => {
+        const spawn = new Minion(260, 350, 1, false);
+        spawn.isVoidSpawn = true;
+        const ally = new Minion(240, 800, 1, true);
+        Game.enemy.minions = [spawn];
+        Game.enemy.nextIntents = [];
+        Game.enemy.currentHp = 60;
+        Game.player.minions = [ally];
+        vi.spyOn(Game, '_resolvePlayerMinionStrike').mockResolvedValue(true);
+        const tendril = { type: 'void_tendril', life: 48 };
+        const presentation = vi.spyOn(Game, 'triggerVFX').mockImplementation(type => {
+            if (type !== 'void_tendril') return;
+            expect(ally.currentHp).toBe(0);
+            expect(Game.player.minions).toEqual([]);
+            expect(Game.enemy.currentHp).toBe(60 + allyHp);
+            Game.effects.push(tendril);
+        });
+        const allyHp = ally.currentHp;
+
+        const turn = Game.endTurn();
+        await vi.advanceTimersByTimeAsync(900);
+
+        expect(presentation).toHaveBeenCalledWith('void_tendril', spawn, ally);
+        expect(Game.rollDice).not.toHaveBeenCalled();
+        expect(Game._endTurnRunning).toBe(true);
+        Game.effects.length = 0;
+        await vi.advanceTimersByTimeAsync(2000);
+        await turn;
+        expect(Game.rollDice).toHaveBeenCalledOnce();
     });
 
     it('does not mutate a replacement combat when an older turn banner resolves', async () => {

@@ -10,10 +10,20 @@ import { CombatLog } from './combat-log.js';
 import { makeRunRules } from './run-rules.js';
 
 const KEY = 'mvm_first_launch_v1';
+export const OPENING_FIGHTS = {
+    1: { stage: 'first-fight', patrols: ['Sentry Drone'] },
+    3: { stage: 'special-die', patrols: ['Sentry Drone', 'Heavy Loader', 'Cyber Arachnid'] },
+    4: { stage: 'class-ability', patrols: ['Heavy Loader', 'Cyber Arachnid', 'Heavy Loader'] }
+};
+export const FIRST_CAMPAIGN_REWARDS = {
+    nano_shield: 'Start each fight with 5 Shield.',
+    hull_plating: 'Gain 10 Max HP and 10 HP now.',
+    reroll_chip: 'Get 1 extra reroll every turn.'
+};
 const TRANSIENT = new Set(['currentState', '_combatGen', '_timers', '_loops', '_intervals',
     '_combatPresentations', '_activeCombatPresentation', '_presentationEffectOwners', '_settledCombatVfx',
     '_turnStartOwner', 'qte', 'dragState', '_endTurnRunning', '_winCombatRunning', '_combatActionDepth',
-    '_revivePending', '_menuPulseRaf', 'inputLocked', 'inputCooldown', 'effects',
+    '_revivePending', '_menuPulseRaf', '_compactPhaseTimer', 'inputLocked', 'inputCooldown', 'effects',
     '_targetFrameInterval', '_canvasSizeDirty', '_canvasShadowScale']);
 
 function cloneValue(value) {
@@ -54,6 +64,15 @@ export const FirstLaunch = {
     _game: null,
     _restore: null,
     _endPractice: null,
+
+    prepareCampaignMap(map) {
+        for (const node of map.nodes) {
+            const fight = OPENING_FIGHTS[node.layer];
+            if (!fight) continue;
+            Object.assign(node, { type: 'combat', shifting: false, enemyName: fight.patrols[node.lane], teachDiceLabels: true });
+            if (node.layer === 1) node.x = 25;
+        }
+    },
 
     readProgress() {
         try {

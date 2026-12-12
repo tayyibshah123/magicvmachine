@@ -222,7 +222,11 @@ export const ClassAbility = {
                     ParticleSys.createTacticianBurst(Game.player.x, Game.player.y - 40);
                     AudioMgr.playSound('beam');
                 }
-                Hints.trigger && Hints.trigger('first_tactic_ready');
+                const lesson = Game._firstCampaignStage?.();
+                if (lesson !== 'first-fight' && lesson !== 'special-die') {
+                    this.render();
+                    Hints.trigger && Hints.trigger('first_tactic_ready');
+                }
             }
         }
         // Summoner: player-minion SUMMON or UPGRADE (from any source — MINION
@@ -523,6 +527,7 @@ export const ClassAbility = {
                     ParticleSys.createFloatingText(p.x, p.y - 80, "ATTACK PRIMED", "#00f3ff");
                 } else return;
                 state.pips = 0;
+                Hints.acknowledge('first_tactic_ready');
                 // Class rework: drawOnPipSpend — every 3-pip spend adds an
                 // extra die to next turn's hand. Capped at +3 so a player who
                 // cascades multiple pip-spends in a single turn can't inflate

@@ -3,10 +3,12 @@ import { Game } from '../game.js';
 import { Enemy } from '../entities/enemy.js';
 import { Minion } from '../entities/minion.js';
 import { Player } from '../entities/player.js';
-import { BOSS_DATA, PLAYER_CLASSES, STATE } from '../constants.js';
+import { BOSS_DATA, DICE_TYPES, DICE_UPGRADES, PLAYER_CLASSES, STATE } from '../constants.js';
 import { BossMinionRoster } from '../services/boss-minion-roster.js';
 import { ClassBriefing } from '../services/class-briefing.js';
 import { Breakout } from '../services/breakout.js';
+import { CombatLog } from '../services/combat-log.js';
+import { makeRunRules } from '../services/run-rules.js';
 import { AudioMgr } from '../audio.js';
 import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { renderFor } from './helpers/combat-renderer.js';
@@ -116,7 +118,7 @@ describe('passive enemy minion resolution', () => {
     });
 });
 
-async function startTesseract() {
+async function startBoss(sector) {
     vi.spyOn(ClassBriefing, 'show').mockResolvedValue();
     vi.spyOn(Game, 'rollDice').mockImplementation(() => {});
     vi.spyOn(Game, 'saveGame').mockImplementation(() => {});
@@ -124,14 +126,120 @@ async function startTesseract() {
     for (const name of ['startSectorAmbient', 'setSectorMusic', 'fadeMusicOut']) {
         vi.spyOn(AudioMgr, name).mockImplementation(() => {});
     }
-    Game.sector = 5;
+    Game.sector = sector;
     await Game.startCombat('boss');
     await vi.advanceTimersByTimeAsync(0);
     Game._combatStartedAt = 0;
     return Game.enemy;
 }
 
+const startTesseract = () => startBoss(5);
+
+function addBossStatus() {
+    const status = document.createElement('div');
+    status.id = 'boss-combat-status';
+    document.body.append(status);
+    return status;
+}
+
+describe('attack previews and lethal attribution', () => {
+    it.each([
+        ['METEOR', false, 50, 50], ['EARTHQUAKE', true, 12, 12], ['METEOR', true, 30, 90]
+    ])('matches the settled power of %s (upgrade %s)', async (type, upgraded, power, total) => {
+        Game.enemy.currentHp = Game.enemy.maxHp = 150;
+        Game.player.mana = 10;
+        Game.player.diceUpgrades = upgraded ? [type] : [];
+        const die = { type, id: 0, used: false };
+        Game.dicePool = [die];
+        const desc = Game._dieCombatDescription(die, DICE_TYPES[type], upgraded ? DICE_UPGRADES[type] : null, Game.enemy);
+        expect(desc).toContain(`POWER BEFORE TIMING: ${power}`);
+        if (total > power) expect(desc).toContain('30 per hit · up to 3 hits');
+        let finish;
+        vi.spyOn(Game, 'startQTE').mockImplementation((kind, x, y, callback, opts) => {
+            finish = () => {
+                for (let wave = 0; wave < (opts.waves || 0); wave++) opts.onWave('base', wave, 1);
+                return callback(1);
+            };
+            return Promise.resolve();
+        });
+        Game.useDie(die, document.createElement('div'), Game.enemy);
+        const action = finish();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(Game.enemy.currentHp).toBe(150 - total);
+        await renderFor(4000);
+        await action;
+    });
+
+    it('shows contact reflection on the aimed enemy and reports it as the actual lethal hit', () => {
+        CombatLog.clear();
+        const screen = document.createElement('div');
+        screen.id = 'screen-gameover';
+        screen.innerHTML = '<div id="go-desc"></div>';
+        document.body.append(screen);
+        const enemy = Game.enemy;
+        const other = new Minion(260, 500, 1, false);
+        enemy.minions = [other];
+        enemy.affixes = ['Reflector'];
+        const die = { type: 'METEOR' };
+        const preview = target => Game._dieCombatDescription(die, DICE_TYPES.METEOR, null, target);
+        expect(preview(enemy)).toContain('50% of damage past Shield comes back immediately');
+        expect(preview(other)).not.toContain('Reflector');
+        enemy.kind = 'mirror';
+        expect(preview(other)).toContain('40% of damage past Shield comes back immediately');
+        enemy.kind = 'basic';
+        Game.player.currentHp = 35;
+        Game.player.takeDamage(30, enemy);
+        enemy.takeDamage(10, Game.player);
+        expect(Game.player.currentHp).toBe(0);
+        Game.renderDeathCards();
+        expect(screen.querySelector('.go-cause-dmg').textContent).toBe('5 DMG');
+        expect(screen.querySelector('.death-coach').textContent).toContain('dealt the final 5 damage');
+        expect(screen.querySelector('.death-coach').textContent).toContain('sent damage back immediately');
+        expect(screen.querySelectorAll('.death-card')[2].textContent).toContain('30 from Combat Test');
+    });
+});
+
 describe('Tesseract shield and exposure cadence', () => {
+    it('shows Reality Shift and pauses ripostes, Thorns, Deflect and Pressure Valve', async () => {
+        const status = addBossStatus();
+        const boss = await startTesseract();
+        expect(status.textContent).toContain('Core protected');
+        for (const fragment of boss.minionRoster.living()) fragment.takeDamage(999, Game.player);
+        expect(status.textContent).toContain('Core exposed');
+        boss.currentHp = 600;
+        Game.player.tempThorns = 12;
+        Game.player.ricochetStacks = 1;
+        Game.player.ricochetReflectAmt = 12;
+        boss.nextIntents = [{ type: 'reality_overwrite', val: 0 },
+            { type: 'attack', val: 20, target: Game.player }];
+        const resolveTurn = Game.endTurn();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(status.textContent).toContain('Reality Shift');
+        expect(Game.qte.active).toBe(true);
+        await Game.resolveQTE('perfect');
+        await renderFor(2300);
+        await resolveTurn;
+        await vi.advanceTimersByTimeAsync(0);
+        expect(boss.currentHp).toBe(600);
+        expect(Game.player.ricochetStacks).toBe(0);
+        expect(status.textContent).toContain('Reality Shift');
+        boss.takeDamage(20, Game.player);
+        expect(boss.currentHp).toBe(620);
+        Game.player.addRelic({ id: 'pressure_valve', name: 'Pressure Valve' });
+        Game.player.mana = 10;
+        boss.nextIntents = [];
+        await Game.endTurn();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(boss.currentHp).toBe(620);
+        expect(status.textContent).toContain('Core exposed');
+        expect(document.body.classList.contains('reality-shift-active')).toBe(false);
+        Game.player.mana = 10;
+        boss.nextIntents = [];
+        await Game.endTurn();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(boss.currentHp).toBe(580);
+    });
+
     it('caps opening and renewed Shield and limits fragment healing to 30 HP per encounter', async () => {
         const boss = await startTesseract();
         expect(boss.shield).toBe(20);
@@ -229,6 +337,44 @@ describe('Tesseract shield and exposure cadence', () => {
         expect(ally.currentHp).toBeGreaterThan(0);
         expect(Game.player.hasEffect('reality_shift')).toBeFalsy();
     });
+});
+
+describe('matched Compiler support cycles', () => {
+    it.each([['initiate', 60], ['operator', 90], ['ascendant', 140]])(
+        'runs the same two-Mech and Barrier cycle on %s', async (difficulty, expectedShield) => {
+            const status = addBossStatus();
+            Game._runRules = makeRunRules({ difficulty });
+            const boss = await startBoss(3);
+            expect(boss.minionRoster.living().map(mech => mech.currentHp)).toEqual([300, 300]);
+            expect(boss.shield).toBe(20);
+            expect(status.firstChild.textContent).toBe('Bolster in 2 · Recompile in 2');
+            expect(status.lastElementChild.textContent).toBe('Target the Mechs');
+            vi.spyOn(Game, 'startQTE').mockResolvedValue(1);
+            vi.spyOn(boss, '_pickBossMove').mockReturnValue('shield');
+            boss.decideTurn();
+            const enemyTurn = Game.endTurn();
+            await renderFor(3600);
+            await enemyTurn;
+            await vi.advanceTimersByTimeAsync(0);
+            expect(boss.shield).toBe(expectedShield);
+            expect(status.firstChild.textContent).toBe('Bolster in 1 · Recompile in 1');
+
+            boss.addEffect('weak', 5, 0.5, '', 'Weak');
+            const baseDamage = boss.baseDmg;
+            await Game.startTurn();
+            expect(boss.hasEffect('weak')).toBeFalsy();
+            expect(boss.baseDmg).toBe(baseDamage + 2);
+            expect(status.firstChild.textContent).toBe('Next Sweep ×2 · Recompile in 3');
+            boss.phase = 3;
+            boss.nextIntents = [{ type: 'aoe_sweep', val: 15 }, { type: 'aoe_sweep', val: 15 }];
+            boss.updateIntentValues();
+            expect(boss.nextIntents.map(intent => intent.effectiveVal)).toEqual([30, 15]);
+            expect(Game.describeIntent(boss.nextIntents[0], boss)).toContain('Bolster');
+            for (const mech of boss.minionRoster.living()) mech.takeDamage(999, Game.player);
+            expect(status.textContent).toBe('Bolster offline · Recompile in 3');
+            expect(boss.nextIntents.map(intent => intent.effectiveVal)).toEqual([15, 15]);
+        }
+    );
 });
 
 describe('boss action counts across encounters', () => {

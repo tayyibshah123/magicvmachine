@@ -1,5 +1,5 @@
 import { gameplayRandom } from '../services/gauntlet-preset.js';
-import { COLORS, FIREWALL, STATE } from '../constants.js';
+import { COLORS, FIREWALL, REFLECT_DAMAGE, STATE } from '../constants.js';
 import { AudioMgr } from '../audio.js';
 import { ParticleSys } from '../effects/particles.js';
 import { TooltipMgr } from '../ui/tooltip.js';
@@ -60,7 +60,12 @@ class Entity {
         this.maxSpawnTimer = 1.0; // 1 second spawn in
     }
 
-    takeDamage(amount, source = null, suppressBlockText = false, bypassShield = false) {
+    reflectsOnContact() {
+        return (this instanceof Enemy && this.kind === 'mirror')
+            || (Minion && this instanceof Minion && !this.isPlayerSide && Game.enemy?.kind === 'mirror');
+    }
+
+    takeDamage(amount, source = null, suppressBlockText = false, bypassShield = false, attribution = null) {
         // A settled death cannot take more damage or pay out another kill.
         if (this.currentHp <= 0) return true;
         // --- GOD MODE INVINCIBILITY ---
@@ -618,9 +623,11 @@ class Entity {
                  Game.logCombatEvent({
                      type: 'damage',
                      targetName: this.name,
+                     targetSide: this instanceof Player ? 'player' : 'other',
                      amount: actualDmg,
                      tier: dmgTier,
-                     sourceName: source ? source.name : null
+                     sourceName: attribution?.sourceName ?? source?.name ?? null,
+                     cause: attribution?.cause
                  });
              }
              
@@ -820,10 +827,10 @@ class Entity {
         }
 
         // Elite affix: Reflector — 50% of damage taken is reflected back at source.
-        if (this instanceof Enemy && this.affixes && this.affixes.includes('Reflector') && actualDmg > 0 && source && source !== this) {
-            const reflect = Math.max(1, Math.floor(actualDmg * 0.5));
+        if (this.affixes?.includes('Reflector') && this instanceof Enemy && actualDmg > 0 && source && source !== this) {
+            const reflect = Math.max(1, Math.floor(actualDmg * REFLECT_DAMAGE.elite));
             ParticleSys.createFloatingText(this.x, this.y - 120, `REFLECT ${reflect}`, "#ff88cc");
-            if (source.takeDamage(reflect)) _resolveEnemyKill(source);
+            if (source.takeDamage(reflect, null, false, false, { cause: 'reflection', sourceName: this.name })) _resolveEnemyKill(source);
         }
 
         // Mirror kind — passive reflect on the entity itself AND on any
@@ -833,18 +840,15 @@ class Entity {
         // is the constant mirror shimmer drawn around the entity in
         // the render path so the player can read "this thing reflects"
         // before committing the attack.
-        const _isMirrorEntity = (this instanceof Enemy && this.kind === 'mirror') ||
-            (Minion && this instanceof Minion && this.isPlayerSide === false &&
-             Game && Game.enemy && Game.enemy.kind === 'mirror');
-        if (_isMirrorEntity && actualDmg > 0 && source && source !== this && !source._mirrorReflecting) {
-            const reflect = Math.max(1, Math.floor(actualDmg * 0.4));
+        if (actualDmg > 0 && source && source !== this && !source._mirrorReflecting && this.reflectsOnContact()) {
+            const reflect = Math.max(1, Math.floor(actualDmg * REFLECT_DAMAGE.mirror));
             ParticleSys.createFloatingText(this.x, this.y - 130, `MIRROR ${reflect}`, "#88eaff");
             ParticleSys.createSparks(this.x, this.y, "#88eaff", 14);
             ParticleSys.createShockwave(this.x, this.y, "#88eaff", 22);
             // Tag the source so the reflected damage can't bounce
             // recursively (mirror -> source -> source's mirror -> …).
             source._mirrorReflecting = true;
-            try { if (source.takeDamage(reflect, this)) _resolveEnemyKill(source); }
+            try { if (source.takeDamage(reflect, this, false, false, { cause: 'reflection' })) _resolveEnemyKill(source); }
             finally { source._mirrorReflecting = false; }
         }
 

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
 import { dragDie, openGame, playUntil, readState, tap } from './game-driver.js';
 
-test('fresh profile completes the tutorial and a normal combat through touch controls', async ({ page }, testInfo) => {
+test('fresh profile learns the first three campaign fights through touch controls and reloads', async ({ page }, testInfo) => {
   test.setTimeout(15 * 60 * 1000);
   const events = [];
   try {
@@ -17,21 +17,91 @@ test('fresh profile completes the tutorial and a normal combat through touch con
     await expect(page.locator('.map-route-help')).toBeVisible();
     await expect(page.getByRole('button', { name: /^Enter Combat$/i })).toBeVisible();
     await expect(page.getByRole('img', { name: /^You are here, Start$/i })).toBeVisible();
-    let enteredCombat = false;
-    let combatNode;
-    let reachedReward = false;
-    await playUntil(page, s => {
-      if (s.state === s.states.COMBAT) { enteredCombat = true; combatNode = s.mapCurrentIdx; }
-      if (s.state === s.states.REWARD) reachedReward = true;
-      return enteredCombat && s.state === s.states.MAP;
-    }, { timeout: 240000, events });
-    expect(enteredCombat).toBe(true);
-    expect(reachedReward).toBe(true);
+    const options = { timeout: 120000, events };
+    const openingHand = s => s.state === s.states.COMBAT && s.dice.length && !s.locked;
+    const rewardScreen = s => s.state === s.states.REWARD;
+    const mapScreen = s => s.state === s.states.MAP;
+    const hint = page.locator('.hint-toast.open .hint-toast-title');
+    const labeledDice = page.locator('.die-has-opening-label');
+    const captureLesson = async (name, target, { withHint = true } = {}) => {
+      const measure = () => target.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        const toast = document.querySelector('.hint-toast.open:has(.hint-toast-title)');
+        const hintRect = toast?.getBoundingClientRect();
+        const body = toast?.querySelector('.hint-toast-body');
+        return { target: rect.toJSON(), hint: hintRect?.toJSON() ?? null,
+          reachable: element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+          verticalGap: hintRect ? rect.top - hintRect.bottom : null,
+          hintReadable: body ? body.scrollHeight <= body.clientHeight + 1 : false };
+      });
+      await expect.poll(async () => (await measure()).reachable).toBe(true);
+      const bounds = await measure();
+      expect(Math.min(bounds.target.width, bounds.target.height)).toBeGreaterThanOrEqual(44);
+      if (withHint) {
+        expect(bounds.verticalGap).toBeGreaterThanOrEqual(8);
+        expect(bounds.hintReadable).toBe(true);
+      }
+      const path = testInfo.outputPath(name + '.png');
+      await page.screenshot({ path });
+      await testInfo.attach(name, { path, contentType: 'image/png' });
+      await testInfo.attach(name + '-bounds', { body: JSON.stringify(bounds), contentType: 'application/json' });
+    };
+    const opening = await playUntil(page, openingHand, options);
+    const combatNode = opening.mapCurrentIdx;
+    await expect(labeledDice).toHaveCount(opening.dice.length);
+    expect(opening.dice.map(die => die.type).every(type => type.startsWith('TAC_') || type === 'EARTHQUAKE')).toBe(true);
+    await playUntil(page, rewardScreen, options);
+    const rewardNames = page.locator('#reward-options .reward-name');
+    await expect(rewardNames).toHaveCount(3);
+    const names = await rewardNames.allTextContents();
+    expect([...names].sort()).toEqual(['Hull Plating', 'Nano-Shield', 'Reroll Chip']);
+    await expect(page.locator('#reward-instruction')).toHaveText('Choose an upgrade for this run');
+    await page.reload();
+    await expect(rewardNames).toHaveText(names);
+    const nanoShield = page.locator('.reward-card').filter({ hasText: 'Nano-Shield' });
+    await expect(nanoShield).toContainText('Start each fight with 5 Shield.');
+    await captureLesson('first-module-390', nanoShield, { withHint: false });
+    await nanoShield.tap();
+    await playUntil(page, mapScreen, options);
     expect(await page.evaluate(id => Game.map.nodes.find(node => node.id === id)?.status, combatNode)).toBe('completed');
     if (!await page.evaluate(() => localStorage.getItem('mvm_analytics_consent'))) {
       await tap(page, '[data-consent="denied"]');
     }
     expect(await page.evaluate(() => localStorage.getItem('mvm_analytics_consent'))).toBe('denied');
+
+    const second = await playUntil(page, openingHand, options);
+    expect(second.dice.filter(die => die.type === 'SIGNATURE')).toHaveLength(1);
+    await expect(labeledDice).toHaveCount(second.dice.length);
+    await expect(page.locator('.die[aria-label="SPECIAL, Volley"]')).toBeVisible();
+    expect(await page.evaluate(() => Game.player.shield)).toBe(5);
+    await page.reload();
+    await playUntil(page, openingHand, options);
+    expect((await readState(page)).mapCurrentIdx).toBe(second.mapCurrentIdx);
+    await expect(hint).toHaveText('VOLLEY');
+    await expect(page.locator('.hint-toast.open .hint-toast-body')).toContainText('+1 reroll next turn');
+    const volley = (await readState(page)).dice.find(die => die.type === 'SIGNATURE');
+    const volleyTarget = page.locator(`.die[data-die-id="${volley.id}"]`);
+    await expect(volleyTarget).not.toHaveClass(/die-entering/);
+    await captureLesson('volley-390', volleyTarget);
+    await dragDie(page, volley.id, 'enemy');
+    expect((await readState(page)).dice.find(die => die.id === volley.id).used).toBe(true);
+    await playUntil(page, rewardScreen, options);
+    await expect(page.locator('#reward-instruction')).toHaveText('Choose a module');
+    await tap(page, '.reward-card');
+
+    const third = await playUntil(page, openingHand, options);
+    await expect(labeledDice).toHaveCount(third.dice.length);
+    const commandShield = page.locator('#class-ability-widget [data-action="tact-shield"]');
+    await playUntil(page, s => s.state === s.states.COMBAT && !s.locked && !s.qte
+      && commandShield.isEnabled(), options);
+    await expect(hint).toHaveText('COMMAND TRACK READY');
+    await expect(page.locator('.hint-toast.open .hint-toast-body')).toContainText('reroll, Shield or a stronger attack');
+    await page.setViewportSize({ width: 360, height: 844 });
+    await captureLesson('command-track-360', commandShield);
+    const beforeCommand = await page.evaluate(() => Game.player.shield);
+    await commandShield.tap();
+    expect(await page.evaluate(() => Game.player.shield)).toBeGreaterThan(beforeCommand);
+    await playUntil(page, rewardScreen, options);
   } finally {
     await testInfo.attach('journey-state-changes', { body: JSON.stringify(events, null, 2), contentType: 'application/json' });
   }

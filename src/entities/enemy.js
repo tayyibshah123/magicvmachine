@@ -21,6 +21,13 @@ export { mirrorReflectPct };
 
 
 class Enemy extends Entity {
+    addShield(amount, options) {
+        const gained = amount > 0 && Number.isFinite(this.shieldCap)
+            ? Math.max(0, Math.min(amount, this.shieldCap - this.shield)) : amount;
+        if (gained !== 0) super.addShield(gained, options);
+        return gained;
+    }
+
     constructor(template, level, isElite = false) {
         // Handle Boss vs Standard scaling
         let hp = template.hp;
@@ -621,7 +628,9 @@ class Enemy extends Entity {
             // and tooltip number match what'll really land.
             'self_destruct'
         ]);
+        let compilerChargeReady = this.name === 'THE COMPILER' && this._bolsterDamageMult;
         this.nextIntents.forEach(intent => {
+            delete intent.bolsterMultiplier;
             // Mirror reflect is special: its base damage is the most
             // recent hit the entity has taken from the player, scaled
             // by the sector percentage. Re-read live state every time
@@ -637,6 +646,11 @@ class Enemy extends Entity {
             }
             if (DAMAGE_INTENTS.has(intent.type)) {
                 intent.effectiveVal = this.getEffectiveDamage(intent.val);
+                if (compilerChargeReady && intent.type === 'aoe_sweep') {
+                    intent.bolsterMultiplier = compilerChargeReady;
+                    intent.effectiveVal *= compilerChargeReady;
+                    compilerChargeReady = 0;
+                }
             } else if (intent.type === 'heal') {
                 let heal = intent.val;
                 const constrict = this.hasEffect('constrict');

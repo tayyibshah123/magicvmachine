@@ -184,21 +184,15 @@
 .menu-v2.dropbay .db-shell {
     position: relative; z-index: 1;
     height: 100%;
-    /* Switched grid → flex-column so the bottom-block can be welded to
-       the canvas bottom edge via the wrapper's flex auto-margin. The
-       previous grid (auto 1fr auto×5) was reserving fractional space
-       between the title and the bottom rows, which under iOS' container
-       cqh resolution was leaving ~10cqh of dead space below the footer.
-       Flex with justify-content: space-between gives a hard top/bottom
-       anchor with no slack. */
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
     /* padding-top targets the title-bar position the previous
        OPERATOR chip used to occupy, per user request. The shell
        has zero padding-bottom so the streak/version footer sits
        flush against the canvas bottom edge. */
     padding: 5cqh 4cqw 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
 }
 
 /* Bottom-block — flex column wrapping ops/console/energy/cluster/footer.
@@ -207,6 +201,7 @@
    is the streak/version row and renders flush against the canvas bottom. */
 .menu-v2.dropbay .db-bottom-block {
     display: flex;
+    flex-shrink: 0;
     flex-direction: column;
     gap: 0.9cqh;
     margin-top: auto;
@@ -482,19 +477,11 @@
  * ────────────────────────────────────────────────────────── */
 .menu-v2.dropbay .db-orb-stage {
     display: grid; place-items: center;
-    /* Pinned to the absolute centre of the shell so the orb stays
-       at canvas centre regardless of how the title above and the
-       button cluster below are sized. Pulled out of grid flow so
-       the bottom group can compress against the canvas bottom and
-       the title can sit at the top without dragging the orb with
-       them. z-index 1 keeps the orb above the floor / radial
-       backdrops but below the floating settings gear. */
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
+    /* The orb yields to the controls on short screens or when the
+       full, unlocked menu needs more room. */
+    flex: 1 0 clamp(66px, 17cqh, 140px);
+    container-type: size;
     z-index: 1;
-    min-height: 0;
     padding: 0;
     overflow: visible;
     pointer-events: none;
@@ -505,7 +492,7 @@
        clearly INSIDE the orb's own gap budget without crowding
        the ticker above or the ops strip below. Halo / rings /
        corners all live within this box. */
-    width: min(26cqh, 70cqw);
+    width: min(92cqh, 46cqw, 200px);
     aspect-ratio: 1;
     max-width: 100%;
 }
@@ -1011,7 +998,7 @@
     /* Bumped horizontal padding from 0.5cqw → 1.5cqw for safer
        touch targeting on mobile. The 5-across grid still fits. */
     padding: 1.4cqh 1.5cqw;
-    min-height: 6.4cqh;
+    min-height: max(44px, 6.4cqh);
     background: rgba(255, 255, 255, 0.025);
     border: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 6px;
@@ -1045,11 +1032,18 @@
 .menu-v2.dropbay .db-tab .ttl {
     font-family: var(--ui-font-impact, 'Saira', sans-serif);
     font-weight: 800; font-style: italic;
-    font-size: 1.25cqh; letter-spacing: 0.06em;
+    font-size: calc(clamp(0.65rem, 1.35cqh, 0.8rem) * var(--text-scale-multiplier));
+    letter-spacing: 0.02em;
     color: rgba(255, 255, 255, 0.92);
-    line-height: 1;
-    white-space: nowrap;
+    line-height: 1.15;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     text-transform: uppercase;
+}
+@container gc (max-width: 340px) {
+    .menu-v2.dropbay .db-cluster {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 .menu-v2.dropbay .db-tab .db-tab-status { display: none; }
 .menu-v2.dropbay .db-tab .db-tab-count {

@@ -1097,7 +1097,8 @@
 #modal-settings .settings-title {
     font-family: var(--ui-font-tech);
     font-weight: 700;
-    font-size: clamp(0.76rem, 3.5vw, 1rem);
+    font-size: calc(clamp(0.76rem, 3.5cqw, 1rem) * var(--text-scale-multiplier));
+    overflow-wrap: anywhere;
     letter-spacing: 0.2em;
     color: var(--ui-brand);
     text-shadow: 0 0 8px rgba(74, 216, 255, 0.55);
@@ -1110,7 +1111,7 @@
 
 #modal-settings .settings-heading {
     display: grid;
-    grid-template-columns: 44px 1fr 44px;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
     align-items: center;
     flex: 0 0 auto;
     margin-bottom: var(--ui-space-2);
@@ -1130,7 +1131,7 @@
 #modal-settings .settings-tabs {
     display: flex;
     gap: var(--ui-space-1);
-    overflow: visible;
+    overflow: auto hidden;
     border-bottom: 1px solid rgba(74, 216, 255, 0.22);
     padding-bottom: var(--ui-space-2);
     margin-bottom: var(--ui-space-3);
@@ -1149,8 +1150,7 @@
     --bracket-len: 8px;
     --bracket-thickness: 1.5px;
     --bracket-pad: 2px;
-    flex: 1 1 0;
-    min-width: 0;
+    flex: 1 0 auto;
     padding: var(--ui-space-2) var(--ui-space-1) !important;
     font-family: var(--ui-font-tech);
     font-size: 0.66rem;
@@ -1176,9 +1176,6 @@
     box-shadow: none !important;
     text-transform: uppercase;
     transition: color 0.2s, background 0.2s, filter 0.2s;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 #modal-settings .settings-tab:hover {
     --bracket-color: rgba(74, 216, 255, 0.75);
@@ -1217,7 +1214,7 @@
     justify-content: center;
     color: rgba(255, 255, 255, 0.82);
     font-family: var(--font-main);
-    font-size: clamp(0.61rem, 2.45vw, 0.76rem);
+    font-size: calc(clamp(0.61rem, 2.65cqw, 0.85rem) * var(--text-scale-multiplier));
     letter-spacing: 0.035em;
 }
 #modal-settings .settings-tab[hidden] { display: none; }
@@ -1241,7 +1238,7 @@
 /* Section labels (Accessibility, etc.) — cyan small caps. */
 #modal-settings .settings-section-label {
     font-family: var(--ui-font-tech);
-    font-size: 0.66rem;
+    font-size: var(--text-xs);
     letter-spacing: 0.20em;
     color: rgba(74, 216, 255, 0.85) !important;
     text-shadow: 0 0 6px rgba(74, 216, 255, 0.35);
@@ -1263,11 +1260,11 @@
 #modal-settings .setting-row label {
     color: rgba(255, 255, 255, 0.85);
     font-family: var(--ui-font-body);
-    font-size: 0.85rem;
+    font-size: var(--text-sm);
     letter-spacing: 0.04em;
 }
 #modal-settings .setting-row .setting-hint {
-    font-size: 0.7rem;
+    font-size: var(--text-xs);
     letter-spacing: 0.04em;
 }
 
@@ -1311,7 +1308,7 @@
     padding: var(--ui-space-1) var(--ui-space-2) !important;
     font-family: var(--ui-font-body);
     border-radius: 0 !important;
-    font-size: 0.85rem;
+    font-size: var(--text-sm);
 }
 
 /* Checkboxes — replace with a tiny bracket-framed square; checked
@@ -1384,7 +1381,7 @@
     font-family: var(--ui-font-impact);
     font-weight: 900;
     font-style: italic;
-    font-size: 0.95rem;
+    font-size: var(--text-sm);
     letter-spacing: 0.06em;
     text-transform: uppercase;
     text-shadow: 0 0 8px rgba(74, 216, 255, 0.55), 0 2px 0 rgba(0, 0, 0, 0.55);

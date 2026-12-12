@@ -76,7 +76,7 @@ describe('learning eligibility and queued reading', () => {
         Game.tutorialHintsEnabled = true;
         Hints.trigger('first_qte');
         expect(document.querySelector('.hint-toast-body').textContent).toContain('Tap anywhere');
-        document.querySelector('.hint-toast').click();
+        document.querySelector('.hint-toast-dismiss').click();
         expect(Hints._seen.has('first_qte')).toBe(true);
     });
 
@@ -93,7 +93,7 @@ describe('learning eligibility and queued reading', () => {
         reloaded.init();
         reloaded.resume();
         expect(document.querySelector('.hint-toast-title').textContent).toBe('SHOP');
-        document.querySelector('.hint-toast').click();
+        document.querySelector('.hint-toast-dismiss').click();
         await vi.advanceTimersByTimeAsync(180);
         expect(document.querySelector('.hint-toast-title').textContent).toBe('REWARD');
         expect(JSON.parse(localStorage.getItem('mvm_hints_seen'))).toEqual(['first_shop']);
