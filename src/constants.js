@@ -661,7 +661,7 @@ const MODULE_FUSIONS = [
         id: 'fusion_tyrant_engine',
         ids: ['relentless', 'titan_module'],
         name: "Tyrant Engine",
-        desc: "Every attack deals +50% damage and stacks on itself. Your 3rd attack each turn still triples.",
+        desc: "Every attack deals +50% damage per stack, compounding. The 3rd Attack each turn triples. Extra stacks move it to the 2nd, then the 1st.",
         netGain: "Damage multiplier per stack is +50% (up from Titan's +25%). Stacks compound. Your triple still fires.",
         icon: '☗',
         rarity: 'red'

@@ -69,14 +69,16 @@ function showConsentBanner(onChoice) {
                 <button class="btn primary" data-consent="granted">Allow</button>
             </div>
         </div>`;
-    document.body.appendChild(el);
+    const menuFooter = document.querySelector('#screen-start .db-footer');
+    if (menuFooter) menuFooter.before(el);
+    else document.body.appendChild(el);
     el.querySelectorAll('[data-consent]').forEach(btn => {
         btn.addEventListener('click', () => onChoice(btn.dataset.consent === 'granted', btn));
     });
     return el;
 }
 
-// Ask at a visible menu or map after onboarding, never over an action or
+// Ask in the title menu after onboarding, never over a map or
 // a teaching overlay. Diagnostics stay off throughout the wait.
 function showConsentWhenReady() {
     if (readConsent() !== null) return;

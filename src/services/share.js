@@ -105,11 +105,11 @@ export const Share = {
         activeFallback = null;
         if (dialog.open && typeof dialog.close === 'function') dialog.close();
         dialog.remove();
-        if (previousFocus?.isConnected) previousFocus.focus();
+        if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
         return true;
     },
 
-    showFallback({ url, text, dataUrl } = {}) {
+    showFallback({ url, text, dataUrl, returnFocus } = {}) {
         const link = safeLink(url)?.href || buildPlayUrl();
         this.closeFallback();
         const dialog = makeElement('dialog');
@@ -155,7 +155,7 @@ export const Share = {
             dialog.append(download);
         }
         dialog.append(status, close);
-        activeFallback = { dialog, previousFocus: document.activeElement };
+        activeFallback = { dialog, previousFocus: returnFocus || document.activeElement };
         document.body.append(dialog);
         try { dialog.showModal(); } catch (_) { dialog.setAttribute('open', ''); }
         close.focus();
@@ -221,8 +221,9 @@ export const Share = {
         return canvas.toDataURL('image/png');
     },
 
-    async shareRun(summary, { url, challengeId, gauntletId } = {}) {
+    async shareRun(summary, { url, challengeId, gauntletId, returnFocus } = {}) {
         if (nativeSharePending) return 'busy';
+        const previousFocus = returnFocus || document.activeElement;
         const requestedLink = challengeId || gauntletId ? buildPlayUrl({ challengeId, gauntletId }) : (url || summary.url);
         const playUrl = safeLink(requestedLink) || new URL(buildPlayUrl());
         const text = resultText(summary, playUrl);
@@ -245,7 +246,7 @@ export const Share = {
                 if (e && e.name === 'AbortError') return 'abort';
             } finally { nativeSharePending = false; }
         }
-        this.showFallback({ url: playUrl.href, text, dataUrl });
+        this.showFallback({ url: playUrl.href, text, dataUrl, returnFocus: previousFocus });
         return 'fallback';
     }
 };

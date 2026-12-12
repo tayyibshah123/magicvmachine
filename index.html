@@ -508,25 +508,27 @@
                 <!-- Custom Run configuration modal -->
                 <div id="custom-run-modal" class="custom-run-modal hidden" role="dialog" aria-modal="true" aria-labelledby="custom-run-title-h">
                     <div class="custom-run-panel glass-panel glass-panel--premium">
-                        <h3 id="custom-run-title-h" class="custom-run-title neon-text-pink">CUSTOM RUN</h3>
-                        <p class="custom-run-sub">Stack modifiers to sharpen the run. Payout scales with the difficulty you accept.</p>
-                        <div id="custom-run-presets" class="custom-run-presets">
-                            <button class="custom-run-preset" data-preset="hardcore">HARDCORE</button>
-                            <button class="custom-run-preset" data-preset="random">ROULETTE</button>
-                            <button class="custom-run-preset" data-preset="casual">CASUAL</button>
-                        </div>
-                        <div class="custom-run-sections">
-                            <div class="custom-run-section" data-kind="negative">
-                                <div class="custom-run-section-head neon-text-pink">Harder &mdash; bigger payout</div>
-                                <div class="custom-run-grid" data-kind="negative"></div>
+                        <div class="custom-run-scroll">
+                            <h3 id="custom-run-title-h" class="custom-run-title neon-text-pink">CUSTOM RUN</h3>
+                            <p class="custom-run-sub">Stack modifiers to sharpen the run. Payout scales with the difficulty you accept.</p>
+                            <div id="custom-run-presets" class="custom-run-presets">
+                                <button class="custom-run-preset" data-preset="hardcore">HARDCORE</button>
+                                <button class="custom-run-preset" data-preset="random">ROULETTE</button>
+                                <button class="custom-run-preset" data-preset="casual">CASUAL</button>
                             </div>
-                            <div class="custom-run-section" data-kind="chaotic">
-                                <div class="custom-run-section-head neon-text-purple">Chaotic</div>
-                                <div class="custom-run-grid" data-kind="chaotic"></div>
-                            </div>
-                            <div class="custom-run-section" data-kind="positive">
-                                <div class="custom-run-section-head neon-text-green">Easier &mdash; reduced payout</div>
-                                <div class="custom-run-grid" data-kind="positive"></div>
+                            <div class="custom-run-sections">
+                                <div class="custom-run-section" data-kind="negative">
+                                    <div class="custom-run-section-head neon-text-pink">Harder &mdash; bigger payout</div>
+                                    <div class="custom-run-grid" data-kind="negative"></div>
+                                </div>
+                                <div class="custom-run-section" data-kind="chaotic">
+                                    <div class="custom-run-section-head neon-text-purple">Chaotic</div>
+                                    <div class="custom-run-grid" data-kind="chaotic"></div>
+                                </div>
+                                <div class="custom-run-section" data-kind="positive">
+                                    <div class="custom-run-section-head neon-text-green">Easier &mdash; reduced payout</div>
+                                    <div class="custom-run-grid" data-kind="positive"></div>
+                                </div>
                             </div>
                         </div>
                         <div class="custom-run-footer">
@@ -542,43 +544,45 @@
                 </div>
 
                 <!-- Detail overlay (expands when a class card is tapped) -->
-                <div id="char-detail-overlay" class="char-detail-overlay hidden">
+                <div id="char-detail-overlay" class="char-detail-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="char-detail-title">
                     <div class="char-detail-content glass-panel">
-                        <div class="char-detail-header">
-                            <div class="char-detail-previews">
-                                <div class="char-detail-canvas-slot">
-                                    <!-- Player canvas injected on open -->
+                        <div class="char-detail-body">
+                            <div class="char-detail-header">
+                                <div class="char-detail-previews">
+                                    <div class="char-detail-canvas-slot">
+                                        <!-- Player canvas injected on open -->
+                                    </div>
+                                    <div class="char-detail-minion-slot">
+                                        <!-- Minion canvas injected on open -->
+                                    </div>
                                 </div>
-                                <div class="char-detail-minion-slot">
-                                    <!-- Minion canvas injected on open -->
+                                <div class="char-detail-header-text">
+                                    <h2 id="char-detail-title" class="char-detail-name neon-text-blue">CLASS</h2>
+                                    <div class="char-detail-difficulty"></div>
                                 </div>
                             </div>
-                            <div class="char-detail-header-text">
-                                <h2 class="char-detail-name neon-text-blue">CLASS</h2>
-                                <div class="char-detail-difficulty"></div>
-                            </div>
-                        </div>
-                        <div class="char-detail-desc"></div>
-                        <div class="char-detail-rows">
-                            <div class="char-detail-row">
-                                <span class="char-detail-label">Style</span>
-                                <span class="char-detail-style char-detail-value"></span>
-                            </div>
-                            <div class="char-detail-row">
-                                <span class="char-detail-label">Minion</span>
-                                <span class="char-detail-minion char-detail-value"></span>
-                            </div>
-                            <div class="char-detail-row">
-                                <span class="char-detail-label">Class Ability</span>
-                                <span class="char-detail-ability char-detail-value"></span>
-                            </div>
-                            <div class="char-detail-row">
-                                <span class="char-detail-label">Default Attack</span>
-                                <span class="char-detail-attack char-detail-value"></span>
-                            </div>
-                            <div class="char-detail-row">
-                                <span class="char-detail-label">Unique Combo</span>
-                                <span class="char-detail-combo char-detail-value"></span>
+                            <div class="char-detail-desc"></div>
+                            <div class="char-detail-rows">
+                                <div class="char-detail-row">
+                                    <span class="char-detail-label">Style</span>
+                                    <span class="char-detail-style char-detail-value"></span>
+                                </div>
+                                <div class="char-detail-row">
+                                    <span class="char-detail-label">Minion</span>
+                                    <span class="char-detail-minion char-detail-value"></span>
+                                </div>
+                                <div class="char-detail-row">
+                                    <span class="char-detail-label">Class Ability</span>
+                                    <span class="char-detail-ability char-detail-value"></span>
+                                </div>
+                                <div class="char-detail-row">
+                                    <span class="char-detail-label">Default Attack</span>
+                                    <span class="char-detail-attack char-detail-value"></span>
+                                </div>
+                                <div class="char-detail-row">
+                                    <span class="char-detail-label">Unique Combo</span>
+                                    <span class="char-detail-combo char-detail-value"></span>
+                                </div>
                             </div>
                         </div>
                         <div class="char-detail-actions">
