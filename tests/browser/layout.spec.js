@@ -327,6 +327,7 @@ for (const width of [360, 390]) {
     await modules.tap();
     await expect(modules).toHaveAttribute('aria-expanded', 'false');
     await page.locator('#btn-loadout').tap();
+    await expect(page.locator('.loadout-panel')).toHaveCSS('opacity', '1');
     const loadout = await capture(page, testInfo, `combat-loadout-${width}`,
       ['#game-container', '.loadout-panel', '.loadout-body', '.loadout-header', '#btn-loadout-close']);
     expectInside(loadout['.loadout-panel'], loadout['#game-container'], 8);
@@ -335,7 +336,8 @@ for (const width of [360, 390]) {
     await page.locator('#btn-loadout-close').tap();
     await expect(page.locator('#loadout-modal')).toBeHidden();
     await page.locator('#btn-combat-log').tap();
-    const combatLog = await measure(page, ['.combat-log-panel', '.combat-log-close']);
+    await expect(page.locator('.combat-log-overlay')).toHaveCSS('opacity', '1');
+    const combatLog = await capture(page, testInfo, `combat-log-${width}`, ['.combat-log-panel', '.combat-log-close']);
     expectTapTarget(combatLog['.combat-log-close'], combatLog['.combat-log-panel']);
     await page.locator('.combat-log-close').tap();
     await expect(page.locator('.combat-log-panel')).toBeHidden();
