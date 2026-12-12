@@ -9035,6 +9035,13 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
     padding: var(--space-5) var(--space-4) var(--space-7);
     gap: var(--space-3);
 }
+#screen-event[data-event-risk] .event-hero {
+    width: clamp(108px, 36%, 160px);
+    margin: var(--space-2) auto 0;
+}
+#screen-event[data-event-risk] .event-desc {
+    margin-bottom: var(--space-2);
+}
 
 /* Hero illustration container — the inline SVG fills it. Glow ring
    pulses with the event accent so the hero feels alive even before
@@ -9247,6 +9254,14 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
     color: var(--text-muted);
     font-weight: 400;
     line-height: 1.3;
+}
+.event-option-card.event-option-risk {
+    --card-color: #ff9e83;
+    border-color: color-mix(in srgb, var(--card-color) 60%, transparent);
+}
+.event-option-risk .event-option-consequence:nth-child(2) {
+    color: var(--card-color);
+    font-weight: 700;
 }
 
 /* Class-flavored option override — gold border/icon, "CLASS" tag pinned
@@ -13438,8 +13453,7 @@ canvas + .game-icon { filter: none; }
 #screen-meta,
 #screen-intel,
 #screen-shop,
-#screen-rest,
-#screen-event {
+#screen-rest {
     overflow: hidden;
     position: absolute; /* stays absolute from .screen base */
 }

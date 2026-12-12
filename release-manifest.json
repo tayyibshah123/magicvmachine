@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-11T20:58:50.958Z",
+  "generatedAt": "2026-12-12T00:17:47.823Z",
   "editions": {
     "stable": {
-      "version": "1.10.5",
+      "version": "1.10.6",
       "cachePrefix": "mvm-stable-shell-v",
-      "commit": "d7107c812284619c83e29c54fa58eaf9cdb73f6a",
-      "bundleFingerprint": "55bc9da3f5e46fdc566d3abc1f3ce9d13c5eca5efe693b0a729c15c3b59e21d2",
+      "commit": "18403a1d3fccbfd4c1cec4421e518f048810945c",
+      "bundleFingerprint": "fc97914b3643f8200fec0efae1f5f572b309364a5b1e443d4e11155bfd1438fd",
       "path": "./"
     }
   },
@@ -33,7 +33,7 @@
     "music/synth3.ogg": "ea9aa0f67e149651e42be98509c99c31bfe9540bf38def90c7361f87ce544dc8",
     "music/synth4.m4a": "8ae1d646cff854a309ebcf7b2c9f7fe6d4c6d211915fcdc04730866637ab4aa9",
     "music/synth4.ogg": "371b27473af497528fa47f3d32789fb8fba08be552eca008e13653cb5e089d82",
-    "service-worker.js": "bba1673588a8ce511fb552f50a4a356ca84f526b009611ef6c6036d08a02f104",
+    "service-worker.js": "819ab320e3a9c5fc5cd58e730baf1497fda8c715a54e1c4c8b720aae19d439df",
     "sfx/attack.m4a": "d573754931e4994f26e8b7550d5ebbe571191ee909eacb9c391b2ed98fe876c4",
     "sfx/attack.ogg": "e5e0b6ccc4d5720c8174a3e5b7cc6f9be3057352a89cbb2e99a00efc6fe5cc11",
     "sfx/beam.m4a": "3dbb08cb22693401d8764b2ecabf5ea3fd3092832ebfbc79e78092c8ab9a3a86",
@@ -88,15 +88,15 @@
     "sfx/zap.ogg": "15e3fe971ffd3415e5ab641d3a4d043fb31f6712b0956315b524ba29c3889cda",
     "src/assets/share-preview.png": "db9af05ed0df8638499dd447c41a783b700468e7eb955bc1368e1f95090e0b24",
     "src/audio.js": "68170b4449725faf934f1d8792e317d778b056177dfb076b1af9c8ca6091dcde",
-    "src/constants.js": "0a79af844e16199614ddfd8348d5c3e0e555b867b0fa30c87a21ccdddacca61f",
-    "src/data/intel-codex.js": "38429f0055003edb9590ec2b410a740c2aab58497816bb8ff87784ca117ee62e",
+    "src/constants.js": "c601ecbe6de1bc4ea23769646a83f214be760c93343c836ad231eed5ebbcac90",
+    "src/data/intel-codex.js": "9f0528a1c03a076ff0c06ef1d753ded4c039e73f81ced0a4df0a8f32ccf1a0cb",
     "src/data/matchup-hints.js": "368f08456ddb06c287323787184e90c2456beb9de4cb95c1ddd90c5c9ed40c5f",
     "src/effects/particles.js": "ba985302398de17d5a496724a2b2f40f927fe28b89a1ad80b68f84ccd71badce",
-    "src/entities/enemy.js": "0bf91ffd28a5e77d1a4a8ea1fc00c76088beef7ac47fe63974366e443155f755",
+    "src/entities/enemy.js": "c147ea119fae197ff987d4e14089670996b02bbbfb4400abfa1f5c1d02875135",
     "src/entities/entity.js": "67660f451da8a40f12251e235ca8d03adaeefb66232823efef76165a8dd14f49",
     "src/entities/minion.js": "1a951c89ad14f3d0cac98f5692121ac2a85157a082fba23708e93e3a7d9a3143",
     "src/entities/player.js": "414e8ebf083d6a6dfe55225384be46861e136b3bc6d598975a9dc69fd079a670",
-    "src/game.js": "9251a5f0bac2394287c3b3fde4f48457af0e0636a54f2c7982d1bd227bbc7fc1",
+    "src/game.js": "b578dc4d1b1428bd7e44b456322fb6ad3c44c7d2d65f5570a4cd757952b5beb8",
     "src/services/achievements.js": "1fd1cd5a3e5461b739030a99f54e94979b027554ceab4f0412355fe74064f4c4",
     "src/services/analytics.js": "22a1299b5f9f235ebc36c4a9fa9f3824b7a8abc767e211ca09851bbdfd8f3a39",
     "src/services/ascension.js": "cacc682c4754fdf80390f18dd9c0ef95fde38962f0948c91e091eb68c9678524",
@@ -154,7 +154,7 @@
     "src/ui/icons.js": "fa3516748bd76420c317af0cb4d35e3948572b526be28c249adeee184c6f195e",
     "src/ui/intel-modal.js": "1af6ee71cc93cd086983041598f66f943706eadfb2a760067ea2a1e1052cf84b",
     "src/ui/tooltip.js": "5474100db556ceec172130466c2815c72c192923d6ec1dd1cecd987f3c4da1a7",
-    "src/version.js": "070b932de357cc7f9749cfd5efe92c0b263edc6778c9e4afd70d946e106f5774",
-    "style.css": "6da697ba193556da8579fb0e5083bc8a954a63719e1afd55f69facab9f2a7c54"
+    "src/version.js": "c5de7e616b3ae7792a9dc0a0b430a6762f40f6409a87653723069754f0719c37",
+    "style.css": "196821fca2e2ccc9ddcab6bdf874e6280d541f20214b4c77286070399eea1469"
   }
 }

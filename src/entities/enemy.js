@@ -366,6 +366,11 @@ class Enemy extends Entity {
                 if ((this.phase || 1) < 2 || cdLeft > 0) {
                     tMoves = tMoves.filter(m => m !== 'reality_overwrite');
                 }
+                const barrierCoolingDown = typeof this._lastTesseractBarrierTurn === 'number'
+                    && Game.turnCount - this._lastTesseractBarrierTurn < 2;
+                if (barrierCoolingDown || this.nextIntents.some(intent => intent.type === 'shield')) {
+                    tMoves = tMoves.filter(move => move !== 'shield');
+                }
                 const tRoll = this._pickBossMove(tMoves);
                 if (tRoll === 'reality_overwrite') {
                     // Lock out for 2 turns starting now. Sub-turn
@@ -374,7 +379,7 @@ class Enemy extends Entity {
                     return { type: 'reality_overwrite', val: 0 };
                 }
                 if (tRoll === 'shield') {
-                    return { type: 'shield', val: this.bossData.shieldVal || 120 };
+                    return { type: 'shield', val: this.bossData.shieldVal };
                 }
                 if (tRoll === 'purge_attack') {
                     return { type: 'purge_attack', val: Math.floor(this.baseDmg * 1.4), target: Game.player };

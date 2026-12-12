@@ -8573,7 +8573,9 @@ triggerSystemCrash() {
                 break;
             case 'shield':
                 label = `${ICONS.intentShield} BARRIER`;
-                body  = `Gains <strong>${val || 0} Shield</strong>.`;
+                body  = name === 'TESSERACT PRIME'
+                    ? `Refills to <strong>${val} Shield</strong>. Barrier can be used every other enemy phase.`
+                    : `Gains <strong>${val || 0} Shield</strong>.`;
                 break;
             case 'buff':
                 label = `${ICONS.intentBuff} FORTIFY`;
@@ -8627,7 +8629,7 @@ triggerSystemCrash() {
                 break;
             case 'reality_overwrite':
                 label = `${ICONS.intentReality} REALITY SHIFT`;
-                body  = `Applies <strong>REALITY SHIFT (1 turn)</strong> — your damage heals enemies, your healing harms you and your minions.`;
+                body  = `Applies <strong>REALITY SHIFT (1 turn)</strong>. Your attacks heal the exposed boss, and your healing harms you and your minions. Allies hold fire if the boss is exposed.`;
                 break;
             case 'aoe_sweep':
                 label = `${ICONS.intentMultiAttack} SWEEP`;
@@ -8765,8 +8767,16 @@ triggerSystemCrash() {
         let tactic = '';
         if (name === 'THE COMPILER' && enemy.minions?.some(minion => minion._isBolsterMech && minion.currentHp > 0)) {
             tactic = '\nDestroy the Bolster Mechs. They feed the Compiler Shield and periodically double its next hit.';
-        } else if (name === 'TESSERACT PRIME' && enemy.minionRoster?.shouldGateBossDamage()) {
-            tactic = '\nDestroy the fragments to expose the boss. The Mender heals the other fragments.';
+        } else if (name === 'TESSERACT PRIME' && enemy.minionRoster) {
+            if (enemy.minionRoster.shouldGateBossDamage()) {
+                tactic = '\nDestroy the fragments to expose the boss and break its Shield. The Mender repairs one fragment each turn.';
+            } else if (enemy._fragmentResummonAt > 0) {
+                const turns = enemy._fragmentResummonAt - this.turnCount;
+                tactic = turns > 0 ? `\nFragments will return once. You have ${turns} full turn${turns === 1 ? '' : 's'} after this one.`
+                    : '\nFragments return at the start of your next turn.';
+            } else if (enemy._tesseractFragmentsReturned) {
+                tactic = '\nFragments destroyed. The boss stays exposed.';
+            }
         }
         return `${indexLine}\n<span style="color:var(--neon-blue); font-weight:bold;">${label}</span>\n${body}${secondaryLine}${randomLine}${modLine}${tactic}`;
     },
@@ -11756,24 +11766,27 @@ triggerSystemCrash() {
             ? event.classOptions[this.player.classId] : null;
         const renderable = classOpt ? [{ ...classOpt, _class: true }, ...event.options]
                                     : event.options;
+        screen?.toggleAttribute('data-event-risk', renderable.some(opt => opt.risk));
         let chosen = false;
 
         renderable.forEach((opt, idx) => {
             const btn = document.createElement('button');
             const isClassOpt = !!opt._class;
-            btn.className = 'event-option-card' + (isClassOpt ? ' event-option-class' : '');
+            btn.className = 'event-option-card';
+            btn.classList.toggle('event-option-class', isClassOpt);
+            btn.classList.toggle('event-option-risk', !!opt.risk);
             btn.style.animationDelay = `${80 + idx * 60}ms`;
             // Split the option label into "headline" and "(consequence)"
             // chunks so the cost/payoff reads as a sub-line rather than
             // crammed into one long string.
             const m = /^(.+?)\s*\(([^)]+)\)\s*$/.exec(opt.text);
             const headline = m ? m[1].trim() : opt.text;
-            const consequence = m ? m[2].trim() : '';
+            const details = opt.details || (m ? [m[2].trim()] : []);
             btn.innerHTML = `
                 <span class="event-option-icon-slot">${getOptionIcon(opt.icon || 'star')}</span>
                 <span class="event-option-text">
                     <span class="event-option-headline">${headline}</span>
-                    ${consequence ? `<span class="event-option-consequence">${consequence}</span>` : ''}
+                    ${details.map(text => `<span class="event-option-consequence">${text}</span>`).join('')}
                 </span>
                 ${isClassOpt ? '<span class="event-option-class-tag">CLASS</span>' : ''}
             `;
@@ -14857,6 +14870,7 @@ async startCombat(type) {
         // Tesseract Prime Logic
         if (this.enemy.name === "TESSERACT PRIME") {
             this.enemy.invincibleTurns = 0;
+            this.enemy._tesseractRepairRemaining = this.enemy.bossData.fragmentRepairBudget;
             // v1.9.35 — spawn delegated to _tesseractSpawnFragments so the
             // resummon callback can reuse the same factory. The roster
             // config below carries every Tesseract behaviour (invincibility
@@ -14867,72 +14881,80 @@ async startCombat(type) {
             this._tesseractSpawnFragments(this.enemy);
             this._queueBossAnnouncement(() => {
                 ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 200,
-                    "INVINCIBLE WHILE ORBS LIVE", "#ffd76a");
+                    'DESTROY FRAGMENTS TO BREAK SHIELD', '#ffd76a');
             });
             this.enemy.minionRoster = new BossMinionRoster(this.enemy, {
                 kind: 'tesseract',
                 invincibleWhileAnyAlive: true,
                 invincibleFloaterText: 'INVINCIBLE — DESTROY FRAGMENTS',
                 isMember: (m) => !!(m && m._isTessFragment),
-                perTurnPassive: (boss, members) => {
+                perTurnPassive: (boss, members, game) => {
                     members.forEach(m => {
                         if (m._tessRole === 'heart') {
-                            const heal = Math.max(1, Math.floor(boss.maxHp * 0.08));
-                            boss.currentHp = Math.min(boss.maxHp, boss.currentHp + heal);
-                            ParticleSys.createFloatingText(boss.x - 60, boss.y - 110,
-                                `HEART +${heal}`, '#ff3355');
+                            const heal = Math.min(10, boss.maxHp - boss.currentHp, boss._tesseractRepairRemaining);
+                            if (heal > 0) {
+                                boss.currentHp += heal;
+                                boss._tesseractRepairRemaining -= heal;
+                                ParticleSys.createFloatingText(boss.x - 60, boss.y - 110, `HEART +${heal}`, '#ff3355');
+                            }
                         } else if (m._tessRole === 'aegis') {
-                            boss.addShield(20);
-                            ParticleSys.createFloatingText(boss.x, boss.y - 110,
-                                'AEGIS +20 SHIELD', '#3a8bff');
+                            const shield = Math.min(20, boss.bossData.shieldVal - boss.shield);
+                            if (shield > 0) {
+                                boss.addShield(shield);
+                                ParticleSys.createFloatingText(boss.x, boss.y - 110, `AEGIS +${shield} SHIELD`, '#3a8bff');
+                            }
                         } else if (m._tessRole === 'hex') {
                             m._hexCooldown = (m._hexCooldown || 0) - 1;
                             if (m._hexCooldown <= 0) {
                                 m._hexCooldown = 2;
-                                if (Game.player && typeof Game.player.addEffect === 'function') {
-                                    Game.player.addEffect('weak', 2, 0.5, '🦠',
+                                if (game.player) {
+                                    game.player.addEffect('weak', 2, 0.5, '🦠',
                                         'Damage halved for 2 turns.', 'WEAK');
+                                    ParticleSys.createFloatingText(game.player.x, game.player.y - 90, 'HEX', '#bc13fe');
                                 }
-                                ParticleSys.createFloatingText(Game.player.x, Game.player.y - 90,
-                                    'HEX', '#bc13fe');
                             }
                         } else if (m._tessRole === 'mender') {
-                            const others = members.filter(o => o !== m);
-                            if (others.length > 0) {
-                                const healPerOrb = 8;
-                                others.forEach(o => {
-                                    const amt = Math.min(healPerOrb, o.maxHp - o.currentHp);
-                                    if (amt > 0) {
-                                        o.currentHp += amt;
-                                        ParticleSys.createFloatingText(o.x, o.y - 30,
-                                            `+${amt}`, '#4ade80');
-                                    }
-                                });
-                                ParticleSys.createFloatingText(m.x, m.y - 50,
-                                    'MEND', '#4ade80');
+                            let target = null;
+                            let missingHp = 0;
+                            for (const fragment of members) {
+                                const missing = fragment.maxHp - fragment.currentHp;
+                                if (fragment !== m && missing > missingHp) {
+                                    target = fragment;
+                                    missingHp = missing;
+                                }
+                            }
+                            if (target) {
+                                const heal = Math.min(6, missingHp);
+                                target.currentHp += heal;
+                                ParticleSys.createFloatingText(target.x, target.y - 30, `MEND +${heal}`, '#4ade80');
                             }
                         }
                     });
                 },
-                onMinionKill: (boss, dead, remaining) => {
+                onMinionKill: (boss, dead, remaining, game) => {
                     if (remaining.length === 0 && boss.currentHp > 0) {
-                        boss._fragmentResummonAt = (Game.turnCount || 0) + 3;
+                        boss.shield = 0;
+                        // startTurn checks the previous turn number. This allows the
+                        // rest of the current turn and then four full turns to attack.
+                        if (!boss._tesseractFragmentsReturned) {
+                            boss._fragmentResummonAt = game.turnCount + boss.bossData.fragmentExposureTurns;
+                        }
                         ParticleSys.createFloatingText(boss.x, boss.y - 200,
-                            'FRAGMENTS DOWN — VULNERABLE', '#ffd76a');
-                        if (Game.shake) Game.shake(12);
+                            boss._tesseractFragmentsReturned ? 'FRAGMENTS DESTROYED' : 'FRAGMENTS DOWN. CORE EXPOSED', '#ffd76a');
+                        if (game.shake) game.shake(12);
                         AudioMgr.playSound && AudioMgr.playSound('grid_fracture');
                     }
                 },
                 resummonRule: {
                     deadlineKey: '_fragmentResummonAt',
-                    delayTurns: 3,
-                    spawn: (boss) => {
+                    spawn: (boss, game) => {
+                        boss._tesseractFragmentsReturned = true;
                         boss.minions = boss.minions.filter(m =>
                             m && m.currentHp > 0 && m._isTessFragment);
-                        Game._tesseractSpawnFragments(boss, /*announceMaterialise*/ true);
+                        game._tesseractSpawnFragments(boss, /*announceMaterialise*/ true);
                         ParticleSys.createFloatingText(boss.x, boss.y - 200,
-                            'ORBS RECONSTITUTED', '#ffd76a');
-                        if (Game.shake) Game.shake(10);
+                            'FRAGMENTS REFORM', '#ffd76a');
+                        if (game.shake) game.shake(10);
                         AudioMgr.playSound && AudioMgr.playSound('grid_fracture');
                     }
                 }
@@ -23100,9 +23122,16 @@ drawEffects() {
             if (!stillLive()) return; // new combat started — abandon this phase
             if(!this.enemy || this.enemy.currentHp <= 0) break;
             if (!this.player.minions.includes(m) || m.currentHp <= 0) continue;
+            const tesseract = this.enemy.minionRoster?.config.kind === 'tesseract';
+            const fragments = tesseract ? this.enemy.minionRoster.living() : [];
+            if (tesseract && !fragments.length && this.player.hasEffect('reality_shift')) {
+                ParticleSys.createFloatingText(this.player.x, this.player.y - 90, 'ALLIES HOLD FIRE', '#bc13fe');
+                break;
+            }
             m.playAnim('lunge');
-            const targets = [this.enemy, ...this._enemyMinions()];
-            const t = targets[Math.floor(gameplayRandom() * targets.length)];
+            const targets = fragments.length ? fragments : [this.enemy, ...this._enemyMinions()];
+            const mender = fragments.find(fragment => fragment._tessRole === 'mender');
+            const t = mender || targets[Math.floor(gameplayRandom() * targets.length)];
             if(t && t.currentHp > 0) {
                 if (this.player.traits.minionName === "Bomb Bot") {
                     // Snapshot the bomb's on-screen position BEFORE we mutate
@@ -23251,9 +23280,15 @@ drawEffects() {
                 AudioMgr.playSound('attack');
             }
             else if (intent.type === 'shield') {
-                this.enemy.addShield(intent.val);
-                ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 120, "SHIELD UP", COLORS.SHIELD);
-                AudioMgr.playSound('defend');
+                const boss = this.enemy;
+                const tesseract = boss.name === 'TESSERACT PRIME';
+                const shield = tesseract ? intent.val - boss.shield : intent.val;
+                if (tesseract && shield > 0) boss._lastTesseractBarrierTurn = this.turnCount;
+                if (shield > 0) {
+                    boss.addShield(shield);
+                    ParticleSys.createFloatingText(boss.x, boss.y - 120, 'SHIELD UP', COLORS.SHIELD);
+                    AudioMgr.playSound('defend');
+                }
             }
             else if (intent.type === 'dispel') {
                 this.enemy.effects = [];
