@@ -1,6 +1,7 @@
 // Install the edition's storage view before any game module reads its profile.
 import './src/services/edition-storage.js';
 import { Game } from './src/game.js';
+import { AudioMgr } from './src/audio.js';
 import { STATE } from './src/constants.js';
 import { Analytics } from './src/services/analytics.js';
 import { Perf } from './src/services/perf.js';
@@ -295,6 +296,7 @@ function showUpdateBanner(reg) {
         };
         const waiting = reg.waiting || await getWaiting();
         if (!waiting) return;
+        AudioMgr.releaseMusicForUpdate();
         const requestActivation = () => {
             try { waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (_) {}
         };

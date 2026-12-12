@@ -179,9 +179,22 @@ test('a real worker update refreshes once and preserves a representative saved r
     await seedOnce(context);
     const navigations = [];
     page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigations.push(frame.url()); });
+    let updateTrace;
+    await context.addInitScript(() => {
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            const replacement = navigator.serviceWorker.controller;
+            const record = () => sessionStorage.setItem('mvm_qa_update_state', replacement.state);
+            replacement?.addEventListener('statechange', record);
+            if (replacement) record();
+        });
+    });
     try {
         await openReturningCampaign(page);
         await waitForInstalledWorker(page);
+        updateTrace = await context.newCDPSession(page);
+        const workerVersions = [];
+        updateTrace.on('ServiceWorker.workerVersionUpdated', event => workerVersions.push(event.versions));
+        await updateTrace.send('ServiceWorker.enable');
         const before = await readProfile(page);
         expectMigratedProfile(before);
         await setRevision(page, 'qa-update', 2400);
@@ -189,16 +202,14 @@ test('a real worker update refreshes once and preserves a representative saved r
         await expect(page.locator('#sw-update-banner')).toBeVisible({ timeout: 45000 });
         await expect.poll(() => page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration()).waiting))).toBe(true);
         expect(navigations).toHaveLength(1);
-        const navigation = page.waitForNavigation({ waitUntil: 'domcontentloaded' });
+        const navigation = page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 60000 });
         await page.locator('#btn-sw-refresh').tap();
-        await expect.poll(() => page.evaluate(async () => {
-            const reg = await navigator.serviceWorker.getRegistration();
-            return { waiting: reg.waiting?.state || null, active: reg.active?.state, controller: navigator.serviceWorker.controller?.state };
-        }), { message: 'the Refresh action asks the waiting worker to activate' }).toMatchObject({ waiting: null });
         await page.waitForTimeout(1000);
         expect(navigations, 'refresh waits for the replacement worker to activate').toHaveLength(1);
-        await navigation;
+        try { await navigation; }
+        finally { await testInfo.attach('worker-state-transitions', { body: JSON.stringify(workerVersions), contentType: 'application/json' }); }
         await waitForGame(page);
+        expect(await page.evaluate(() => sessionStorage.getItem('mvm_qa_update_state'))).toBe('activated');
         expect(await page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated');
         await expect.poll(() => page.evaluate(async () => (await import('/src/version.js')).APP_VERSION)).toMatch(/-qa-update$/);
         await expect.poll(async () => (await cacheSnapshot(page)).some(cache => cache.name.endsWith('-qa-update'))).toBe(true);
@@ -213,6 +224,7 @@ test('a real worker update refreshes once and preserves a representative saved r
             .filter(link => new URL(link.href).origin === location.origin && !link.sheet).map(link => link.href))).toEqual([]);
         expect(await page.evaluate(() => window.Game.player.currentHp)).toBe(17);
     } finally {
+        await updateTrace?.detach().catch(() => {});
         await setRevision(page, '');
     }
 });

@@ -88,6 +88,18 @@ const AudioMgr = {
         }
     },
 
+    releaseMusicForUpdate() {
+        this._cancelMusicSwap();
+        this._clearMusicDuck();
+        this._cancelFade();
+        if (!this.bgm) return;
+        this.bgm.pause();
+        this.bgm.removeAttribute('src');
+        this.bgm.load();
+        this.bgm = null;
+        this._bgmSceneSource = null;
+    },
+
     resumeContext() {
         if (this.ctx && this.ctx.state !== 'running') {
             this.ctx.resume().then(() => this._syncAmbient()).catch(() => {});
