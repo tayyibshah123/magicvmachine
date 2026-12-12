@@ -20,6 +20,8 @@ async function apply(page, slot, targetIndex = 0) {
 }
 
 test('shared short encounter wins with real actions, saves a local best and keeps the campaign isolated', async ({ page }, info) => {
+  // This journey includes three combat turns, sharing, and three navigations.
+  test.setTimeout(90000);
   await page.setViewportSize({ width: 360, height: 800 });
   const campaign = await readFile(new URL('./returning-save.json', import.meta.url), 'utf8');
   await page.addInitScript(campaign => {
