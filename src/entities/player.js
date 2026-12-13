@@ -1,6 +1,7 @@
 import { gameplayRandom } from '../services/gauntlet-preset.js';
 import { UPGRADES_POOL, COLORS } from '../constants.js';
 import { ICONS } from '../ui/icons.js';
+import { isRegularModuleEligible, pickRankedRewards } from '../services/reward-rarity.js';
 import { ParticleSys } from '../effects/particles.js';
 import { Entity } from './entity.js';
 import { Minion } from './minion.js';
@@ -69,9 +70,9 @@ class Player extends Entity {
         // to classConfig.id which DOES carry the picked class.
         if(Game.hasMetaUpgrade('m_relic')) {
             const cid = this.classId || (classConfig && classConfig.id);
-            const pool = UPGRADES_POOL.filter(r => !r.classLocked || r.classLocked === cid);
-            const randomRelic = pool[Math.floor(gameplayRandom() * pool.length)];
-            this.addRelic(randomRelic);
+            const pool = UPGRADES_POOL.filter(item => !item.instant && isRegularModuleEligible(item, cid, this.relics));
+            const [randomRelic] = pickRankedRewards(pool, 1, 'combat', gameplayRandom);
+            if (randomRelic) this.addRelic(randomRelic);
         }
         
         this.currentHp = this.maxHp;

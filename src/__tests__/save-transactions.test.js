@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SaveSync } from '../services/save-sync.js';
 import { RetiredUpgrades, RETIRED_UPGRADE_PRICES } from '../services/retired-upgrades.js';
+import { getRewardTier, isRegularModuleEligible } from '../services/reward-rarity.js';
 import { abandonSession, freshSession, warmSession } from './helpers/session-fixture.js';
 import { V2_SAVE } from './helpers/save-fixtures.js';
 
@@ -179,21 +180,19 @@ describe('checkpoint navigation', () => {
 describe('durable post-combat reward receipts', () => {
     it('persists both Daily Dupes pickups and their passive effects before an immediate cold reload', async () => {
         const active = await game();
-        const { Game } = active;
+        const { Game, UPGRADES_POOL } = active;
         Game.customRunModifiers = new Set(['daily_dupes']);
         Game._applyCustomRunModifiers({ restore: true });
-        let randomState = 1;
-        vi.spyOn(Math, 'random').mockImplementation(() => {
-            randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
-            return randomState / 0x100000000;
-        });
-        // Use the actual offer generator, retaining the first real offer
-        // containing a module with a measurable pickup-only passive effect.
-        for (let attempt = 0; attempt < 100; attempt++) {
-            Game.pendingReward = null;
-            Game.generateRewards({ prepareOnly: true });
-            if (Game.pendingReward.options.includes('gamblers_chip')) break;
-        }
+        const legendary = UPGRADES_POOL.filter(item => getRewardTier(item) === 'legendary'
+            && isRegularModuleEligible(item, Game.player.classId, Game.player.relics));
+        const gamblerIndex = legendary.findIndex(item => item.id === 'gamblers_chip');
+        expect(gamblerIndex).toBeGreaterThanOrEqual(0);
+        // Draw the actual reward. Select from the upper end of the tier roll,
+        // then land in the middle of Gambler's Chip's slot in its tier.
+        vi.spyOn(Math, 'random').mockReturnValue(0)
+            .mockReturnValueOnce(0.99999)
+            .mockReturnValueOnce((gamblerIndex + 0.5) / legendary.length);
+        Game.generateRewards({ prepareOnly: true });
         expect(Game.pendingReward.options).toContain('gamblers_chip');
         Game.saveGame();
         abandonSession(active);

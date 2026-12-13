@@ -25,6 +25,8 @@ import { Palette } from './services/palette.js';
 import { Analytics } from './services/analytics.js';
 import { CombatLog } from './services/combat-log.js';
 import { inspectEnemyMove, defeatDebrief } from './services/intent-inspection.js';
+import { EXCHANGE_COUNT, getExchangeDestinations, getExchangeSources, planModuleExchange, selectExchangeOffer } from './services/module-exchange.js';
+import { ModuleExchangePanel } from './ui/module-exchange.js';
 import { Unlocks } from './services/unlocks.js';
 import { Share } from './services/share.js';
 import { readGauntletPreset, gauntletPresetUrl, startGauntletRolls, gameplayRandom } from './services/gauntlet-preset.js';
@@ -34,6 +36,7 @@ import { Assist } from './services/assist.js';
 import { Intel } from './services/intel.js';
 import { CAMPAIGN_SCHEMA_VERSION, SaveSync } from './services/save-sync.js';
 import { RetiredUpgrades } from './services/retired-upgrades.js';
+import { getRegularModuleCap, getRewardTier, isRegularModuleEligible, pickRankedRewards, REWARD_TIERS, rewardTierBadge } from './services/reward-rarity.js';
 import { makeRunRules, validRunRules } from './services/run-rules.js';
 import { Onboarding } from './services/onboarding.js';
 import { FirstLaunch, FIRST_CAMPAIGN_REWARDS, OPENING_FIGHTS } from './services/first-launch.js';
@@ -1126,7 +1129,7 @@ const Game = {
         const _loadoutBackdrop = d.getElementById('loadout-backdrop');
         if (_loadoutBackdrop) _loadoutBackdrop.addEventListener('click', () => this.closeLoadout());
         attachButtonEvent('btn-rest-sleep', () => this.handleRest('sleep'));
-        attachButtonEvent('btn-rest-meditate', () => this.handleRest('meditate'));
+        attachButtonEvent('btn-rest-meditate', () => this.handleRest('salvage'));
         attachButtonEvent('btn-rest-tinker', () => this.handleRest('tinker'));
         attachButtonEvent('btn-rest-module', () => this.handleRest('module'));
         attachButtonEvent('btn-pact-cancel', () => {
@@ -4072,6 +4075,7 @@ startQTE(type, x, y, callback, opts) {
         const BACKWARD = new Set([STATE.MENU, STATE.GAMEOVER]);
         const prev = this.currentState;
         if (newState !== prev) DieActions.close(false);
+        if (prev === STATE.SHOP && newState !== prev) ModuleExchangePanel.close();
         // Drain combat-scoped tracked timers when leaving combat so a long
         // run doesn't accumulate stuck setTimeouts. Combat-internal flow
         // states (REWARD, COMBAT_WIN) keep timers — they're transient
@@ -5260,10 +5264,8 @@ startQTE(type, x, y, callback, opts) {
             // player picks a starting module BEFORE they pick a class,
             // and a class-locked module would either lock them into one
             // class or roll dead if they pick a different one.
-            const pool = UPGRADES_POOL.filter(r => !r.classLocked);
-            while (picks.length < 3 && pool.length > 0) {
-                picks.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
-            }
+            const pool = UPGRADES_POOL.filter(item => !item.instant && isRegularModuleEligible(item));
+            picks.push(...pickRankedRewards(pool, 3, 'combat', Math.random));
             const curLine = current
                 ? `<p>Your banked starting relic: <b style="color:var(--neon-gold)">${current.name}</b>${currentFusion ? ' <span style="color:var(--neon-pink)">(FUSED)</span>' : ''}. It will be granted on your next run.</p>`
                 : `<p>No starting relic banked. Roll a new one below.</p>`;
@@ -5274,7 +5276,7 @@ startQTE(type, x, y, callback, opts) {
                 <div class="npc-picks">
                     ${picks.map(p => `
                         <div class="npc-relic-pick" data-relic-id="${p.id}">
-                            <div class="npc-relic-name">${p.name}</div>
+                            <div class="npc-relic-name">${p.name} ${rewardTierBadge(getRewardTier(p))}</div>
                             <div class="npc-relic-desc">${p.desc || ''}</div>
                         </div>
                     `).join('')}
@@ -5308,7 +5310,7 @@ startQTE(type, x, y, callback, opts) {
             for (let i = 0; i < today.length; i++) h0 = ((h0 * 31) + today.charCodeAt(i)) | 0;
             // Oracle previews next-run shop relics — the player hasn't
             // picked a class yet, so class-locked modules are filtered.
-            const pool = UPGRADES_POOL.filter(r => !r.classLocked);
+            const pool = UPGRADES_POOL.filter(item => !item.instant && isRegularModuleEligible(item));
             const picks = [];
             for (let i = 0; i < 3 && pool.length > 0; i++) {
                 const idx = Math.abs(h0 + i * 7919) % pool.length;
@@ -6383,13 +6385,10 @@ startQTE(type, x, y, callback, opts) {
             // Effect is a single fixed condition (turn > 5 → +10% per turn
             // beyond). Not stack-aware in the live handler — already filtered
             // from the offer pool when owned.
-            return "After turn 5, deal +10% damage per turn beyond.";
+            return 'After turn 5, deal +10% damage per additional turn, up to +150%.';
         }
 
-        if (relic.id === 'brutalize') {
-            if (count === 1) return "Killing a minion deals (its DMG + 3) to others."; // RESTORED: +3
-            return `Killing a minion deals ${count}x (its DMG + 3) to others.`;
-        }
+        if (relic.id === 'brutalize') return `Killing an enemy minion deals ${20 * count} damage to other enemies.`;
 
         // Emergency Kit stacks as charges, not as a stronger heal — every
         // dip below 30% HP burns one kit and restores 30%. The default
@@ -6461,7 +6460,7 @@ startQTE(type, x, y, callback, opts) {
 
         // Last Stand — binary safety-net trigger; stacking adds nothing.
         if (relic.id === 'last_stand') {
-            return "Below 33% HP: +30% damage, +1 Reroll at turn start.";
+            return 'Below 33% HP at turn start, deal +30% damage this turn.';
         }
 
         // Ghost Cache — once-per-run revive; stacking adds nothing.
@@ -6497,7 +6496,8 @@ startQTE(type, x, y, callback, opts) {
             return `Flux Regen grants +${count} extra Mana per turn.`;
         }
 
-        return relic.desc.replace(/(\d+)/g, (match) => {
+        if (relic.id === 'hologram') return '15% chance to dodge an attack completely.';
+        return (relic.desc || '').replace(/(\d+)/g, (match) => {
             return parseInt(match) * count;
         });
     },
@@ -6616,7 +6616,7 @@ triggerPhaseGlitch() {
         });
     },
 
-    checkSynergies(newRelic) {
+    checkSynergies(newRelic, announce = effect => effect()) {
         if (!this.player || !Array.isArray(SYNERGIES)) return;
         const ownedIds = new Set(this.player.relics.map(r => r.id));
         this.synergiesTriggered = this.synergiesTriggered || new Set();
@@ -6637,9 +6637,11 @@ triggerPhaseGlitch() {
                 this.firstSynergyAwardedRun = true;
                 this.techFragments += 30;
             }
-            Hints.trigger('first_synergy');
-            Achievements.unlock && Achievements.unlock('SYNERGY_FIRST');
-            this.showSynergyBanner(s, isFirstThisRun ? 30 : 0);
+            announce(() => {
+                Hints.trigger('first_synergy');
+                Achievements.unlock && Achievements.unlock('SYNERGY_FIRST');
+                this.showSynergyBanner(s, isFirstThisRun ? 30 : 0);
+            });
         }
     },
 
@@ -7039,6 +7041,7 @@ triggerPhaseGlitch() {
     dismissOpenOverlay() {
         if (DieActions.close()) return true;
         if (Share.closeFallback()) return true;
+        if (ModuleExchangePanel.close()) return true;
         const encounterDialog = document.querySelector('.encounter-panel[open]');
         if (encounterDialog) {
             if (this._encounterResult) this._leaveEncounter();
@@ -10933,7 +10936,7 @@ triggerSystemCrash() {
     handleRest(action) {
         const rest = document.getElementById('screen-rest');
         if (!rest?.classList.contains('active')) return;
-        // Common actions for Sleep/Meditate hide the screen immediately
+        // Close the rest screen before applying a one-tap reward.
         if (action === 'sleep') {
             rest.classList.remove('active');
             rest.classList.add('hidden');
@@ -10944,11 +10947,11 @@ triggerSystemCrash() {
             this.completeCurrentNode();
             this.renderMap();
             Hints.resume();
-        } else if (action === 'meditate') {
+        } else if (action === 'salvage') {
             rest.classList.remove('active');
             rest.classList.add('hidden');
-            this.player.addRelic({ id: 'reroll_chip', name: "Reroll Chip", desc: "+1 Reroll per turn.", icon: ICONS.metaReroll });
-            ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH/2, CONFIG.CANVAS_HEIGHT/2, "FOCUS INCREASED", COLORS.MANA);
+            this.techFragments += 40;
+            ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2, '+40 FRAGMENTS', COLORS.GOLD);
             AudioMgr.playSound('mana');
             this.completeCurrentNode();
             this.renderMap();
@@ -10994,41 +10997,30 @@ triggerSystemCrash() {
     // combat reward-card markup so the rest pick reads identically to the
     // sector-clear reward screen — same rarity tag, icon, name, desc,
     // stack/synergy hints. Picking one installs it and resolves the rest.
+    _rollInstalledModule() {
+        const { classId, relics } = this.player;
+        const pool = UPGRADES_POOL.filter(item => !item.instant && isRegularModuleEligible(item, classId, relics));
+        return pickRankedRewards(pool, 1, 'combat', gameplayRandom)[0];
+    },
+
     _openModulePicker() {
         const restScreen = document.getElementById('screen-rest');
         const pickScreen = document.getElementById('screen-module-pick');
         const list = document.getElementById('module-pick-options');
         if (!pickScreen || !list || !this.player) return;
 
-        // Build the pool — mirror the post-combat reward filters so this
-        // picker plays by the same rules every offer screen does.
-        let pool = [...UPGRADES_POOL];
-        if (this.player.classId) {
-            const cid = this.player.classId;
-            pool = pool.filter(r => !r.classLocked || r.classLocked === cid);
+        const checkpoint = this._campaignCheckpoint;
+        let options;
+        if (checkpoint?.type === 'rest' && checkpoint.restOfferIds) {
+            options = checkpoint.restOfferIds.map(id => UPGRADES_POOL.find(item => item.id === id));
+        } else {
+            const pool = UPGRADES_POOL.filter(item => isRegularModuleEligible(item, this.player.classId, this.player.relics));
+            options = pickRankedRewards(pool, 3, 'combat', gameplayRandom);
+            if (checkpoint?.type === 'rest') {
+                checkpoint.restOfferIds = options.map(item => item.id);
+                this.saveGame();
+            }
         }
-        // One-copy uniques + standard caps. Mirrors generateRewards.
-        const STACK_CAPS = { minion_core: 2, titan_module: 3, relentless: 3, crit_lens: 5, gamblers_chip: 3, hologram: 3, firewall: 3 };
-        const UNIQUE_IDS = new Set(['second_life', 'manifestor', 'voodoo_doll', 'overcharge_chip', 'reckless_drive']);
-        const ONE_COPY = new Set([
-            ...UNIQUE_IDS,
-            'c_quantum_core','c_paradox','c_fracture','c_blood_pact','iron_lung',
-            'dawn_protocol','dusk_protocol','echo_chamber','dice_cache','volt_primer',
-            'salvage_protocol','echo_round','last_stand','ghost_cache','spark_battery'
-        ]);
-        pool = pool.filter(r => {
-            if (ONE_COPY.has(r.id) && this.player.hasRelic(r.id)) return false;
-            const cap = STACK_CAPS[r.id];
-            if (cap && this.stackCount && this.stackCount(r.id) >= cap) return false;
-            return true;
-        });
-
-        // Fisher-Yates shuffle, then slice the first three.
-        for (let i = pool.length - 1; i > 0; i--) {
-            const j = Math.floor(gameplayRandom() * (i + 1));
-            [pool[i], pool[j]] = [pool[j], pool[i]];
-        }
-        const options = pool.slice(0, 3);
 
         // Empty pool — give a small frag consolation and resolve the
         // rest node so the player isn't stuck on an unactionable screen.
@@ -11051,16 +11043,10 @@ triggerSystemCrash() {
         list.innerHTML = '';
         options.forEach(item => {
             const card = document.createElement('div');
-            const isGold = item.rarity === 'gold';
-            const isRed  = item.rarity === 'red';
-            const isCorrupted = item.rarity === 'corrupted';
-
-            let borderClass = '';
-            if (isGold) borderClass = 'gold-border';
-            if (isRed) borderClass = 'red-border';
-            if (isCorrupted) borderClass = 'red-border';
-
-            card.className = `reward-card ${borderClass} reward-sector-${this.sector || 1}`;
+            const tier = getRewardTier(item);
+            const isCorrupted = tier === 'corrupted';
+            const tone = tier === 'legendary' || tier === 'rare' ? 'gold-text' : (tier === 'epic' ? 'red-text' : '');
+            card.className = `reward-card ${REWARD_TIERS[tier].border} reward-sector-${this.sector || 1}`;
             if (isCorrupted) {
                 card.style.borderColor = '#ff00ff';
                 card.style.boxShadow = '0 0 15px #ff00ff';
@@ -11073,21 +11059,11 @@ triggerSystemCrash() {
                 nextDesc = this.getRelicDescription(item, currentCount + 1);
             }
 
-            // Rarity label — mirror generateRewards.
-            let rarityLabel = 'COMMON', rarityIcon = '◆', rarityClass = 'rarity-common';
-            if (isCorrupted) { rarityLabel = 'CORRUPTED'; rarityIcon = '☣'; rarityClass = 'rarity-corrupted'; }
-            else if (isGold) { rarityLabel = 'RARE';      rarityIcon = '★'; rarityClass = 'rarity-gold'; }
-            else if (isRed)  { rarityLabel = 'EPIC';      rarityIcon = '✦'; rarityClass = 'rarity-red'; }
-
-            // Synergy / stack hint — mirror generateRewards.
             let synergyHint = '';
-            if (UNIQUE_IDS.has(item.id)) {
-                synergyHint += `<div class="reward-stack-hint">◇ Unique</div>`;
-            } else if (STACK_CAPS[item.id]) {
-                synergyHint += `<div class="reward-stack-hint">⎘ ${currentCount}/${STACK_CAPS[item.id]} stacks</div>`;
-            } else if (currentCount > 0) {
-                synergyHint += `<div class="reward-stack-hint">⎘ Owned: ${currentCount}</div>`;
-            }
+            const cap = getRegularModuleCap(item.id);
+            if (cap === 1) synergyHint = '<div class="reward-stack-hint">◇ Unique</div>';
+            else if (cap) synergyHint = `<div class="reward-stack-hint">⎘ ${currentCount}/${cap} stacks</div>`;
+            else if (currentCount > 0) synergyHint = `<div class="reward-stack-hint">⎘ Owned: ${currentCount}</div>`;
             if (typeof SYNERGIES !== 'undefined' && this.player && this.player.relics) {
                 const ownedIds = new Set(this.player.relics.map(r => r.id));
                 const withPick = new Set(ownedIds);
@@ -11111,9 +11087,9 @@ triggerSystemCrash() {
             }
 
             card.innerHTML = `
-                <div class="reward-rarity ${rarityClass}">${rarityIcon} ${rarityLabel}</div>
+                ${rewardTierBadge(tier)}
                 <div class="reward-icon">${item.icon || ''}</div>
-                <div class="reward-name ${isGold ? 'gold-text' : ''} ${isRed ? 'red-text' : ''}">${item.name}</div>
+                <div class="reward-name ${tone}">${item.name}</div>
                 <div class="reward-desc">${nextDesc || ''}</div>
                 ${synergyHint}
             `;
@@ -11163,7 +11139,7 @@ triggerSystemCrash() {
             this.player.takeDamage(cost, null, false, /*bypassShield*/ true);
             ParticleSys.createFloatingText(this.player.x, this.player.y - 130, `HUNGRY RELIC -${cost} HP`, '#ff0055');
         }
-        Analytics && Analytics.emit && Analytics.emit('relic_picked', { id: item.id, rarity: item.rarity || 'common', src: 'rest' });
+        Analytics && Analytics.emit && Analytics.emit('relic_picked', { id: item.id, rarity: getRewardTier(item), src: 'rest' });
         Hints && Hints.trigger && Hints.trigger('first_relic');
         this.completeCurrentNode();
         this.renderMap();
@@ -11256,9 +11232,9 @@ triggerSystemCrash() {
             html += `<div class="loadout-relic-list">`;
             for (const [id, count] of relicCounts) {
                 const r = relicMeta.get(id) || {};
-                const cls = r.rarity === 'gold' ? 'gold' : r.rarity === 'red' ? 'red' : (r.rarity === 'corrupted' ? 'corrupted' : '');
+                const tier = getRewardTier(r);
                 const stack = count > 1 ? ` ×${count}` : '';
-                html += `<div class="loadout-relic ${cls}">${r.name || id}${stack}</div>`;
+                html += `<div class="loadout-relic">${r.name || id}${stack} ${rewardTierBadge(tier)}</div>`;
             }
             html += `</div>`;
         }
@@ -11287,7 +11263,7 @@ triggerSystemCrash() {
             html += `<div class="loadout-pill-row">`;
             upgrades.forEach(u => {
                 const meta = (typeof DICE_UPGRADES !== 'undefined' && DICE_UPGRADES[u]) ? DICE_UPGRADES[u] : null;
-                html += `<span class="loadout-pill">${meta && meta.name ? meta.name : this._friendlyDieName(u)}</span>`;
+                html += `<span class="loadout-pill">${meta && meta.name ? meta.name : this._friendlyDieName(u)} ${meta ? rewardTierBadge(getRewardTier(meta)) : ''}</span>`;
             });
             html += `</div>`;
         }
@@ -11681,15 +11657,18 @@ triggerSystemCrash() {
     },
     hasCampaignSave() { return !!this._readSaveRaw(); },
     shouldAutoResumeCampaign() { return !this._suppressAutoResume && this.hasCampaignSave(); },
-    _writeSaveRaw(json) {
+    _writeSaveRaw(json, expectedSave) {
         try {
             const previous = this._readSaveRaw();
+            if (expectedSave !== undefined && expectedSave !== previous) return false;
             if (previous && localStorage.getItem(this._saveKey()) !== previous) {
                 throw new Error('Campaign checkpoint adoption is blocked');
             }
+            const adopted = localStorage.getItem(this.CAMPAIGN_STATE_KEY) === 'adopted';
+            if (expectedSave !== undefined && !adopted) return false;
             if (previous && previous !== json) localStorage.setItem(this.CAMPAIGN_RECOVERY_KEY, previous);
             localStorage.setItem(this._saveKey(), json);
-            localStorage.setItem(this.CAMPAIGN_STATE_KEY, 'adopted');
+            if (!adopted) localStorage.setItem(this.CAMPAIGN_STATE_KEY, 'adopted');
             this._saveQuotaWarned = false;
             return true;
         } catch (error) {
@@ -11817,14 +11796,14 @@ triggerSystemCrash() {
                     purchased: !!item.purchased, isDiscount: !!item.isDiscount,
                     hackOutcome: item.hackOutcome || null
                 })), hacked: !!this._shopHacked, outcome: this._shopHackOutcome || null,
-                    hasHacked: !!this._hasHackedThisRun };
+                    hasHacked: !!this._hasHackedThisRun, exchange: this._shopExchange || null };
             }
             if (data.checkpoint.type === 'event') data.checkpoint.eventTitle = this._currentEventTitle || null;
         }
         return JSON.parse(JSON.stringify(data));
     },
 
-    saveGame() {
+    saveGame(expectedSave) {
         if (this._firstLaunchSession) return this._saveFirstLaunchLesson?.() !== false;
         if (this._practiceSession || !this.player || !this.map) return false;
         let data = this._serializeCampaignState();
@@ -11832,7 +11811,7 @@ triggerSystemCrash() {
         if (this.currentState === STATE.COMBAT && !data.combatRecovery && !this.pendingReward
             && !this._campaignFinale && entry && entry.gen === this._combatGen && entry.player === this.player
             && entry.nodeId === this.map.currentIdx) data = entry.data;
-        return this._writeSaveRaw(JSON.stringify(data));
+        return this._writeSaveRaw(JSON.stringify(data), expectedSave);
     },
 
     // Save-data migration registry. Each entry runs IN ORDER and bumps
@@ -11911,6 +11890,12 @@ triggerSystemCrash() {
                     && ['combat', 'elite'].includes(checkpoint.type) && checkpoint.enemyName) {
                     checkpoint.spireModifier = null;
                 }
+            }
+        },
+        {
+            from: 9, to: 10,
+            migrate(data) {
+                if (data.checkpoint?.shop) data.checkpoint.shop.exchange = null;
             }
         }
         // Future migrations append here. Example:
@@ -12023,7 +12008,7 @@ triggerSystemCrash() {
             this.player.baseMana = typeof data.player.mana === 'number' ? data.player.mana : this.player.baseMana;
             this.player.relics = (data.player.relics || []).map(r => {
                 const canonical = UPGRADES_POOL.find(u => u.id === r.id) || META_UPGRADES.find(u => u.id === r.id);
-                return canonical ? { ...r, icon: canonical.icon } : r;
+                return canonical ? { ...r, name: r.name || canonical.name, desc: r.desc ?? canonical.desc, icon: canonical.icon } : r;
             });
             this.player.diceUpgrades = data.player.upgrades || [];
             this.player.classId = data.player.classId;
@@ -12047,6 +12032,9 @@ triggerSystemCrash() {
                     ...data.runStats
                 };
             }
+            const discovered = Array.isArray(data.runStats?.synergies) ? data.runStats.synergies : [];
+            this.synergiesTriggered = new Set(SYNERGIES.filter(synergy => discovered.includes(synergy.name)).map(synergy => synergy.id));
+            this.firstSynergyAwardedRun = discovered.length > 0;
 
             AudioMgr.startMusic();
             this.renderRelics();
@@ -12247,6 +12235,7 @@ triggerSystemCrash() {
 
     generateShop(saved = null) {
         this.shopInventory = [];
+        this._shopExchange = saved?.exchange || null;
         // Fresh shop → hack attempt available again, clear prior hack glow.
         this._shopHacked = false;
         this._shopHackOutcome = null;
@@ -12328,8 +12317,6 @@ triggerSystemCrash() {
         if(titanCount >= 3) items = items.filter(i => i.name !== "Titan Module");
         const lensCount = this.stackCount('crit_lens');
         if(lensCount >= 5) items = items.filter(i => i.id !== 'crit_lens');
-        const holoCount = this.stackCount('hologram');
-        if(holoCount >= 3) items = items.filter(i => i.id !== 'hologram');
         const fireCount = this.stackCount('firewall');
         if(fireCount >= 3) items = items.filter(i => i.id !== 'firewall');
         const gamblerCount = this.stackCount('gamblers_chip');
@@ -12846,6 +12833,79 @@ triggerSystemCrash() {
         });
     },
 
+    _canExchangeModules() {
+        const checkpoint = this._campaignCheckpoint;
+        return this.currentState === STATE.SHOP && checkpoint?.type === 'shop'
+            && checkpoint.nodeId === this.map?.currentIdx && this.player?.currentHp > 0
+            && !this._practiceSession && !this.challengeMode && !this.archiveMode
+            // These modes apply extra effects at pickup. The exchange deals only in passive modules.
+            && !this._customRelicPickDupe && !this._customRelicPickDmg && !(this._ascEffects?.relicHpCost > 0);
+    },
+
+    _openModuleExchange(sourceTier) {
+        if (!this._canExchangeModules() || this._shopExchange?.used) return false;
+        const { classId, relics } = this.player;
+        const sources = getExchangeSources(sourceTier, relics);
+        if (sources.length < EXCHANGE_COUNT) return false;
+        let baseline = this._readSaveRaw();
+        const stored = JSON.parse(baseline);
+        if (stored?.checkpoint?.nodeId !== this.map.currentIdx || stored?.checkpoint?.type !== 'shop'
+            || stored.checkpoint.shop?.exchange?.used != null
+            || JSON.stringify(stored.player.relics) !== JSON.stringify(relics)
+            || JSON.stringify(stored.checkpoint.shop?.exchange || null) !== JSON.stringify(this._shopExchange || null)) return false;
+        const previous = this._shopExchange;
+        const choices = previous?.[sourceTier] || selectExchangeOffer(sourceTier, classId, relics, gameplayRandom);
+        if (!choices.length) return false;
+        if (!previous?.[sourceTier]) {
+            this._shopExchange = { used: null, ...previous, [sourceTier]: choices };
+            if (!this.saveGame(baseline)) {
+                this._shopExchange = previous;
+                this.showHintToast?.('Could not save this trade. Your modules are still installed.', 3100);
+                return false;
+            }
+            baseline = this._readSaveRaw();
+        }
+        return ModuleExchangePanel.open({
+            sourceTier,
+            sources,
+            destinations: getExchangeDestinations(sourceTier, classId, relics, choices),
+            confirm: (selected, targetId) => this._commitModuleExchange(sourceTier, selected, targetId, relics, baseline),
+        });
+    },
+
+    _commitModuleExchange(sourceTier, selected, targetId, originalRelics, baseline) {
+        if (!this._canExchangeModules() || this.player.relics !== originalRelics || !baseline) return false;
+        const saved = JSON.parse(baseline);
+        if (JSON.stringify(this.player.relics) !== JSON.stringify(saved.player.relics)) return false;
+        const plan = planModuleExchange(this._shopExchange, sourceTier, selected, targetId,
+            this.player.classId, originalRelics);
+        if (!plan) return false;
+
+        const previous = { _shopExchange: this._shopExchange, runStats: this.runStats,
+            synergiesTriggered: this.synergiesTriggered, firstSynergyAwardedRun: this.firstSynergyAwardedRun,
+            techFragments: this.techFragments };
+        this._shopExchange = { ...this._shopExchange, used: targetId };
+        this.player.relics = plan.relics;
+        this.invalidateStackCache();
+        const discoveries = this.runStats?.synergies;
+        this.runStats = { ...this.runStats, synergies: Array.isArray(discoveries) ? [...discoveries] : [] };
+        this.synergiesTriggered = new Set(this.synergiesTriggered);
+        const announcements = [];
+        this.checkSynergies(plan.module, announce => announcements.push(announce));
+        if (!this.saveGame(baseline)) {
+            Object.assign(this, previous);
+            this.player.relics = originalRelics;
+            this.invalidateStackCache();
+            return false;
+        }
+
+        this.renderRelics();
+        announcements.forEach(announce => announce());
+        this.renderShop();
+        AudioMgr.playSound('upgrade');
+        return true;
+    },
+
     renderShop() {
         const shopFragEl = document.getElementById('shop-frag-count');
         if(shopFragEl) shopFragEl.innerText = this.techFragments;
@@ -12865,6 +12925,12 @@ triggerSystemCrash() {
 
         if (!this.shopInventory) return;
 
+        // An exchange can unlock or remove a die, or fill a module's cap,
+        // after the Fabricator has already saved this stock.
+        const canBuy = item => item.type === 'upgrade'
+            ? this._availableDiceUpgrades().includes(item.key)
+            : ['repair', 'hp_up', 'mana_up'].includes(item.id)
+                || isRegularModuleEligible(item, this.player.classId, this.player.relics);
         this.shopInventory.forEach(item => {
             if (item.purchased) {
                 const receipt = document.createElement('div');
@@ -12875,27 +12941,31 @@ triggerSystemCrash() {
             }
 
             const upgrade = item.type === 'upgrade';
+            const available = canBuy(item);
             const shortfall = Math.max(0, item.cost - this.techFragments);
             const button = document.createElement('button');
             button.type = 'button';
             button.className = `shop-item ${upgrade ? 'neon-border-pink' : 'neon-border-gold'}`;
-            button.classList.toggle('unaffordable', shortfall > 0);
-            button.disabled = shortfall > 0;
+            button.disabled = !available || shortfall > 0;
+            button.classList.toggle('unaffordable', button.disabled);
             const sourceDie = upgrade ? (DICE_TYPES[item.key]?.name || item.key) : null;
             button.innerHTML = `
                 ${item.isDiscount ? '<span class="discount-badge">-40%</span>' : ''}
                 <span class="shop-icon" aria-hidden="true">${item.icon}</span>
                 <span class="shop-info">
+                    ${rewardTierBadge(getRewardTier(item))}
                     <span class="${upgrade ? 'neon-text-gold' : 'neon-text-blue'} shop-title">${item.name}</span>
                     ${sourceDie ? `<span class="shop-upgrades-line">UPGRADES · <b>${sourceDie}</b></span>` : ''}
                     <span class="shop-desc">${item.desc}</span>
                 </span>
                 <span class="shop-price">
-                    ${shortfall ? `<span class="shop-shortfall">Need ${shortfall} more</span>` : ''}
+                    ${!available ? '<span class="shop-shortfall">No longer available</span>'
+                        : shortfall ? `<span class="shop-shortfall">Need ${shortfall} more</span>` : ''}
                     <span class="cost-tag">${item.cost} FRAGS</span>
                 </span>`;
             button.onclick = () => {
-                if (this.currentState !== STATE.SHOP || !grid.contains(button) || item.purchased || this.techFragments < item.cost) return;
+                if (this.currentState !== STATE.SHOP || !grid.contains(button) || item.purchased
+                    || !canBuy(item) || this.techFragments < item.cost) return;
                 const restoreFocus = document.activeElement === button;
                 this.techFragments -= item.cost;
                 if (upgrade) this.player.diceUpgrades.push(item.key);
@@ -12911,6 +12981,13 @@ triggerSystemCrash() {
 
         // Fusion panel: if any relic has 2+ un-fused copies, offer FUSE for 40 frags.
         this.renderFusionPanel(grid);
+        ModuleExchangePanel.renderButtons({
+            available: this._canExchangeModules(),
+            offer: this._shopExchange,
+            relics: this.player?.relics || [],
+            classId: this.player?.classId,
+            open: sourceTier => this._openModuleExchange(sourceTier),
+        });
     },
 
     // Relics whose effect resolution flows through Game.stackCount can
@@ -13968,14 +14045,11 @@ triggerSystemCrash() {
             if (m.disableLore)          this._customDisableLore = true;
             if (m.relicPickDupe)        this._customRelicPickDupe = true;
             // Starter relic pack: seed N relics from the regular pool.
-            // Excludes 'instant' items (consumables that just stat-bump),
-            // corrupted-tier entries, and gold-rarity relics so the starter
-            // set stays to "common / neutral" as the modifier implies.
+            // The starter pack grants installed Common modules only.
             if (!restore && m.startRelicCount && typeof UPGRADES_POOL !== 'undefined') {
                 const cidStart = this.player && this.player.classId;
-                const eligible = UPGRADES_POOL.filter(r =>
-                    r && !r.instant && r.rarity !== 'gold' && r.rarity !== 'red' && r.rarity !== 'corrupted'
-                    && (!r.classLocked || r.classLocked === cidStart));
+                const eligible = UPGRADES_POOL.filter(item => !item.instant && getRewardTier(item) === 'common'
+                    && isRegularModuleEligible(item, cidStart, this.player.relics));
                 for (let i = 0; i < m.startRelicCount && eligible.length > 0; i++) {
                     const pick = eligible[Math.floor(gameplayRandom() * eligible.length)];
                     if (pick && this.player.addRelic) {
@@ -16691,13 +16765,9 @@ async startTurn() {
         }
         // Module: ECHO ROUND — reset the per-turn attack counter (already
         // tracked via attacksThisTurn). Module reads it in the attack path.
-        // Relic: LAST STAND — below 33% max HP, grant +1 reroll at turn
-        // start AND a +30% outgoing damage flag (read in the attack
-        // damage path). Stacks add nothing; the relic is a binary
-        // safety-net trigger.
+        // Last Stand grants +30% outgoing damage when the turn begins at low HP.
         if (this.player.hasRelic('last_stand') && this.player.maxHp > 0
             && this.player.currentHp <= Math.ceil(this.player.maxHp / 3)) {
-            this.rerolls = (this.rerolls || 0) + 1;
             this.player._lastStandActive = true;
             ParticleSys.createFloatingText(this.player.x, this.player.y - 90, "LAST STAND", '#ff5577');
         } else {
@@ -25515,109 +25585,18 @@ drawEffects() {
         let choices = 3;
         if(this.player.hasRelic('manifestor')) choices = 4;
         
-        let pool = [...UPGRADES_POOL];
-
-        // Class-locked modules surface ONLY in the matching class's
-        // reward screens. Generic-pool modules are unaffected. Each
-        // class has at least 3 locked entries so the identity-pure
-        // pool always has something to roll.
-        if (this.player && this.player.classId) {
-            const cid = this.player.classId;
-            pool = pool.filter(r => !r.classLocked || r.classLocked === cid);
+        const pool = UPGRADES_POOL.filter(item => isRegularModuleEligible(item, this.player.classId, this.player.relics));
+        const corruptedLevel = this._getRunCorruption();
+        if (corruptedLevel > 0) {
+            const once = new Set(['c_quantum_core', 'c_paradox', 'c_fracture', 'c_blood_pact']);
+            pool.push(...CORRUPTED_RELICS.filter(item => corruptedLevel >= (item.minAscension || 0)
+                && !(once.has(item.id) && this.player.hasRelic(item.id))
+                && !this.player.relics.some(relic => relic.id === item.id && relic.fused)));
         }
-
-        // --- ADD CORRUPTED RELICS (If Ascended) ---
-        // Gated entries require minimum corruption level.
-        if (this._getRunCorruption() > 0 && typeof CORRUPTED_RELICS !== 'undefined') {
-            const level = this._getRunCorruption();
-            const eligible = CORRUPTED_RELICS.filter(r => !r.minAscension || level >= r.minAscension);
-            pool.push(...eligible);
-        }
-        
-        // Filter Unique/One-time items
-        if(this.player.hasRelic('second_life')) pool = pool.filter(i => i.id !== 'second_life');
-        if(this.player.hasRelic('manifestor')) pool = pool.filter(i => i.id !== 'manifestor');
-        if(this.player.hasRelic('voodoo_doll')) pool = pool.filter(i => i.id !== 'voodoo_doll');
-        if(this.player.hasRelic('overcharge_chip')) pool = pool.filter(i => i.id !== 'overcharge_chip');
-        if(this.player.hasRelic('reckless_drive')) pool = pool.filter(i => i.id !== 'reckless_drive'); 
-        
-        // Filter Maxed Items
-        const coreCount = this.stackCount('minion_core');
-        if(coreCount >= 2) pool = pool.filter(i => i.id !== 'minion_core');
-
-        const titanCount = this.stackCount('titan_module');
-        if(titanCount >= 3) pool = pool.filter(i => i.id !== 'titan_module');
-
-        const relentlessCount = this.stackCount('relentless');
-        if(relentlessCount >= 3) pool = pool.filter(i => i.id !== 'relentless');
-
-        const lensCount = this.stackCount('crit_lens');
-        if(lensCount >= 5) pool = pool.filter(i => i.id !== 'crit_lens');
-
-        const gamblerCount = this.stackCount('gamblers_chip');
-        if(gamblerCount >= 3) pool = pool.filter(i => i.id !== 'gamblers_chip');
-
-        const holoCount = this.stackCount('hologram');
-        if(holoCount >= 3) pool = pool.filter(i => i.id !== 'hologram');
-
-        const fireCount = this.stackCount('firewall');
-        if(fireCount >= 3) pool = pool.filter(i => i.id !== 'firewall');
-
-        // Filter relics whose effect doesn't read stackCount — owning a
-        // second copy provides zero benefit, and for `c_quantum_core` the
-        // pickup-time `-15 maxHp` is paid each time without scaling the
-        // upside, so a second copy is *strictly worse*. Hide every such
-        // relic from the offer pool once the player owns one.
-        const ONE_COPY_MAX = [
-            'c_quantum_core', // -15 maxHp per pickup, crit cadence/strength fixed
-            'c_paradox',      // first-die-free flag, single-shot
-            'c_fracture',     // reroll-cost-swap flag, single-shot
-            'c_blood_pact',   // damage % + bleed flag, single-shot
-            'iron_lung',      // first-defend bonus, fixed +5
-            'dawn_protocol',  // first-turn multiplier, fixed
-            'dusk_protocol',  // turn-5+ ramp, fixed
-            'echo_chamber',   // first-skill-free flag, fixed
-            'dice_cache',     // once-per-turn draw, fixed
-            'volt_primer',    // first-attack +5, fixed
-            'salvage_protocol', // +3 frags per kill, fixed
-            // Audit pass: these read like stackable relics (no rarity gate
-            // on the card), but the live handlers don't read stackCount —
-            // a second copy was strictly wasted before the audit. Filter
-            // them after the first pickup so the offer pool stays clean.
-            'echo_round',     // every-3rd-attack splash, binary flag
-            'last_stand',     // sub-33% safety-net trigger, fixed
-            'ghost_cache',    // once-per-run minion revive, single-shot
-            'spark_battery',  // first reroll each combat = +1 mana, binary flag
-        ];
-        for (const id of ONE_COPY_MAX) {
-            if (this.player.hasRelic(id)) pool = pool.filter(i => i.id !== id);
-        }
-
-        // v1.8.3 — once a relic has been ★-fused at the shop, the base
-        // module shouldn't be offered again this run. Owner already has
-        // a stronger version (4-stack fused vs 1-stack base) and rolling
-        // the source would either accumulate dead weight or invite a
-        // re-fuse loop. Same gate also runs in the shop (see
-        // generateShop) so consistency holds across both offer surfaces.
-        const fusedSourceIds = new Set(
-            (this.player.relics || []).filter(r => r.fused).map(r => r.id)
-        );
-        if (fusedSourceIds.size > 0) {
-            pool = pool.filter(i => !fusedSourceIds.has(i.id));
-        }
-        if (firstCampaignReward) {
-            const starterChoices = pool.filter(item => FIRST_CAMPAIGN_REWARDS[item.id]);
-            if (starterChoices.length) pool = starterChoices;
-        }
-
-        // Shuffle pool
-        for (let i = pool.length - 1; i > 0; i--) {
-            const j = Math.floor(gameplayRandom() * (i + 1));
-            [pool[i], pool[j]] = [pool[j], pool[i]];
-        }
-
-        // Select Options
-        options = pool.slice(0, choices);
+        const starterChoices = firstCampaignReward ? pool.filter(item => Object.hasOwn(FIRST_CAMPAIGN_REWARDS, item.id)) : [];
+        const encounterType = this._rewardContext?.encounterType || (this.bossDefeated ? 'boss' : 'combat');
+        options = starterChoices.length ? starterChoices.slice(0, choices)
+            : pickRankedRewards(pool, choices, encounterType, gameplayRandom);
 
         // ── MODULE FUSIONS (Hades-style Duos). When the player owns BOTH
         // source modules of any unfired fusion, surface the fusion as
@@ -25704,16 +25683,11 @@ drawEffects() {
 
         options.forEach(item => {
             const card = document.createElement('div');
-            const isGold = item.rarity === 'gold';
-            const isRed = item.rarity === 'red';
-            const isCorrupted = item.rarity === 'corrupted';
+            const tier = getRewardTier(item);
+            const isCorrupted = tier === 'corrupted';
             const isFusion = !!item._isFusion;
-
-            let borderClass = '';
-            if (isGold) borderClass = 'gold-border';
-            if (isRed) borderClass = 'red-border';
-            if (isCorrupted) borderClass = 'red-border'; // Re-use red border for now or add specific style
-            if (isFusion) borderClass = 'fusion-border';
+            const tone = tier === 'legendary' || tier === 'rare' ? 'gold-text' : (tier === 'epic' ? 'red-text' : '');
+            const borderClass = REWARD_TIERS[tier].border;
 
             // Apply sector theme so rewards feel tied to the zone you cleared.
             card.className = `reward-card ${borderClass} reward-sector-${this.sector}`;
@@ -25734,28 +25708,11 @@ drawEffects() {
                  nextDesc = this.getRelicDescription(item, currentCount + 1);
             }
 
-            // Rarity label (Phase 4g) — color-blind-safe text label + icon.
-            let rarityLabel = 'COMMON', rarityIcon = '◆', rarityClass = 'rarity-common';
-            if (isFusion)     { rarityLabel = 'FUSION';    rarityIcon = '⟁'; rarityClass = 'rarity-fusion'; }
-            else if (isCorrupted) { rarityLabel = 'CORRUPTED'; rarityIcon = '☣'; rarityClass = 'rarity-corrupted'; }
-            else if (isGold)  { rarityLabel = 'RARE';      rarityIcon = '★'; rarityClass = 'rarity-gold'; }
-            else if (isRed)   { rarityLabel = 'EPIC';      rarityIcon = '✦'; rarityClass = 'rarity-red'; }
-
-            // Synergy / stack hint (Phase 4h) + unique/stack tag
             let synergyHint = '';
-            // Stack caps — hardcoded to match the reward-pool filters above.
-            // Anything not listed is uniquely owned (unique tag) or
-            // freely stackable (no cap). Keeping this table tiny avoids a
-            // separate metadata field on every relic entry.
-            const STACK_CAPS = { minion_core: 2, titan_module: 3, relentless: 3, crit_lens: 5, gamblers_chip: 3, hologram: 3, firewall: 3 };
-            const UNIQUE_IDS = new Set(['second_life', 'manifestor', 'voodoo_doll', 'overcharge_chip', 'reckless_drive']);
-            if (UNIQUE_IDS.has(item.id)) {
-                synergyHint += `<div class="reward-stack-hint">◇ Unique</div>`;
-            } else if (STACK_CAPS[item.id]) {
-                synergyHint += `<div class="reward-stack-hint">⎘ ${currentCount}/${STACK_CAPS[item.id]} stacks</div>`;
-            } else if (currentCount > 0) {
-                synergyHint += `<div class="reward-stack-hint">⎘ Owned: ${currentCount}</div>`;
-            }
+            const cap = getRegularModuleCap(item.id);
+            if (cap === 1) synergyHint = '<div class="reward-stack-hint">◇ Unique</div>';
+            else if (cap) synergyHint = `<div class="reward-stack-hint">⎘ ${currentCount}/${cap} stacks</div>`;
+            else if (currentCount > 0) synergyHint = `<div class="reward-stack-hint">⎘ Owned: ${currentCount}</div>`;
             if (typeof SYNERGIES !== 'undefined' && this.player && this.player.relics) {
                 const ownedIds = new Set(this.player.relics.map(r => r.id));
                 const withPick = new Set(ownedIds);
@@ -25800,9 +25757,9 @@ drawEffects() {
             }
 
             card.innerHTML = `
-                <div class="reward-rarity ${rarityClass}">${rarityIcon} ${rarityLabel}</div>
+                ${rewardTierBadge(tier)}
                 <div class="reward-icon">${item.icon}</div>
-                <div class="reward-name ${isGold ? 'gold-text' : ''} ${isRed ? 'red-text' : ''}">${item.name}</div>
+                <div class="reward-name ${tone}">${item.name}</div>
                 <div class="reward-desc">${(firstCampaignReward && FIRST_CAMPAIGN_REWARDS[item.id]) || nextDesc}</div>
                 ${fusionBlock}
                 ${synergyHint}
@@ -25901,7 +25858,7 @@ drawEffects() {
                     this.player.takeDamage(cost, null, false, /*bypassShield*/ true);
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 130, `HUNGRY RELIC -${cost} HP`, '#ff0055');
                 }
-                Analytics.emit('relic_picked', { id: item.id, rarity: item.rarity || 'common' });
+                Analytics.emit('relic_picked', { id: item.id, rarity: getRewardTier(item) });
                 Hints.trigger('first_relic');
                 this._finishPendingReward();
             };

@@ -6,7 +6,7 @@
 // worker context that can't import ES modules, so the version string is
 // duplicated by design. Old caches are deleted on activate.
 const CACHE_PREFIX = 'mvm-stable-shell-v';
-const CACHE_NAME = 'mvm-stable-shell-v1-11-1';
+const CACHE_NAME = 'mvm-stable-shell-v1-11-2';
 const SCOPE = new URL(self.registration.scope);
 const ACTIVE_CACHE = SCOPE.pathname + '|' + CACHE_NAME;
 const SHELL_ASSETS = [
@@ -59,6 +59,8 @@ const SHELL_ASSETS = [
     './src/services/unlocks.js',
     './src/services/combat-log.js',
     './src/services/intent-inspection.js',
+    './src/services/module-exchange.js',
+    './src/ui/module-exchange.js',
     './src/services/loading.js',
     './src/services/share.js',
     './src/services/gauntlet-preset.js',
@@ -89,6 +91,7 @@ const SHELL_ASSETS = [
     './src/services/perf-trace.js',
     './src/services/save-sync.js',
     './src/services/retired-upgrades.js',
+    './src/services/reward-rarity.js',
     './src/services/run-rules.js',
     './src/services/offline-audio.js',
     './src/services/turn-digest.js',

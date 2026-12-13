@@ -18,7 +18,7 @@ export const OPENING_FIGHTS = {
 export const FIRST_CAMPAIGN_REWARDS = {
     nano_shield: 'Start each fight with 5 Shield.',
     hull_plating: 'Gain 10 Max HP and 10 HP now.',
-    reroll_chip: 'Get 1 extra reroll every turn.'
+    stim_pack: 'Recover 5 HP after every victory.'
 };
 const TRANSIENT = new Set(['currentState', '_combatGen', '_timers', '_loops', '_intervals',
     '_combatPresentations', '_activeCombatPresentation', '_presentationEffectOwners', '_settledCombatVfx',

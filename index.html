@@ -844,6 +844,11 @@
                         </button>
                     </div>
                 </div>
+                <div id="shop-exchange-actions" class="shop-exchange-actions" hidden>
+                    <button id="btn-shop-exchange-common" type="button" class="btn primary" aria-haspopup="dialog">Trade 3 Common for 1 Epic</button>
+                    <button id="btn-shop-exchange-rare" type="button" class="btn primary" aria-haspopup="dialog">Trade 3 Rare for 1 Legendary</button>
+                    <p id="shop-exchange-status" role="status" hidden></p>
+                </div>
                 <div id="shop-grid" class="shop-grid"></div>
                 <button id="btn-leave-shop" class="btn primary">EXIT SHOP</button>
             </div>
@@ -877,8 +882,8 @@
                             <path d="M5 19 Q8 14 12 14 Q16 14 19 19" fill="none" stroke="currentColor" stroke-width="1.8"/>
                             <path d="M9 17 L7 20 M15 17 L17 20" stroke="currentColor" stroke-width="1.6"/>
                         </svg>
-                        <span class="rest-option-label">MEDITATE</span>
-                        <span class="rest-option-desc">+1 Reroll per turn · this run</span>
+                        <span class="rest-option-label">SALVAGE</span>
+                        <span class="rest-option-desc">Gain 40 Fragments</span>
                     </button>
 
                     <button id="btn-rest-tinker" class="rest-option rest-option--tinker" data-quadrant="bl">
@@ -1563,6 +1568,27 @@
             <div class="hack-result" id="hack-result"></div>
         </div>
     </div>
+
+    <dialog id="shop-exchange-dialog" class="shop-exchange-dialog" aria-labelledby="shop-exchange-title">
+        <form id="shop-exchange-form">
+            <h2 id="shop-exchange-title"></h2>
+            <div class="shop-exchange-scroll">
+                <fieldset>
+                    <legend id="shop-exchange-source-label"></legend>
+                    <div id="shop-exchange-sources" class="shop-exchange-list"></div>
+                </fieldset>
+                <fieldset>
+                    <legend id="shop-exchange-target-label"></legend>
+                    <div id="shop-exchange-targets" class="shop-exchange-list"></div>
+                </fieldset>
+            </div>
+            <p id="shop-exchange-feedback" role="status" aria-live="polite"></p>
+            <div class="shop-exchange-footer">
+                <button id="btn-shop-exchange-cancel" type="button" class="btn" autofocus>Cancel</button>
+                <button id="btn-shop-exchange-confirm" type="submit" class="btn primary" disabled>Confirm trade</button>
+            </div>
+        </form>
+    </dialog>
 
     <script type="module" src="main.js"></script>
 </body>

@@ -137,15 +137,19 @@ describe('a run owns its selected rules', () => {
         active.Game.player.maxHp = 100;
         active.Game.player.currentHp = 90;
         active.Game._rewardContext = { encounterType: 'boss', killName: 'THE PANOPTICON' };
+        // Select Nano-Shield through the real draw. HP boosts and dodges
+        // would change the health delta this test uses to verify both taxes.
+        vi.spyOn(Math, 'random').mockReturnValue(0);
         active.Game.generateRewards({ prepareOnly: true });
         active.Game.saveGame();
         Ascension.setSelected(0);
-        const { Game, UPGRADES_POOL } = await cold(active);
+        const { Game } = await cold(active);
         expect(Game.pendingReward.sectorCrossDamage).toBe(12);
         expect(Game.pendingReward.relicHpCost).toBe(8);
         vi.spyOn(Game, 'flyRewardToStrip').mockImplementation(() => {});
         vi.spyOn(Game, 'playSectorIntro').mockImplementation(() => {});
-        const index = Game.pendingReward.options.findIndex(id => !UPGRADES_POOL.find(item => item.id === id)?.instant);
+        const index = Game.pendingReward.options.indexOf('nano_shield');
+        expect(index).toBeGreaterThanOrEqual(0);
         const before = Game.player.currentHp;
         document.querySelectorAll('#reward-options .reward-card')[index].onclick();
         expect(Game.sector).toBe(2);

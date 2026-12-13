@@ -52,6 +52,19 @@ describe('save schema migration', () => {
         const tampered = { ...migrated, checkpoint: { ...checkpoint, spireModifier: 'unknown' } };
         expect(SaveSync.isValidSave(tampered)).toBe(false);
     });
+
+    it('opens a v9 Fabricator with its existing purchases and no prior module trade', async () => {
+        const { Game } = await import('../game.js');
+        const { SaveSync } = await import('../services/save-sync.js');
+        const stock = [{ id: 'nano_shield', type: 'item', cost: 40, purchased: true }];
+        const checkpoint = { kind: 'instance', nodeId: 'fight', type: 'shop', shop: { stock, hacked: true } };
+        const old = saveFixture(V2_SAVE, { v: 9, checkpoint });
+        const migrated = Game._migrateSave(old);
+        expect(migrated.v).toBe(Game.SAVE_SCHEMA_VERSION);
+        expect(migrated.checkpoint.shop).toEqual({ stock, hacked: true, exchange: null });
+        expect(old.checkpoint.shop).not.toHaveProperty('exchange');
+        expect(SaveSync.isValidSave(migrated)).toBe(true);
+    });
     it('migrates a pre-versioning (no `v`) save to current schema', async () => {
         const { Game } = await import('../game.js');
         const v1Save = {

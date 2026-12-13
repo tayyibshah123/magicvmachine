@@ -400,6 +400,97 @@ describe('current save round trip', () => {
         expect(traverse).not.toHaveBeenCalled();
     });
 
+    it('saves a Rare exchange atomically and restores its consumed receipt', async () => {
+        const { Game, STATE, UPGRADES_POOL } = active;
+        const pick = id => ({ ...UPGRADES_POOL.find(module => module.id === id) });
+        const sourceIds = ['static_capacitor', 'hologram', 'reckless_drive'];
+        const targetId = 'static_field';
+        Game.player.relics = sourceIds.map(pick);
+        Game.invalidateStackCache();
+        Game.currentState = STATE.MAP;
+        Game.map.nodes[1].type = 'shop';
+        Game.techFragments = 600;
+        Game.visitNode(Game.map.nodes[1]);
+        Game.generateShop({ stock: [{ type: 'upgrade', key: 'RECKLESS_CHARGE', cost: 500 }] });
+        Game.renderShop();
+        const upgradeButton = () => document.querySelector('#shop-grid .shop-item');
+        expect(upgradeButton().disabled).toBe(false);
+        Game._shopExchange = { used: null, rare: [targetId] };
+        expect(Game.saveGame()).toBe(true);
+        const before = Game._readSaveRaw();
+        expect(Game._openModuleExchange('rare')).toBe(true);
+        const originalRelics = Game.player.relics;
+        const confirm = (indices, id) => Game._commitModuleExchange('rare', indices, id, originalRelics, before);
+        const choices = [...document.querySelectorAll('#shop-exchange-targets input')];
+        expect(choices.map(choice => choice.value)).toEqual([targetId]);
+        expect(confirm([0, 0, 2], targetId)).toBe(false);
+        expect(confirm([0, 1, 2], 'instant')).toBe(false);
+
+        const setItem = Storage.prototype.setItem;
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const block = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+            if (key === Game._saveKey()) throw new DOMException('Full', 'QuotaExceededError');
+            return setItem.call(this, key, value);
+        });
+        expect(confirm([0, 1, 2], targetId)).toBe(false);
+        expect(Game._readSaveRaw()).toBe(before);
+        expect(Game.player.relics.map(module => module.id)).toEqual(sourceIds);
+        expect(Game._shopExchange.used).toBeNull();
+        expect(Game.stackCount(targetId)).toBe(0);
+        block.mockRestore();
+
+        expect(confirm([0, 1, 2], targetId)).toBe(true);
+        expect(confirm([0, 1, 2], targetId)).toBe(false);
+        expect(Game.stackCount(targetId)).toBe(1);
+        const after = JSON.parse(Game._readSaveRaw());
+        expect(after.checkpoint.shop.exchange).toEqual({ used: targetId, rare: [targetId] });
+        expect(after.player.relics.map(module => module.id)).toEqual([targetId]);
+        expect(upgradeButton().disabled).toBe(true);
+        expect(upgradeButton().textContent).toContain('No longer available');
+        upgradeButton().onclick();
+        expect(Game.player.hasDiceUpgrade('RECKLESS_CHARGE')).toBe(false);
+        expect(Game.techFragments).toBe(600);
+        expect(after.fragments).toBe(600);
+
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        expect(fresh.Game.loadGame()).toBe(true);
+        expect(fresh.Game.currentState).toBe(STATE.SHOP);
+        expect(fresh.Game.player.relics.map(module => module.id)).toEqual([targetId]);
+        expect(fresh.Game._openModuleExchange('rare')).toBe(false);
+        expect(upgradeButton().disabled).toBe(true);
+        expect(fresh.Game.shopInventory).toEqual([expect.objectContaining({ key: 'RECKLESS_CHARGE', cost: 500 })]);
+        fresh.Game.player.addRelic(pick('reckless_drive'));
+        fresh.Game.renderShop();
+        expect(upgradeButton().disabled).toBe(false);
+    });
+
+    it('rechecks the cap on saved Fabricator stock after a Common exchange', () => {
+        const { Game, STATE, UPGRADES_POOL } = active;
+        const pick = id => ({ ...UPGRADES_POOL.find(module => module.id === id) });
+        const targetId = 'minion_core';
+        Game.player.relics = ['nano_shield', 'solar_battery', 'loot_bot', targetId].map(pick);
+        Game.invalidateStackCache();
+        Game.currentState = STATE.MAP;
+        Game.map.nodes[1].type = 'shop';
+        Game.techFragments = 100;
+        Game.visitNode(Game.map.nodes[1]);
+        Game.generateShop({ stock: [{ type: 'item', id: targetId, cost: 60 }] });
+        Game.renderShop();
+        const moduleButton = () => document.querySelector('#shop-grid .shop-item');
+        expect(moduleButton().disabled).toBe(false);
+        Game._shopExchange = { used: null, common: [targetId] };
+        expect(Game.saveGame()).toBe(true);
+        const baseline = Game._readSaveRaw();
+        expect(Game._commitModuleExchange('common', [0, 1, 2], targetId, Game.player.relics, baseline)).toBe(true);
+        expect(moduleButton().disabled).toBe(true);
+        moduleButton().onclick();
+        expect(Game.stackCount(targetId)).toBe(2);
+        expect(Game.techFragments).toBe(100);
+        expect(Game.shopInventory[0].purchased).toBeFalsy();
+    });
+
     it('keeps the selected event on refresh before a choice has been made', async () => {
         const { Game, STATE } = active;
         Game.currentState = STATE.MAP;
@@ -462,10 +553,10 @@ describe('current save round trip', () => {
         expect(Game.map.currentIdx).toBe(rest.id);
         expect(Game._campaignCheckpoint).toEqual({ kind: 'instance', nodeId: rest.id, type: 'rest' });
         expect(document.querySelector('#screen-rest').classList.contains('active')).toBe(true);
-        const initial = Game.player.relics.length;
-        Game.handleRest('meditate');
-        Game.handleRest('meditate');
-        expect(Game.player.relics).toHaveLength(initial + 1);
+        const before = Game.techFragments;
+        Game.handleRest('salvage');
+        Game.handleRest('salvage');
+        expect(Game.techFragments).toBe(before + 40);
     });
 
     it('settles one event option despite repeat input and restores its completed node', async () => {

@@ -54,7 +54,7 @@ test('fresh profile learns the first three campaign fights through touch control
     const rewardNames = page.locator('#reward-options .reward-name');
     await expect(rewardNames).toHaveCount(3);
     const names = await rewardNames.allTextContents();
-    expect([...names].sort()).toEqual(['Hull Plating', 'Nano-Shield', 'Reroll Chip']);
+    expect([...names].sort()).toEqual(['Hull Plating', 'Nano-Shield', 'Stim Pack']);
     await expect(page.locator('#reward-instruction')).toHaveText('Choose an upgrade for this run');
     await page.reload();
     await expect(rewardNames).toHaveText(names);
