@@ -21,8 +21,10 @@
 const PREFIX = 'mvm_';
 import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_UPGRADES, SPIRE_MODIFIERS } from '../constants.js';
 import { validRunRules } from './run-rules.js';
+import { validShopExchange } from './module-exchange.js';
 const RECOVERY_KEY = 'mvm_import_recovery_v1';
-export const CAMPAIGN_SCHEMA_VERSION = 9;
+export const CAMPAIGN_SCHEMA_VERSION = 10;
+const regularRewardIds = new Set(UPGRADES_POOL.map(item => item.id));
 const rewardIds = new Set([...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS].map(item => item.id));
 const plain = value => !!value && typeof value === 'object' && !Array.isArray(value)
     && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
@@ -87,13 +89,18 @@ function validate(blob) {
                 || (checkpoint.spireModifier != null && (!save.endlessActive || save.sector < 6
                     || save.archiveMode || save.challengeMode || !['combat', 'elite'].includes(checkpoint.type)
                     || !Object.hasOwn(SPIRE_MODIFIERS, checkpoint.spireModifier)))
-                || (checkpoint.eventTitle != null && typeof checkpoint.eventTitle !== 'string'))) return false;
+                || (checkpoint.eventTitle != null && typeof checkpoint.eventTitle !== 'string')
+                || (checkpoint.restOfferIds !== undefined && (checkpoint.type !== 'rest'
+                    || !Array.isArray(checkpoint.restOfferIds) || checkpoint.restOfferIds.length > 3
+                    || new Set(checkpoint.restOfferIds).size !== checkpoint.restOfferIds.length
+                    || checkpoint.restOfferIds.some(id => !regularRewardIds.has(id)))))) return false;
             if (checkpoint?.shop && (!plain(checkpoint.shop) || !Array.isArray(checkpoint.shop.stock)
                 || checkpoint.shop.stock.length > 12 || checkpoint.shop.stock.some(item =>
                     !plain(item) || !['item', 'upgrade'].includes(item.type)
                     || !Number.isFinite(item.cost) || item.cost < 0
                     || (item.type === 'upgrade' ? !Object.hasOwn(DICE_UPGRADES, item.key)
-                        : !['repair', 'hp_up', 'mana_up', 'nano_shield', 'crit_lens', 'spike_armor', 'minion_core', 'mana_syphon'].includes(item.id))))) return false;
+                        : !['repair', 'hp_up', 'mana_up', 'nano_shield', 'crit_lens', 'spike_armor', 'minion_core', 'mana_syphon'].includes(item.id)))
+                || (checkpoint.shop.exchange !== undefined && !validShopExchange(checkpoint.shop.exchange)))) return false;
             const pending = save.pendingReward;
             if (save.runRules != null && !validRunRules(save.runRules)) return false;
             if (pending && (!plain(pending) || pending.v !== 1 || !['offered', 'committed'].includes(pending.status)
