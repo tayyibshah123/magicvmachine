@@ -30,7 +30,6 @@ import { ModuleExchangePanel } from './ui/module-exchange.js';
 import { Unlocks } from './services/unlocks.js';
 import { Share } from './services/share.js';
 import { readGauntletPreset, gauntletPresetUrl, startGauntletRolls, gameplayRandom } from './services/gauntlet-preset.js';
-import { readEncounterRoute, encounterUrl, betterEncounterResult } from './services/encounter-preset.js';
 import { DieActions, announce as announceDieAction } from './ui/die-actions.js';
 import { Assist } from './services/assist.js';
 import { Intel } from './services/intel.js';
@@ -204,7 +203,6 @@ const Game = {
 
     init() {
         this._sharedGauntlet = readGauntletPreset(window.location.href);
-        this._encounterRoute = readEncounterRoute(window.location.href);
         if (!SaveSync.recoverImport()) {
             this._showErrorOverlay(new Error(SaveSync.lastImportError));
             return;
@@ -455,9 +453,7 @@ const Game = {
         );
 
         const intro = document.getElementById('intro-overlay');
-        if (intro && this._encounterRoute) {
-            this._renderEncounterIntro(intro);
-        } else if (intro && this._sharedGauntlet) {
+        if (intro && this._sharedGauntlet) {
             this._renderGauntletIntro(intro);
         } else if (intro) {
             const resumeCampaign = this.shouldAutoResumeCampaign();
@@ -683,7 +679,6 @@ const Game = {
         attachButtonEvent('btn-gauntlet-preset', () => {
             window.location.assign(gauntletPresetUrl(window.location.href));
         });
-        attachButtonEvent('btn-short-encounter', () => window.location.assign(encounterUrl(window.location.href)));
         attachButtonEvent('btn-challenge', () => {
             if (!this._confirmNewRun('start a Challenge')) return;
             if (!this._clearSave()) { this.showHintToast?.('Could not replace the checkpoint. Existing progress is preserved.', 3000); return; }
@@ -719,7 +714,6 @@ const Game = {
         // skipFirstRunTutorial back to STATE.MENU on completion instead
         // of dropping the player into Sector 1.
         attachButtonEvent('btn-menu-tutorial', () => this.startMenuTutorial());
-        attachButtonEvent('btn-encounter-practice', () => this._openPracticeMenu());
         attachButtonEvent('btn-finish-story', () => { 
             AudioMgr.startMusic(); 
             this.changeState(STATE.MENU); 
@@ -1026,11 +1020,13 @@ const Game = {
             this._syncFirstLaunchDice();
             document.body.classList.toggle('select-and-apply', this.selectAndApply);
         });
-        hookSetting('chk-local-diagnostics', (el) => {
-            if (window.MVMConsent) window.MVMConsent.write(!!el.checked);
-        });
         const diagnosticsSetting = d.getElementById('chk-local-diagnostics');
-        if (diagnosticsSetting) diagnosticsSetting.checked = !!(window.MVMConsent && window.MVMConsent.read());
+        if (diagnosticsSetting && window.MVMConsent) {
+            diagnosticsSetting.checked = window.MVMConsent.read();
+            diagnosticsSetting.onchange = event => {
+                FirstLaunch.writeProfileSetting(() => window.MVMConsent.write(event.target.checked));
+            };
+        }
         hookSetting('chk-qte-wider', (el) => {
             this.qteWiderWindow = !!el.checked;
         });
@@ -1679,7 +1675,7 @@ const Game = {
     },
 
     _spireSector(sector = this.sector) {
-        return this._endlessActive && !this.archiveMode && !this.challengeMode && !this._encounterPreset
+        return this._endlessActive && !this.archiveMode && !this.challengeMode
             ? getSpireSector(sector) : null;
     },
 
@@ -2544,60 +2540,6 @@ startDrag(e, die, el) {
         return { pattern: 'steady', waves: 1 };
     },
 
-    // Trigger the aligned attack VFX at the moment the QTE active phase
-    // begins. Damage application is intentionally skipped here (callback
-    // is null) — the QTE's own callback (executeAction) carries the
-    // actual damage logic, and this flag tells it to skip the redundant
-    // VFX trigger so we don't get two meteors / two slashes / two
-    // glyphs. The aligned VFX is purely the visual cue — its impact
-    // visually coincides with the ring crossing the perfect window.
-    _fireAlignedQteVFX() {
-        const aligned = this.qte && this.qte.alignedVFX;
-        if (!aligned || this.qte.alignedVFXFired) return;
-        if (!this.triggerVFX) return;
-        // v1.9.34 — fire the aim-phase telegraph (no travel) instead of
-        // the full attack VFX. The impact burst is fired by executeAction
-        // on the same tick as damage, so the visual hit and the damage
-        // number land in lockstep regardless of frame rate.
-        const aimType = aligned.aimVfxType || aligned.vfxType;
-        const opts = Object.assign({}, aligned.vfxOpts || {}, {
-            qteId: this.qte.id,
-            qteMaxLife: (this.qte.activeMaxLife || this.qte.maxLife || 60)
-        });
-        try {
-            this.triggerVFX(aimType, aligned.source, aligned.target, null, opts);
-        } catch (_) {}
-        this.qte.alignedVFXFired = true;
-        // The legacy guard at executeAction (game.js ~17353) reads
-        // _alignedAttackVfxFired to skip a duplicate trigger. Since the
-        // executeAction path now fires the IMPACT vfx (impact_X) and the
-        // aim was just fired here, we record the IMPACT key so the guard
-        // does NOT skip — the impact burst must still play at damage tick.
-        // Set to a sentinel that will never match the impact key, so the
-        // guard always lets the impact through.
-        this._alignedAttackVfxFired = '__aim_only__';
-        this._alignedAttackVfxStart = Date.now();
-        this._alignedAttackVfxImpactMs = aligned.impactMs || 400;
-    },
-
-    // Fire the aligned VFX — but defer by alignedVFXDelayMs when the
-    // shrink-time floor pushed the perfect window past the requested
-    // impactMs. Without the defer the visual lands early, decoupled
-    // from the tap moment.
-    _scheduleAlignedQteVFX() {
-        const delay = (this.qte && this.qte.alignedVFXDelayMs) || 0;
-        if (delay <= 0) { this._fireAlignedQteVFX(); return; }
-        const id = this.qte ? this.qte.id : null;
-        setTimeout(() => {
-            // The QTE could have been resolved (early tap, fail) or a
-            // new one started during the wait. Bail unless the same
-            // ring is still live and we haven't already fired.
-            if (!this.qte || !this.qte.active || this.qte.id !== id) return;
-            if (this.qte.alignedVFXFired) return;
-            this._fireAlignedQteVFX();
-        }, delay);
-    },
-
     // Pre-attack windup audio — rising sawtooth ramp during the
     // telegraph phase. Pattern decides the base note + sweep range;
     // the rise visually crescendos with the charge orb growing at the
@@ -2728,10 +2670,6 @@ startDrag(e, die, el) {
         qte.cancel = null;
         qte.perWaveCallback = null;
         this.inputCooldown = 0;
-        this._alignedAttackVfxFired = null;
-        if (qte.id !== undefined && Array.isArray(this.effects)) {
-            this.effects = this.effects.filter(effect => effect?.qteId !== qte.id);
-        }
         // Boundary callers invalidate the old encounter before settling its
         // awaiter. Cancellation never runs its damage callback or turn hook.
         if (typeof cancel === 'function') cancel();
@@ -2742,10 +2680,6 @@ startQTE(type, x, y, callback, opts) {
             return Promise.resolve(callback?.(1)).then(() => 1);
         }
         Hints.trigger('first_qte');
-        // Clear any stale aligned-VFX coordination from a prior QTE so a
-        // dropped-mid-execution flag can't make the next executeAction
-        // skip its VFX trigger by mistake.
-        this._alignedAttackVfxFired = null;
         return new Promise(resolve => {
             const now = Date.now();
             const qteId = this._qteSequence = (this._qteSequence || 0) + 1;
@@ -2809,8 +2743,7 @@ startQTE(type, x, y, callback, opts) {
             const qteScale = 1;
             const pat = this._qtePatternFor(type, opts);
 
-            // Resolve the ATTACKER position so the telegraph + flying
-            // projectile have a clear point of origin. Caller can override
+            // Resolve the attacker position for the charge cue. Caller can override
             // via opts.attackerX/Y; defaults match who's doing the action
             // (DEFEND = enemy is attacking; ATTACK = player is attacking).
             let attackerX, attackerY;
@@ -2832,34 +2765,10 @@ startQTE(type, x, y, callback, opts) {
             // telegraph (0.4s) since the player is already in rhythm.
             const TELEGRAPH = opts?.shortTiming ? 0.25 : 0.9;
 
-            // Aligned-VFX path: the actual attack animation plays during
-            // the active phase, and the ring shrink speed is tuned so its
-            // perfect window crosses target zone at the VFX's impact moment.
-            // Suppresses the in-QTE faux projectile (the real VFX is the
-            // visual cue), and the executeAction callback is told to skip
-            // the redundant VFX trigger so we don't get two meteors.
-            const aligned = (opts && opts.alignedVFX) || null;
-            // Default shrink: 110 px/s. Aligned: tune so (maxRadius -
-            // targetZone) / shrinkSpeed = impactMs. Clamp to a sane range
-            // so very-short VFX don't yield a 1-frame active phase.
-            //
-            // When the requested impactMs is shorter than the floor (0.45s),
-            // the shrink time is bumped up — but that decouples the VFX
-            // impact from the perfect window: the visual lands first,
-            // then the player still has to wait for the ring to cross.
-            // We compensate by delaying the VFX trigger by the clamp gap,
-            // so the impact-moment ends up sitting AT the perfect window.
-            let shrinkSpeed;
-            let vfxDelayMs = 0;
-            if (aligned && aligned.impactMs) {
-                const span = (100 - 30) * qteScale; // maxRadius - targetZone
-                const requestedSec = aligned.impactMs / 1000;
-                const seconds = Math.max(0.45, Math.min(1.4, requestedSec));
-                shrinkSpeed = span / seconds;
-                vfxDelayMs = Math.max(0, (seconds - requestedSec) * 1000);
-            } else {
-                shrinkSpeed = 110 * qteScale;
-            }
+            // Keep each attack's timing window independent of its presentation.
+            const shrinkSpeed = opts?.timingMs
+                ? (70 * qteScale) / Math.max(0.45, Math.min(1.4, opts.timingMs / 1000))
+                : 110 * qteScale;
 
             this.qte = {
                 id: qteId,
@@ -2883,7 +2792,7 @@ startQTE(type, x, y, callback, opts) {
                 waveQualities: [],
                 anchorX: x,           // original entity position (for a connector line)
                 anchorY: y,
-                attackerX, attackerY, // origin of the swing/projectile visual
+                attackerX, attackerY, // origin of the charge cue
                 targetX: tX,
                 targetY: tY,
                 maxRadius: 100 * qteScale,
@@ -2892,9 +2801,6 @@ startQTE(type, x, y, callback, opts) {
                 baseShrinkSpeed: shrinkSpeed,
                 warmupTimer: TELEGRAPH,
                 initialWarmup: TELEGRAPH,
-                alignedVFX: aligned,
-                alignedVFXFired: false,
-                alignedVFXDelayMs: vfxDelayMs,
                 // Per-wave hook for chain attacks (e.g. Starfall): fires
                 // once per wave with that wave's own quality + multiplier
                 // so each part of the chain can deal its own damage,
@@ -2973,11 +2879,6 @@ startQTE(type, x, y, callback, opts) {
                 // the moment the ring "goes live" so a player who
                 // glanced away during warmup gets snapped back.
                 this._qteFlashOnStart();
-                // Aligned-VFX fire — the actual attack animation begins
-                // RIGHT NOW, concurrent with the active-phase shrink.
-                // Mark `_alignedAttackVfxFired` so executeAction skips
-                // its own duplicate trigger when the QTE resolves.
-                this._scheduleAlignedQteVFX();
             }
             return;
         }
@@ -2990,7 +2891,6 @@ startQTE(type, x, y, callback, opts) {
             if (this.qte.warmupTimer <= 0) {
                 this.qte.phase = 'active';
                 this._qteFlashOnStart();
-                this._scheduleAlignedQteVFX();
             }
             return;
         }
@@ -3123,72 +3023,6 @@ startQTE(type, x, y, callback, opts) {
             ctx.lineWidth = 2;
             ctx.shadowBlur = 14;
             ctx.stroke();
-        }
-
-        // ── 0b. FLYING PROJECTILE (active). The attack ITSELF flies
-        // from attacker → target as the ring shrinks. Position lerps
-        // with shrink progress so projectile arrival = ring-at-target =
-        // the perfect-tap moment.
-        //
-        // SUPPRESSED when an aligned VFX has been fired — the real
-        // attack animation (meteor falling, slash arcing, etc.) is now
-        // the timing cue, so a duplicate faux-projectile would just
-        // visually compete with it. The ring still serves as the
-        // precision indicator.
-        if (inActive && this.qte.attackerX !== undefined && !this.qte.alignedVFXFired) {
-            const ax = this.qte.attackerX, ay = this.qte.attackerY;
-            const span = this.qte.maxRadius - targetZone;
-            const tp = (span > 0)
-                ? 1 - Math.max(0, Math.min(1, (radius - targetZone) / span))
-                : 1;
-            const px = ax + (targetX - ax) * tp;
-            const py = ay + (targetY - ay) * tp;
-
-            // Ghost trail behind projectile — three faded copies at
-            // earlier travel positions sell speed.
-            for (let i = 1; i <= 4; i++) {
-                const trailTp = Math.max(0, tp - i * 0.07);
-                const tx = ax + (targetX - ax) * trailTp;
-                const ty = ay + (targetY - ay) * trailTp;
-                ctx.beginPath();
-                ctx.arc(tx, ty, 13 - i * 2.5, 0, Math.PI * 2);
-                ctx.fillStyle = patternColor;
-                ctx.shadowColor = patternColor;
-                ctx.shadowBlur = 16;
-                ctx.globalAlpha = 0.45 - i * 0.09;
-                ctx.fill();
-            }
-            ctx.globalAlpha = 1.0;
-
-            // Projectile core — pattern-tinted outer + white-hot inner.
-            const projR = 14 + Math.sin(this.qte.elapsed * 18) * 2;
-            ctx.beginPath();
-            ctx.arc(px, py, projR, 0, Math.PI * 2);
-            ctx.fillStyle = patternColor;
-            ctx.shadowColor = patternColor;
-            ctx.shadowBlur = 30;
-            ctx.fill();
-            ctx.beginPath();
-            ctx.arc(px, py, 6, 0, Math.PI * 2);
-            ctx.fillStyle = '#ffffff';
-            ctx.shadowBlur = 14;
-            ctx.fill();
-            // Slash-style swing arc — for steady/accelerate, draw a
-            // short streak from the projectile's last position so the
-            // motion reads as a swing, not a glide.
-            if (pattern === 'steady' || pattern === 'accelerate' || pattern === 'multi') {
-                const tailTp = Math.max(0, tp - 0.04);
-                const lx = ax + (targetX - ax) * tailTp;
-                const ly = ay + (targetY - ay) * tailTp;
-                ctx.beginPath();
-                ctx.moveTo(lx, ly);
-                ctx.lineTo(px, py);
-                ctx.strokeStyle = '#ffffff';
-                ctx.shadowColor = patternColor;
-                ctx.shadowBlur = 22;
-                ctx.lineWidth = 4;
-                ctx.stroke();
-            }
         }
 
         // ── 1. Static Target Zone. Pulses on every pattern in the active
@@ -3576,21 +3410,6 @@ startQTE(type, x, y, callback, opts) {
             color = "#888";
         }
 
-        // Impact burst — bridges the in-QTE flying projectile to the
-        // post-QTE damage VFX so the visual is continuous: projectile
-        // arrives at the target, "lands" with this burst, then the
-        // damage VFX fires. Without it the projectile vanishes
-        // abruptly on tap and the next VFX appears with a gap.
-        if (quality !== 'fail' && quality !== 'early' && this.qte.targetX !== undefined) {
-            const PATTERN_COLOR = {
-                steady: COLORS.GOLD, accelerate: '#ff3355',
-                pulse: '#ff66dd', multi: '#00f3ff'
-            };
-            const c = PATTERN_COLOR[this.qte.pattern] || COLORS.GOLD;
-            ParticleSys.createShockwave(this.qte.targetX, this.qte.targetY, c, quality === 'perfect' ? 32 : 18);
-            ParticleSys.createSparks(this.qte.targetX, this.qte.targetY, c, quality === 'perfect' ? 14 : 8);
-        }
-
         if (quality !== 'fail' && quality !== 'early' && !this.qte.minionBoost) {
              if (this.qte.type === 'ATTACK') {
                  if (quality === 'perfect') {
@@ -3627,8 +3446,6 @@ startQTE(type, x, y, callback, opts) {
                          this.renderDiceUI && this.renderDiceUI();
                      }
                      if (this.enemy) {
-                         ParticleSys.createShockwave(this.enemy.x, this.enemy.y, COLORS.GOLD, 32);
-                         ParticleSys.createExplosion(this.enemy.x, this.enemy.y, 24, COLORS.GOLD);
                          // QTE object never sets plain .x / .y — only targetX / targetY.
                          // Reading .x / .y gave undefined, so the shatter ring + shards
                          // rendered at (0, 0) in the top-left corner of the canvas.
@@ -3660,9 +3477,6 @@ startQTE(type, x, y, callback, opts) {
                      multiplier = 1.15;
                      msg = "SOLID HIT";
                      color = COLORS.MECH_LIGHT;
-                     if (this.enemy) {
-                         ParticleSys.createExplosion(this.enemy.x, this.enemy.y, 14, COLORS.MECH_LIGHT);
-                     }
                      this.shake(6);
                  }
              } else {
@@ -3747,8 +3561,6 @@ startQTE(type, x, y, callback, opts) {
                      this.shake(4);
                  }
              }
-
-             ParticleSys.createExplosion(this.qte.targetX, this.qte.targetY, 20, color);
         }
 
         if (this.qte.minionBoost) {
@@ -3846,157 +3658,6 @@ startQTE(type, x, y, callback, opts) {
         if (haloEl)  haloEl.style.setProperty('--title-beat', '0');
     },
 
-    _openPracticeMenu() {
-        const dialog = document.createElement('dialog');
-        dialog.className = 'action-dialog encounter-panel';
-        dialog.setAttribute('aria-label', 'Boss practice');
-        dialog.innerHTML = `<h2>Boss practice</h2><p>Practise one mechanic before attempting the full fight.</p>
-            <div class="encounter-panel-actions">
-                <button class="btn primary" data-drill="hive">Hive reinforcements</button>
-                <button class="btn secondary" data-drill="archivist">Archivist Reality Shift</button>
-                <form method="dialog"><button class="btn ghost">Close</button></form>
-            </div>`;
-        document.body.append(dialog);
-        dialog.addEventListener('close', () => dialog.remove(), { once: true });
-        dialog.querySelectorAll('[data-drill]').forEach(button => {
-            button.onclick = () => this.startEncounterDrill(button.dataset.drill);
-        });
-        dialog.showModal();
-        dialog.querySelector('button').focus();
-    },
-
-    startEncounterDrill(id) {
-        if (id !== 'hive' && id !== 'archivist') return false;
-        window.location.assign(encounterUrl(window.location.href, id));
-        return true;
-    },
-
-    _renderEncounterIntro(intro) {
-        const { preset, shared } = this._encounterRoute;
-        intro.removeAttribute('role');
-        intro.removeAttribute('tabindex');
-        intro.replaceChildren(document.getElementById('encounter-intro-template').content.cloneNode(true));
-        intro.querySelector('[data-encounter-title]').textContent = preset?.name || 'Encounter unavailable';
-        intro.querySelector('[data-encounter-message]').textContent = preset?.objective
-            || 'This link points to an old or unknown encounter. Return to the game to continue.';
-        const start = intro.querySelector('[data-encounter-start]');
-        start.hidden = !preset;
-        start.onclick = () => {
-            if (start.disabled) return;
-            start.disabled = true;
-            this._encounterPreset = preset;
-            this._practiceSession = true;
-            Hints.suspend();
-            Unlocks.suspendAnnouncements();
-            startGauntletRolls(preset);
-            this._runRules = makeRunRules({ difficulty: 'operator' });
-            this.player = new Player(PLAYER_CLASSES[0]);
-            this.player.classId = 'tactician';
-            this.sector = preset.sector;
-            this.map = { currentIdx: 'practice', nodes: [{ id: 'practice', type: shared ? 'combat' : 'boss' }] };
-            this.activePacts = new Set();
-            this.runStats = { damageTaken: 0, turns: 0, synergies: [] };
-            this._encounterResult = null;
-            this._encounterLeadDrone = null;
-            this._encounterUnsafePlay = false;
-            this._encounterShielded = false;
-            intro.remove();
-            this.startCombat(shared ? 'combat' : 'boss');
-        };
-        const share = intro.querySelector('[data-encounter-share]');
-        share.hidden = !shared;
-        share.onclick = async () => {
-            const url = Share.buildPlayUrl({ encounterId: preset.id });
-            if (await Share.copyLink(url)) share.textContent = 'Link copied';
-            else Share.showFallback({ url, returnFocus: share });
-        };
-        intro.querySelector('[data-encounter-exit]').onclick = () => this._leaveEncounter();
-        (preset ? start : intro.querySelector('[data-encounter-exit]')).focus();
-    },
-
-    _leaveEncounter() {
-        window.location.replace(new URL('./', window.location.href));
-    },
-
-    _updateEncounterCoach() {
-        const coach = document.getElementById('encounter-coach');
-        if (!coach) return;
-        const preset = this._encounterPreset;
-        coach.hidden = !preset || this.currentState !== STATE.COMBAT || !!this._encounterResult;
-        if (coach.hidden) return;
-        coach.querySelector('summary').textContent = `${preset.name} • Turn ${this.turnCount || 1} of ${preset.maxTurns}`;
-        coach.querySelector('p').textContent = `${preset.objective} ${preset.hint}`;
-    },
-
-    _setEncounterIntent() {
-        const preset = this._encounterPreset;
-        if (!preset) return false;
-        const isHive = preset.id === 'hive-v1';
-        const isArchivist = preset.id === 'archivist-v1';
-        const type = isHive ? 'summon_hive'
-            : isArchivist ? (this.turnCount === 1 ? 'reality_overwrite' : 'stunned') : 'attack';
-        this.enemy.nextIntents = [{ type, val: type === 'attack' ? preset.enemy.dmg : 0,
-            target: type === 'attack' ? this.player : null }];
-        this.enemy.updateIntentValues();
-        this._updateEncounterCoach();
-        return true;
-    },
-
-    _finishEncounterAttempt(success) {
-        const preset = this._encounterPreset;
-        if (!preset || this._encounterResult) return;
-        const { shared } = this._encounterRoute;
-        const turns = this.turnCount;
-        const hp = Math.max(0, this.player.currentHp);
-        const hpLost = this.runStats.damageTaken || 0;
-        const win = !!success && (!shared || (turns <= preset.maxTurns && hpLost <= 6));
-        this._encounterResult = { win, turns, hp, maxHp: this.player.maxHp,
-            className: 'Tactician', killName: preset.enemy?.name };
-        this.inputLocked = true;
-        this._clearCompactPhaseNotice();
-        AudioMgr.stopSectorAmbient?.();
-        ClassAbility.endCombat();
-        this._updateEncounterCoach();
-        const bestStore = window.__MVM_PROFILE_SCOPE__?.encounterResults;
-        let best;
-        if (shared) try {
-            best = JSON.parse(bestStore?.getItem(preset.id) || 'null');
-            if (win && betterEncounterResult(best, this._encounterResult)) {
-                best = { turns, hp };
-                bestStore?.setItem(preset.id, JSON.stringify(best));
-            }
-        } catch (_) { /* Still show the result if storage is unavailable. */ }
-
-        const dialog = document.createElement('dialog');
-        dialog.className = 'action-dialog encounter-panel';
-        dialog.setAttribute('aria-labelledby', 'encounter-result-title');
-        dialog.innerHTML = `<h2 id="encounter-result-title"></h2><p data-result-detail></p><p data-result-best></p>
-            <div class="encounter-panel-actions">
-                <button class="btn primary" data-result-retry>Play again</button>
-                <button class="btn secondary" data-result-share>Share result</button>
-                <button class="btn ghost" data-result-exit>Return to game</button>
-            </div>`;
-        dialog.querySelector('h2').textContent = win ? 'Objective cleared' : 'Objective missed';
-        dialog.querySelector('[data-result-detail]').textContent = shared
-            ? `${turns} ${turns === 1 ? 'turn' : 'turns'} played. ${hpLost} HP damage taken. ${win ? '' : preset.hint}`
-            : win ? (preset.id === 'hive-v1' ? 'The Hive restored its swarm. Check the summon forecast before spending attacks on drones.'
-                : 'You used Shield to wait out Reality Shift.') : preset.hint;
-        const record = dialog.querySelector('[data-result-best]');
-        record.hidden = !best;
-        if (best) record.textContent = `Personal best • ${best.turns} ${best.turns === 1 ? 'turn' : 'turns'} with ${best.hp} HP left`;
-        const actions = dialog.querySelector('[data-result-share]');
-        actions.hidden = !shared;
-        actions.onclick = () => Share.shareRun(this._encounterResult, {
-            url: Share.buildPlayUrl({ encounterId: preset.id }), returnFocus: actions
-        });
-        dialog.querySelector('[data-result-retry]').onclick = () => window.location.reload();
-        dialog.querySelector('[data-result-exit]').onclick = () => this._leaveEncounter();
-        dialog.addEventListener('cancel', event => { event.preventDefault(); this._leaveEncounter(); });
-        document.body.append(dialog);
-        dialog.showModal();
-        dialog.querySelector('[data-result-retry]').focus();
-    },
-
     _renderGauntletIntro(intro) {
         intro.removeAttribute('role');
         intro.removeAttribute('tabindex');
@@ -4056,7 +3717,6 @@ startQTE(type, x, y, callback, opts) {
     changeState(newState) {
         if (newState === STATE.MENU) {
             this._skipClassicPrologue = false;
-            if (this._encounterPreset) { this._leaveEncounter(); return; }
             if (this._sharedGauntletStarted) {
                 window.location.replace(new URL('./', window.location.href));
                 return;
@@ -4173,11 +3833,8 @@ startQTE(type, x, y, callback, opts) {
         }
 
         this.currentState = newState;
-        this._updateEncounterCoach();
-        document.body.classList.toggle('encounter-play', !!this._encounterPreset && newState === STATE.COMBAT);
         if (!document.hidden) AudioMgr.setSceneSuspended(false);
         this._updateBossCombatStatus();
-        window.MVMConsent?.refresh?.({ resetIdle: true });
         if ((prev === STATE.COMBAT || prev === STATE.TUTORIAL_COMBAT || prev === STATE.BREAKOUT)
             && newState !== STATE.COMBAT && newState !== STATE.TUTORIAL_COMBAT && newState !== STATE.BREAKOUT) {
             this._cancelQTE();
@@ -7042,12 +6699,6 @@ triggerPhaseGlitch() {
         if (DieActions.close()) return true;
         if (Share.closeFallback()) return true;
         if (ModuleExchangePanel.close()) return true;
-        const encounterDialog = document.querySelector('.encounter-panel[open]');
-        if (encounterDialog) {
-            if (this._encounterResult) this._leaveEncounter();
-            else encounterDialog.close();
-            return true;
-        }
         const cipherIntro = document.getElementById('cipher-intro');
         if (cipherIntro) {
             cipherIntro.remove();
@@ -11436,7 +11087,6 @@ triggerSystemCrash() {
                     if (key.startsWith('mvm_')) storage.removeItem(key);
                 }
             }
-            window.__MVM_PROFILE_SCOPE__?.encounterResults.clear();
         } catch (error) {
             this._resettingProgress = false;
             console.warn('Progress reset failed', error);
@@ -15006,7 +14656,6 @@ updateHexBreach(dt) {
 
 async startCombat(type, { eventTitle = null } = {}) {
         if (this.pendingReward) { this.changeState(STATE.REWARD); return; }
-        const preset = this._encounterPreset;
         if (!validRunRules(this._runRules)) this._captureRunRules();
         const entryData = this._serializeCampaignState();
         // Keep the entry scene inert until its first player hand is ready.
@@ -15098,8 +14747,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         const requestedEnemy = this._resumeEnemyName || node?.enemyName;
         const resumed = [...Object.values(BOSS_DATA), ...ENEMIES].find(item => item.name === requestedEnemy);
         this._resumeEnemyName = null;
-        if (preset) template = preset.enemy || BOSS_DATA[preset.sector];
-        else if (resumed && !!resumed.actionsPerTurn === isBoss) template = resumed;
+        if (resumed && !!resumed.actionsPerTurn === isBoss) template = resumed;
         else if (isBoss) {
             template = BOSS_DATA[spire?.boss || this.sector] || BOSS_DATA[1];
         } else {
@@ -15654,16 +15302,6 @@ async startCombat(type, { eventTitle = null } = {}) {
 
         this.enemy.currentHp = this.enemy.maxHp;
 
-        if (preset?.enemy) {
-            this.enemy.maxHp = this.enemy.currentHp = preset.enemy.hp;
-            this.enemy.baseDmg = preset.enemy.dmg;
-            this.enemy.shield = preset.enemy.shield;
-        } else if (preset?.id === 'hive-v1') {
-            this._encounterLeadDrone = this.enemy.minions[0];
-            this._encounterLeadDrone.maxHp = this._encounterLeadDrone.currentHp = 8;
-            for (const drone of this.enemy.minions) drone.dmg = 1;
-        }
-
         // Entropy: -20% enemy starting HP (applied AFTER ascension/sector scaling, before glitch mods).
         if (this.player && this.player.hasRelic('c_entropy')) {
             this.enemy.maxHp = Math.max(1, Math.floor(this.enemy.maxHp * 0.8));
@@ -15845,7 +15483,7 @@ async startCombat(type, { eventTitle = null } = {}) {
              });
         }
 
-        if (isBoss && this.enemy.name === 'THE PANOPTICON' && !preset) {
+        if (isBoss && this.enemy.name === 'THE PANOPTICON') {
              const m1 = new Minion(0, 0, 1, false, 3);
              const m2 = new Minion(0, 0, 2, false, 3);
              this.enemy.minions.push(m1, m2);
@@ -15876,7 +15514,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         // Class briefing — fires ONCE per class, AFTER the combat scene is
         // fully up so it doesn't overlay the sector map. Skipped during the
         // scripted tutorial combat.
-        if (!preset && this.currentState === STATE.COMBAT && this.player && this.player.classId) {
+        if (this.currentState === STATE.COMBAT && this.player && this.player.classId) {
             try { await ClassBriefing.show(this.player.classId); } catch (e) { /* swallow */ }
             if (!entryCurrent()) return;
         }
@@ -15889,7 +15527,7 @@ async startCombat(type, { eventTitle = null } = {}) {
             if (!entryCurrent()) return;
         }
 
-        if (isBoss && !preset) {
+        if (isBoss) {
             // Cinematic post-slate punch — slow-mo + zoom + screen flash
             // + audio sting + shake. The boss name + subtitle are NOT
             // re-shown here: that used to fire showPhaseBanner('boss')
@@ -15920,10 +15558,10 @@ async startCombat(type, { eventTitle = null } = {}) {
         // boss path. Non-boss combats (no slate) keep the snappy 500ms
         // pre-turn beat. The user reported the PLAYER PHASE banner
         // landing on top of the slate's title — this is the gap fix.
-        await this.sleep(isBoss && !preset ? 2050 : 500);
+        await this.sleep(isBoss ? 2050 : 500);
         if (!entryCurrent()) return;
 
-        if (!preset) this.enemy.decideTurn();
+        this.enemy.decideTurn();
         ClassAbility.startCombat();
         // Stamp the moment we hand control to the player so endTurn can
         // reject rogue calls during the combat-entry hand-off. Mobile taps
@@ -16834,7 +16472,7 @@ async startTurn() {
              // v1.8.3 — sweep up any 0-HP enemy minions before the boss
              // picks intents, so corpses can't be targeted as if alive.
              this._cullEnemyMinions();
-             if (!this._setEncounterIntent()) this.enemy.decideTurn();
+             this.enemy.decideTurn();
         }
         // Sector 0 Breakout — enemy phase resolved, new turn beginning.
         // Fires beats keyed on `wait: 'enemy_turn'`.
@@ -16975,7 +16613,6 @@ async startTurn() {
         }
 
         this.inputLocked = false;
-        if (this._encounterPreset) this.rerolls = 0;
         this.rollDice(diceToRoll);
 
         const btnEnd = document.getElementById('btn-end-turn');
@@ -17779,14 +17416,6 @@ async startTurn() {
 
     rollDice(count) {
         this.dicePool = [];
-
-        const encounterHand = this._encounterPreset?.hands[this.turnCount - 1];
-        if (encounterHand) {
-            this.dicePool = encounterHand.map((type, id) => ({ type, id, used: false, selected: false }));
-            this._detectAndApplyCombos();
-            this.renderDiceUI();
-            return;
-        }
 
         // BREAKOUT RIGGING — Sector 0 prologue. Each room declares the
         // hand the player should see (`Breakout.forcedHand()`); we deal
@@ -18938,10 +18567,6 @@ async startTurn() {
 
         TooltipMgr.hide();
         die.used = true;
-        if (this._encounterPreset?.id === 'archivist-v1' && this.player.hasEffect('reality_shift')) {
-            if (this._dieSlot(die.type) === 'defend' && target === this.player) this._encounterShielded = true;
-            else this._encounterUnsafePlay = true;
-        }
         // Day 4 — turn digest "DICE N" counter.
         try { CombatStats.recordDieUsed(); } catch (_) {}
         this.haptic('die_use');
@@ -19061,12 +18686,7 @@ async startTurn() {
                     }
                 }
 
-                // v1.9.34 — fire the IMPACT burst at the damage tick.
-                // The aim-phase telegraph (aim_X) was already played by
-                // _fireAlignedQteVFX during the QTE active phase, growing
-                // as the ring closed. This impact_X fires NOW so the
-                // visual burst and the damage number land on the same
-                // frame — no flying projectile in between.
+                // Queue the impact with this action's settled result.
                 const _impactVfxByClass = {
                     tactician:    'impact_pawn_volley',
                     arcanist:     'impact_glyph_weave',
@@ -19076,17 +18696,7 @@ async startTurn() {
                     summoner:     'impact_verdant_lash'
                 };
                 const _vfxKey = _impactVfxByClass[this.player.classId] || (isUpgraded ? 'blade_storm' : 'slash_heavy');
-                // Sentinel value '__aim_only__' is set by the aligned-VFX
-                // system when only the aim was fired — the impact MUST
-                // play, so we clear the flag and trigger normally. If
-                // some other path already fired the impact (legacy code)
-                // the key will match and we skip the duplicate.
-                if (this._alignedAttackVfxFired === _vfxKey) {
-                    this._alignedAttackVfxFired = null;
-                } else {
-                    this._alignedAttackVfxFired = null;
-                    this.triggerVFX(_vfxKey, this.player, finalEnemy, null, { upgraded: isUpgraded });
-                }
+                this.triggerVFX(_vfxKey, this.player, finalEnemy, null, { upgraded: isUpgraded });
                 if (!isUpgraded) AudioMgr.playSound('attack');
                 // A committed Double Strike keeps its second visual even
                 // when the first logical hit is lethal.
@@ -19658,13 +19268,7 @@ async startTurn() {
                 }
             }
             else if (type === 'EARTHQUAKE') {
-                // The QTE may already have shown its aiming rings. Apply
-                // the complete AoE now; any remaining rings are cosmetic.
-                if (this._alignedAttackVfxFired === 'earthquake') {
-                    this._alignedAttackVfxFired = null;
-                } else {
-                    this.triggerVFX('earthquake', this.player, this.enemy);
-                }
+                this.triggerVFX('earthquake', this.player, this.enemy);
                 {
                     const targets = [this.enemy, ...this._enemyMinions()];
                     let deadEnemy = false;
@@ -19712,7 +19316,6 @@ async startTurn() {
                     };
                     // Resolve this hit now. The queued meteor carries no
                     // damage callback when its settled result is presented.
-                    this._alignedAttackVfxFired = null;
                     this.triggerVFX('orbital_strike', this.player, finalEnemy, onMeteorHit);
                 }
 
@@ -19829,21 +19432,8 @@ async startTurn() {
                  });
                  return;
              }
-             // Build the aligned-VFX bundle so the actual attack animation
-             // plays DURING the QTE active phase. The QTE shrink time is
-             // tuned to the VFX's natural impact time so the ring crosses
-             // its perfect window at the exact moment the VFX lands —
-             // tap-on-impact instead of an abstract ring + a separate
-             // post-QTE meteor.
-             const _alignVfx = this._resolveAttackVfx(type, isUpgraded);
              this.startQTE('ATTACK', finalEnemy.x, finalEnemy.y, executeAction, {
-                 alignedVFX: _alignVfx ? {
-                     vfxType: _alignVfx.vfxType,
-                     impactMs: _alignVfx.impactMs,
-                     source: this.player,
-                     target: finalEnemy,
-                     vfxOpts: _alignVfx.vfxOpts || {}
-                 } : null
+                 timingMs: this._attackTimingMs(type)
              });
              return;
         }
@@ -19851,12 +19441,6 @@ async startTurn() {
         executeAction();
     },
 
-    // Map an attack die type → the VFX that will fire on impact + a
-    // best-effort impact time so the QTE active phase can be lined up
-    // with the visual. Returning null means "no aligned VFX, use the
-    // default QTE timing". Each entry is the BASE attack visual; the
-    // executeAction branches re-trigger VFX for damage application,
-    // suppressed via _alignedVfxFired below.
     // v1.9.35 — shared Tesseract Prime fragment spawn factory. Used by
     // the boss spawn site AND by the BossMinionRoster resummon rule so
     // both paths produce orbs with identical stats / flags / pacifist
@@ -19892,47 +19476,11 @@ async startTurn() {
         });
     },
 
-    _resolveAttackVfx(type, isUpgraded) {
-        // Class-specific basic attack VFX (set 1-1 with classes).
-        // v1.9.34 — split into aimVfxType (the per-class CHARGE that plays
-        // during the QTE active phase, growing as the ring closes) and
-        // impactVfxType (the BURST at the target on the damage tick).
-        // The legacy `vfxType` field stays as the impact alias so any
-        // caller that still reads it gets the on-impact visual.
-        const cls = this.player && this.player.classId;
-        const _classVfx = {
-            tactician:    { aim: 'aim_pawn_volley',   impact: 'impact_pawn_volley',   impactMs: 380 },
-            arcanist:     { aim: 'aim_glyph_weave',   impact: 'impact_glyph_weave',   impactMs: 460 },
-            bloodstalker: { aim: 'aim_sanguine_bite', impact: 'impact_sanguine_bite', impactMs: 320 },
-            annihilator:  { aim: 'aim_overdrive',     impact: 'impact_overdrive',     impactMs: 420 },
-            sentinel:     { aim: 'aim_bulwark_bash',  impact: 'impact_bulwark_bash',  impactMs: 340 },
-            summoner:     { aim: 'aim_verdant_lash',  impact: 'impact_verdant_lash',  impactMs: 400 }
-        };
-        if (this._dieSlot(type) === 'attack' && cls && _classVfx[cls]) {
-            const v = _classVfx[cls];
-            return {
-                vfxType: v.impact,
-                aimVfxType: v.aim,
-                impactVfxType: v.impact,
-                impactMs: v.impactMs,
-                vfxOpts: { upgraded: isUpgraded }
-            };
-        }
-        // Skill dice — these already have telegraph + travel choreographed
-        // in their existing single-stage VFX, so they keep the legacy path.
-        if (type === 'METEOR')     return { vfxType: 'orbital_strike', impactMs: 620 };
-        if (type === 'EARTHQUAKE') return { vfxType: 'earthquake',     impactMs: 480 };
-        // Default fallback for non-class attack dice — generic aim laser
-        // during QTE then a single slash at impact tick.
-        if (this._dieSlot(type) === 'attack') {
-            return {
-                vfxType: isUpgraded ? 'blade_storm' : 'slash_heavy',
-                aimVfxType: 'aim_laser',
-                impactVfxType: isUpgraded ? 'blade_storm' : 'slash_heavy',
-                impactMs: 380
-            };
-        }
-        return null;
+    _attackTimingMs(type) {
+        if (type === 'METEOR') return 620;
+        if (type === 'EARTHQUAKE') return 480;
+        if (this._dieSlot(type) !== 'attack') return undefined;
+        return this.player?.classId === 'arcanist' ? 460 : 450;
     },
 
     // Route each class's signature strike to a unique on-canvas animation.
@@ -20208,7 +19756,7 @@ async startTurn() {
     },
 
     rerollDice() {
-        if (this._encounterPreset || DieActions.dialog) return;
+        if (DieActions.dialog) return;
         if (this.inputLocked || this._endTurnRunning || this.qte?.active
             || this._combatActionDepth > 0 || this.paused || document.hidden) return;
         if (this._stagedOnboarding && (this._rerollTimeout != null || this._isCombatHelpOpen())) return;
@@ -20856,35 +20404,7 @@ triggerVFX(type, source, target, onHitCallback = null, opts = {}) {
                 if (onHitCallback) onHitCallback();
             }, 240);
         }
-        // ============================================================
-        // v1.9.34 — IMPACT-SYNCED ATTACK CHAIN
-        //
-        // Per-class attacks now split into two halves:
-        //   aim_X      — charge animation during the QTE active phase.
-        //                Grows + brightens as the ring closes. No travel,
-        //                no damage. Auto-expires when the QTE clears.
-        //   impact_X   — burst at the target on the damage tick. No
-        //                wind-up, no travel. Damage and visual coincide.
-        //
-        // The aim effects all read Game.qte to drive their growth via
-        // the cubic ramp `1 - (qte.life / qte.maxLife) ** 0.6` so the
-        // charge is mostly built in the last third of the QTE.
-        // ============================================================
-
         // ──── TACTICIAN ────
-        else if (type === 'aim_pawn_volley') {
-            // Three cyan dart silhouettes orbit the player. Lock-on
-            // laser snaps to the target in the final 30% of the QTE.
-            const sx = source ? source.x : x, sy = source ? source.y : y;
-            const tx = target ? target.x : x, ty = target ? target.y : y;
-            this.effects.push({
-                type: 'aim_pawn_volley',
-                sx, sy, tx, ty,
-                qteId: opts && opts.qteId,
-                life: 600, maxLife: 600,
-                color: '#00f3ff'
-            });
-        }
         else if (type === 'impact_pawn_volley') {
             const tx = target ? target.x : x, ty = target ? target.y : y;
             const lowTier = (typeof Perf !== 'undefined' && Perf.tier === 'low');
@@ -20910,17 +20430,6 @@ triggerVFX(type, source, target, onHitCallback = null, opts = {}) {
         }
 
         // ──── SENTINEL ────
-        else if (type === 'aim_bulwark_bash') {
-            const sx = source ? source.x : x, sy = source ? source.y : y;
-            const tx = target ? target.x : x, ty = target ? target.y : y;
-            this.effects.push({
-                type: 'aim_bulwark_bash',
-                sx, sy, tx, ty,
-                qteId: opts && opts.qteId,
-                life: 600, maxLife: 600,
-                color: '#ffffff'
-            });
-        }
         else if (type === 'impact_bulwark_bash') {
             const tx = target ? target.x : x, ty = target ? target.y : y;
             const lowTier = (typeof Perf !== 'undefined' && Perf.tier === 'low');
@@ -20951,19 +20460,6 @@ triggerVFX(type, source, target, onHitCallback = null, opts = {}) {
         }
 
         // ──── ANNIHILATOR ────
-        else if (type === 'aim_overdrive') {
-            const sx = source ? source.x : x, sy = source ? source.y : y;
-            const tx = target ? target.x : x, ty = target ? target.y : y;
-            this.effects.push({
-                type: 'aim_overdrive',
-                sx, sy, tx, ty,
-                qteId: opts && opts.qteId,
-                life: 600, maxLife: 600,
-                color: '#ff8800'
-            });
-            // Audio stinger — rising plasma hum
-            AudioMgr.playSound('siren', { playbackRate: 0.9, volume: 0.4, duration: 0.4 });
-        }
         else if (type === 'impact_overdrive') {
             const tx = target ? target.x : x, ty = target ? target.y : y;
             const lowTier = (typeof Perf !== 'undefined' && Perf.tier === 'low');
@@ -20981,16 +20477,6 @@ triggerVFX(type, source, target, onHitCallback = null, opts = {}) {
         }
 
         // ──── BLOODSTALKER ────
-        else if (type === 'aim_sanguine_bite') {
-            const tx = target ? target.x : x, ty = target ? target.y : y;
-            this.effects.push({
-                type: 'aim_sanguine_bite',
-                x: tx, y: ty,
-                qteId: opts && opts.qteId,
-                life: 600, maxLife: 600,
-                color: '#ff0044'
-            });
-        }
         else if (type === 'impact_sanguine_bite') {
             const tx = target ? target.x : x, ty = target ? target.y : y;
             const lowTier = (typeof Perf !== 'undefined' && Perf.tier === 'low');
@@ -21044,22 +20530,6 @@ triggerVFX(type, source, target, onHitCallback = null, opts = {}) {
         }
 
         // ──── ARCANIST ────
-        else if (type === 'aim_glyph_weave') {
-            const tx = target ? target.x : x, ty = target ? target.y : y;
-            const color = opts && opts.upgraded ? COLORS.GOLD : COLORS.PURPLE;
-            // Three glyphs orbit the target, synced to the QTE
-            for (let i = 0; i < 3; i++) {
-                this.effects.push({
-                    type: 'arcane_glyph_orbit',
-                    cx: tx, cy: ty,
-                    offsetAngle: (i / 3) * Math.PI * 2,
-                    radius: 70,
-                    qteId: opts && opts.qteId,
-                    life: 600, maxLife: 600,
-                    color: color
-                });
-            }
-        }
         else if (type === 'impact_glyph_weave') {
             const tx = target ? target.x : x, ty = target ? target.y : y;
             const color = opts && opts.upgraded ? COLORS.GOLD : COLORS.PURPLE;
@@ -21074,16 +20544,6 @@ triggerVFX(type, source, target, onHitCallback = null, opts = {}) {
         }
 
         // ──── DRUID / SUMMONER ────
-        else if (type === 'aim_verdant_lash') {
-            const tx = target ? target.x : x, ty = target ? target.y : y;
-            this.effects.push({
-                type: 'aim_verdant_lash',
-                x: tx, y: ty,
-                qteId: opts && opts.qteId,
-                life: 600, maxLife: 600,
-                color: '#7fff00'
-            });
-        }
         else if (type === 'impact_verdant_lash') {
             const sx = source ? source.x : x, sy = source ? source.y : y;
             const tx = target ? target.x : x, ty = target ? target.y : y;
@@ -21106,18 +20566,6 @@ triggerVFX(type, source, target, onHitCallback = null, opts = {}) {
             if (onHitCallback) onHitCallback();
         }
 
-        // ──── GENERIC FALLBACK aim laser ────
-        else if (type === 'aim_laser') {
-            const sx = source ? source.x : x, sy = source ? source.y : y;
-            const tx = target ? target.x : x, ty = target ? target.y : y;
-            this.effects.push({
-                type: 'aim_laser',
-                sx, sy, tx, ty,
-                qteId: opts && opts.qteId,
-                life: 600, maxLife: 600,
-                color: '#ffffff'
-            });
-        }
         else if (type === 'slash' || type === 'slash_heavy') {
             const heavy = (type === 'slash_heavy');
             // Anticipation flash on the player, then the slash lands after 180ms.
@@ -22574,26 +22022,9 @@ drawEffects() {
 
             // --- ARCANE GLYPH ORBIT (Arcanist glyphs that rotate AND lerp inward) ---
             if (e.type === 'arcane_glyph_orbit') {
-                // v1.9.34 — when bound to a QTE (qteId set) the progress
-                // is driven by the live QTE, not a fixed lifetime. Auto-
-                // expire when the QTE clears or a new one starts.
-                if (e.qteId !== undefined) {
-                    if (!this.qte || !this.qte.active || this.qte.id !== e.qteId) {
-                        this.effects.splice(i, 1); continue;
-                    }
-                }
                 e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
-                let p;
-                if (e.qteId !== undefined) {
-                    // QTE-driven: progress from the live QTE life so the
-                    // glyph collapses in the LAST 30% of the QTE.
-                    const qLife = this.qte.life;
-                    const qMax  = this.qte.maxLife || 60;
-                    p = Math.min(1, 1 - qLife / qMax);
-                } else {
-                    p = 1 - (e.life / e.maxLife);
-                }
+                const p = 1 - (e.life / e.maxLife);
                 const orbitAng = e.offsetAngle + p * Math.PI * 1.5;
                 // Collapse-inward only in the final 30% of progress
                 const collapseT = Math.max(0, (p - 0.7) / 0.3);
@@ -22624,249 +22055,6 @@ drawEffects() {
                 ctx.restore();
                 continue;
             }
-
-            // --- AIM_LASER (generic charge laser fallback) ---
-            if (e.type === 'aim_laser') {
-                if (!this.qte || !this.qte.active || this.qte.id !== e.qteId) {
-                    this.effects.splice(i, 1); continue;
-                }
-                const qLife = this.qte.life, qMax = this.qte.maxLife || 60;
-                const p = Math.min(1, 1 - qLife / qMax);
-                const grow = Math.pow(p, 0.6);
-                ctx.save();
-                ctx.shadowColor = e.color;
-                ctx.shadowBlur = 12;
-                ctx.strokeStyle = e.color;
-                ctx.lineWidth = 1 + 1.5 * grow;
-                ctx.globalAlpha = 0.4 + 0.5 * grow;
-                ctx.beginPath();
-                ctx.moveTo(e.sx, e.sy);
-                ctx.lineTo(e.tx, e.ty);
-                ctx.stroke();
-                // Target reticle that brightens with charge
-                ctx.lineWidth = 1.5;
-                ctx.globalAlpha = 0.5 + 0.4 * grow;
-                ctx.beginPath();
-                ctx.arc(e.tx, e.ty, 28 - 12 * grow, 0, Math.PI * 2);
-                ctx.stroke();
-                ctx.restore();
-                continue;
-            }
-
-            // --- AIM_PAWN_VOLLEY (Tactician charge: 3 darts orbit player + lock-on laser at end) ---
-            if (e.type === 'aim_pawn_volley') {
-                if (!this.qte || !this.qte.active || this.qte.id !== e.qteId) {
-                    this.effects.splice(i, 1); continue;
-                }
-                const qLife = this.qte.life, qMax = this.qte.maxLife || 60;
-                const p = Math.min(1, 1 - qLife / qMax);
-                const grow = Math.pow(p, 0.6);
-                ctx.save();
-                ctx.shadowColor = e.color;
-                ctx.shadowBlur = 16;
-                // Three orbiting darts at the player position
-                for (let k = 0; k < 3; k++) {
-                    const ang = (k / 3) * Math.PI * 2 + p * Math.PI * 4;
-                    const r = 36 + 12 * grow;
-                    const dx = e.sx + Math.cos(ang) * r;
-                    const dy = e.sy + Math.sin(ang) * r;
-                    ctx.save();
-                    ctx.translate(dx, dy);
-                    ctx.rotate(ang + Math.PI / 2);
-                    ctx.fillStyle = e.color;
-                    ctx.globalAlpha = 0.4 + 0.5 * grow;
-                    // Dart silhouette — thin elongated triangle
-                    const sz = 6 + 4 * grow;
-                    ctx.beginPath();
-                    ctx.moveTo(0, -sz);
-                    ctx.lineTo(sz * 0.4, sz);
-                    ctx.lineTo(-sz * 0.4, sz);
-                    ctx.closePath();
-                    ctx.fill();
-                    ctx.restore();
-                }
-                // Lock-on laser snaps in during the final 30%
-                if (p > 0.7) {
-                    const lockGrow = (p - 0.7) / 0.3;
-                    ctx.strokeStyle = e.color;
-                    ctx.lineWidth = 1 + lockGrow * 2;
-                    ctx.globalAlpha = lockGrow * 0.85;
-                    ctx.beginPath();
-                    ctx.moveTo(e.sx, e.sy);
-                    ctx.lineTo(e.tx, e.ty);
-                    ctx.stroke();
-                }
-                ctx.restore();
-                continue;
-            }
-
-            // --- AIM_BULWARK_BASH (Sentinel charge: 6 fragments pull inward to a hex shield) ---
-            if (e.type === 'aim_bulwark_bash') {
-                if (!this.qte || !this.qte.active || this.qte.id !== e.qteId) {
-                    this.effects.splice(i, 1); continue;
-                }
-                const qLife = this.qte.life, qMax = this.qte.maxLife || 60;
-                const p = Math.min(1, 1 - qLife / qMax);
-                const grow = Math.pow(p, 0.6);
-                ctx.save();
-                ctx.translate(e.sx, e.sy);
-                ctx.shadowColor = e.color;
-                ctx.shadowBlur = 18;
-                // Six fragments pulling inward from start radius 80 -> 30
-                const fragR = 80 - 50 * grow;
-                ctx.strokeStyle = e.color;
-                ctx.lineWidth = 2;
-                ctx.globalAlpha = 0.55 + 0.35 * grow;
-                for (let k = 0; k < 6; k++) {
-                    const ang = (k / 6) * Math.PI * 2 + p * 2;
-                    const fx = Math.cos(ang) * fragR;
-                    const fy = Math.sin(ang) * fragR;
-                    ctx.beginPath();
-                    ctx.moveTo(fx - 6, fy);
-                    ctx.lineTo(fx, fy - 6);
-                    ctx.lineTo(fx + 6, fy);
-                    ctx.lineTo(fx, fy + 6);
-                    ctx.closePath();
-                    ctx.stroke();
-                }
-                // Central hex shield growing as fragments converge
-                ctx.lineWidth = 2 + 2 * grow;
-                ctx.globalAlpha = 0.5 + 0.4 * grow;
-                ctx.beginPath();
-                const hexR = 18 + 18 * grow;
-                for (let k = 0; k < 6; k++) {
-                    const angH = (Math.PI / 3) * k + p * 1.5;
-                    const hx = hexR * Math.cos(angH);
-                    const hy = hexR * Math.sin(angH);
-                    if (k === 0) ctx.moveTo(hx, hy); else ctx.lineTo(hx, hy);
-                }
-                ctx.closePath();
-                ctx.stroke();
-                ctx.restore();
-                continue;
-            }
-
-            // --- AIM_OVERDRIVE (Annihilator charge: plasma core swells at player) ---
-            if (e.type === 'aim_overdrive') {
-                if (!this.qte || !this.qte.active || this.qte.id !== e.qteId) {
-                    this.effects.splice(i, 1); continue;
-                }
-                const qLife = this.qte.life, qMax = this.qte.maxLife || 60;
-                const p = Math.min(1, 1 - qLife / qMax);
-                const grow = Math.pow(p, 0.6);
-                ctx.save();
-                ctx.translate(e.sx, e.sy);
-                ctx.shadowColor = e.color;
-                ctx.shadowBlur = 32;
-                // Outer halo with sin-pulse breathing
-                const pulse = 0.5 + 0.5 * Math.sin(p * Math.PI * 8);
-                ctx.fillStyle = e.color;
-                ctx.globalAlpha = (0.25 + 0.35 * grow) * (0.7 + 0.3 * pulse);
-                ctx.beginPath();
-                ctx.arc(0, 0, 30 + 30 * grow, 0, Math.PI * 2);
-                ctx.fill();
-                // Plasma core — orange to white-hot in final 30%
-                const coreColor = (p > 0.7) ? '#ffffff' : e.color;
-                ctx.fillStyle = coreColor;
-                ctx.globalAlpha = 0.7 + 0.3 * grow;
-                ctx.beginPath();
-                ctx.arc(0, 0, 8 + 16 * grow, 0, Math.PI * 2);
-                ctx.fill();
-                // Ember spit — small dots radiating outward
-                ctx.fillStyle = '#ffaa44';
-                ctx.globalAlpha = 0.6;
-                for (let k = 0; k < 4; k++) {
-                    const ang = (k / 4) * Math.PI * 2 + p * 8;
-                    const er = 18 + 32 * grow + Math.sin(p * 12 + k) * 6;
-                    ctx.beginPath();
-                    ctx.arc(Math.cos(ang) * er, Math.sin(ang) * er, 2 + 1.5 * grow, 0, Math.PI * 2);
-                    ctx.fill();
-                }
-                ctx.restore();
-                continue;
-            }
-
-            // --- AIM_SANGUINE_BITE (Bloodstalker charge: red sigil + tendril pips at target) ---
-            if (e.type === 'aim_sanguine_bite') {
-                if (!this.qte || !this.qte.active || this.qte.id !== e.qteId) {
-                    this.effects.splice(i, 1); continue;
-                }
-                const qLife = this.qte.life, qMax = this.qte.maxLife || 60;
-                const p = Math.min(1, 1 - qLife / qMax);
-                const grow = Math.pow(p, 0.6);
-                ctx.save();
-                ctx.translate(e.x, e.y);
-                ctx.shadowColor = e.color;
-                ctx.shadowBlur = 22;
-                // Outer sigil ring growing at target
-                const ringR = 90 * grow;
-                ctx.strokeStyle = e.color;
-                ctx.lineWidth = 3;
-                ctx.globalAlpha = 0.4 + 0.4 * grow;
-                ctx.beginPath();
-                ctx.arc(0, 0, ringR, 0, Math.PI * 2);
-                ctx.stroke();
-                // Six tendril pips reaching inward from the perimeter
-                ctx.lineWidth = 2 + 1.5 * grow;
-                for (let k = 0; k < 6; k++) {
-                    const ang = (k / 6) * Math.PI * 2 + p * 0.5;
-                    const tipR = ringR * (1 - grow * 0.7);
-                    const baseR = ringR;
-                    ctx.globalAlpha = 0.5 + 0.4 * grow;
-                    ctx.beginPath();
-                    ctx.moveTo(Math.cos(ang) * baseR, Math.sin(ang) * baseR);
-                    ctx.lineTo(Math.cos(ang) * tipR, Math.sin(ang) * tipR);
-                    ctx.stroke();
-                }
-                ctx.restore();
-                continue;
-            }
-
-            // --- AIM_VERDANT_LASH (Druid charge: storm clouds above target with crackles) ---
-            if (e.type === 'aim_verdant_lash') {
-                if (!this.qte || !this.qte.active || this.qte.id !== e.qteId) {
-                    this.effects.splice(i, 1); continue;
-                }
-                const qLife = this.qte.life, qMax = this.qte.maxLife || 60;
-                const p = Math.min(1, 1 - qLife / qMax);
-                const grow = Math.pow(p, 0.6);
-                ctx.save();
-                ctx.translate(e.x, e.y - 220);
-                ctx.shadowColor = e.color;
-                ctx.shadowBlur = 18;
-                // Three storm clouds growing 0 -> 80px wide
-                ctx.fillStyle = e.color;
-                ctx.globalAlpha = 0.3 + 0.3 * grow;
-                const cloudW = 80 * grow;
-                const cloudH = 30 * grow;
-                for (let k = -1; k <= 1; k++) {
-                    ctx.beginPath();
-                    ctx.ellipse(k * 50, k * 8, cloudW * 0.6, cloudH * 0.7, 0, 0, Math.PI * 2);
-                    ctx.fill();
-                }
-                // Crackles arcing between clouds — brighter and more frequent as charge grows
-                const crackleN = Math.floor(2 + 4 * grow);
-                ctx.strokeStyle = '#ccffcc';
-                ctx.lineWidth = 1 + grow;
-                ctx.globalAlpha = 0.7 * grow;
-                for (let k = 0; k < crackleN; k++) {
-                    const a = -50 + Math.random() * 100;
-                    const b =  50 - Math.random() * 100;
-                    const seg = 4;
-                    ctx.beginPath();
-                    ctx.moveTo(a, 0);
-                    for (let s = 1; s <= seg; s++) {
-                        const t = s / seg;
-                        const cx = a + (b - a) * t + (Math.random() - 0.5) * 10;
-                        const cy = (Math.random() - 0.5) * 8;
-                        ctx.lineTo(cx, cy);
-                    }
-                    ctx.stroke();
-                }
-                ctx.restore();
-                continue;
-            }
-
 
             // --- ANALYSE SWEEP (Panopticon's surveillance beam rotating across the field) ---
             if (e.type === 'analyse_sweep') {
@@ -24662,12 +23850,6 @@ drawEffects() {
         feedback.completed = true;
         feedback.damageTaken = Math.max(0,
             (this.runStats?.damageTaken ?? this.turnStats?.dmgTaken ?? 0) - feedback.damageTakenAtStart);
-        if (this._encounterPreset && this.turnCount >= this._encounterPreset.maxTurns) {
-            const cleared = this._encounterPreset.id === 'hive-v1' ? this._encounterLeadDrone?.currentHp <= 0
-                : this._encounterPreset.id === 'archivist-v1' && this._encounterShielded && !this._encounterUnsafePlay;
-            this._finishEncounterAttempt(cleared);
-            return;
-        }
         this.startTurn();
       } catch (err) {
         this._recoverFromCombatError('endTurn', err, false);
@@ -24723,10 +23905,6 @@ drawEffects() {
         // outer turn loop's post-phase win check (endTurn ~line 9892) would
         // re-enter here and crash on `this.enemy.isBoss`. Bail cleanly.
         if (!this.enemy) return;
-        if (this._encounterPreset) {
-            this._finishEncounterAttempt(this._encounterRoute.shared);
-            return;
-        }
         // Reentrance guard: multiple player-minion darts, reflect damage, or
         // the post-phase win check can all fire winCombat() concurrently. The
         // first call is paused on an await (slow-mo, dissolve) when the second
@@ -25969,7 +25147,6 @@ drawEffects() {
 
     gameOver() {
         if (this._combatActionDepth > 0) return;
-        if (this._encounterPreset) { this._finishEncounterAttempt(false); return; }
         if (this._revivePending && this._revivePending.gen === this._combatGen
             && this._revivePending.player === this.player && this.player?.currentHp > 0) return;
         // BREAKOUT death-shield. Sector 0 rooms must never end the run;
@@ -26237,15 +25414,9 @@ drawEffects() {
         const detail = screen.querySelector('#defeat-debrief-detail');
         const response = screen.querySelector('#defeat-debrief-response');
         const rules = screen.querySelector('#btn-defeat-quick-rules');
-        const drill = screen.querySelector('#btn-defeat-drill');
         if (detail) detail.textContent = lesson.detail;
         if (response) response.textContent = lesson.response;
         if (rules) rules.onclick = () => this._openGlossary(lesson.rules, rules);
-        if (drill) {
-            drill.classList.toggle('hidden', !lesson.drill || !this.startEncounterDrill);
-            drill.onclick = lesson.drill ? () => this.startEncounterDrill?.(lesson.drill) : null;
-        }
-
         // Ensure buttons are in retry-first order.
         const retryBtn = document.getElementById('btn-retry-class');
         const menuBtn  = document.getElementById('btn-menu');
@@ -26656,7 +25827,6 @@ drawEffects() {
     },
 
     saveAndReturn() {
-        if (this._encounterPreset) { this._leaveEncounter(); return true; }
         if (this._firstLaunchSession) {
             if (!this._firstLaunchReplay && this._saveFirstLaunchLesson() === false) return false;
             this._exitFirstLaunchTutorial?.();
@@ -26698,7 +25868,6 @@ drawEffects() {
     },
 
     abandonRun() {
-        if (this._encounterPreset) { this._leaveEncounter(); return true; }
         if (this._firstLaunchSession) return this.saveAndReturn();
         if (!this._isInActiveRun() && !this._readSaveRaw()) return false;
         if (!window.confirm('Abandon the saved campaign? Its checkpoint, modules and Fragments will be removed. Sparks and permanent upgrades remain.')) return false;

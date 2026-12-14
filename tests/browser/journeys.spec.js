@@ -65,7 +65,7 @@ test('fresh profile learns the first three campaign fights through touch control
     await playUntil(page, mapScreen, options);
     expect(await page.evaluate(id => Game.map.nodes.find(node => node.id === id)?.status, combatNode)).toBe('completed');
     await expect(page.locator('#analytics-consent-banner')).toBeHidden();
-    expect(await page.evaluate(() => window.MVMConsent.read())).toBeNull();
+    expect(await page.evaluate(() => window.MVMConsent.read())).toBe(true);
 
     const second = await playUntil(page, openingHand, options);
     expect(second.dice.filter(die => die.type === 'SIGNATURE')).toHaveLength(1);

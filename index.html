@@ -199,18 +199,6 @@
                 </section>
             </template>
 
-            <template id="encounter-intro-template">
-                <section class="onb-card encounter-panel">
-                    <h1 class="onb-title" data-encounter-title></h1>
-                    <p data-encounter-message></p>
-                    <div class="encounter-panel-actions">
-                        <button class="btn primary" type="button" data-encounter-start>Start encounter</button>
-                        <button class="btn secondary" type="button" data-encounter-share>Share challenge</button>
-                        <button class="btn ghost" type="button" data-encounter-exit>Return to game</button>
-                    </div>
-                </section>
-            </template>
-
             <!-- Tooltip -->
             <div id="tooltip" class="tooltip hidden"></div>
 
@@ -464,8 +452,6 @@
                     </div>
 
                     <button id="btn-gauntlet-preset" class="db-gauntlet-preset feature-locked-hidden" type="button">TACTICIAN GAUNTLET</button>
-                    <button id="btn-short-encounter" class="db-gauntlet-preset" type="button">HOLD THE LINE</button>
-                    <button id="btn-encounter-practice" class="db-gauntlet-preset" type="button">BOSS PRACTICE</button>
 
                     <!-- FOOTER — streak chip + version stamp. -->
                     <div class="db-footer">
@@ -792,10 +778,6 @@
                 <div class="bottom-controls">
                     <div id="dice-container"></div>
                 <div id="combat-action-announcement" class="visually-hidden" role="status" aria-atomic="true"></div>
-                <details id="encounter-coach" hidden>
-                    <summary>Objective</summary>
-                    <p></p>
-                </details>
                     
                     <div class="control-bar">
                         <!-- Reroll Button (Circular with Badge) -->
@@ -1105,7 +1087,6 @@
                     <p><strong>Try next time</strong> <span id="defeat-debrief-response"></span></p>
                     <div class="death-coach-actions">
                         <button id="btn-defeat-quick-rules" type="button">Quick Rules</button>
-                        <button id="btn-defeat-drill" class="hidden" type="button">Practise this fight</button>
                     </div>
                 </section>
                 <div class="currency-display neon-text-gold" style="margin-top: 20px;">Fragments: <span id="run-fragments">0</span></div>
@@ -1340,7 +1321,7 @@
                                 <button id="btn-export-analytics" class="btn-inline btn-dev">EXPORT</button>
                             </div>
                             <div class="setting-row">
-                                <label for="chk-local-diagnostics">Optional local diagnostics <span class="setting-hint">(stored on this device; nothing sent automatically)</span></label>
+                                <label for="chk-local-diagnostics">Local diagnostics <span class="setting-hint">(stored on this device)</span></label>
                                 <input type="checkbox" id="chk-local-diagnostics">
                             </div>
                             <div id="reset-progress-row" class="setting-row setting-action">

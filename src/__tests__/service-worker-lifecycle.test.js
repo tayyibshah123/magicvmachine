@@ -46,7 +46,7 @@ beforeEach(async () => {
     });
     reload = vi.fn();
     browserWindow = Object.assign(new EventTarget(), {
-        location: { reload }
+        location: { href: 'http://localhost/', reload }
     });
     vi.stubGlobal('window', browserWindow);
     vi.stubGlobal('navigator', { serviceWorker: workers });
@@ -223,82 +223,49 @@ describe('browser service-worker lifecycle', () => {
     });
 });
 
-describe('real analytics bootstrap consent', () => {
-    it('waits through callsign, training and the map before offering local diagnostics in the title menu', async () => {
+describe('real local diagnostics bootstrap', () => {
+    it('records a local session on first launch without a prompt or a navigation', async () => {
         localStorage.removeItem('mvm_analytics_consent');
-        const { Game } = await import('../game.js');
-        Game.currentState = 10;
-        const callsign = document.createElement('div');
-        callsign.id = 'onboarding-overlay';
-        document.body.appendChild(callsign);
         await loadBootstrap();
-        await vi.advanceTimersByTimeAsync(90000);
+        await vi.advanceTimersByTimeAsync(2000);
+        const { Analytics } = await import('../services/analytics.js');
+        expect(browserWindow.MVMConsent.read()).toBe(true);
         expect(document.getElementById('analytics-consent-banner')).toBeNull();
-        expect(localStorage.getItem('mvm_analytics_install')).toBeNull();
-        callsign.remove();
-        document.body.classList.add('breakout-active');
-        await vi.advanceTimersByTimeAsync(1000);
-        expect(document.getElementById('analytics-consent-banner')).toBeNull();
-        document.body.classList.remove('breakout-active');
-        Game.currentState = 2;
-        await vi.advanceTimersByTimeAsync(1500);
-        expect(document.getElementById('analytics-consent-banner')).toBeNull();
-        Game.currentState = 1;
-        await vi.advanceTimersByTimeAsync(1500);
-        expect(document.querySelector('.analytics-consent-text').textContent).toContain('Nothing is sent automatically');
-        expect(localStorage.getItem('mvm_analytics_install')).toBeNull();
+        expect(localStorage.getItem('mvm_analytics_consent')).toBeNull();
+        expect(localStorage.getItem('mvm_analytics_install')).toMatch(/^inst_/);
+        expect(sessionStorage.getItem('mvm_analytics_session')).toMatch(/^sess_/);
+        expect(Analytics.recent().map(event => event.name)).toEqual(['session_start']);
+        expect(reload).not.toHaveBeenCalled();
     });
 
-    it.each([null, 'denied'])('does not record or create an install identifier before consent %s', async consent => {
-        if (consent === null) localStorage.removeItem('mvm_analytics_consent');
-        else localStorage.setItem('mvm_analytics_consent', consent);
+    it('respects a decline recorded before launch and starts recording only after changing Settings', async () => {
+        localStorage.setItem('mvm_analytics_consent', 'denied');
         await loadBootstrap();
         const { Analytics } = await import('../services/analytics.js');
+        expect(browserWindow.MVMConsent.read()).toBe(false);
         expect(Analytics.recent()).toEqual([]);
         expect(localStorage.getItem('mvm_analytics_install')).toBeNull();
         expect(sessionStorage.getItem('mvm_analytics_session')).toBeNull();
-    });
 
-    it('enables later events only after Allow and persists a later decline', async () => {
-        localStorage.removeItem('mvm_analytics_consent');
-        await loadBootstrap();
-        const { Analytics } = await import('../services/analytics.js');
-        await vi.advanceTimersByTimeAsync(1500);
-        document.querySelector('[data-consent="granted"]').click();
+        browserWindow.MVMConsent.write(true);
         Analytics.emit('run_start', { class: 'tactician' });
         expect(Analytics.recent(1)[0].name).toBe('run_start');
         expect(localStorage.getItem('mvm_analytics_consent')).toBe('granted');
-        const before = Analytics.recent(500).length;
+        const before = Analytics.recent().length;
         browserWindow.MVMConsent.write(false);
         Analytics.emit('combat_start');
-        expect(Analytics.recent(500)).toHaveLength(before);
+        expect(Analytics.recent()).toHaveLength(before);
         expect(localStorage.getItem('mvm_analytics_consent')).toBe('denied');
     });
 
-    it('preserves explicit Settings consent writes while automatic banners are unsafe in combat', async () => {
-        localStorage.removeItem('mvm_analytics_consent');
-        const { Game } = await import('../game.js');
-        Game.currentState = 3;
-        await loadBootstrap();
-        await vi.advanceTimersByTimeAsync(2000);
-        expect(document.getElementById('analytics-consent-banner')).toBeNull();
-        browserWindow.MVMConsent.write(true);
-        expect(localStorage.getItem('mvm_analytics_consent')).toBe('granted');
-        expect(localStorage.getItem('mvm_analytics_install')).not.toBeNull();
-        browserWindow.MVMConsent.write(false);
-        expect(localStorage.getItem('mvm_analytics_consent')).toBe('denied');
-        expect(document.getElementById('analytics-consent-banner')).toBeNull();
-    });
-
-    it('starts one analytics session across repeated Allow and Decline choices', async () => {
+    it('starts one analytics session across repeated Settings toggles', async () => {
         localStorage.removeItem('mvm_analytics_consent');
         await loadBootstrap();
         const { Analytics } = await import('../services/analytics.js');
-        browserWindow.MVMConsent.write(true);
         const session = sessionStorage.getItem('mvm_analytics_session');
         browserWindow.MVMConsent.write(false);
         browserWindow.MVMConsent.write(true);
         expect(sessionStorage.getItem('mvm_analytics_session')).toBe(session);
-        expect(Analytics.recent(500).filter(event => event.name === 'session_start')).toHaveLength(1);
+        expect(Analytics.recent().filter(event => event.name === 'session_start')).toHaveLength(1);
     });
 });

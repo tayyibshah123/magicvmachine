@@ -136,11 +136,11 @@ describe('combat explanation UI', () => {
         expect(lesson.rules).toBe('status');
     });
 
-    it('leaves an unrecorded final hit unassigned and links the relevant drill', () => {
+    it('leaves an unrecorded final hit unassigned and offers the relevant boss advice', () => {
         const lesson = defeatDebrief({ killer: 'THE ARCHIVIST', enemyName: 'THE ARCHIVIST' });
         expect(lesson.detail).toContain('no recorded final hit');
         expect(lesson.detail).not.toContain('ARCHIVIST');
-        expect(lesson.drill).toBe('archivist');
+        expect(lesson.response).toContain('Hold healing and attacks during Reality Shift.');
     });
 });
 

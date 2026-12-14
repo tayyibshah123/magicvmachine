@@ -160,8 +160,8 @@ session re-discover them.
     its original scope and cache. Keep historical release refs intact.
 
 12. **Share links point to the current game.** Keep static preview metadata
-    aligned with the public play URLs. Versioned encounter links replay an
-    isolated attempt. Capture terminal run data before clearing currency,
+    aligned with the public play URLs. Retired encounter and drill links
+    open the campaign. Capture terminal run data before clearing currency,
     changing modes or consuming the achievement highlight.
 
 ---

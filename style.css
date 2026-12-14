@@ -7593,45 +7593,6 @@ body.perf-low      .map-node-abs.map-special-infested { animation: none; }
     cursor: default;
 }
 
-/* Optional diagnostics is an inline title menu choice. */
-.analytics-consent {
-    min-width: 0;
-    padding: 8px 10px;
-    background: linear-gradient(180deg, rgba(5, 0, 17, 0.95) 0%, rgba(0, 0, 0, 0.98) 100%);
-    border: 1px solid rgba(0, 243, 255, 0.35);
-    border-radius: 8px;
-    animation: firstLaunchFadeIn 180ms ease-out both;
-}
-.analytics-consent-inner {
-    max-width: 720px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-.analytics-consent-text {
-    margin: 0;
-    font-family: var(--font-main);
-    font-size: 0.88rem;
-    line-height: 1.35;
-    color: var(--text-muted);
-}
-.analytics-consent-text b { color: var(--neon-blue); }
-.analytics-consent-actions {
-    display: flex;
-    gap: 8px;
-    justify-content: stretch;
-}
-.analytics-consent-actions .btn {
-    flex: 1 1 0;
-    min-width: 0;
-    min-height: 44px;
-    width: auto;
-    margin: 0;
-    padding: 8px;
-    font-size: 0.82rem;
-}
-
 /* ============================================================
    HACK FABRICATOR MINIGAME — Maze-escape. Player moves a dot
    via the on-screen d-pad to reach the exit before the timer
@@ -16028,41 +15989,9 @@ body.perf-low      .go-cause.stutter { animation: none; }
     border: 1px solid #86a6b8;
     font: inherit;
 }
-.action-dialog [hidden], .encounter-panel [hidden], #encounter-coach[hidden] { display: none; }
-.encounter-panel-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .75rem; }
-.encounter-panel-actions .btn { flex: 1 1 auto; margin: 0; min-height: 44px; }
-.encounter-panel-actions form { display: flex; }
-.encounter-panel .onb-title { line-height: 1.25; }
-#intro-overlay .encounter-panel { width: min(90%, 420px); max-height: 88%; overflow: auto; }
+.action-dialog [hidden] { display: none; }
 .first-launch-select-instructions { display: none; }
 body.select-and-apply .first-launch-select-instructions { display: block; }
-#encounter-coach {
-    position: absolute;
-    z-index: 20;
-    top: 13%;
-    left: 50%;
-    transform: translateX(-50%);
-    width: max-content;
-    max-width: 90%;
-    border: 1px solid #6be1f7;
-    border-radius: .55rem;
-    background: #101725;
-    color: #ecf7ff;
-    pointer-events: auto;
-}
-#encounter-coach summary { min-height: 44px; padding: .65rem .8rem; cursor: pointer; }
-#encounter-coach p { margin: 0; padding: 0 .8rem .75rem; max-width: 29rem; }
-@media (max-width: 600px) {
-    #encounter-coach { top: 6px; max-width: calc(100% - 160px); }
-    #encounter-coach[open] {
-        top: auto;
-        bottom: calc(100% + 6px);
-        max-width: calc(100% - 22px);
-        max-height: min(230px, 30cqh);
-        overflow-y: auto;
-    }
-}
-body.encounter-play #btn-reroll { visibility: hidden; }
 #dice-container .die:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 #run-share-dialog .btn {
     display: inline-flex;

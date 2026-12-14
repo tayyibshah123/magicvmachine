@@ -58,7 +58,7 @@ export const DieActions = {
     open(game, die, source, pointerRelease) {
         if (this.dialog || !source || !available(game, die)) return false;
         const canPlay = !game._stagedOnboarding || Breakout.canUseDie(die);
-        const canKeep = !game._encounterPreset && game._canSelectDie(die);
+        const canKeep = game._canSelectDie(die);
         if (!canPlay && !canKeep) return false;
         const owner = { gen: game._combatGen, turn: game.turnCount, player: game.player, enemy: game.enemy };
         const current = () => available(game, die) && owner.gen === game._combatGen && owner.turn === game.turnCount

@@ -1,126 +1,81 @@
 import { test, expect } from './fixtures.js';
 import { readFile } from 'node:fs/promises';
+import { CAMPAIGN_SCHEMA_VERSION } from '../../src/services/save-sync.js';
+import { makeRunRules } from '../../src/services/run-rules.js';
 
-const start = '[data-encounter-start]';
-const result = '[aria-labelledby="encounter-result-title"]';
+const campaign = await readFile(new URL('./returning-save.json', import.meta.url), 'utf8');
+const savedRun = JSON.stringify({ ...JSON.parse(campaign), v: CAMPAIGN_SCHEMA_VERSION,
+  runRules: makeRunRules(), checkpoint: null, runStartedAt: 1760000000000 });
 
-async function openEncounter(page, path) {
-  await page.goto(path);
-  await page.locator(start).tap();
-  await page.waitForFunction(() => window.Game?.turnCount === 1 && !Game.inputLocked && Game.dicePool.length);
-}
-
-async function apply(page, slot, targetIndex = 0) {
-  await page.locator(`#dice-container [data-die-id="${slot}"]`).press('Enter');
-  const action = page.locator('#die-action-dialog');
-  await expect(action).toBeVisible();
-  await action.locator('select').selectOption({ index: targetIndex });
-  await action.getByRole('button', { name: 'Apply' }).tap();
-  await page.waitForFunction(() => !Game.qte?.active && !Game._combatActionDepth);
-}
-
-test('shared short encounter wins with real actions, saves a local best and keeps the campaign isolated', async ({ page }, info) => {
-  // This journey includes three combat turns, sharing, and three navigations.
-  test.setTimeout(90000);
-  await page.setViewportSize({ width: 360, height: 800 });
-  const campaign = await readFile(new URL('./returning-save.json', import.meta.url), 'utf8');
-  await page.addInitScript(campaign => {
-    if (!localStorage.getItem('mvm_encounter_test_seeded')) {
-      localStorage.setItem('mvm_encounter_test_seeded', '1');
-      localStorage.setItem('mvm_settings_v1', JSON.stringify({ autoQTE: true, selectAndApply: true, reducedMotion: true }));
-      localStorage.setItem('mvm_seen', '{"preserved":true}');
-      localStorage.setItem('mvm_save_v1__A', campaign);
-    }
-  }, campaign);
-  await page.goto('/?encounter=guard-line-v1');
-  await expect(page.getByRole('heading', { name: 'Hold the Line' })).toBeVisible();
-  const t = Date.now();
-  await page.locator(start).tap();
-  await page.waitForFunction(() => window.Game?.turnCount === 1 && !Game.inputLocked && Game.dicePool.length);
-  expect(Date.now() - t).toBeLessThan(15000);
-  await expect(page.locator('#encounter-coach')).toBeVisible();
-  expect(await page.evaluate(() => Game.dicePool.map(die => die.type))).toEqual(['TAC_DEFEND', 'TAC_ATTACK', 'TAC_ATTACK']);
-
-  await page.locator('#dice-container [data-die-id="0"]').tap();
-  const action = page.locator('#die-action-dialog');
-  await expect(action).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(action).toHaveCount(0);
-  expect(await page.evaluate(() => Game.dicePool[0].used)).toBe(false);
-  await apply(page, 0);
-  await apply(page, 1);
-  if (!(await page.locator(result).isVisible())) await apply(page, 2);
-  if (!(await page.locator(result).isVisible())) {
-    await page.waitForTimeout(500);
-    await page.locator('#btn-end-turn').tap();
-    await page.waitForFunction(() => Game.turnCount === 2 && !Game._endTurnRunning && !Game.inputLocked);
-    await apply(page, 0);
-  }
-  if (!(await page.locator(result).isVisible())) {
-    await apply(page, 1);
-    await page.locator('#btn-end-turn').tap();
-    await page.waitForFunction(() => Game.turnCount === 3 && !Game._endTurnRunning && !Game.inputLocked);
-    await apply(page, 1);
-    if (!(await page.locator(result).isVisible())) await apply(page, 2);
-  }
-  await expect(page.locator(result).getByRole('heading', { name: 'Objective cleared' })).toBeVisible();
-  await expect(page.locator(result)).toContainText('Personal best');
-  expect(await page.evaluate(() => window.__MVM_NATIVE_STORAGE__.local.getItem('mvm_seen'))).toBe('{"preserved":true}');
-  expect(await page.evaluate(() => window.__MVM_NATIVE_STORAGE__.local.getItem('mvm_save_v1__A'))).toBe(campaign);
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'share', { configurable: true, value: () => Promise.reject(new Error('Native share unavailable')) });
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('Clipboard permission denied')) } });
+for (const query of ['encounter=guard-line-v1', 'drill=hive-v1', 'drill=archivist-v1']) {
+  test('retired ' + query + ' link resumes the original campaign', async ({ page }) => {
+    await page.addInitScript(savedRun => {
+      if (!sessionStorage.getItem('mvm_qa_retired_link_seeded')) {
+        sessionStorage.setItem('mvm_qa_retired_link_seeded', '1');
+        localStorage.setItem('mvm_campaign_state_v1', 'adopted');
+        localStorage.setItem('mvm_save_v1__A', savedRun);
+        localStorage.setItem('mvm_sparks', '39');
+        localStorage.setItem('mvm_sparks_lifetime', '39');
+        localStorage.setItem('mvm_frag_to_spark_migrated', '1');
+      }
+    }, savedRun);
+    const readSave = () => page.evaluate(() => {
+      const { local } = window.__MVM_NATIVE_STORAGE__;
+      return { raw: local.getItem('mvm_save_v1__A'), sparks: local.getItem('mvm_sparks'), hp: Game.player.currentHp };
+    });
+    await page.goto('/');
+    await expect(page.locator('#screen-map')).toBeVisible();
+    await expect(page.locator('#intro-overlay')).toBeHidden();
+    // Normal map entry serialises the save, so compare to that settled checkpoint.
+    const baseline = await readSave();
+    expect(baseline).toMatchObject({ sparks: '39', hp: 30 });
+    expect(JSON.parse(baseline.raw)).toMatchObject({ currentIdx: 'start', fragments: 12, runStartedAt: 1760000000000 });
+    await page.goto('/?' + query + '&src=pwa');
+    await expect(page).toHaveURL(/\/\?src=pwa$/);
+    await expect(page.locator('#screen-map')).toBeVisible();
+    await expect(page.locator('#intro-overlay')).toBeHidden();
+    expect(await readSave()).toEqual(baseline);
   });
-  await page.getByRole('button', { name: 'Share result' }).tap();
-  const share = page.locator('#run-share-dialog');
-  await expect(share.getByRole('textbox', { name: 'Game link' })).toHaveValue(/\?encounter=guard-line-v1$/);
-  await share.getByRole('button', { name: 'Copy link' }).tap();
-  await expect(share.getByRole('status')).toContainText('Link selected');
-  await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-  const shot = info.outputPath('share-encounter-result-360.png');
-  await page.screenshot({ path: shot });
-  await info.attach('share-encounter-result-360', { path: shot, contentType: 'image/png' });
-  await page.getByRole('button', { name: 'Play again' }).tap();
-  await expect(page.getByRole('heading', { name: 'Hold the Line' })).toBeVisible();
-  await page.context().setOffline(true);
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'Hold the Line' })).toBeVisible();
-  await page.context().setOffline(false);
-  await page.getByRole('button', { name: 'Return to game' }).tap();
-  await expect(page).not.toHaveURL(/encounter=/);
-  await expect(page.locator('#intro-overlay')).toBeHidden();
-  expect(await page.evaluate(() => Game.hasCampaignSave())).toBe(true);
-});
+}
 
-test('boss drills teach real summon and Reality Shift resolution', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('mvm_settings_v1', JSON.stringify({ autoQTE: true, reducedMotion: true })));
-  await page.goto('/');
-  await openEncounter(page, '/?drill=hive-v1');
-  await expect.poll(() => page.evaluate(() => Game.enemy.nextIntents[0].type)).toBe('summon_hive');
-  await apply(page, 1, 1);
-  expect(await page.evaluate(() => Game._encounterLeadDrone.currentHp)).toBeLessThanOrEqual(0);
-  await page.locator('#btn-end-turn').tap();
-  await expect(page.locator(result).getByRole('heading', { name: 'Objective cleared' })).toBeVisible({ timeout: 35000 });
-  expect(await page.evaluate(() => Game.enemy.minions.filter(m => m.currentHp > 0).length)).toBe(5);
-  await openEncounter(page, '/?drill=archivist-v1');
-  await expect.poll(() => page.evaluate(() => Game.enemy.nextIntents[0].type)).toBe('reality_overwrite');
-  await page.waitForTimeout(500);
-  await page.locator('#btn-end-turn').tap();
-  await page.waitForFunction(() => Game.turnCount === 2 && !Game._endTurnRunning && !Game.inputLocked);
-  expect(await page.evaluate(() => !!Game.player.hasEffect('reality_shift'))).toBe(true);
-  await apply(page, 1);
-  await page.locator('#btn-end-turn').tap();
-  await expect(page.locator(result).getByRole('heading', { name: 'Objective cleared' })).toBeVisible();
-});
-
-test('unknown encounter link returns to the original game entry', async ({ page }) => {
-  await page.goto('/?encounter=unknown-v99');
-  await expect(page.getByRole('heading', { name: 'Encounter unavailable' })).toBeVisible();
-  await expect(page.locator(start)).toBeHidden();
-  await page.getByRole('button', { name: 'Return to game' }).tap();
-  await expect(page.getByRole('button', { name: 'Learn to play' })).toBeVisible();
-});
+for (const width of [360, 390]) {
+  test('retired links keep first launch and its menu controls available at ' + width + 'px', async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 360 ? 740 : 844 });
+    await page.goto(width === 360 ? '/?encounter=unknown-v99' : '/?drill=hive-v1');
+    await expect(page).toHaveURL(/\/$/);
+    await page.getByRole('button', { name: 'Learn to play' }).tap();
+    await expect(page.locator('#first-launch-coach')).toContainText('LESSON 1 OF 6');
+    await page.evaluate(() => Game.saveAndReturn());
+    const menu = page.locator('#screen-start');
+    await expect(menu).toHaveCSS('opacity', '1');
+    const tutorial = menu.getByRole('button', { name: /^Tutorial/ });
+    const settings = menu.getByRole('button', { name: 'Settings' });
+    await expect(tutorial).toBeVisible();
+    await expect(settings).toBeVisible();
+    await expect(page.locator('#btn-short-encounter, #btn-encounter-practice, #btn-defeat-drill, #analytics-consent-banner')).toHaveCount(0);
+    const measure = locator => locator.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const top = document.elementFromPoint(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+      return { bounds: rect.toJSON(), viewport: { width: innerWidth, height: innerHeight }, reachable: element.contains(top) };
+    });
+    await expect.poll(async () => (await measure(tutorial)).reachable && (await measure(settings)).reachable).toBe(true);
+    const bounds = { tutorial: await measure(tutorial), settings: await measure(settings) };
+    for (const { bounds: rect, viewport } of Object.values(bounds)) {
+      expect(rect.left).toBeGreaterThanOrEqual(0);
+      expect(rect.top).toBeGreaterThanOrEqual(0);
+      expect(rect.right).toBeLessThanOrEqual(viewport.width);
+      expect(rect.bottom).toBeLessThanOrEqual(viewport.height);
+    }
+    const shot = info.outputPath('retired-modes-menu-' + width + '.png');
+    await page.screenshot({ path: shot });
+    await info.attach('retired-modes-menu-' + width, { path: shot, contentType: 'image/png' });
+    await info.attach('retired-modes-menu-' + width + '-bounds', { body: JSON.stringify(bounds), contentType: 'application/json' });
+    await settings.tap();
+    await page.getByRole('button', { name: 'Close settings' }).tap();
+    await tutorial.tap();
+    await expect(page.locator('#first-launch-coach')).toContainText('LESSON 1 OF 6');
+  });
+}
 
 test('touch selection in the first lesson keeps every other action gated', async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem('mvm_settings_v1', JSON.stringify({ selectAndApply: true })));

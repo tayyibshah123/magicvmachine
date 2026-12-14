@@ -20,6 +20,7 @@ async function observePresentation(page) {
             for (const effect of game.effects || []) {
                 if (effect.type === 'orbital_strike' && !tracked.has(effect)) {
                     const flight = { firstY: effect.y, lastY: effect.y, targetY: effect.targetY,
+                        timingActive: !!game.qte?.active, enemyHpAtLaunch: game.enemy?.currentHp,
                         retired: false, reachedTarget: false };
                     tracked.set(effect, flight);
                     result.flights.push(flight);
@@ -58,6 +59,24 @@ async function combatState(page) {
             attackerX: Game.qte?.attackerX, attackerY: Game.qte?.attackerY },
         effects: Game.effects.map(effect => effect.type) }));
 }
+
+test('one Meteor launches after touch timing and fully lands before victory', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await openGame(page, { returning: true });
+    await configureEncounter(page, { classId: 'arcanist', enemyHp: 1, dice: ['METEOR'],
+        autoQTE: false, performance: 'high' });
+    await observePresentation(page);
+    await dragDie(page, 0, 'enemy');
+    await tapQTE(page);
+
+    await expect.poll(() => page.evaluate(() => window.__qaPresentation.terminal)).not.toBeNull();
+    const result = await page.evaluate(() => window.__qaPresentation);
+    expect(result.meteors).toBe(1);
+    expect(result.flights).toHaveLength(1);
+    expect(result.flights[0]).toMatchObject({ timingActive: false, enemyHpAtLaunch: 0,
+        retired: true, reachedTarget: true });
+    expect(result.terminal.state).toBe(STATE.COMBAT_WIN);
+});
 
 test('native touch completes all three early-lethal Starfall waves and meteor presentations', async ({ page }, testInfo) => {
     await openGame(page, { returning: true });

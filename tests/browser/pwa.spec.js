@@ -1,5 +1,4 @@
 import { test, expect, storagePrefix } from './fixtures.js';
-import { configureEncounter, tap } from './game-driver.js';
 import { CAMPAIGN_SCHEMA_VERSION } from '../../src/services/save-sync.js';
 
 test.setTimeout(90000);
@@ -105,6 +104,7 @@ test('first installation starts training without an automatic refresh or diagnos
     await expect(page.locator('#analytics-consent-banner')).toBeHidden();
     await expect(page.locator('#screen-char-select')).toBeHidden();
     await expect(page.locator('#sw-update-banner')).toBeHidden();
+    expect(await page.evaluate(() => window.MVMConsent.read())).toBe(true);
     expect(await page.evaluate(() => localStorage.getItem('mvm_analytics_consent'))).toBeNull();
     expect(navigations).toHaveLength(1);
 });
@@ -229,34 +229,39 @@ test('a real worker update refreshes once and preserves a representative saved r
     }
 });
 
-test('automatic consent cannot survive combat or accept queued gameplay taps and returns safely to the menu', async ({ page }) => {
-    await page.addInitScript(prefix => {
-        if (location.origin === 'null' || localStorage.getItem(prefix + 'mvm_qa_consent_seeded')) return;
-        localStorage.setItem(prefix + 'mvm_onboarding_done', '1');
-        localStorage.setItem(prefix + 'mvm_first_run_done', '1');
-        localStorage.setItem(prefix + 'mvm_qa_consent_seeded', '1');
-    }, storagePrefix);
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
-    await waitForGame(page);
-    await tap(page, '#intro-overlay');
-    await expect(page.locator('#analytics-consent-banner')).toBeVisible();
-    const previous = await page.locator('[data-consent="granted"]').boundingBox();
-    expect(previous).not.toBeNull();
-    await page.evaluate(() => { window.__qaStaleAllow = document.querySelector('[data-consent="granted"]'); });
-    await configureEncounter(page, { classId: 'tactician', hp: 100 });
-    await expect(page.locator('#analytics-consent-banner')).toHaveCount(0);
-    await page.evaluate(() => window.__qaStaleAllow.click());
-    await page.touchscreen.tap(previous.x + previous.width / 2, previous.y + previous.height / 2);
-    expect(await page.evaluate(() => window.MVMConsent.read())).toBeNull();
+test('an existing diagnostics decline stays off until Settings changes it', async ({ page, context }) => {
+    await seedOnce(context);
+    await openReturningCampaign(page);
+    const checked = page.locator('#chk-local-diagnostics');
+    const openSettings = async () => {
+        await page.locator('#btn-map-settings').tap();
+        await expect(page.locator('#settings-tab-dev')).toBeHidden();
+        await page.locator('#settings-tab-gameplay').tap();
+        await expect(checked).toBeVisible();
+    };
+    await openSettings();
+    await expect(checked).not.toBeChecked();
     expect(await page.evaluate(() => localStorage.getItem('mvm_analytics_install'))).toBeNull();
-    await page.evaluate(() => Game.saveAndReturn());
-    await expect(page.locator('#analytics-consent-banner')).toBeVisible();
-    await tap(page, '[data-consent="denied"]');
+    await checked.tap();
+    await expect(checked).toBeChecked();
+    expect(await page.evaluate(() => localStorage.getItem('mvm_analytics_consent'))).toBe('granted');
+    expect(await page.evaluate(() => localStorage.getItem('mvm_analytics_install'))).toMatch(/^inst_/);
+    const previousSession = await page.evaluate(() => sessionStorage.getItem('mvm_analytics_session'));
+    expect(previousSession).toMatch(/^sess_/);
+    await checked.tap();
+    expect(await page.evaluate(() => localStorage.getItem('mvm_analytics_consent'))).toBe('denied');
+    await page.reload();
+    await openSettings();
+    await expect(checked).not.toBeChecked();
+    const afterReload = await page.evaluate(async () => {
+        const { Analytics } = await import('/src/services/analytics.js');
+        return [window.MVMConsent.read(), sessionStorage.getItem('mvm_analytics_session'), Analytics.recent()];
+    });
+    expect(afterReload).toEqual([false, previousSession, []]);
     await expect(page.locator('#analytics-consent-banner')).toHaveCount(0);
-    expect(await page.evaluate(() => window.MVMConsent.read())).toBe(false);
 });
 
-test('the first map remains playable with diagnostics unset and the menu offer never covers an action', async ({ page }, testInfo) => {
+test('default local diagnostics keep the first map and title menu unobstructed', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.addInitScript(({ profile, prefix }) => {
         if (sessionStorage.getItem('mvm_qa_optional_diagnostics')) return;
@@ -274,8 +279,9 @@ test('the first map remains playable with diagnostics unset and the menu offer n
     await page.goto('/');
     await expect(page.locator('#intro-overlay')).toHaveCount(0);
     await expect(page.locator('#screen-map.active')).toBeVisible();
-    await page.waitForTimeout(1400);
-    await expect(page.locator('#analytics-consent-banner')).toBeHidden();
+    await expect(page.locator('#analytics-consent-banner')).toHaveCount(0);
+    expect(await page.evaluate(() => window.MVMConsent.read())).toBe(true);
+    expect(await page.evaluate(() => localStorage.getItem('mvm_analytics_install'))).toMatch(/^inst_/);
     const node = page.locator('#map-nodes button.available');
     const position = await node.boundingBox();
     expect(await node.evaluate(element => {
@@ -286,33 +292,24 @@ test('the first map remains playable with diagnostics unset and the menu offer n
     await page.touchscreen.tap(position.x + position.width / 2, position.y + position.height / 2);
     await expect(page.locator('#hud')).toBeVisible();
     await page.locator('#cb-dismiss').tap();
-    expect(await page.evaluate(() => [window.MVMConsent.read(), localStorage.getItem('mvm_analytics_install')])).toEqual([null, null]);
+    expect(await page.evaluate(() => window.MVMConsent.read())).toBe(true);
 
     await page.evaluate(() => Game.saveAndReturn());
-    const banner = page.locator('.db-bottom-block > #analytics-consent-banner');
-    await expect(banner).toBeVisible();
-    await page.evaluate(async () => {
-        const { Hints } = await import('/src/services/hints.js');
-        Hints.trigger('low_refresh');
-    });
-    await expect(page.locator('.db-bottom-block > .hint-toast.open')).toBeVisible();
+    await expect(page.locator('#screen-start.active')).toBeVisible();
+    await expect(page.locator('#analytics-consent-banner')).toHaveCount(0);
     for (const id of ['btn-load-save', 'btn-start', 'btn-menu-tutorial']) {
         const action = page.locator(`#${id}`);
         await action.scrollIntoViewIfNeeded();
-        expect(await action.evaluate((el, bannerId) => {
+        await expect.poll(() => action.evaluate(el => {
             const rect = el.getBoundingClientRect();
-            const choice = document.getElementById(bannerId).getBoundingClientRect();
-            return choice.top >= rect.bottom && el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-        }, 'analytics-consent-banner')).toBe(true);
+            return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        }), { message: `${id} is reachable once the title menu settles` }).toBe(true);
     }
-    await banner.scrollIntoViewIfNeeded();
-    await testInfo.attach('inline-menu-consent', { body: await page.screenshot(), contentType: 'image/png' });
+    await testInfo.attach('menu-without-diagnostics-prompt', { body: await page.screenshot(), contentType: 'image/png' });
     await page.locator('#btn-load-save').tap();
     await expect(page.locator('#hud')).toBeVisible();
-    await expect(banner).toBeHidden();
-    expect(await page.evaluate(() => window.MVMConsent.read())).toBeNull();
+    expect(await page.evaluate(() => window.MVMConsent.read())).toBe(true);
 });
-
 
 test('the retired Guided link opens the campaign and clears only its old worker cache', async ({ page, context }, info) => {
     await page.goto('/');

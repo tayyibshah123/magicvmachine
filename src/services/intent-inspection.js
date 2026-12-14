@@ -111,7 +111,6 @@ export function defeatDebrief({ killer, finalHit, playerMaxHp, enemyName }) {
     const detail = Number.isFinite(finalHit?.amount)
         ? `${attributed ? `${attributed} dealt` : 'You took'} the final ${finalHit.amount} damage.`
         : 'Your HP reached zero. The combat log has no recorded final hit.';
-    const drill = enemyName === 'HIVE PROTOCOL' ? 'hive' : enemyName === 'THE ARCHIVIST' ? 'archivist' : null;
     const next = {
         reflection: ['Your attack sent damage back immediately. Check for reflection and build Shield before a heavy attack.', 'status'],
         compiler_overheat: ['The Compiler’s heat bypasses Shield. Heal or finish the fight before ending the turn.', 'sectors'],
@@ -120,11 +119,11 @@ export function defeatDebrief({ killer, finalHit, playerMaxHp, enemyName }) {
         self_destruct: ['A primed enemy explodes before your next hand. Defeat it or build Shield with your current hand.', 'status'],
         reality_shift: ['Reality Shift turns healing into damage. Save attacks and healing until it wears off.', 'status'],
     }[cause];
-    const [response, rules] = next || (drill === 'hive'
+    const [response, rules] = next || (enemyName === 'HIVE PROTOCOL'
         ? ['Inspect Hive Surge before deciding whether to target a drone or the Hive itself.', 'sectors']
-        : drill === 'archivist' ? ['Check which mechanic the Archivist has queued. Hold healing and attacks during Reality Shift.', 'status']
+        : enemyName === 'THE ARCHIVIST' ? ['Check which mechanic the Archivist has queued. Hold healing and attacks during Reality Shift.', 'status']
             : finalHit?.amount >= playerMaxHp * .6
                 ? ['Use a defensive die before a heavy enemy move. If a timing prompt appears, time the block as well.', 'qte']
                 : ['Inspect the next enemy move before ending your turn. Choose a defence for the target it shows.', 'dice']);
-    return { detail, response, rules, drill };
+    return { detail, response, rules };
 }

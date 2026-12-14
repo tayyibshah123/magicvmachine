@@ -1,185 +1,58 @@
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { createConsentController } from '../services/consent.js';
-import { STATE } from '../constants.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Analytics } from '../services/analytics.js';
+import { createLocalDiagnosticsPreference } from '../services/consent.js';
 
-let state, choice, controller, write;
-const banner = () => document.getElementById('analytics-consent-banner');
-const allow = () => document.querySelector('[data-consent="granted"]');
-const decline = () => document.querySelector('[data-consent="denied"]');
+const key = 'mvm_analytics_consent';
 
 beforeEach(() => {
-    vi.useFakeTimers();
-    document.body.innerHTML = '<button id="gameplay">Map node</button>';
-    document.body.className = '';
-    state = STATE.MENU;
-    choice = null;
-    write = vi.fn(value => { choice = value; });
-    controller = createConsentController({ getState: () => state, read: () => choice, write,
-        idleMs: 1000, pollMs: 100, render: onChoice => {
-            const element = document.createElement('div');
-            element.id = 'analytics-consent-banner';
-            element.innerHTML = '<button data-consent="granted">Allow</button><button data-consent="denied">Decline</button>';
-            for (const button of element.querySelectorAll('button')) {
-                button.onclick = () => onChoice(button.dataset.consent === 'granted', button);
-            }
-            document.body.appendChild(element);
-            return element;
-        } });
-    controller.start();
+    localStorage.clear();
+    vi.spyOn(Analytics, 'setEnabled').mockImplementation(() => {});
+    vi.spyOn(Analytics, 'init').mockImplementation(() => {});
 });
 
 afterEach(() => {
-    controller.dispose();
-    vi.clearAllTimers();
-    vi.useRealTimers();
     vi.restoreAllMocks();
-    document.body.innerHTML = '';
+    localStorage.clear();
 });
 
-describe('automatic consent stays outside gameplay and active input', () => {
-    it('waits for a complete quiet safe-screen interval before offering a real choice', async () => {
-        await vi.advanceTimersByTimeAsync(999);
-        expect(banner()).toBeNull();
-        await vi.advanceTimersByTimeAsync(1);
-        expect(banner()).not.toBeNull();
-        decline().click();
-        expect(write).toHaveBeenCalledTimes(1);
-        expect(write).toHaveBeenCalledWith(false);
-        expect(banner()).toBeNull();
-        await vi.advanceTimersByTimeAsync(10000);
-        expect(banner()).toBeNull();
+describe('local diagnostics preference', () => {
+    it('enables diagnostics silently when there is no explicit choice', () => {
+        expect(createLocalDiagnosticsPreference().read()).toBe(true);
+        expect(localStorage.getItem(key)).toBeNull();
+        expect(Analytics.setEnabled).toHaveBeenCalledWith(true);
+        expect(Analytics.init).toHaveBeenCalledTimes(1);
     });
 
-    it('removes menu consent immediately on combat entry and rejects a previously queued Allow click', async () => {
-        await vi.advanceTimersByTimeAsync(1000);
-        const stale = allow();
-        state = STATE.COMBAT;
-        controller.refresh({ resetIdle: true });
-        expect(banner()).toBeNull();
-        stale.click();
-        expect(write).not.toHaveBeenCalled();
-        expect(choice).toBeNull();
-        state = STATE.MENU;
-        controller.refresh({ resetIdle: true });
-        await vi.advanceTimersByTimeAsync(1000);
-        expect(banner()).not.toBeNull();
-        stale.click();
-        expect(write).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(1000);
-        decline().click();
-        expect(choice).toBe(false);
+    it.each([['granted', true], ['denied', false]])('honours the stored %s choice', (choice, enabled) => {
+        localStorage.setItem(key, choice);
+        expect(createLocalDiagnosticsPreference().read()).toBe(enabled);
+        expect(localStorage.getItem(key)).toBe(choice);
+        expect(Analytics.setEnabled).toHaveBeenCalledWith(enabled);
+        expect(Analytics.init).toHaveBeenCalledTimes(Number(enabled));
     });
 
-    it('rejects a click even if an unsafe state arrived before the explicit lifecycle hook', async () => {
-        await vi.advanceTimersByTimeAsync(1000);
-        const stale = allow();
-        state = STATE.COMBAT;
-        stale.click();
-        expect(choice).toBeNull();
-        expect(banner()).toBeNull();
+    it('writes Settings choices and starts one session on the first enable', () => {
+        localStorage.setItem(key, 'denied');
+        const preference = createLocalDiagnosticsPreference();
+        preference.write(true);
+        expect(preference.read()).toBe(true);
+        expect(localStorage.getItem(key)).toBe('granted');
+        preference.write(false);
+        expect(preference.read()).toBe(false);
+        expect(localStorage.getItem(key)).toBe('denied');
+        preference.write(true);
+        expect(Analytics.setEnabled.mock.calls).toEqual([[false], [true], [false], [true]]);
+        expect(Analytics.init).toHaveBeenCalledTimes(1);
     });
 
-    it('defers while repeated menu input is in progress and keeps the inline layout stable during a tap', async () => {
-        for (let i = 0; i < 3; i++) {
-            await vi.advanceTimersByTimeAsync(900);
-            document.getElementById('gameplay').dispatchEvent(new Event('pointerdown', { bubbles: true }));
-            expect(banner()).toBeNull();
-        }
-        await vi.advanceTimersByTimeAsync(1000);
-        expect(banner()).not.toBeNull();
-        document.getElementById('gameplay').click();
-        expect(banner()).not.toBeNull();
-        expect(write).not.toHaveBeenCalled();
-    });
-
-    it('stays off the run map and starts a fresh quiet interval on returning to the menu', async () => {
-        state = STATE.MAP;
-        controller.refresh({ resetIdle: true });
-        await vi.advanceTimersByTimeAsync(1600);
-        expect(banner()).toBeNull();
-        await vi.advanceTimersByTimeAsync(900);
-        state = STATE.MENU;
-        controller.refresh({ resetIdle: true });
-        await vi.advanceTimersByTimeAsync(900);
-        expect(banner()).toBeNull();
-        await vi.advanceTimersByTimeAsync(100);
-        expect(banner()).not.toBeNull();
-    });
-
-    it('keeps visible choices available while keyboard users Tab or Shift-Tab from the surrounding menu', async () => {
-        await vi.advanceTimersByTimeAsync(1000);
-        document.getElementById('gameplay').focus();
-        document.getElementById('gameplay').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-        document.getElementById('gameplay').dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
-        document.getElementById('gameplay').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
-        expect(banner()).not.toBeNull();
-        decline().focus();
-        expect(document.activeElement).toBe(decline());
-        decline().click();
-        expect(choice).toBe(false);
-        expect(write).toHaveBeenCalledTimes(1);
-    });
-
-    it.each(['intro-overlay', 'onboarding-overlay', 'cipher-intro'])('waits through %s and only returns after a new safe interval', async id => {
-        const overlay = document.createElement('div');
-        overlay.id = id;
-        document.body.appendChild(overlay);
-        await vi.advanceTimersByTimeAsync(5000);
-        expect(banner()).toBeNull();
-        overlay.remove();
-        await vi.advanceTimersByTimeAsync(1100);
-        expect(banner()).not.toBeNull();
-    });
-
-    it('rejects a same-tick click when a new teaching dialog has covered the menu', async () => {
-        await vi.advanceTimersByTimeAsync(1000);
-        const stale = allow();
-        const dialog = document.createElement('div');
-        dialog.setAttribute('role', 'dialog');
-        document.body.appendChild(dialog);
-        stale.click();
-        expect(choice).toBeNull();
-        expect(banner()).toBeNull();
-        dialog.remove();
-        await vi.advanceTimersByTimeAsync(1100);
-        expect(banner()).not.toBeNull();
-    });
-
-    it('observes a settings modal opening without needing a screen change', async () => {
-        const modal = document.createElement('div');
-        modal.className = 'modal hidden';
-        document.body.appendChild(modal);
-        await vi.advanceTimersByTimeAsync(1000);
-        expect(banner()).not.toBeNull();
-        modal.classList.remove('hidden');
-        await Promise.resolve();
-        expect(banner()).toBeNull();
-        modal.classList.add('hidden');
-        await vi.advanceTimersByTimeAsync(1100);
-        expect(banner()).not.toBeNull();
-    });
-
-    it('hides in a backgrounded document and waits after visibility returns', async () => {
-        const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-        await vi.advanceTimersByTimeAsync(1000);
-        const stale = allow();
-        visibility.mockReturnValue(true);
-        document.dispatchEvent(new Event('visibilitychange'));
-        expect(banner()).toBeNull();
-        stale.click();
-        expect(choice).toBeNull();
-        visibility.mockReturnValue(false);
-        document.dispatchEvent(new Event('visibilitychange'));
-        await vi.advanceTimersByTimeAsync(1000);
-        expect(banner()).not.toBeNull();
-    });
-
-    it('removes every watcher and pending automatic display on explicit settlement', async () => {
-        controller.settle();
-        await vi.advanceTimersByTimeAsync(10000);
-        document.getElementById('gameplay').click();
-        controller.refresh();
-        expect(banner()).toBeNull();
-        expect(vi.getTimerCount()).toBe(0);
+    it('keeps logging off until explicitly enabled if storage cannot be read', () => {
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('Blocked', 'SecurityError'); });
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Blocked', 'SecurityError'); });
+        const preference = createLocalDiagnosticsPreference();
+        expect(preference.read()).toBe(false);
+        expect(Analytics.init).not.toHaveBeenCalled();
+        preference.write(true);
+        expect(preference.read()).toBe(true);
+        expect(Analytics.init).toHaveBeenCalledTimes(1);
     });
 });

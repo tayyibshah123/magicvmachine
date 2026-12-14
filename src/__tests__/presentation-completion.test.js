@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Game } from '../game.js';
 import { Enemy } from '../entities/enemy.js';
+import { Minion } from '../entities/minion.js';
 import { STATE } from '../constants.js';
 import { Hints } from '../services/hints.js';
 import { Perf } from '../services/perf.js';
@@ -310,6 +311,79 @@ describe('rendered combat presentation completion', () => {
 });
 
 describe('short mobile timing prompts', () => {
+    it('draws the allied timing ring before launching one settled dart', async () => {
+        Game.drawQTE.mockRestore();
+        Game.ctx.arc = vi.fn();
+        const minion = new Minion(0, 0, 1, true);
+        minion.x = 280;
+        minion.y = 1070;
+        Game.player.minions = [minion];
+        const enemy = Game.enemy;
+        enemy.currentHp = 1;
+
+        const action = Game._resolvePlayerMinionStrike(minion, enemy);
+        Game.updateQTE(0.3);
+        expect(Game.qte.phase).toBe('active');
+        Game.qte.radius = (Game.qte.maxRadius + 30) / 2;
+        Game.ctx.arc.mockClear();
+        Game.drawQTE();
+
+        const drawsAt = (x, y) => Game.ctx.arc.mock.calls.some(([cx, cy]) => cx === x && cy === y);
+        expect(drawsAt(enemy.x, enemy.y)).toBe(true);
+        expect(drawsAt((minion.x + enemy.x) / 2, (minion.y + enemy.y) / 2)).toBe(false);
+        expect(Game.effects.filter(effect => effect.type === 'nature_dart')).toHaveLength(0);
+        expect(enemy.currentHp).toBe(1);
+
+        Game.qte.radius = 30;
+        Game.inputCooldown = 0;
+        Game.checkQTE();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(Game.effects.filter(effect => effect.type === 'nature_dart')).toHaveLength(1);
+        expect(enemy.currentHp).toBe(0);
+        expect(Game.winCombat).not.toHaveBeenCalled();
+        await renderFor(2200);
+        await action;
+        expect(Game.winCombat).toHaveBeenCalledTimes(1);
+    });
+
+    it('launches one Meteor after manual timing resolves and damage settles', async () => {
+        stubCombatUI();
+        stubTerminalServices();
+        stubClassEvents();
+        Game.winCombat.mockRestore();
+        const enemy = Game.enemy;
+        enemy.currentHp = 1;
+        Game.player.mana = 99;
+        const die = { id: 0, type: 'METEOR', used: false, selected: false };
+        Game.dicePool = [die];
+        const spawned = vi.spyOn(Game.effects, 'push');
+        const damage = vi.spyOn(enemy, 'takeDamage');
+        const flights = () => Game.effects.filter(effect => effect.type === 'orbital_strike');
+
+        Game.useDie(die, document.createElement('div'), enemy);
+        expect(die.used).toBe(true);
+        Game.updateQTE(1);
+        expect(Game.qte.phase).toBe('active');
+        expect(flights()).toHaveLength(0);
+        expect(damage).not.toHaveBeenCalled();
+
+        Game.qte.radius = 30;
+        Game.inputCooldown = 0;
+        Game.checkQTE();
+        await vi.advanceTimersByTimeAsync(0);
+        const [flight] = flights();
+        expect(flights()).toHaveLength(1);
+        expect(flight.y).toBeLessThan(flight.targetY);
+        expect(enemy.currentHp).toBe(0);
+        expect(ClassAbility.endCombat).not.toHaveBeenCalled();
+        await renderFor(1500);
+        expect(flight.y).toBeGreaterThanOrEqual(flight.targetY);
+        expect(flights()).toHaveLength(0);
+        expect(spawned.mock.calls.flat().filter(effect => effect.type === 'orbital_strike')).toEqual([flight]);
+        expect(damage).toHaveBeenCalledTimes(1);
+        expect(ClassAbility.endCombat).toHaveBeenCalledTimes(1);
+    });
+
     it('accepts the low-tier wider-window good tap at the first valid rendered frame', async () => {
         Game.qteWiderWindow = true;
         const qte = Game.startQTE('DEFEND', Game.player.x, Game.player.y, null,

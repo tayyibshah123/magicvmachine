@@ -172,17 +172,12 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       };
       return {
         classId: window.Game?.player?.classId,
-        consent: visible('[data-consent="denied"]'), onboarding: visible('#onb-name'),
+        onboarding: visible('#onb-name'),
         confirm: visible('#btn-char-detail-confirm'), banner: visible('.class-briefing-overlay.active #cb-dismiss'),
         rest: visible('#screen-rest.active'),
         pause: visible('#pause-overlay.active'), recap: visible('.combat-recap.active [data-action="skip"]')
       };
     });
-    if (ui.consent) {
-      await tap(page, '[data-consent="denied"]');
-      await page.locator('#analytics-consent-banner').waitFor({ state: 'hidden' });
-      continue;
-    }
     if (ui.onboarding) {
       await page.locator('#onb-name').fill('BROWSER QA');
       await tap(page, '#onb-next-1');
