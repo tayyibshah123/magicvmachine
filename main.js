@@ -2,7 +2,6 @@
 import './src/services/edition-storage.js';
 import { Game } from './src/game.js';
 import { AudioMgr } from './src/audio.js';
-import { STATE } from './src/constants.js';
 import { Analytics } from './src/services/analytics.js';
 import { Perf } from './src/services/perf.js';
 import { ParticleSys } from './src/effects/particles.js';
@@ -12,103 +11,21 @@ import { Gesture } from './src/services/gesture.js';
 import { NativeBack } from './src/services/native-back.js';
 import { NativeSplash } from './src/services/native-splash.js';
 import { OfflineAudio } from './src/services/offline-audio.js';
-import { readGauntletPreset } from './src/services/gauntlet-preset.js';
-import { readEncounterRoute } from './src/services/encounter-preset.js';
-import { createConsentController } from './src/services/consent.js';
+import { createLocalDiagnosticsPreference } from './src/services/consent.js';
 
 // Detect device perf tier BEFORE Game.init so the game can read `Perf.tier`.
 Perf.detect();
 ParticleSys.quality = Perf.particleQuality();
 
-// Optional local diagnostics. Respect the stored choice and record nothing
-// before an explicit opt-in. There is no network transport. Settings can
-// change the choice later.
-const CONSENT_KEY = 'mvm_analytics_consent';
-let analyticsInitialized = false;
-let consentController = null;
-function applyAnalyticsConsent(granted) {
-    Analytics.setEnabled(granted);
-    if (granted && !analyticsInitialized) {
-        analyticsInitialized = true;
-        Analytics.init();
-    }
-}
-function readConsent() {
-    try {
-        const v = localStorage.getItem(CONSENT_KEY);
-        if (v === 'granted') return true;
-        if (v === 'denied')  return false;
-    } catch (e) {}
-    return null; // unknown → show banner
-}
-function writeConsent(granted) {
-    try { localStorage.setItem(CONSENT_KEY, granted ? 'granted' : 'denied'); } catch (e) {}
-    applyAnalyticsConsent(granted);
-    consentController?.settle();
-    const banner = document.getElementById('analytics-consent-banner');
-    if (banner) banner.remove();
-    const setting = document.getElementById('chk-local-diagnostics');
-    if (setting) setting.checked = granted;
-}
-
-// Apply consent before initialization can record a session or install ID.
-const consent = readConsent();
-applyAnalyticsConsent(consent === true);
-
-function showConsentBanner(onChoice) {
-    if (readConsent() !== null) return;                        // already settled
-    if (document.getElementById('analytics-consent-banner')) return; // dedupe
-    const el = document.createElement('div');
-    el.id = 'analytics-consent-banner';
-    el.className = 'analytics-consent';
-    el.innerHTML = `
-        <div class="analytics-consent-inner">
-            <p class="analytics-consent-text">
-                Enable <b>optional local diagnostics</b>? Gameplay and error events are kept on this device for troubleshooting, with recent events saved when you leave. Nothing is sent automatically. You can change this in Settings.
-            </p>
-            <div class="analytics-consent-actions">
-                <button class="btn secondary" data-consent="denied">Decline</button>
-                <button class="btn primary" data-consent="granted">Allow</button>
-            </div>
-        </div>`;
-    const menuFooter = document.querySelector('#screen-start .db-footer');
-    if (menuFooter) menuFooter.before(el);
-    else document.body.appendChild(el);
-    el.querySelectorAll('[data-consent]').forEach(btn => {
-        btn.addEventListener('click', () => onChoice(btn.dataset.consent === 'granted', btn));
-    });
-    return el;
-}
-
-// Ask in the title menu after onboarding, never over a map or
-// a teaching overlay. Diagnostics stay off throughout the wait.
-function showConsentWhenReady() {
-    if (readConsent() !== null) return;
-    const start = () => {
-        consentController = createConsentController({ read: readConsent, write: writeConsent,
-            render: showConsentBanner,
-            getState: () => Game.hasFirstLaunchCheckpoint?.() ? STATE.BOOT : Game.currentState });
-        consentController.start();
-    };
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', start, { once: true });
-    } else start();
-}
-
-if (consent === null && !readGauntletPreset(window.location.href) && !readEncounterRoute(window.location.href)?.preset) {
-    showConsentWhenReady();
-}
-
-// Expose for the Settings panel (Privacy section will wire a toggle to these).
-window.MVMConsent = { read: readConsent, write: writeConsent,
-    refresh: options => consentController?.refresh(options) };
+// Set the diagnostics preference before the game can record any events.
+window.MVMConsent = createLocalDiagnosticsPreference();
 window.MVMOfflineAudio = OfflineAudio;
 
 Hints.init();
 Unlocks.init();
 
-// Global error hook — surface client-side crashes into the analytics stream.
-// Skip known browser-extension / cross-origin noise so the crash dashboard
+// Add client-side crashes to the local troubleshooting log.
+// Skip known browser-extension / cross-origin noise so the log
 // isn't dominated by Brave/Firefox iOS reader-mode, Grammarly, or ResizeObserver
 // notifications we can't fix.
 const EXT_NOISE_RE = /__firefox__|__gCrWeb|__gBleyer|webkit\.messageHandlers|Grammarly|__REACT_DEVTOOLS_|__REDUX_DEVTOOLS_|ResizeObserver loop/i;
@@ -249,7 +166,7 @@ if ('serviceWorker' in navigator) {
         });
 
         // clients.claim() also fires controllerchange on a FIRST install.
-        // Reloading then interrupts consent/onboarding as soon as the
+        // Reloading then interrupts onboarding as soon as the
         // offline download finishes. Only reload when a worker that was
         // already controlling this page is replaced by a different one.
         // Track the first claim so later updates in this session still
