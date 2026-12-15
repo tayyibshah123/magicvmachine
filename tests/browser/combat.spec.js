@@ -87,13 +87,16 @@ test('native touch completes all three early-lethal Starfall waves and meteor pr
     await dragDie(page, die, 'enemy');
     const points = [];
     try {
-        for (let wave = 0; wave < 3; wave++) points.push(await tapQTE(page));
+        for (let wave = 0; wave < 3; wave++) points.push(await tapQTE(page, { holdQualifiedFrame: true }));
     } finally {
         await testInfo.attach('chain-touch-observations', { body: JSON.stringify({ points,
             actual: await page.evaluate(() => window.__qaPresentation.touches) }), contentType: 'application/json' });
     }
     await expect.poll(() => page.evaluate(() => window.__qaPresentation.terminal)).not.toBeNull();
     const result = await page.evaluate(() => window.__qaPresentation);
+    const touches = result.touches.filter(touch => touch.active);
+    expect(touches.map(touch => touch.wave)).toEqual([0, 1, 2]);
+    expect(touches.map(touch => touch.radius)).toEqual(points.map(point => point.radius));
     expect(result.meteors).toBe(3);
     expect(result.flights).toHaveLength(3);
     for (const flight of result.flights) {
@@ -137,7 +140,9 @@ test('low-tier wider minion prompt targets its source and blocks extra turn cont
     });
     await tap(page, '#btn-end-turn');
     await page.waitForFunction(() => window.__qaMinionPrompt !== null);
-    await tapQTE(page);
+    const point = await tapQTE(page, { holdQualifiedFrame: true });
+    const touch = await page.evaluate(() => window.__qaTouches.at(-1));
+    expect(touch).toMatchObject({ id: point.id, wave: point.wave, radius: point.radius });
     await expect.poll(async () => (await combatState(page)).enemyHp).toBe(74);
     await expect.poll(async () => (await combatState(page)).effects.includes('nature_dart')).toBe(true);
     const presenting = await combatState(page);

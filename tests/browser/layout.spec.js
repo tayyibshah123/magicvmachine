@@ -19,6 +19,7 @@ async function measure(page, selectors) {
     range.selectNodeContents(element.querySelector('.ttl') || element);
     const label = range.getBoundingClientRect();
     return [selector, { ...rect.toJSON(), labelLeft: label.left, labelRight: label.right,
+      labelTop: label.top, labelBottom: label.bottom,
       clientHeight: element.clientHeight, scrollHeight: element.scrollHeight,
       clientWidth: element.clientWidth, scrollWidth: element.scrollWidth,
       reachable: element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) }];
@@ -64,6 +65,177 @@ async function capture(page, testInfo, name, selectors) {
   await testInfo.attach(name, { path, contentType: 'image/png' });
   await testInfo.attach(name + '-bounds', { body: JSON.stringify(bounds, null, 2), contentType: 'application/json' });
   return bounds;
+}
+
+const combatModuleIds = ['retaliator', 'bait_drone', 'emergency_kit'];
+const combatPicker = { screen: '#screen-reward', subtitle: '#reward-instruction', list: '#reward-options' };
+const restPicker = { screen: '#screen-module-pick', subtitle: '.module-pick-subtitle', list: '#module-pick-options' };
+const rewardFixture = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
+
+async function openRewardCheckpoint(page, { type = 'combat', options, textScale = 100, owned = [] }) {
+  const save = structuredClone(rewardFixture);
+  save.v = 10;
+  save.sector = type === 'boss' ? 3 : 1;
+  save.currentIdx = save.map.currentIdx = 'fight';
+  save.map.nodes[1].type = type;
+  save.map.nodes[1].connections = ['rest'];
+  save.map.nodes.push({ id: 'rest', type: 'rest', status: 'locked', x: 50, y: 44, connections: [] });
+  save.player.relics = UPGRADES_POOL.filter(item => owned.includes(item.id));
+  if (type === 'rest') {
+    save.checkpoint = { kind: 'instance', nodeId: 'fight', type, restOfferIds: options };
+  } else {
+    save.pendingReward = { v: 1, id: 'layout-offer', status: 'offered', payoutState: 'settled',
+      sector: save.sector, nodeId: 'fight', encounterType: type,
+      killName: type === 'boss' ? 'THE COMPILER' : 'SENTRY DRONE', options };
+  }
+  await page.addInitScript(({ save, prefix, textScale }) => {
+    localStorage.setItem(prefix + 'mvm_first_run_done', '1');
+    localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
+    localStorage.setItem(prefix + 'mvm_hints_seen', JSON.stringify(['first_reward', 'first_fusion', 'first_relic']));
+    localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({ textScale }));
+    localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(save));
+  }, { save, prefix: storagePrefix, textScale });
+  await page.goto('/');
+  await expect(page.locator('#intro-overlay')).toHaveCount(0);
+}
+
+async function waitForPicker(page, { screen, list }, count) {
+  await expect(page.locator(screen)).toHaveCSS('opacity', '1');
+  const cards = page.locator(`${list} > .reward-card`);
+  await expect(cards).toHaveCount(count);
+  await expect.poll(() => cards.evaluateAll(elements => elements.every(element =>
+    getComputedStyle(element).opacity === '1' && element.getAnimations().every(animation =>
+      animation.playState === 'finished' || animation.effect.getTiming().iterations === Infinity)))).toBe(true);
+}
+
+function pickerSelectors({ screen, subtitle, list }, count) {
+  return ['#game-container', screen, `${screen} > h2`, subtitle,
+    ...Array.from({ length: count }, (_, index) => `${list} > .reward-card:nth-child(${index + 1})`)];
+}
+
+function expectTextInside(box) {
+  expect(box.labelLeft).toBeGreaterThanOrEqual(box.left - 1);
+  expect(box.labelRight).toBeLessThanOrEqual(box.right + 1);
+  expect(box.labelTop).toBeGreaterThanOrEqual(box.top - 2);
+  expect(box.labelBottom).toBeLessThanOrEqual(box.bottom + 2);
+}
+
+async function captureCenteredPicker(page, testInfo, name, picker) {
+  const selectors = pickerSelectors(picker, 3);
+  const bounds = await capture(page, testInfo, name, selectors);
+  const [shell, panel, title, subtitle, ...cards] = selectors.map(selector => bounds[selector]);
+  expectInside(panel, shell);
+  expectInside(title, panel);
+  expectInside(subtitle, panel);
+  expectTextInside(title);
+  expectTextInside(subtitle);
+  expect(subtitle.top - title.bottom).toBeGreaterThanOrEqual(4);
+  expect(cards[0].top - subtitle.bottom).toBeGreaterThanOrEqual(4);
+  expect(panel.scrollHeight).toBe(panel.clientHeight);
+  expect(Math.abs(title.top - panel.top - (panel.bottom - cards.at(-1).bottom))).toBeLessThanOrEqual(8);
+  for (const card of cards) {
+    expectTapTarget(card, panel);
+    expectTextInside(card);
+  }
+}
+
+for (const { width, height } of [{ width: 360, height: 740 }, { width: 390, height: 844 }]) {
+  test(`combat and Rest module pickers centre the full three-card group at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    await openRewardCheckpoint(page, { options: combatModuleIds });
+    await waitForPicker(page, combatPicker, 3);
+    await expect(page.locator('#reward-title')).toHaveText('COMBAT WON');
+    await captureCenteredPicker(page, testInfo, `combat-module-picker-centred-${width}`, combatPicker);
+    await page.locator(`${combatPicker.list} > .reward-card`).last().tap();
+    await expect(page.locator(combatPicker.screen)).toBeHidden();
+    expect(await page.evaluate(() => Boolean(Game.player.hasRelic('emergency_kit')))).toBe(true);
+
+    await page.getByRole('button', { name: 'Enter REST', exact: true }).tap();
+    await page.locator('#btn-rest-module').tap();
+    await waitForPicker(page, restPicker, 3);
+    await expect(page.locator(`${restPicker.screen} > h2`)).toHaveText('INSTALL A MODULE');
+    await captureCenteredPicker(page, testInfo, `rest-module-picker-centred-${width}`, restPicker);
+    await page.locator(`${restPicker.list} > .reward-card`).last().tap();
+    await expect(page.locator(restPicker.screen)).toBeHidden();
+    expect(await page.evaluate(() => Game.map.nodes.find(node => node.id === 'rest').status)).toBe('completed');
+  });
+}
+
+const shortPickerCases = [
+  { type: 'boss', options: [...combatModuleIds, 'relentless'], owned: ['manifestor'], selected: 'relentless' },
+  { type: 'elite', options: [...combatModuleIds, 'relentless', 'fusion_toxic_coil'],
+    owned: ['manifestor', 'static_field', 'venom_edge'], selected: 'fusion_toxic_coil' },
+  { type: 'rest', options: ['bait_drone', 'relentless', 'retaliator'], selected: 'retaliator' }
+];
+
+for (const { type, options, owned, selected } of shortPickerCases) {
+  test(`${type} picker keeps all ${options.length} cards readable and tappable on a short screen at 140%`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 360, height: 390 });
+    await openRewardCheckpoint(page, { type, options, owned, textScale: 140 });
+    const picker = type === 'rest' ? restPicker : combatPicker;
+    if (type === 'rest') await page.locator('#btn-rest-module').tap();
+    await waitForPicker(page, picker, options.length);
+
+    const [shell, panel, title, subtitle, ...cards] = pickerSelectors(picker, options.length);
+    const header = type === 'boss' ? [title, '#reward-boss-destroyed', subtitle] : [title, subtitle];
+    if (type === 'boss') await expect(page.locator('#reward-boss-destroyed')).toHaveText('THE COMPILER DESTROYED');
+    const start = await capture(page, testInfo, `${type}-module-picker-large-text-top-360`,
+      [shell, panel, ...header, ...cards]);
+    const startPanel = start[panel];
+    expect(startPanel.scrollHeight).toBeGreaterThan(startPanel.clientHeight);
+    expect(startPanel.scrollWidth).toBe(startPanel.clientWidth);
+    const peak = await page.locator(title).evaluate(heading => {
+      const underline = heading.getAnimations({ subtree: true }).find(animation => animation.animationName === 'menu-heading-bar');
+      const time = underline.currentTime;
+      try {
+        // The decorative underline is widest halfway through its pulse.
+        underline.currentTime = underline.effect.getComputedTiming().duration / 2;
+        const { scrollWidth, clientWidth } = heading.parentElement;
+        return { scrollWidth, clientWidth };
+      } finally {
+        underline.currentTime = time;
+      }
+    });
+    expect(peak.scrollWidth).toBe(peak.clientWidth);
+    expect(start[title].top - startPanel.top).toBeLessThan(30);
+    for (const selector of header) {
+      expectInside(start[selector], startPanel);
+      expectTextInside(start[selector]);
+    }
+    expect(start[cards[0]].top).toBeGreaterThanOrEqual(start[subtitle].bottom + 4);
+    expect(start[cards[0]].top).toBeLessThan(startPanel.bottom);
+    const copy = `${cards[0]} > .reward-desc`;
+    const { actual, root } = await page.locator(copy).evaluate(element => ({
+      actual: parseFloat(getComputedStyle(element).fontSize),
+      root: parseFloat(getComputedStyle(document.documentElement).fontSize)
+    }));
+    expect(actual).toBeCloseTo(root * 0.72 * 1.4, 1);
+
+    await swipeUp(page, startPanel);
+    await expect.poll(() => page.locator(panel).evaluate(element => element.scrollTop)).toBeGreaterThan(20);
+    const cardBounds = [];
+    for (const selector of cards) {
+      await page.locator(selector).scrollIntoViewIfNeeded();
+      const cardCopy = [`${selector} > .reward-name`, `${selector} > .reward-desc`];
+      if (type === 'elite' && selector === cards.at(-1)) {
+        cardCopy.push(`${selector} > .reward-fusion-inputs`, `${selector} > .reward-fusion-net`);
+      }
+      const bounds = await measure(page, [panel, selector, ...cardCopy]);
+      expectTapTarget(bounds[selector], bounds[panel]);
+      for (const textSelector of cardCopy) {
+        expectInside(bounds[textSelector], bounds[selector]);
+        expectTextInside(bounds[textSelector]);
+      }
+      cardBounds.push(bounds);
+    }
+    await testInfo.attach(`${type}-module-picker-large-text-all-card-bounds`, {
+      body: JSON.stringify(cardBounds, null, 2), contentType: 'application/json'
+    });
+    await capture(page, testInfo, `${type}-module-picker-large-text-bottom-360`, [shell, panel, cards.at(-1)]);
+    await page.locator(cards.at(-1)).tap();
+    await expect(page.locator(panel)).toBeHidden();
+    expect(await page.evaluate(id => Boolean(Game.player.hasRelic(id)), selected)).toBe(true);
+  });
 }
 
 const profiles = [

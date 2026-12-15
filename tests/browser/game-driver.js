@@ -93,14 +93,16 @@ export async function dragDie(page, dieId, target = 'enemy') {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
-export async function tapQTE(page, { quality = 'perfect' } = {}) {
+export async function tapQTE(page, { quality = 'perfect', holdQualifiedFrame = false } = {}) {
   const cdp = await touchSession(page);
   const point = await page.evaluate(() => {
     const q = Game.qte;
     const r = Game.canvas.getBoundingClientRect();
     return { id: q.id, x: r.x + q.targetX / 1080 * r.width, y: r.y + q.targetY / 1920 * r.height };
   });
-    const handle = await page.waitForFunction(({ quality, id }) => {
+  let handle;
+  try {
+    handle = await page.waitForFunction(({ quality, id, holdQualifiedFrame }) => {
       const q = Game.qte;
       if (!q.active || q.id !== id) {
         window.__qaQualifiedTouch = null;
@@ -109,21 +111,45 @@ export async function tapQTE(page, { quality = 'perfect' } = {}) {
       if (q.phase !== 'active' || Game.inputCooldown > 0
         || q.radius > (quality === 'good' ? (Game.qteWiderWindow ? 62 : 50) : 35)
         || q.radius < (quality === 'perfect' ? 22 : 15)) return false;
+      if (holdQualifiedFrame) {
+        // Keep only this naturally reached frame while native input crosses CDP.
+        // The real pointerdown still scores the untouched ring with game logic.
+        const wave = q.waveIdx;
+        const updateQTE = Game.updateQTE;
+        const release = () => {
+          Game.updateQTE = updateQTE;
+          window.removeEventListener('pointerdown', onNativeTouch, true);
+          delete window.__qaReleaseQteFrame;
+        };
+        const onNativeTouch = event => {
+          if (event.isTrusted && event.pointerType === 'touch') release();
+        };
+        Game.updateQTE = function (dt) {
+          if (this.qte === q && q.active && q.phase === 'active' && q.waveIdx === wave) return;
+          updateQTE.call(this, dt);
+        };
+        window.__qaReleaseQteFrame = release;
+        window.addEventListener('pointerdown', onNativeTouch, true);
+      }
       window.__qaQualifiedTouch = { radius: q.radius, type: q.type, phase: q.phase,
         wave: q.waveIdx, id: q.id, observedAt: performance.now() };
       return true;
-    }, { quality, id: point.id }, { polling: 'raf', timeout: 8000 });
+    }, { quality, id: point.id, holdQualifiedFrame }, { polling: 'raf', timeout: 8000 });
     const qualified = await page.evaluate(() => window.__qaQualifiedTouch);
     if (!qualified) {
-      await handle.dispose();
       const error = new Error('QTE_WINDOW_ENDED');
       error.name = 'TimeoutError';
       throw error;
     }
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x, y: point.y, id: 1 }] });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await handle.dispose();
     return { ...point, ...qualified };
+  } finally {
+    if (holdQualifiedFrame && !page.isClosed()) {
+      await page.evaluate(() => window.__qaReleaseQteFrame?.());
+    }
+    await handle?.dispose();
+  }
 }
 
 export async function playUntil(page, predicate, { timeout = 360000, events = [] } = {}) {

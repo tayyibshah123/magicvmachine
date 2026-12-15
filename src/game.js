@@ -4078,6 +4078,7 @@ startQTE(type, x, y, callback, opts) {
                     }
                 }
                 this.generateRewards();
+                if (rewardScreen) rewardScreen.scrollTop = 0;
                 if (!firstCampaignReward) this.showHintOnce('first_reward', "REWARDS: pick carefully. Synergies with your modules are highlighted.");
                 break;
             }
@@ -10754,6 +10755,7 @@ triggerSystemCrash() {
         }
         pickScreen.classList.remove('hidden');
         pickScreen.classList.add('active');
+        pickScreen.scrollTop = 0;
     },
 
     _pickModule(item, card) {

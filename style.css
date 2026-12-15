@@ -485,8 +485,11 @@ body {
 }
 
 /* Smooth scroll wherever scrollable content appears (sanctuary, intel, settings) */
-.scroll-area, #upgrade-list, #lore-grid, #shop-grid, #char-grid, #reward-options, #module-pick-options {
+.scroll-area, #upgrade-list, #lore-grid, #shop-grid, #char-grid {
     scroll-behavior: smooth;
+}
+.scroll-area, #upgrade-list, #lore-grid, #shop-grid, #char-grid,
+#screen-reward, #screen-module-pick {
     -webkit-overflow-scrolling: touch;
     scrollbar-width: thin;
     scrollbar-color: rgba(0, 243, 255, 0.4) transparent;
@@ -495,14 +498,14 @@ body {
 #upgrade-list::-webkit-scrollbar,
 #lore-grid::-webkit-scrollbar,
 #shop-grid::-webkit-scrollbar,
-#reward-options::-webkit-scrollbar,
-#module-pick-options::-webkit-scrollbar { width: 6px; }
+#screen-reward::-webkit-scrollbar,
+#screen-module-pick::-webkit-scrollbar { width: 6px; }
 .scroll-area::-webkit-scrollbar-thumb,
 #upgrade-list::-webkit-scrollbar-thumb,
 #lore-grid::-webkit-scrollbar-thumb,
 #shop-grid::-webkit-scrollbar-thumb,
-#reward-options::-webkit-scrollbar-thumb,
-#module-pick-options::-webkit-scrollbar-thumb {
+#screen-reward::-webkit-scrollbar-thumb,
+#screen-module-pick::-webkit-scrollbar-thumb {
     background: rgba(0, 243, 255, 0.35);
     border-radius: 3px;
 }
@@ -8877,20 +8880,12 @@ body.reduced-motion .hack-title { animation: none; }
 .char-detail-desc { font-size: var(--text-sm); }
 
 /* Reward Cards */
-/* Reward card list — vertical stack centered along the column axis
-   with `safe center` so 1-2 cards cluster mid-screen but a full pool
-   of 5+ still scrolls cleanly when the content overflows. Cards size
-   to their CONTENT (flex: 0 0 auto) instead of stretching to fill the
-   container's spare height — stops the empty-bottom-padding effect
-   the user reported (3 cards each consuming 1/3 of available space). */
 .card-container {
     display: flex;
     flex-direction: column;
-    justify-content: safe center;
-    align-items: stretch;
     gap: 6px;
     width: 100%;
-    min-height: 100%;
+    padding: 4px 6px;
 }
 .reward-card {
     /* Tier 8 — neon-edge card: rarity-tinted gradient + soft inner frame,
@@ -8939,8 +8934,8 @@ body.reduced-motion .hack-title { animation: none; }
 /* Reward cards always run their full entry animation. */
 .reward-card:hover { border-color: var(--neon-green); box-shadow: 0 0 24px rgba(0, 255, 153, 0.28); transform: translateY(-3px) scale(1.01); }
 .reward-icon { font-size: 1.5rem; margin: 0 0 2px; line-height: 1; }
-.reward-name { font-family: var(--font-cyber); color: var(--neon-green); font-size: 0.95rem; margin: 0 0 2px; line-height: 1.15; }
-.reward-desc { color: var(--text-muted); font-size: 0.72rem; line-height: 1.25; }
+.reward-name { font-family: var(--font-cyber); color: var(--neon-green); font-size: calc(0.95rem * var(--text-scale-multiplier)); margin: 0 0 2px; line-height: 1.15; }
+.reward-desc { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.25; }
 
 /* Rarity label (Phase 4g) — color-blind-safe text + icon above the card */
 .reward-rarity {
@@ -11425,13 +11420,7 @@ body.breakout-active #tutorial-spotlight { transition: none; }
             0 2px 12px rgba(0, 0, 0, 0.45) !important;
     }
 
-/* --- MOBILE REWARD SCREEN FIX (Fit 4 Cards) --- */
-    .card-container {
-        gap: 6px !important; /* Reduce gap between cards */
-        padding-bottom: 10px !important;
-        justify-content: flex-start !important;
-    }
-
+    /* Compact mobile reward cards. */
     .reward-card {
         /* User feedback (image #28 markup): cards should hug just the
            title + description, not the title + icon + desc + padding.
@@ -11465,7 +11454,6 @@ body.breakout-active #tutorial-spotlight { transition: none; }
     }
 
     .reward-name {
-        font-size: 0.95rem !important;
         margin: 0 0 2px !important;
         line-height: 1.15 !important;
         letter-spacing: 0.04em !important;
@@ -11473,14 +11461,9 @@ body.breakout-active #tutorial-spotlight { transition: none; }
     }
 
     .reward-desc {
-        font-size: 0.72rem !important;
         line-height: 1.3 !important;
         opacity: 0.85;
         text-align: left !important;
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
     }
 
     /* Synergy / stack hints chained under the desc — single tight
@@ -16468,53 +16451,18 @@ body:has(#hack-minigame-overlay:not(.hidden)) #gameCanvas {
 }
 
 /* === MODULE PICK (rest screen, all runs) ================================= */
-/* Reuses the .reward-card markup so cards read identically to the post-
-   combat reward screen — only the screen wrapper + subtitle live here.
-   Anchored top with the same flex-start override as #screen-reward so the
-   title doesn't get clipped by the generic .screen { justify-content:
-   center; } default on tall mobile viewports. */
-#screen-module-pick {
-    justify-content: flex-start;
-    padding-top: 14px;
-    padding-bottom: 14px;
-    gap: 4px;
-}
-#screen-module-pick h2.neon-text-blue {
-    margin: 4px 0 2px !important;
-    font-size: 1.5rem !important;
-    letter-spacing: 0.18em !important;
-    flex-shrink: 0;
-}
 .module-pick-subtitle {
     text-align: center;
     color: #88eaff;
     opacity: 0.9;
     font-family: var(--font-cyber);
-    font-size: 0.85rem;
+    font-size: var(--text-sm);
     letter-spacing: 0.18em;
     margin: 0 0 8px 0;
-    padding: 0 24px;
-    flex-shrink: 0;
-}
-#module-pick-options {
-    /* Match the reward-options column behaviour — flex 1 with its own
-       internal scroll so a 3-card stack stays anchored under the title
-       and never pushes past the bottom edge of the screen. */
-    width: min(560px, 92vw);
-    margin: 0 auto;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 4px 6px 24px;
-    -webkit-mask-image: linear-gradient(180deg, #000 88%, transparent 100%);
-            mask-image: linear-gradient(180deg, #000 88%, transparent 100%);
 }
 
 /* === PACTS (Challenge Mode, Roadmap Part 24) ============================= */
-/* Same flex-start treatment as #screen-reward / #screen-module-pick so the
-   "SIGN A PACT" title doesn't get clipped on tall mobile viewports. The
-   pact card list lives in #pact-options and gets its own scroll region. */
+/* Keep the pact title visible above its scrollable list. */
 #screen-pact {
     justify-content: flex-start;
     padding-top: 14px;
@@ -17747,47 +17695,40 @@ body.reduced-motion .class-emblem-host .ce-blood-drip {
     border-radius: 8px;
 }
 
-/* ─────────────────────────────────────────────────────────────────
-   Reward screen: anchor the title at top, give the card list its own
-   scrollable region so a 4-option augmentation card stack doesn't
-   clip the bottom card off the viewport. Previous behaviour was
-   `justify-content: center` from the generic .screen rule, which
-   pushed the lower cards past the visible edge with no scroll.
-   ───────────────────────────────────────────────────────────────── */
-#screen-reward {
+/* Auto margins centre the heading and choices when they fit. On shorter
+   screens the margins collapse so the full content can scroll from the top. */
+#screen-reward,
+#screen-module-pick {
     justify-content: flex-start;
-    /* Trimmed top padding (32→14) so the card list starts higher on
-       the screen — the previous spacing pushed even short cards past
-       the fold. The h2 + "Select augmentation" copy keep their own
-       margins. */
-    padding-top: 14px;
-    padding-bottom: 14px;
+    padding-block: 14px;
     gap: 4px;
-}
-#screen-reward h2.neon-text-gold {
-    /* Header was eating ~80px of vertical space before any cards
-       could land. Drop font + margin so 4-5 cards fit beneath. */
-    margin: 4px 0 2px !important;
-    font-size: 1.5rem !important;
-    letter-spacing: 0.18em !important;
-}
-#screen-reward > p {
-    font-size: 0.78rem !important;
-    margin: 0 0 4px !important;
-    opacity: 0.85;
-}
-#screen-reward h2 { flex-shrink: 0; }
-#screen-reward > p { flex-shrink: 0; margin-bottom: 8px; }
-#screen-reward #reward-options {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
+    overflow: hidden auto;
     overscroll-behavior: contain;
-    padding: 4px 6px 24px;
-    /* Soft fade at the bottom edge so the player gets a visual cue
-       that there's more below the fold when the list scrolls. */
-    -webkit-mask-image: linear-gradient(180deg, #000 88%, transparent 100%);
-            mask-image: linear-gradient(180deg, #000 88%, transparent 100%);
+    touch-action: pan-y;
+    overflow-wrap: anywhere;
+}
+:is(#screen-reward, #screen-module-pick) > * {
+    flex-shrink: 0;
+    max-width: 100%;
+}
+:is(#screen-reward, #screen-module-pick) > h2 {
+    margin: auto 0 2px !important;
+    font-size: calc(clamp(1rem, 7cqw, 1.5rem) * var(--text-scale-multiplier)) !important;
+    letter-spacing: 0.18em !important;
+    line-height: 1.2;
+}
+:is(#screen-reward, #screen-module-pick) > h2::after {
+    max-width: 100%;
+}
+#screen-reward > #reward-instruction {
+    font-size: calc(0.78rem * var(--text-scale-multiplier));
+    margin: 0 0 4px;
+    opacity: 0.85;
+    text-align: center;
+    font-family: var(--font-cyber);
+}
+:is(#screen-reward, #screen-module-pick) > .card-container {
+    margin-block-end: auto;
 }
 
 /* The ending stays readable at the player's pace, with a fixed action footer. */
