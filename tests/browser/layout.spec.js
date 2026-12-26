@@ -488,6 +488,36 @@ for (const width of [360, 390]) {
     expectTapTarget(hint['.hint-toast-dismiss'], hint['.hint-toast']);
     expectTapTarget(hint['#btn-relics'], hint['#game-container']);
     expect(hint['.hint-toast'].top).toBeGreaterThanOrEqual(hint['.top-bar'].bottom - 2);
+    // Exercise the real closing style without consuming the player's hint
+    // or depending on which combo was rolled on this particular run.
+    const fade = await activeHint.evaluate(async hint => {
+      const probe = hint.cloneNode(true);
+      probe.removeAttribute('id');
+      probe.setAttribute('inert', '');
+      probe.setAttribute('aria-hidden', 'true');
+      hint.after(probe);
+      try {
+        const bounds = () => probe.getBoundingClientRect().toJSON();
+        const samples = [bounds()];
+        probe.classList.remove('open');
+        samples.push(bounds());
+        for (const animation of probe.getAnimations()) {
+          animation.pause();
+          animation.currentTime = animation.effect.getTiming().duration / 2;
+        }
+        samples.push(bounds());
+        probe.getAnimations().forEach(animation => animation.finish());
+        samples.push(bounds());
+        return samples;
+      } finally {
+        probe.remove();
+      }
+    });
+    for (const sample of fade) {
+      expect(Math.abs(sample.top - fade[0].top)).toBeLessThan(1);
+      expect(sample.top - repeat['#phase-banner'].bottom).toBeGreaterThanOrEqual(4);
+    }
+    await testInfo.attach('hint-fade-' + width, { body: JSON.stringify(fade), contentType: 'application/json' });
     await modules.tap();
     await expect(modules).toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('#relic-dropdown')).toHaveCSS('opacity', '1');

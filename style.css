@@ -15336,9 +15336,6 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
 #game-container:has(:is(#screen-rest.active, #screen-module-pick.active, #screen-event.active[data-event-risk])) > .hint-toast {
     visibility: hidden;
 }
-#game-container:has(.compact-notice.active:not(.exit)) > .hint-toast {
-    transform: translate(-50%, 40px);
-}
 #game-container:has(#relic-dropdown.active) > .hint-toast {
     opacity: 0;
     visibility: hidden;
@@ -19171,11 +19168,14 @@ body[data-hand="left"] .bottom-controls .control-bar #btn-end-turn { right: auto
     background-position: center;
     background-size: 12px;
 }
-#game-container:has(.enemy-move-trigger:not(.hidden)) > .hint-toast.open {
+/* Keep the same anchor until the hint is fully hidden. The enemy move
+   button and open class can disappear ahead of the fade. */
+#game-container:has(#hud:not(.hidden)) > .hint-toast {
     top: 41%;
     transform: translate(-50%, -50%);
+    transition-property: opacity;
 }
-#game-container:has(.boss-combat-status:not(:empty), #phase-banner.active:not(.compact-notice)) > .hint-toast.open {
+#game-container:has(.boss-combat-status:not(:empty), #phase-banner.active:not(.compact-notice)) > .hint-toast {
     visibility: hidden;
 }
 body.high-contrast .bottom-controls .control-bar #btn-end-turn:not(:disabled) {
