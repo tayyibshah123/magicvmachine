@@ -74,6 +74,15 @@ for (const width of [360, 390]) {
     await page.getByRole('button', { name: 'Close settings' }).tap();
     await tutorial.tap();
     await expect(page.locator('#first-launch-coach')).toContainText('LESSON 1 OF 6');
+    const exit = page.locator('.first-launch-exit');
+    await expect(exit).toHaveCSS('opacity', '1');
+    const boundsExit = await measure(exit);
+    expect(boundsExit.reachable).toBe(true);
+    expect(boundsExit.bounds.height).toBeGreaterThanOrEqual(44);
+    await page.screenshot({ path: info.outputPath('exit-practice-' + width + '.png') });
+    await exit.tap();
+    await expect(menu).toHaveCSS('opacity', '1');
+    await expect(exit).toHaveCount(0);
   });
 }
 

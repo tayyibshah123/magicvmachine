@@ -18502,11 +18502,13 @@ async startTurn() {
                 label.className = 'first-launch-die-label';
                 const slotName = this._dieSlot(die.type);
                 const openingLabel = slotName === 'minion' ? 'ally' : slotName || (data.isSignature ? 'special' : 'skill');
-                label.textContent = (showOpeningLabels ? openingLabel : slotName || data.name).toUpperCase();
-                if (showOpeningLabels) el.classList.add('die-has-opening-label');
+                const lessonLabel = die.type === 'EARTHQUAKE' ? 'skill' : slotName || data.name;
+                label.textContent = (showOpeningLabels ? openingLabel : lessonLabel).toUpperCase();
+                el.classList.add('die-has-opening-label');
                 el.appendChild(label);
                 const fullName = isUpgraded ? upgradeData.name : data.signatureName || data.name;
-                el.setAttribute('aria-label', showOpeningLabels ? `${label.textContent}, ${fullName}` : label.textContent);
+                el.setAttribute('aria-label', showOpeningLabels || die.type === 'EARTHQUAKE'
+                    ? `${label.textContent}, ${fullName}` : label.textContent);
             }
             // Cost chip — number only, no voltage glyph. Styled small + bottom-right by CSS.
             if (effectiveCost > 0) el.innerHTML += `<div class="die-cost">${effectiveCost}</div>`;

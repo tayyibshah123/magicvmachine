@@ -9966,7 +9966,8 @@ body:has(#modal-settings:not(.hidden), #modal-glossary:not(.hidden)) #tooltip { 
     letter-spacing: 0.065em;
     color: #8deeff;
 }
-.first-launch-coach p { margin: 0 0 6px; }
+.first-launch-coach p { margin: 0; }
+.first-launch-instructions:has(.first-launch-feedback) .first-launch-story { display: none; }
 .first-launch-coach .first-launch-action {
     flex: none;
     margin: 5px 0 0;
@@ -9975,17 +9976,38 @@ body:has(#modal-settings:not(.hidden), #modal-glossary:not(.hidden)) #tooltip { 
     font-weight: 700;
     line-height: 1.25;
 }
-@container gc (max-height: 680px) {
+@container gc (max-height: 810px) {
     .first-launch-coach:not(.coach-reading) {
-        top: 30%;
-        max-height: 37%;
+        top: 31%;
+        max-height: 36%;
     }
+    .first-launch-coach { line-height: 1.22; }
     .first-launch-coach h2 { line-height: 1.18; letter-spacing: 0.035em; }
     .first-launch-coach .first-launch-action { line-height: 1.18; }
 }
+@container gc (max-height: 680px) {
+    .first-launch-coach { padding: 6px 8px; }
+    .first-launch-coach h2 { margin-bottom: 3px; font-size: min(var(--text-base), 5.9cqw); }
+    .first-launch-coach .first-launch-action { margin-top: 3px; padding-top: 3px; }
+    .first-launch-coach:not(.coach-reading) { top: 30%; max-height: 37%; }
+}
 .first-launch-coach .first-launch-feedback { color: #ffd78a; font-weight: 700; animation: firstLaunchFadeIn 180ms ease-out both; }
 .first-launch-coach .btn { min-height: 44px; margin: 6px 0 0; width: 100%; }
-.first-launch-coach .first-launch-exit { min-height: 44px; padding: 6px; border: 0; color: #bdcfdf; background: transparent; font: inherit; }
+.first-launch-exit {
+    position: absolute;
+    z-index: 6500;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    min-height: 44px;
+    padding: 6px 10px;
+    border: 1px solid #65d6eb;
+    border-radius: 6px;
+    color: #def7ff;
+    background: #0c1425;
+    font: 700 var(--text-sm)/1.15 var(--font-main);
+    animation: firstLaunchFadeIn 180ms ease-out both;
+}
 @keyframes firstLaunchFadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes firstLaunchFadeOut { from { opacity: var(--coach-leaving-opacity, 1); } to { opacity: 0; } }
 body.reduced-motion .first-launch-coach,
@@ -16001,6 +16023,7 @@ body.perf-low      .go-cause.stutter { animation: none; }
 }
 .action-dialog [hidden] { display: none; }
 .first-launch-select-instructions { display: none; }
+body.select-and-apply .first-launch-action:has(+ .first-launch-select-instructions) { display: none; }
 body.select-and-apply .first-launch-select-instructions { display: block; }
 #dice-container .die:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 #run-share-dialog .btn {

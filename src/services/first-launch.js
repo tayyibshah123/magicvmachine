@@ -266,9 +266,12 @@ export const FirstLaunch = {
         if (action) {
             card.append(text('p', 'first-launch-action', action));
             if (/^(Drag|Tap .*keep)/i.test(action)) {
-                const alternative = /^Drag/i.test(action) ? 'You can also tap the die, choose its target and select Apply.'
-                    : 'Tap the die and choose Keep for reroll.';
-                card.append(text('p', 'first-launch-story first-launch-select-instructions', alternative));
+                const die = action.match(/\b[A-Z]{3,}\b/)?.[0];
+                const alternative = /^Tap/i.test(action) ? 'Tap ATTACK, then Keep for reroll.'
+                    : /^Drag both/.test(action) ? 'Tap each ATTACK and choose Apply.'
+                    : /^Drag the ATTACK/.test(action) ? 'You can also tap the die, then Apply.'
+                    : 'Tap ' + (die || 'the die') + ', pick a target and tap Apply.';
+                card.append(text('p', 'first-launch-action first-launch-select-instructions', alternative));
             }
         }
         const controls = document.createElement('div');
@@ -289,11 +292,11 @@ export const FirstLaunch = {
             };
             controls.append(next);
         }
-        if (game._firstLaunchReplay) {
+        if (game._firstLaunchReplay && !host.querySelector('.first-launch-exit')) {
             const exit = text('button', 'first-launch-exit', 'EXIT PRACTICE');
             exit.type = 'button';
             exit.onclick = () => this.exit();
-            controls.append(exit);
+            host.append(exit);
         }
         if (controls.childElementCount) card.append(controls);
         host.append(card);
@@ -331,7 +334,10 @@ export const FirstLaunch = {
         } else {
             card?.remove();
         }
-        if (removeClass) document.body.classList.remove('first-launch-active', 'first-launch-end-turn', 'first-launch-reroll');
+        if (removeClass) {
+            document.querySelector('.first-launch-exit')?.remove();
+            document.body.classList.remove('first-launch-active', 'first-launch-end-turn', 'first-launch-reroll');
+        }
         return !!animate;
     }
 };

@@ -124,6 +124,19 @@ test('all six lessons show the action without scrolling on a compact enlarged-te
       expect(bounds.initialScroll).toBe(0);
       expect(bounds.header.bottom).toBeLessThan(bounds.action.top);
       expect(bounds.detail.height).toBeGreaterThan(0);
+      expect(bounds.detailHeight, roomId + ' explanation fits').toBeLessThanOrEqual(Math.ceil(bounds.detail.height) + 1);
+      await expect(page.locator('.die-entering')).toHaveCount(0);
+      const labels = await page.locator('.first-launch-die-label').evaluateAll(els => els.map(el => {
+        const chip = el.parentElement.querySelector('.die-cost');
+        return { text: el.textContent, overflow: el.scrollWidth - el.clientWidth,
+          gap: chip ? el.getBoundingClientRect().top - chip.getBoundingClientRect().bottom : null };
+      }));
+      expect(labels.length).toBeGreaterThan(0);
+      if (roomId === 'mana-and-skill') expect(labels.map(label => label.text)).toEqual(['MANA', 'MANA', 'SKILL']);
+      for (const label of labels) {
+        expect(label.overflow, label.text).toBeLessThanOrEqual(1);
+        if (label.gap !== null) expect(label.gap).toBeGreaterThanOrEqual(2);
+      }
       for (const line of bounds.lineBoxes) {
         expect(line.bottom).toBeLessThanOrEqual(bounds.card.bottom);
         expect(line.right).toBeLessThanOrEqual(bounds.card.right);
