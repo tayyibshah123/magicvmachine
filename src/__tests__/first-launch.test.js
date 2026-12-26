@@ -366,6 +366,7 @@ describe('one explicit coaching action', () => {
         Game._exitFirstLaunchTutorial();
         expect(localStorage.getItem('mvm_hints_seen')).toBeNull();
         expect(Hints._queue).toEqual(['first_qte']);
+        expect(Hints._activeId).toBeNull();
         expect(Unlocks._pending).toEqual(['daily']);
         expect(Hints._suspended).toBe(false);
         expect(Unlocks._announcementsSuspended).toBe(false);

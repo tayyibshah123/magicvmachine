@@ -514,6 +514,7 @@ test('screen hints leave reward, Fabricator and Rest actions unobstructed', asyn
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_hints_seen')).includes('first_sparks'))).toBe(true);
   await page.evaluate(async ({ shopState }) => {
     const { Hints } = await import('/src/services/hints.js');
+    Game.sector = 3;
     Game.generateShop();
     Game.changeState(shopState);
     Hints.trigger('sector_rule_3');
@@ -562,6 +563,7 @@ test('closing a shared result returns focus to the actual defeat or victory shar
 
 for (const { width, height, hp, roll } of [
   { width: 320, height: 588, hp: 1, roll: null },
+  { width: 360, height: 800, hp: 30, roll: 0.49 },
   { width: 390, height: 844, hp: 30, roll: 0.49 },
   { width: 390, height: 844, hp: 30, roll: 0.5 }
 ]) {
@@ -583,6 +585,7 @@ for (const { width, height, hp, roll } of [
     await page.addInitScript(({ snapshot, prefix, largeText }) => {
       if (sessionStorage.getItem('mvm_qa_beacon')) return;
       sessionStorage.setItem('mvm_qa_beacon', '1');
+      localStorage.setItem(prefix + 'mvm_hints_pending_v1', '["first_event"]');
       localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(snapshot));
       localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
       if (largeText) localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({ textScale: 140 }));
@@ -618,6 +621,7 @@ for (const { width, height, hp, roll } of [
 
     await page.reload();
     await expect(warning).toBeVisible();
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_hints_pending_v1') || '[]'))).toContain('first_event');
     if (roll === null) {
       await retreat.tap();
     } else {
@@ -642,6 +646,19 @@ for (const { width, height, hp, roll } of [
       await page.getByRole('button', { name: 'FIGHT', exact: true }).tap();
       const notice = page.locator('.dramatic-banner.warning-banner').filter({ hasText: 'ELITE AMBUSH' });
       await expect(notice).toContainText(`${before.enemy} · You act first.`);
+      const opening = await page.evaluate(async () => {
+        const { ParticleSys } = await import('/src/effects/particles.js');
+        const { affixes, glitchMod } = Game.enemy;
+        const names = affixes.map(name => name === glitchMod?.id ? glitchMod.name : name);
+        const entries = ParticleSys._recentFloatingTexts.filter(item => /^(ELITE|⚠)/.test(item.text));
+        const intent = Game._enemyIntentHitRect(Game.enemy, 1, 0, { type: 'attack', val: 1 });
+        return { names, labels: entries.map(item => item.text), y: entries[0]?.y, intent };
+      });
+      expect(opening.names.length).toBeGreaterThan(0);
+      expect(opening.labels).toEqual([['ELITE', ...opening.names].join(' · ')]);
+      expect(opening.y).toBeLessThanOrEqual(opening.intent.top - 12);
+      await expect(page.locator('.hint-toast.open .hint-toast-title').filter({ hasText: /^EVENT$/ })).toHaveCount(0);
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_hints_pending_v1') || '[]'))).not.toContain('first_event');
       const openingScreenshot = testInfo.outputPath(`elite-ambush-opening-${width}.png`);
       await page.screenshot({ path: openingScreenshot });
       await testInfo.attach(`elite-ambush-opening-${width}`, { path: openingScreenshot, contentType: 'image/png' });

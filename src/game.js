@@ -15587,10 +15587,7 @@ async startCombat(type, { eventTitle = null } = {}) {
             if (gameplayRandom() < (0.3 + this._getRunCorruption() * 0.1)) {
                 const mod = GLITCH_MODIFIERS[Math.floor(gameplayRandom() * GLITCH_MODIFIERS.length)];
                 this.enemy.affixes.push(mod.id);
-                this.enemy.glitchMod = mod; 
-                setTimeout(() => {
-                    ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 180, `⚠️ ${mod.name}`, "#ff00ff");
-                }, 800);
+                this.enemy.glitchMod = mod;
             }
         }
         
@@ -15761,14 +15758,6 @@ async startCombat(type, { eventTitle = null } = {}) {
              m2.dmg = Math.floor(m2.dmg * minionScale);
              
              this.enemy.minions.push(m1, m2);
-             ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 120, "ELITE PROTOCOL", "#f00");
-             
-             this.enemy.affixes.forEach((affix, i) => {
-                 if (this.enemy.glitchMod && affix === this.enemy.glitchMod.id) return;
-                 setTimeout(() => {
-                     ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 150 - (i*30), `⚠️ ${affix}`, COLORS.ORANGE);
-                 }, i * 500);
-             });
         }
 
         if (isBoss && this.enemy.name === 'THE PANOPTICON') {
@@ -15805,6 +15794,17 @@ async startCombat(type, { eventTitle = null } = {}) {
         if (this.currentState === STATE.COMBAT && this.player && this.player.classId) {
             try { await ClassBriefing.show(this.player.classId); } catch (e) { /* swallow */ }
             if (!entryCurrent()) return;
+        }
+
+        // One label after the briefing. Independent, drifting labels crossed
+        // each other and could fire after a quick exit from this encounter.
+        if (isElite || combatEnemy.glitchMod) {
+            const mod = combatEnemy.glitchMod;
+            const labels = combatEnemy.affixes.map(name => name === mod?.id ? mod.name : name);
+            const title = [isElite ? 'ELITE' : 'GLITCH', ...labels].join(' · ');
+            // Stay above the first intent and HP, even at high refresh rates.
+            ParticleSys.createFloatingText(combatEnemy.x, combatEnemy.y - combatEnemy.radius - 204, title,
+                isElite ? '#ffdf80' : '#ff94ff', { fontSize: 44, vy: 0 });
         }
 
         if (combatEnemy.beaconAmbush) {

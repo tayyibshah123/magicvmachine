@@ -65,6 +65,7 @@ describe('deliberate optional callsign entry', () => {
 
 describe('learning eligibility and queued reading', () => {
     it('leaves suppressed and disabled hints eligible for the next relevant action', () => {
+        Game.currentState = STATE.COMBAT;
         document.body.classList.add('breakout-active');
         Hints.trigger('first_qte');
         expect(Hints._seen.has('first_qte')).toBe(false);
@@ -81,9 +82,10 @@ describe('learning eligibility and queued reading', () => {
     });
 
     it('persists an unread active hint and later queued hints across a cold service import', async () => {
+        Game.currentState = STATE.SHOP;
         Hints.trigger('first_shop');
-        Hints.trigger('first_reward');
-        expect(JSON.parse(localStorage.getItem('mvm_hints_pending_v1'))).toEqual(['first_shop', 'first_reward']);
+        Hints.trigger('first_sparks');
+        expect(JSON.parse(localStorage.getItem('mvm_hints_pending_v1'))).toEqual(['first_shop', 'first_sparks']);
         expect(JSON.parse(localStorage.getItem('mvm_hints_seen') || '[]')).toEqual([]);
         vi.clearAllTimers();
         document.removeEventListener('visibilitychange', Hints._visibilityHandler);
@@ -95,12 +97,69 @@ describe('learning eligibility and queued reading', () => {
         expect(document.querySelector('.hint-toast-title').textContent).toBe('SHOP');
         document.querySelector('.hint-toast-dismiss').click();
         await vi.advanceTimersByTimeAsync(180);
-        expect(document.querySelector('.hint-toast-title').textContent).toBe('REWARD');
+        expect(document.querySelector('.hint-toast-title').textContent).toContain('SPARKS');
         expect(JSON.parse(localStorage.getItem('mvm_hints_seen'))).toEqual(['first_shop']);
         document.removeEventListener('visibilitychange', reloaded._visibilityHandler);
     });
 
+    it('drops a deferred event hint before combat and lets it return at the next event', async () => {
+        const event = document.querySelector('#screen-event');
+        Game.currentState = STATE.EVENT;
+        event.dataset.eventRisk = 'ambush';
+        event.classList.remove('hidden');
+        Hints.trigger('first_event');
+        expect(Hints._queue).toEqual(['first_event']);
+        event.classList.add('hidden');
+        Game.currentState = STATE.COMBAT;
+        Hints.resume();
+        expect(JSON.parse(localStorage.getItem('mvm_hints_pending_v1'))).toEqual([]);
+        expect(Hints._seen.has('first_event')).toBe(false);
+        expect(document.querySelector('.hint-toast')).toBeNull();
+        delete event.dataset.eventRisk;
+        event.classList.remove('hidden');
+        Game.currentState = STATE.EVENT;
+        Hints.trigger('first_event');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(document.querySelector('.hint-toast.open .hint-toast-title').textContent).toBe('EVENT');
+    });
+
+    it('preserves an unread combat hint across boot and the temporary checkpoint map', async () => {
+        localStorage.setItem('mvm_hints_pending_v1', '["first_qte"]');
+        Hints.init();
+        Game.currentState = STATE.BOOT;
+        Hints.resume();
+        const state = { _campaignCheckpoint: Game._campaignCheckpoint, _mapAlreadySaved: Game._mapAlreadySaved };
+        try {
+            Game.currentState = STATE.MAP;
+            Game._campaignCheckpoint = { kind: 'combat', nodeId: 'fight' };
+            Game._mapAlreadySaved = true;
+            Hints.resume();
+            expect(Hints._queue).toEqual(['first_qte']);
+            expect(Hints._activeId).toBeNull();
+        } finally { Object.assign(Game, state); }
+        Game.currentState = STATE.COMBAT;
+        Hints.resume();
+        await vi.advanceTimersByTimeAsync(10);
+        expect(document.querySelector('.hint-toast.open .hint-toast-body').textContent).toContain('Tap anywhere');
+    });
+
+    it('removes a closing combat hint before a pending animation frame can reopen it on rewards', async () => {
+        Game.currentState = STATE.COMBAT;
+        Hints.trigger('first_crit');
+        Hints.trigger('first_mana_spent');
+        Game.currentState = STATE.REWARD;
+        Hints.resume();
+        Hints.trigger('first_reward');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(document.querySelector('.hint-toast.open')).toBeNull();
+        expect(JSON.parse(localStorage.getItem('mvm_hints_pending_v1'))).toEqual(['first_reward']);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(document.querySelector('.hint-toast.open .hint-toast-title').textContent).toBe('REWARD');
+        expect(Hints._seen.has('first_crit')).toBe(false);
+    });
+
     it('does not count hidden time as a reading window', async () => {
+        Game.currentState = STATE.COMBAT;
         let hidden = false;
         vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
         Hints.trigger('first_crit');
