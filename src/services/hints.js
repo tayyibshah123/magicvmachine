@@ -141,7 +141,7 @@ export const Hints = {
     },
 
     _screenDefersHints() {
-        return !!document.querySelector('#screen-rest:not(.hidden), #screen-module-pick:not(.hidden), #screen-event[data-event-risk]:not(.hidden)');
+        return !!document.querySelector('#screen-rest:not(.hidden), #screen-gameover.active, #screen-module-pick:not(.hidden), #screen-event[data-event-risk]:not(.hidden), .boss-combat-status:not(:empty), #phase-banner.active:not(.compact-notice)');
     },
 
     _place() {

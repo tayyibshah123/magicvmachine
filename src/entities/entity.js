@@ -626,6 +626,9 @@ class Entity {
                      type: 'damage',
                      targetName: this.name,
                      targetSide: this instanceof Player ? 'player' : 'other',
+                     partyHit: (this instanceof Enemy || (this instanceof Minion && !this.isPlayerSide))
+                         && (source instanceof Player || (source instanceof Minion && source.isPlayerSide)
+                             || attribution?.cause === 'bomb_bot'),
                      amount: actualDmg,
                      tier: dmgTier,
                      afterHp: this.currentHp,
@@ -756,10 +759,7 @@ class Entity {
                 const target = source || Game.enemy;
                 if (target && target.currentHp > 0) {
                     ParticleSys.createFloatingText(this.x, this.y - 120, `REFLECT ${reflectDmg}`, COLORS.GOLD);
-                    target.takeDamage(reflectDmg);
-                    if (target === Game.enemy && Game.enemy && Game.enemy.currentHp <= 0) {
-                        Game.winCombat();
-                    }
+                    if (target.takeDamage(reflectDmg)) _resolveEnemyKill(target);
                     // Splash — pick another enemy and chip them too.
                     if (Game.enemy && Game._enemyMinions) {
                         const pool = [Game.enemy, ...Game._enemyMinions()].filter(e => e && e !== target && e.currentHp > 0);
@@ -767,7 +767,7 @@ class Entity {
                             const splashTarget = pool[Math.floor(gameplayRandom() * pool.length)];
                             const splashDmg = Math.max(1, Math.floor(reflectDmg * 0.3));
                             ParticleSys.createFloatingText(splashTarget.x, splashTarget.y - 90, `SPLASH ${splashDmg}`, '#ffd76a');
-                            splashTarget.takeDamage(splashDmg);
+                            if (splashTarget.takeDamage(splashDmg)) _resolveEnemyKill(splashTarget);
                         }
                     }
                 }
@@ -911,6 +911,15 @@ class Entity {
         // Med Dispenser: heal player when an enemy (or enemy minion) is killed by player damage.
         const diedByPlayer = this.currentHp <= 0 && source && (source instanceof Player || (source instanceof Minion && source.isPlayerSide));
         const killedTargetIsHostile = (this instanceof Enemy) || (this instanceof Minion && !this.isPlayerSide);
+        if (this.currentHp <= 0 && this instanceof Minion && !this.isPlayerSide && Game.player?.hasRelic('salvage_protocol')) {
+            Game._salvageKills = (Game._salvageKills || 0) + 1;
+        }
+        if (diedByPlayer && killedTargetIsHostile && Game.player?.hasRelic('c_thanatos')) {
+            Game.techFragments += 20;
+            Game.gainMana(2);
+            if (this instanceof Minion) Game._thanatosDebt = true;
+            ParticleSys.createFloatingText(this.x, this.y - 110, 'THANATOS +20 FRAGS', COLORS.GOLD);
+        }
 
         // Bloodstalker class rework: Blood Tier ramps on every kill; each tier
         // grants +1 lifesteal via traits.bloodTierLifestealBonus (see Game.player.bloodTier reader in useDie).
@@ -1019,6 +1028,17 @@ class Entity {
             if (this instanceof Player) _tgtKind = 'player';
             else if (Minion && this instanceof Minion) _tgtKind = this.isPlayerSide ? 'minion' : 'enemyMinion';
             else if (Enemy && this instanceof Enemy) _tgtKind = 'enemy';
+            if (Game.currentState === STATE.COMBAT && Game.enemy && Game.runStats
+                && (this === Game.enemy || Game.enemy.minions?.includes(this)) && Game._buildAwardsEligible()) {
+                // Passive damage, reflection and status ticks also disqualify
+                // an all-minion win. Bomb Bots resolve after their own death.
+                const alliedHit = _srcKind === 'minion' || attribution?.cause === 'bomb_bot';
+                if (alliedHit) Game.enemy._minionDamage = true;
+                else Game.enemy._otherDamage = true;
+                if ((alliedHit || source === Game.player) && actualDmg > (Game.runStats.bestPartyHit || 0)) {
+                    Game.runStats.bestPartyHit = actualDmg;
+                }
+            }
             if (_srcKind && _tgtKind) {
                 CombatStats.recordDamage(actualDmg, _srcKind, _tgtKind);
             }
@@ -1029,12 +1049,6 @@ class Entity {
             Game.runStats.totalDamage = (Game.runStats.totalDamage || 0) + actualDmg;
             if (actualDmg > (Game.runStats.highestHit || 0)) {
                 Game.runStats.highestHit = actualDmg;
-            }
-            // Damage-tier achievements
-            if (typeof window !== 'undefined' && window.Achievements) {
-                if (actualDmg >= 50)  window.Achievements.unlock('BIG_HIT_50');
-                if (actualDmg >= 100) window.Achievements.unlock('BIG_HIT_100');
-                if (actualDmg >= 250) window.Achievements.unlock('BIG_HIT_250');
             }
         }
 
@@ -1210,6 +1224,10 @@ class Entity {
             return;
         }
         this.shield += amount;
+        if (amount > 0 && this === Game.player && Game.currentState === STATE.COMBAT
+            && Game.runStats && Game._buildAwardsEligible()) {
+            Game.runStats.shieldGained = (Game.runStats.shieldGained || 0) + amount;
+        }
         this.playAnim('pulse');
         // Shield-gain chime — a pitched "click" reads as the metallic plate
         // clicking into place. Silent flag suppresses it for inherent combat-
@@ -1235,12 +1253,13 @@ class Entity {
         // Stacking now scales the REWARD (not the threshold), so 2x
         // reads as "every 5 shields → +2 rerolls" instead of the old
         // "every 6 shields → +2 rerolls" (same ratio = no benefit).
-        if (!silent && this instanceof Player && amount > 0 && this.hasRelic('kinetic_battery') && Game) {
+        if (!silent && this instanceof Player && amount > 0 && Game
+            && (this.hasRelic('kinetic_battery') || this.hasRelic('fusion_voltaic_bulwark'))) {
             this._kineticCounter = (this._kineticCounter || 0) + amount;
             const triggers = Math.floor(this._kineticCounter / 5);
             if (triggers > 0) {
                 this._kineticCounter -= triggers * 5;
-                const stacks = (Game.stackCount && Game.stackCount('kinetic_battery')) || 1;
+                const stacks = Game.stackCount('kinetic_battery') + (this.hasRelic('fusion_voltaic_bulwark') ? 1 : 0);
                 const rolls = triggers * stacks;
                 Game.rerolls = (Game.rerolls || 0) + rolls;
                 ParticleSys.createFloatingText(this.x, this.y - 140, `KINETIC +${rolls} REROLL`, '#00f3ff');

@@ -6,6 +6,7 @@ import { STATE } from '../constants.js';
 import { Hints } from '../services/hints.js';
 import { Perf } from '../services/perf.js';
 import { ClassAbility } from '../ui/class-ability.js';
+import { ParticleSys } from '../effects/particles.js';
 import { setupCombatFixture, teardownCombatFixture, stubClassEvents, stubCombatUI,
     stubTerminalServices } from './helpers/combat-fixture.js';
 import { renderFor, renderFrames } from './helpers/combat-renderer.js';
@@ -22,9 +23,49 @@ beforeEach(() => {
     Perf.tier = 'low';
 });
 
+it('staggered labels stop with presentation time, clear between encounters and never delay a hit', () => {
+    for (const key of ['createFloatingText', 'clear', '_acquire']) ParticleSys[key].mockRestore();
+    const visible = () => ParticleSys.pool.filter(p => p.active && p.text).map(p => p.text);
+    ParticleSys.clear();
+    try {
+        ParticleSys.createFloatingText(540, 440, 'AEGIS +20 SHIELD', '#fff');
+        ParticleSys.createFloatingText(820, 450, 'CAPACITOR', '#fff');
+        ParticleSys.createFloatingText(820, 450, '-15', '#fff', { immediate: true });
+        expect(visible()).toEqual(['AEGIS +20 SHIELD', '-15']);
+        ParticleSys.update(0);
+        expect(visible()).not.toContain('CAPACITOR');
+        for (let frame = 0; frame < 28; frame++) ParticleSys.update(1 / 60);
+        expect(visible()).toContain('CAPACITOR');
+        ParticleSys.createFloatingText(540, 450, 'BOLSTER', '#fff');
+        ParticleSys.clear();
+        for (let frame = 0; frame < 60; frame++) ParticleSys.update(1 / 60);
+        expect(visible()).toEqual([]);
+    } finally {
+        ParticleSys.clear();
+    }
+});
+
 afterEach(teardownCombatFixture);
 
 describe('rendered combat presentation completion', () => {
+    it.each(['micro_laser', 'nature_dart'])('finishes one %s at 10 FPS without skipping its flight', async type => {
+        const target = Game.enemy;
+        const before = target.currentHp;
+        const action = Game._runCombatAction(() => target.takeDamage(5, Game.player),
+            current => Game._presentCombatHits(type, { x: 250, y: 1080 }, target, 1, current, { settledDamage: true }));
+        await vi.advanceTimersByTimeAsync(0);
+        await renderFor(800, 10);
+        expect(Game.inputLocked).toBe(true);
+        expect(target.currentHp).toBe(before - 5);
+        const shot = Game.effects.find(e => e.type === type);
+        expect(shot.y).toBeLessThan(1080);
+        expect(shot.y).toBeGreaterThan(target.y);
+        await renderFor(1000, 10);
+        expect(Game.effects.some(e => e.type === type)).toBe(false);
+        await action;
+        expect(target.currentHp).toBe(before - 5);
+    });
+
     it.each([0.6, 1, 2])('finishes a lethal dart at 30 FPS with pace %s before victory', async pace => {
         Game.combatPaceMult = pace;
         const enemy = Game.enemy;

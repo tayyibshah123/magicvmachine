@@ -8,7 +8,7 @@ export async function renderFrames(intervals) {
     for (const interval of intervals) {
         await vi.advanceTimersByTimeAsync(interval);
         if (!Game.paused && !document.hidden && [STATE.COMBAT, STATE.TUTORIAL_COMBAT, STATE.BREAKOUT].includes(Game.currentState)) {
-            Game.drawEffects();
+            Game.drawEffects(Math.min(interval / 1000, 0.1));
         }
     }
 }

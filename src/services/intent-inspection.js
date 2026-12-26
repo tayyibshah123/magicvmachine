@@ -1,8 +1,17 @@
 const areaAttacks = new Set(['aoe_sweep', 'frost_aoe', 'immolate', 'cataclysm']);
+export function areaDamageToAlly(type, damage) {
+    const ratio = type === 'frost_aoe' ? 0.6 : type === 'immolate' ? 0.8 : 1;
+    return Math.floor(damage * ratio);
+}
+
 const attacks = new Set([
     'attack', 'multi_attack', 'purge_attack', 'mirror_attack', 'burrow_resurge',
     'observer_strike', 'chaotic_act', 'shield_strip_attack'
 ]);
+
+export function isDirectAttack(type) {
+    return attacks.has(type);
+}
 
 export function inspectEnemyMove(intent, enemy, {
     player, turn = 0, hideValues = false, name = '',
@@ -18,7 +27,20 @@ export function inspectEnemyMove(intent, enemy, {
     const move = { name, target: 'Depends on the move.', timing: nextPhase,
         detail: '', response: 'Review your dice and any active effects.', rules: 'dice' };
 
-    if (attacks.has(type)) {
+    if (type === 'observer_wait' && enemy._observePattern) {
+        return { ...move, target: 'Your first die.', detail: 'The first die you play sets the type watched next turn.',
+            response: 'Open with a die you can spare next turn.' };
+    }
+    if (type === 'observer_strike' && intent.watched) {
+        const charged = enemy._watchedUses >= 2;
+        const normal = enemy.getEffectiveDamage(intent.normal);
+        const boosted = enemy.getEffectiveDamage(intent.repeated);
+        return { ...move, target: 'You.', detail: charged
+            ? `Repeated ${intent.watched}. The stronger strike is ready${hideValues ? '.' : ' for ' + boosted + ' damage.'}`
+            : `Playing ${intent.watched} twice this turn ${hideValues ? 'strengthens the strike.' : 'raises damage from ' + normal + ' to ' + boosted + '.'}`,
+        response: charged ? guard : 'Switch die type after one use or defend against the stronger strike.', rules: 'qte' };
+    }
+    if (isDirectAttack(type)) {
         const hits = intent.hits || 1;
         const dynamicTarget = enemy.dimensionActive && player?.minions?.some(minion => minion.currentHp > 0);
         const target = intent.random ? 'You or one of your allies. The target is chosen when the move resolves.'
@@ -30,7 +52,13 @@ export function inspectEnemyMove(intent, enemy, {
                 : guard, rules: 'qte' };
     }
     if (areaAttacks.has(type)) {
-        return { ...move, target: 'You and your living allies.', detail: `Deals ${amount(value, 'damage')} to each target.`,
+        const frost = type === 'frost_aoe';
+        const immolate = type === 'immolate';
+        const split = hideValues ? 'Deals less damage to allies than to you.'
+            : `Deals ${value} damage to you and ${areaDamageToAlly(type, value)} to each living ally.`;
+        const detail = frost ? `${split} Applies Weak to you, halving your damage.`
+            : immolate ? `${split} The attacker dies.` : `Deals ${amount(value, 'damage')} to each target.`;
+        return { ...move, target: 'You and your living allies.', detail,
             response: 'Use defensive dice before ending the turn. Protect your allies if you can.' };
     }
     switch (type) {
@@ -57,11 +85,22 @@ export function inspectEnemyMove(intent, enemy, {
                 detail: restore, response: healsAlly
                     ? 'Defeat the healer or its target before the repair.' : 'Finish the enemy before it repairs, or use a die that reduces healing.' };
         }
+        case 'summon':
+        case 'summon_void':
+        case 'summon_glitch':
+            if (type === 'summon' && enemy.name === 'HIVE PROTOCOL') {
+                return { ...move, target: 'An empty drone slot.', detail: 'Calls one Hive Drone if fewer than two drones remain.',
+                    response: 'Prepare for another drone attack this turn.' };
+            }
+            return { ...move, target: 'Empty slots on the enemy side.', detail: 'Calls reinforcements.',
+                response: 'Ready a defensive die or remove a reinforcement before it can act again.' };
         case 'summon_hive': {
             const living = enemy.minionRoster?.count?.() ?? enemy.minions?.filter(unit => unit._isHiveDrone && unit.currentHp > 0).length ?? 0;
             return { ...move, target: 'Missing Hive Drone slots.', detail: hideValues
                 ? 'Replaces missing drones.' : `Replaces missing drones up to five. ${living} alive now.`,
-            response: 'A defeated drone heals the Hive. If you can survive the swarm, save burst damage for the boss.' };
+            response: enemy._hiveRepairLeft === 0
+                ? 'Repairs exhausted. You can destroy drones without healing the Hive.'
+                : 'A defeated drone heals the Hive if it can still repair. Save burst damage for the boss if you can survive the swarm.' };
         }
         case 'reality_overwrite':
             return { ...move, target: 'You and your allies.', detail: 'For one turn, your attacks heal enemies and your healing damages you and your allies.',
@@ -76,11 +115,6 @@ export function inspectEnemyMove(intent, enemy, {
             return { ...move, target: player?.minions?.some(minion => minion.currentHp > 0)
                 ? 'The first living ally in your line.' : 'You, if you have no allies.', detail: 'Consumes an ally to recover HP, or attacks if there is no ally.',
             response: 'Wait to summon if you can defend against the follow-up attack.' };
-        case 'summon':
-        case 'summon_void':
-        case 'summon_glitch':
-            return { ...move, target: 'Empty slots on the enemy side.', detail: 'Calls reinforcements.',
-                response: 'Ready a defensive die or remove a reinforcement before it can act again.' };
         case 'shield_ally':
         case 'buff_allies':
         case 'buff_voidlings':

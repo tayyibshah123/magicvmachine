@@ -23,7 +23,10 @@ import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_U
 import { validRunRules } from './run-rules.js';
 import { validShopExchange } from './module-exchange.js';
 const RECOVERY_KEY = 'mvm_import_recovery_v1';
-export const CAMPAIGN_SCHEMA_VERSION = 10;
+const WALLET_KEY = 'mvm_wallet_pending_v1';
+const walletFields = new Set(['sparks', 'sparks_lifetime', 'upgrades', 'start_relic', 'start_receipt',
+    'achievements_v1', 'spark_receipts_v1', 'first_loss_support_v1', 'frag_to_spark_migrated']);
+export const CAMPAIGN_SCHEMA_VERSION = 11;
 const regularRewardIds = new Set(UPGRADES_POOL.map(item => item.id));
 const rewardIds = new Set([...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS].map(item => item.id));
 const plain = value => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -50,9 +53,16 @@ function safeSnapshot(values) {
         && !['__proto__', 'constructor', 'prototype', 'import_recovery_v1'].includes(key)
         && typeof value === 'string');
 }
+function validWallet(values) {
+    return safeSnapshot(values) && Object.keys(values).every(key => walletFields.has(key))
+        && Object.hasOwn(values, 'sparks') && validate({ version: 1, data: values });
+}
 function validate(blob) {
     if (!plain(blob) || blob.version !== 1 || !safeSnapshot(blob.data) || !Object.keys(blob.data).length) return false;
     for (const [key, value] of Object.entries(blob.data)) {
+        if (key === 'wallet_pending_v1') {
+            try { if (!validWallet(JSON.parse(value))) return false; } catch (_) { return false; }
+        }
         if (!/^[a-zA-Z0-9_.-]+$/.test(key) || ['__proto__', 'constructor', 'prototype', 'import_recovery_v1'].includes(key)
             || typeof value !== 'string') return false;
         if (/^save_v1(?:__[ABC])?$/.test(key)) {
@@ -68,6 +78,8 @@ function validate(blob) {
                 || (save.player.upgrades !== undefined && (!Array.isArray(save.player.upgrades)
                     || !save.player.upgrades.every(item => typeof item === 'string')))
                 || !Number.isSafeInteger(save.sector) || save.sector < 1) return false;
+            if (save.starterClaim != null && (!plain(save.starterClaim) || !rewardIds.has(save.starterClaim.id)
+                || !(save.starterClaim.receipt === null || typeof save.starterClaim.receipt === 'string'))) return false;
             if (!plain(save.map) || !Array.isArray(save.map.nodes) || !save.map.nodes.length
                 || !save.map.nodes.every(node => plain(node) && typeof node.id === 'string' && typeof node.type === 'string'
                     && Array.isArray(node.connections) && node.connections.every(id => typeof id === 'string'))) return false;
@@ -81,7 +93,17 @@ function validate(blob) {
                     if (hazard !== undefined && (!Array.isArray(hazard) || !hazard.every(edge => edges.has(edge)))) return false;
                 }
             }
+            const completed = save.completedNode;
+            if (completed != null && !SaveSync.validCompletedNode(save)) return false;
             const checkpoint = save.checkpoint;
+            const opening = save.opening;
+            if (save.firedFusions != null && (!Array.isArray(save.firedFusions)
+                || save.firedFusions.some(id => !MODULE_FUSIONS.some(item => item.id === id)))) return false;
+            if (opening != null && (!plain(opening) || !Number.isSafeInteger(opening.losses) || opening.losses < 0
+                || ['pending', 'won', 'interrupted'].some(key => typeof opening[key] !== 'boolean')
+                || (opening.pending && (opening.won || !opening.losses || save.sector !== 1
+                    || checkpoint?.kind !== 'combat' || checkpoint.enemyName !== 'Sentry Drone'
+                    || save.pendingReward || save.finale || save.combatRecovery || save.player.hp <= 0)))) return false;
             if (checkpoint != null && (!plain(checkpoint) || !['combat', 'instance'].includes(checkpoint.kind)
                 || !nodeIds.has(checkpoint.nodeId) || checkpoint.nodeId !== save.currentIdx
                 || !(checkpoint.kind === 'combat' ? ['combat', 'elite', 'boss'] : ['shop', 'rest', 'event', 'pact']).includes(checkpoint.type)
@@ -159,6 +181,37 @@ function _scheduleFlush() {
 }
 
 export const SaveSync = {
+    // One fixed destination for every field. Recovering a partial purchase
+    // cannot subtract its cost again, even if removing the journal failed.
+    recoverWallet() {
+        try {
+            const raw = localStorage.getItem(WALLET_KEY);
+            if (!raw) return true;
+            const values = JSON.parse(raw);
+            if (!validWallet(values)) return false;
+            for (const [key, value] of Object.entries(values)) localStorage.setItem(PREFIX + key, value);
+            localStorage.removeItem(WALLET_KEY);
+            return true;
+        } catch (_) { return false; }
+    },
+    writeWallet(values, expectedBalance) {
+        try {
+            if (!validWallet(values) || !this.recoverWallet()) return false;
+            const current = Number(localStorage.getItem('mvm_sparks') || 0);
+            if (Object.entries(values).every(([key, value]) => localStorage.getItem(PREFIX + key) === value)) return true;
+            if (current !== expectedBalance) return false;
+            localStorage.setItem(WALLET_KEY, JSON.stringify(values));
+            return this.recoverWallet();
+        } catch (_) { return false; }
+    },
+    validCompletedNode(save) {
+        const node = save?.completedNode;
+        return plain(node) && node.completedNode == null && !node.checkpoint && !node.pendingReward
+            && !node.combatRecovery && !node.finale && node.player?.hp > 0
+            && node.runStartedAt === save.runStartedAt && node.player.classId === save.player?.classId
+            && this.isValidSave(node)
+            && node.map.nodes.some(n => n.id === node.currentIdx && n.status === 'completed');
+    },
     isValidSave(data) {
         try { return validate({ version: 1, data: { save_v1__A: JSON.stringify(data) } }); }
         catch (_) { return false; }

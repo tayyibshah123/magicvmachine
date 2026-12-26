@@ -2,13 +2,17 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-// Include uncommitted source/test inputs too. Documentation-only release
-// commits can reuse a verified result; changing a runtime or check cannot.
-export async function sourceFingerprint(root) {
-  const files = ['index.html', 'main.js', 'style.css', 'manifest.json', 'service-worker.js',
+const rootFiles = ['index.html', 'main.js', 'style.css', 'manifest.json', 'service-worker.js',
     'icon.svg', 'icon-maskable.svg', 'intro.png', 'package.json', 'package-lock.json',
     'vitest.config.js', 'playwright.config.js', 'mockup-menu.html',
     'mockup-menu-a1.html', 'mockup-menu-a2.html', 'mockup-menu-a3.html', 'mockup-menu-a4.html'];
+const directories = ['src', 'tests', 'scripts', 'music', 'sfx', 'publication'];
+export const sourceInputs = Object.freeze([...rootFiles, ...directories]);
+
+// Include uncommitted source/test inputs too. Documentation-only release
+// commits can reuse a verified result; changing a runtime or check cannot.
+export async function sourceFingerprint(root) {
+  const files = [...rootFiles];
   async function collect(directory) {
     for (const entry of await readdir(join(root, directory), { withFileTypes: true })) {
       if (entry.isSymbolicLink()) throw new Error('Test inputs must not include linked source files');
@@ -17,7 +21,7 @@ export async function sourceFingerprint(root) {
       else if (!name.endsWith('.md')) files.push(name);
     }
   }
-  for (const directory of ['src', 'tests', 'scripts', 'music', 'sfx', 'publication']) await collect(directory);
+  for (const directory of directories) await collect(directory);
   const hash = createHash('sha256');
   for (const file of files.sort()) {
     let bytes = await readFile(join(root, file));

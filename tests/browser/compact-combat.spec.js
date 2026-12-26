@@ -6,6 +6,93 @@ const compactPhone = { width: 320, height: 568 };
 const tutorialLessons = ['first-attack', 'shield-and-turn', 'optional-timing', 'keep-and-reroll', 'mana-and-skill', 'ally-and-apply'];
 test.use({ serviceWorkers: 'block' });
 
+for (const [name, sector, type] of [['HIVE PROTOCOL', 4, 'boss'], ['Silent Observer', 5, 'combat']]) {
+  test(name + ' shows its opening rule and responds to an inspected choice', async ({ page }, testInfo) => {
+    test.setTimeout(90000);
+    const save = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
+    const node = save.map.nodes[1];
+    Object.assign(node, { type, enemyName: name });
+    Object.assign(save, { v: CAMPAIGN_SCHEMA_VERSION, sector, currentIdx: node.id,
+      checkpoint: { kind: 'combat', nodeId: node.id, type, enemyName: name } });
+    save.map.currentIdx = node.id;
+    await page.addInitScript(({ save, prefix }) => {
+      localStorage.setItem(prefix + 'mvm_first_run_done', '1');
+      localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({
+        textScale: 140, highContrast: true, colorblind: 'deuteranopia', autoQTE: true
+      }));
+      localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(save));
+    }, { save, prefix: storagePrefix });
+    await page.goto('/');
+    await expect(page.locator('#intro-overlay')).toHaveCount(0, { timeout: 20000 });
+    await page.getByRole('button', { name: 'FIGHT', exact: true }).tap({ timeout: 15000 });
+    await page.waitForFunction(name => Game.enemy?.name === name && Game.turnCount === 1
+      && !Game.inputLocked && !document.querySelector('.die-entering'), name, { timeout: 20000 });
+    const status = page.locator('#boss-combat-status');
+    await expect(status).toContainText(type === 'boss' ? 'Marked drone' : 'Watching your first die');
+    if (type === 'boss') {
+      const marks = await page.evaluate(() => Game.enemy.minions.map(m => m.getEffectiveDamage()));
+      expect(marks).toEqual([10, 7, 7, 7, 7]);
+      await expect(status).toContainText('10 damage');
+    } else {
+      expect(await page.evaluate(() => Game.enemy.nextIntents.map(i => i.type))).toEqual(['observer_wait']);
+    }
+    for (const [width, height] of [[320, 568], [360, 800], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const bounds = await status.evaluate(element => {
+        const rect = el => el.getBoundingClientRect().toJSON();
+        const canvas = rect(Game.canvas), sx = canvas.width / 1080, sy = canvas.height / 1920;
+        const point = (x, y) => ({ x: canvas.left + sx * x, y: canvas.top + sy * y });
+        const enemy = Game.enemy;
+        const bar = rect(document.querySelector('.sector-turn-group'));
+        const inspect = rect(document.querySelector('#btn-inspect-enemy-move'));
+        const moves = enemy.nextIntents.map((intent, i) => {
+          const box = Game._enemyIntentHitRect(enemy, enemy.nextIntents.length, i, intent);
+          const { x, y } = point(box.x, box.y);
+          return { ...box, reachable: document.elementFromPoint(x, y) === Game.canvas
+            && Game._enemyIntentAt(enemy, box.x, box.y)?.index === i + 1 };
+        });
+        const original = [Game.mouseX, Game.mouseY];
+        const drones = enemy.minions.map(m => {
+          const { x, y } = point(m.x, m.y);
+          const hp = point(m.x, m.y - m.radius - 46);
+          Game.mouseX = m.x;
+          Game.mouseY = m.y;
+          return { x, y, hp, gap: hp.y - (x < canvas.left + canvas.width / 2 ? bar : inspect).bottom,
+            visible: document.elementFromPoint(x, y) === Game.canvas && Game.getDropTarget() === m,
+            clearOfMoves: moves.every(b => m.x + 48 < b.left || m.x - 48 > b.right || m.y - m.radius - 46 > b.bottom) };
+        });
+        [Game.mouseX, Game.mouseY] = original;
+        return { status: rect(element), shell: rect(document.querySelector('#game-container')),
+          inspect, moves, drones, overflow: element.scrollWidth - element.clientWidth };
+      });
+      const filename = 'sector-' + sector + '-warning-' + width;
+      const path = testInfo.outputPath(filename + '.png');
+      await page.screenshot({ path });
+      await testInfo.attach(filename, { path, contentType: 'image/png' });
+      await testInfo.attach(filename + '-bounds', { body: JSON.stringify(bounds), contentType: 'application/json' });
+      expect(bounds.status.left).toBeGreaterThan(bounds.shell.left);
+      expect(bounds.status.right).toBeLessThan(bounds.shell.right);
+      expect(bounds.overflow).toBeLessThanOrEqual(1);
+      expect(bounds.status.top - bounds.inspect.bottom).toBeGreaterThan(4);
+      expect(bounds.moves.length).toBeGreaterThan(0);
+      expect(bounds.moves.every(move => move.reachable)).toBe(true);
+      if (type === 'boss') expect(bounds.drones).toHaveLength(5);
+      for (const drone of bounds.drones) {
+        expect(drone.gap, JSON.stringify(drone)).toBeGreaterThan(2);
+        expect(drone.visible && drone.clearOfMoves, JSON.stringify(drone)).toBe(true);
+      }
+    }
+    await page.getByRole('button', { name: 'Inspect move' }).tap();
+    const details = page.locator('#enemy-move-dialog');
+    await expect(details).toBeVisible();
+    if (type === 'combat') await expect(details).toContainText('first die');
+    await details.locator('header button').tap();
+    await expect(details).toBeHidden();
+    await expect(status).toBeVisible();
+  });
+}
+
 test('all six lessons show the action without scrolling on a compact enlarged-text phone', async ({ context }, testInfo) => {
   test.setTimeout(90000);
   for (const [roomIndex, roomId] of tutorialLessons.entries()) {

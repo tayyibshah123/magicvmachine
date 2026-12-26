@@ -93,6 +93,26 @@ function finishInstallingWorker() {
 }
 
 describe('browser service-worker lifecycle', () => {
+    it('blocks a new document until its older controller releases the previous save format', async () => {
+        const { Game } = await import('../game.js');
+        Game.init.mockClear();
+        const prompts = [];
+        Game._showSaveProblem = vi.fn((message, retry, label) => { prompts.push({ message, retry, label }); return false; });
+        registration.waiting = { postMessage: vi.fn() };
+        workers.getRegistration = vi.fn().mockResolvedValue(registration);
+        try {
+            await loadBootstrap({ scriptURL: new URL('../../service-worker.js', import.meta.url).href, postMessage() {} });
+            await vi.advanceTimersByTimeAsync(2100);
+            expect(Game.init).not.toHaveBeenCalled();
+            expect(prompts[0].label).toBe('Finish update');
+            prompts[0].retry();
+            expect(registration.waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+            expect(Game.init).not.toHaveBeenCalled();
+            takeControl({ state: 'activated' });
+            expect(reload).toHaveBeenCalledOnce();
+        } finally { delete Game._showSaveProblem; }
+    });
+
     it('treats a parent worker handing control to a nested edition as a first installation', async () => {
         const childWorker = new URL('../../service-worker.js', import.meta.url).href;
         await loadBootstrap({ scriptURL: 'https://game.example/service-worker.js' });

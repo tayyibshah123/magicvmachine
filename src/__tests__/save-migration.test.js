@@ -27,7 +27,7 @@ describe('save schema migration', () => {
     it('adds an empty reward receipt to v3 checkpoints without inventing a free reward', async () => {
         const { Game } = await import('../game.js');
         const source = { v: 3, sector: 2, player: { classId: 'tactician', hp: 17, maxHp: 30, relics: [] } };
-        expect(Game._migrateSave(source)).toEqual({ ...source, v: Game.SAVE_SCHEMA_VERSION, pendingReward: null, runRules: null, checkpoint: null, finale: null });
+        expect(Game._migrateSave(source)).toEqual({ ...source, v: Game.SAVE_SCHEMA_VERSION, pendingReward: null, runRules: null, checkpoint: null, finale: null, completedNode: null });
         expect(source).not.toHaveProperty('pendingReward');
     });
 
@@ -65,6 +65,35 @@ describe('save schema migration', () => {
         expect(old.checkpoint.shop).not.toHaveProperty('exchange');
         expect(SaveSync.isValidSave(migrated)).toBe(true);
     });
+
+    it('keeps a v10 reward intact without fabricating a previous completed node', async () => {
+        const { Game } = await import('../game.js');
+        const { SaveSync } = await import('../services/save-sync.js');
+        const old = saveFixture(V2_SAVE, { v: 10, checkpoint: null, pendingReward: {
+            v: 1, id: 'earned', status: 'offered', payoutState: 'settled', nodeId: 'fight',
+            encounterType: 'combat', sector: 1, options: ['hull_plating', 'stim_pack']
+        } });
+        const migrated = Game._migrateSave(old);
+        expect(migrated).toMatchObject({ ...old, v: Game.SAVE_SCHEMA_VERSION, completedNode: null });
+        expect(SaveSync.isValidSave(migrated)).toBe(true);
+        expect(old).not.toHaveProperty('completedNode');
+    });
+
+    it('accepts one playable recovery node belonging to this run and rejects invalid copies', async () => {
+        const { Game } = await import('../game.js');
+        const { SaveSync } = await import('../services/save-sync.js');
+        const save = Game._migrateSave(saveFixture(V2_SAVE, { runStartedAt: 12345 }));
+        const node = { ...save, currentIdx: 'start', map: { ...save.map, currentIdx: 'start' } };
+        const valid = completedNode => SaveSync.isValidSave({ ...save, completedNode });
+        expect(valid(node)).toBe(true);
+        for (const change of [
+            { completedNode: node }, { currentIdx: 'fight' }, { runStartedAt: 54321 },
+            { player: { ...node.player, hp: 0 } }, { player: { ...node.player, classId: 'arcanist' } },
+            { map: { nodes: [] } }, { checkpoint: { kind: 'instance', type: 'shop', nodeId: 'start' } },
+            { combatRecovery: { outcome: 'death' } }
+        ]) expect(valid({ ...node, ...change }), JSON.stringify(change)).toBe(false);
+    });
+
     it('migrates a pre-versioning (no `v`) save to current schema', async () => {
         const { Game } = await import('../game.js');
         const v1Save = {
@@ -113,11 +142,10 @@ describe('save schema migration', () => {
         expect(complete.player).not.toBe(currentSave.player);
     });
 
-    it('accepts a future-version save without dropping it', async () => {
+    it('preserves unknown fields when inspecting a future-version save', async () => {
         const { Game } = await import('../game.js');
-        // Simulate a save written by a build that's ahead of this one — no
-        // matching migration exists, but the save should still load rather
-        // than be wiped. Forward-compat is best-effort.
+        // Inspection must preserve the original version so loading and
+        // writing can recognise that this profile needs a newer build.
         const futureSave = {
             v: 99,
             sector: 1,

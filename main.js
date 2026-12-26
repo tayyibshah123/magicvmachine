@@ -1,6 +1,7 @@
 // Install the edition's storage view before any game module reads its profile.
 import './src/services/edition-storage.js';
 import { Game } from './src/game.js';
+import { APP_CACHE_KEY, APP_CACHE_PREFIX } from './src/version.js';
 import { AudioMgr } from './src/audio.js';
 import { Analytics } from './src/services/analytics.js';
 import { Perf } from './src/services/perf.js';
@@ -72,6 +73,61 @@ function bootGame() {
   Gesture.init();
   NativeBack.init();
 }
+
+// Network-first navigation can deliver a new game to a tab still owned by
+// the previous worker. That older game saves on pagehide, so let the player
+// activate the update across tabs before opening a newer save format.
+async function bootCompatibleGame() {
+    const workers = navigator.serviceWorker;
+    const active = workers?.controller;
+    if (!active?.scriptURL || active.scriptURL !== new URL('./service-worker.js', import.meta.url).href
+        || !workers.getRegistration || typeof MessageChannel === 'undefined') return bootGame();
+    const matches = await new Promise(resolve => {
+        const channel = new MessageChannel();
+        const finish = ok => {
+            clearTimeout(timer);
+            channel.port1.close();
+            resolve(ok);
+        };
+        const timer = setTimeout(() => finish(null), 2000);
+        channel.port1.onmessage = e => finish(e.data?.cache === APP_CACHE_KEY);
+        try { active.postMessage({ type: 'SHELL_VERSION' }, [channel.port2]); }
+        catch (_) { finish(null); }
+    });
+    if (matches && workers.controller === active) return bootGame();
+    if (workers.controller !== active) return reloadForServiceWorkerUpdate();
+    let reg;
+    try { reg = await workers.getRegistration(); } catch (_) {}
+    if (!reg) return bootGame();
+    // A cold, offline worker may take longer to wake up. The only installed
+    // cache for this scope can confirm its version without a network call.
+    if (matches === null && !reg.waiting && !reg.installing && reg.active === active) {
+        try {
+            const scope = new URL(reg.scope).pathname + '|';
+            const shells = (await caches.keys()).filter(key => key.startsWith(scope + APP_CACHE_PREFIX));
+            if (shells.length === 1 && shells[0] === scope + APP_CACHE_KEY) return bootGame();
+        } catch (_) {}
+    }
+    const message = 'Another tab may still be running the previous version. Finish the update in all tabs before playing to keep your progress safe.';
+    const activate = () => {
+        if (workers.controller !== active) return reloadForServiceWorkerUpdate();
+        if (!reg.waiting) {
+            bootCompatibleGame();
+            return false;
+        }
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        // Keep the page inert until the new worker has finished taking over.
+        return Game._showSaveProblem('Finishing the update. This page will reopen when it is ready.', activate, 'Check again');
+    };
+    Game._showSaveProblem(message, activate, reg.waiting ? 'Finish update' : 'Check again');
+    const ready = () => {
+        const button = document.getElementById('retry-save');
+        if (button && reg.waiting) button.textContent = 'Finish update';
+    };
+    reg.installing?.addEventListener('statechange', ready);
+    reg.addEventListener('updatefound', () => reg.installing?.addEventListener('statechange', ready));
+    ready();
+}
 // Hide the native splash on the first paint after DOMContentLoaded —
 // the intro overlay is part of the document, so by the time the
 // browser has painted once it's already on-screen and the splash can
@@ -83,11 +139,11 @@ function dismissNativeSplashOnFirstPaint() {
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {
     dismissNativeSplashOnFirstPaint();
-    bootGame();
+    bootCompatibleGame();
   });
 } else {
   dismissNativeSplashOnFirstPaint();
-  bootGame();
+  bootCompatibleGame();
 }
 
 // Register the service worker for offline play (PWA) + handle updates.

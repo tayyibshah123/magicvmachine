@@ -25,8 +25,18 @@ function storage() {
         removeItem: key => values.delete(String(key)), clear: () => values.clear() };
 }
 
+function blockWrite(target) {
+    const write = backing.setItem;
+    return vi.spyOn(backing, 'setItem').mockImplementation((key, value) => {
+        if (key === target) throw new DOMException('Full', 'QuotaExceededError');
+        return write(key, value);
+    });
+}
+
 beforeEach(() => {
     setupCombatFixture({ state: STATE.MENU, profiles: ['cosmetics', 'ui', 'renderer'] });
+    Object.assign(Game, { _loadedCampaign: undefined, _completedNode: null, _opening: null,
+        _saveProblem: null, _protectedSaveError: null, _restoredMap: false, _skipClassicPrologue: false });
     Game.canvas = mountGamePage();
     window.Game = Game;
     vi.stubGlobal('requestAnimationFrame', fn => setTimeout(fn, 0));
@@ -67,6 +77,51 @@ afterEach(() => {
 });
 
 describe('first-launch eligibility and durable room checkpoints', () => {
+    it('waits for the first lesson write and keeps the player in practice on repeated failures', () => {
+        const fault = blockWrite(KEY);
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        const die = Game.dicePool[0];
+        expect(Breakout.canUseDie(die)).toBe(false);
+        expect(backing.getItem(KEY)).toBeNull();
+        const retry = document.querySelector('#save-recovery[open] #retry-save');
+        retry.click();
+        expect(Breakout.canUseDie(die)).toBe(false);
+        expect(document.getElementById('first-launch-coach')).toBeNull();
+        fault.mockRestore();
+        retry.click();
+        expect(FirstLaunch.readProgress()).toEqual({ v: 1, roomIndex: 0, roomId: 'first-attack' });
+        expect(document.getElementById('first-launch-coach').textContent).toContain('ATTACK');
+        expect(Breakout.canUseDie(die)).toBe(true);
+        expect(FirstLaunch.active).toBe(true);
+    });
+
+    it('resumes Save and Return after retrying the lesson write', () => {
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        const fault = blockWrite(KEY);
+        expect(Game.saveAndReturn()).toBe(false);
+        expect(Game.currentState).toBe(STATE.BREAKOUT);
+        expect(FirstLaunch.active).toBe(true);
+        fault.mockRestore();
+        document.querySelector('#save-recovery[open] #retry-save').click();
+        expect(FirstLaunch.active).toBe(false);
+        expect(Game.currentState).toBe(STATE.MENU);
+        expect(Game._suppressAutoResume).toBe(true);
+        expect(FirstLaunch.readProgress().roomIndex).toBe(0);
+    });
+
+    it('writes the earned next lesson after recovering an earlier lifecycle save', () => {
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        const fault = blockWrite(KEY);
+        expect(Game.saveGame()).toBe(false);
+        Breakout.onCombatWin();
+        expect(Breakout.currentRoomIdx()).toBe(0);
+        fault.mockRestore();
+        document.querySelector('#save-recovery[open] #retry-save').click();
+        expect(FirstLaunch.readProgress()).toEqual({ v: 1, roomIndex: 1, roomId: 'shield-and-turn' });
+        vi.advanceTimersByTime(350);
+        expect(Breakout.currentRoomIdx()).toBe(1);
+    });
+
     it('teaches a fresh player before class selection and preserves veteran entry', () => {
         expect(Game.shouldStartFirstLaunchTutorial()).toBe(true);
         for (const key of ['mvm_onboarding_done', 'mvm_breakout_done', 'mvm_first_run_done', 'mvm_runs_started']) {
@@ -176,19 +231,83 @@ describe('course completion and replay isolation', () => {
         expect(localStorage.getItem(KEY)).toBeNull();
     });
 
-    it('retains a completed lesson for retry if the first campaign cannot be saved', () => {
-        const select = vi.spyOn(Game, 'selectClass').mockImplementation(() => localStorage.setItem('mvm_first_run_done', '1'));
+    it('keeps the last practice room until the completion marker is durable', () => {
+        const select = vi.spyOn(Game, 'selectClass');
+        localStorage.setItem(KEY, JSON.stringify({ v: 1, roomIndex: 5, roomId: 'ally-and-apply' }));
         Game.startFirstLaunchTutorial();
+        const fault = blockWrite(KEY);
+        Breakout.onCombatWin();
+        Breakout.onCombatWin();
+        vi.advanceTimersByTime(500);
+        expect(Breakout.currentRoomIdx()).toBe(5);
+        expect(FirstLaunch.readProgress().complete).toBeUndefined();
+        expect(Game._firstLaunchProgress.complete).toBeUndefined();
+        expect(select).not.toHaveBeenCalled();
+        expect(Game.saveAndReturn()).toBe(false);
+        expect(FirstLaunch.active).toBe(true);
+        fault.mockRestore();
+        document.querySelector('#save-recovery[open] #retry-save').click();
+        expect(FirstLaunch.readProgress().complete).toBe(true);
+        vi.advanceTimersByTime(350);
+        expect(select).toHaveBeenCalledTimes(1);
+        expect(Game.currentState).toBe(STATE.MAP);
+        expect(localStorage.getItem(KEY)).toBeNull();
+    });
+
+    it.each(['mvm_save_v1__A', 'mvm_campaign_state_v1'])('retains the completed lesson until the first campaign write to %s succeeds', key => {
+        const select = vi.spyOn(Game, 'selectClass');
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        Game.startFirstLaunchTutorial();
+        const fault = blockWrite(key);
         FirstLaunch.finish();
         expect(Onboarding.isComplete()).toBe(false);
         expect(localStorage.getItem('mvm_first_run_done')).toBeNull();
         expect(localStorage.getItem('mvm_breakout_done')).toBeNull();
+        expect(localStorage.getItem('mvm_runs_started')).toBeNull();
         expect(FirstLaunch.readProgress().complete).toBe(true);
         expect(Game.hasFirstLaunchCheckpoint()).toBe(true);
-        Game.currentState = STATE.MENU;
-        expect(Game.startFirstLaunchTutorial()).toBe(true);
-        expect(select).toHaveBeenCalledTimes(2);
+        const retry = document.querySelector('#save-recovery[open] #retry-save');
+        retry.click();
+        expect(FirstLaunch.readProgress().complete).toBe(true);
+        expect(Game.currentState).not.toBe(STATE.MAP);
+        fault.mockRestore();
+        retry.click();
+        retry.click();
+        expect(Game.currentState).toBe(STATE.MAP);
+        expect(JSON.parse(Game._readSaveRaw()).player.classId).toBe('tactician');
+        expect(localStorage.getItem('mvm_runs_started')).toBe('1');
+        expect(localStorage.getItem('mvm_first_run_done')).toBe('1');
+        expect(Onboarding.isComplete()).toBe(true);
+        expect(localStorage.getItem(KEY)).toBeNull();
         expect(FirstLaunch.active).toBe(false);
+        if (key === Game._saveKey()) expect(select).toHaveBeenCalledTimes(1);
+    });
+
+    it('resumes a saved completion after reloading before the initial campaign write', () => {
+        localStorage.setItem(KEY, JSON.stringify({ v: 1, roomIndex: 5, roomId: 'ally-and-apply', complete: true }));
+        const start = vi.spyOn(Breakout, 'start');
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        expect(start).not.toHaveBeenCalled();
+        expect(Game.currentState).toBe(STATE.MAP);
+        expect(localStorage.getItem('mvm_runs_started')).toBe('1');
+        expect(localStorage.getItem(KEY)).toBeNull();
+    });
+
+    it('retries the onboarding flag without starting a second campaign', () => {
+        const select = vi.spyOn(Game, 'selectClass');
+        Game.startFirstLaunchTutorial();
+        const fault = blockWrite('mvm_onboarding_done');
+        FirstLaunch.finish();
+        const saved = Game._readSaveRaw();
+        expect(saved).toBeTruthy();
+        expect(FirstLaunch.readProgress().complete).toBe(true);
+        expect(Onboarding.isComplete()).toBe(false);
+        fault.mockRestore();
+        document.querySelector('#save-recovery[open] #retry-save').click();
+        expect(Game._readSaveRaw()).toBe(saved);
+        expect(Onboarding.isComplete()).toBe(true);
+        expect(localStorage.getItem(KEY)).toBeNull();
+        expect(select).toHaveBeenCalledTimes(1);
     });
 
     it.each(['cancel', 'complete'])('leaves an existing campaign and profile unchanged on replay %s', outcome => {

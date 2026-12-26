@@ -239,6 +239,8 @@ for (const { type, options, owned, selected } of shortPickerCases) {
 }
 
 const profiles = [
+  { width: 320, height: 568 }, { width: 360, height: 640 },
+  { width: 360, height: 800 }, { width: 390, height: 664 }, { width: 414, height: 896 },
   { width: 320, height: 640 }, { width: 360, height: 740 },
   { width: 390, height: 844 }, { width: 768, height: 1024 },
   { width: 1280, height: 720 }

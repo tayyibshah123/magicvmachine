@@ -16,6 +16,7 @@ beforeEach(() => {
     Game.canvas = mountGamePage();
     Game.renderDiceUI.mockRestore();
     Game._combatStartedAt = 0;
+    Game._saveProblem = null;
     Game._stagedOnboarding = false;
     Game._renderFirstLaunchLesson = vi.fn(value => { lesson = value; });
     Game._clearFirstLaunchLesson = vi.fn();
@@ -86,6 +87,36 @@ describe('first-launch combat curriculum', () => {
     it('starts at the first lesson when checkpoint identity is stale', () => {
         resume(3, 'old-lesson');
         expect(Breakout.getProgress()).toEqual({ v: 1, roomIndex: 0, roomId: 'first-attack' });
+    });
+
+    it.each(['before', 'after'])('requires both the saved lesson and the full kill animation when retrying %s impact', async when => {
+        const saved = [];
+        let full = false;
+        Breakout.start(Game, { staged: true, onProgress: progress => {
+            if (full) return false;
+            saved.push(progress.roomIndex);
+            return true;
+        } });
+        full = true;
+        const dead = Game.enemy;
+        Game.useDie(Game.dicePool[0], document.createElement('div'), dead);
+        await settle(when === 'before' ? 50 : 2400);
+        expect(dead.currentHp).toBe(0);
+        expect(Breakout.currentRoomIdx()).toBe(0);
+        expect(saved).toEqual([0]);
+        const retry = document.querySelector('#save-recovery[open] #retry-save');
+        retry.click();
+        expect(saved).toEqual([0]);
+        full = false;
+        retry.click();
+        retry.click();
+        expect(saved).toEqual([0, 1]);
+        if (when === 'before') expect(Breakout.currentRoomIdx()).toBe(0);
+        await settle(2500);
+        expect(Game.enemy).not.toBe(dead);
+        expect(Breakout.currentRoomIdx()).toBe(1);
+        expect(Breakout.getProgress().roomId).toBe('shield-and-turn');
+        expect(saved).toEqual([0, 1]);
     });
 
     it('opens with exactly one attack and no timing, reroll selection, or enemy phase', async () => {

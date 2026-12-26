@@ -297,6 +297,38 @@ describe('page-to-worker music readiness acknowledgement', () => {
         expect(attempts).toBe(2);
     });
 
+    it('shows cached tracks on reopen and offers to finish without automatically downloading', async () => {
+        vi.resetModules();
+        codecPolicy('probably', 'probably');
+        vi.stubGlobal('MessageChannel', MessageChannel);
+        const label = {};
+        const button = { addEventListener: vi.fn() };
+        document.getElementById = id => ({ 'offline-audio-status': label, 'btn-offline-audio-download': button })[id];
+        const { OfflineAudio } = await import('../services/offline-audio.js');
+        let online = false;
+        const postMessage = vi.fn(({ urls, type }, ports) => {
+            const ok = type === 'CACHE_MUSIC' && online;
+            ports[0].postMessage({ type: 'MUSIC_CACHE_RESULT', ok,
+                cached: ok ? urls : urls.slice(0, -1), missing: ok ? [] : urls.slice(-1) });
+            ports[0].close();
+        });
+        const registration = Object.assign(new EventTarget(), { active: { state: 'activated', postMessage } });
+        expect((await OfflineAudio.start(registration)).state).toBe('available');
+        expect(postMessage.mock.calls.map(([data]) => data.type)).toEqual(['MUSIC_CACHE_STATUS']);
+        expect(label.textContent).toBe('6 of 7 tracks saved offline.');
+        expect(button).toMatchObject({ disabled: false, textContent: 'Finish download' });
+        const resume = OfflineAudio.download();
+        expect(label.textContent).toBe('Downloading tracks.');
+        expect(button).toMatchObject({ disabled: true, textContent: 'Downloading' });
+        expect((await resume).state).toBe('incomplete');
+        expect(label.textContent).toContain('6 of 7 tracks saved offline.');
+        expect(button).toMatchObject({ disabled: false, textContent: 'Retry download' });
+        online = true;
+        expect((await OfflineAudio.download()).state).toBe('ready');
+        expect(button).toMatchObject({ disabled: true, textContent: 'Saved offline' });
+        expect(label.textContent).toBe('The full soundtrack is ready to play offline.');
+    });
+
     it('recognises an existing full soundtrack from cache status alone', async () => {
         vi.resetModules();
         codecPolicy('probably', 'probably');

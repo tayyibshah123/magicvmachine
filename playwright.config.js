@@ -20,7 +20,10 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${port}`,
     browserName: 'chromium',
     ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
-    launchOptions: { args: ['--enable-gpu'] },
+    launchOptions: {
+      args: ['--enable-gpu'],
+      ...(process.env.MVM_BROWSER_EXECUTABLE ? { executablePath: process.env.MVM_BROWSER_EXECUTABLE } : {})
+    },
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 1,
     isMobile: true,

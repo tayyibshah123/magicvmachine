@@ -24,7 +24,7 @@ import { Hints } from './services/hints.js';
 import { Palette } from './services/palette.js';
 import { Analytics } from './services/analytics.js';
 import { CombatLog } from './services/combat-log.js';
-import { inspectEnemyMove, defeatDebrief } from './services/intent-inspection.js';
+import { areaDamageToAlly, isDirectAttack, inspectEnemyMove, defeatDebrief } from './services/intent-inspection.js';
 import { EXCHANGE_COUNT, getExchangeDestinations, getExchangeSources, planModuleExchange, selectExchangeOffer } from './services/module-exchange.js';
 import { ModuleExchangePanel } from './ui/module-exchange.js';
 import { Unlocks } from './services/unlocks.js';
@@ -35,7 +35,7 @@ import { Assist } from './services/assist.js';
 import { Intel } from './services/intel.js';
 import { CAMPAIGN_SCHEMA_VERSION, SaveSync } from './services/save-sync.js';
 import { RetiredUpgrades } from './services/retired-upgrades.js';
-import { getRegularModuleCap, getRewardTier, isRegularModuleEligible, pickRankedRewards, REWARD_TIERS, rewardTierBadge } from './services/reward-rarity.js';
+import { eligibleCorruptedModules, getRegularModuleCap, getRewardTier, isRegularModuleEligible, pickRankedRewards, REWARD_TIERS, rewardTierBadge } from './services/reward-rarity.js';
 import { makeRunRules, validRunRules } from './services/run-rules.js';
 import { Onboarding } from './services/onboarding.js';
 import { FirstLaunch, FIRST_CAMPAIGN_REWARDS, OPENING_FIGHTS } from './services/first-launch.js';
@@ -207,6 +207,10 @@ const Game = {
             this._showErrorOverlay(new Error(SaveSync.lastImportError));
             return;
         }
+        if (!SaveSync.recoverWallet()) {
+            this._showSaveProblem('A Spark transaction is unfinished. Free some storage and reload to finish saving it.');
+            return;
+        }
         const refund = RetiredUpgrades.recoverAndRefund();
         if (!refund.ok) {
             this._showErrorOverlay(new Error(refund.error));
@@ -312,7 +316,12 @@ const Game = {
             });
         }
         this._syncCanvasSize();
-        window.addEventListener('resize', markCanvasSizeDirty);
+        window.addEventListener('resize', () => {
+            markCanvasSizeDirty();
+            // A rotation or moving browser toolbar changes every drop coordinate.
+            // Release the old gesture without spending a die or keeping its tip.
+            this._cancelDrag();
+        });
         if (typeof ResizeObserver === 'function') new ResizeObserver(markCanvasSizeDirty).observe(this.canvas);
 
         this.shopInventory = null;
@@ -341,8 +350,13 @@ const Game = {
                     if (sparkBonus > 0) {
                         const prior = parseInt(localStorage.getItem('mvm_sparks') || '0', 10);
                         const priorL = parseInt(localStorage.getItem('mvm_sparks_lifetime') || '0', 10);
-                        localStorage.setItem('mvm_sparks', String(prior + sparkBonus));
-                        localStorage.setItem('mvm_sparks_lifetime', String(priorL + sparkBonus));
+                        if (!SaveSync.writeWallet({
+                            sparks: String(prior + sparkBonus), sparks_lifetime: String(priorL + sparkBonus),
+                            frag_to_spark_migrated: '1'
+                        }, prior)) {
+                            this._showSaveProblem('Your previous Fragments have been kept. Free some storage and reload to finish converting them.');
+                            return;
+                        }
                     }
                     localStorage.setItem('mvm_frag_to_spark_migrated', '1');
                 }
@@ -467,6 +481,7 @@ const Game = {
                 intro.classList.add('intro-fade');
                 setTimeout(() => { intro.remove(); Hints.resume(); }, 400);
 
+                if (this._protectedSaveError) { this._showSaveProblem(this._protectedSaveError); return; }
                 if (resumeCampaign && this.loadGame()) return;
                 if (isNewPlayer && this.startFirstLaunchTutorial()) return;
                 if (this.currentState === STATE.BOOT) this.changeState(STATE.MENU);
@@ -529,10 +544,9 @@ const Game = {
         // after the next equip-from-shop (because applyToBody only runs
         // there) — a soft-reload would lose the visual.
         try { Cosmetics.applyToBody(); } catch (_) {}
-        // Fire fragment milestone at boot
-        if (typeof Achievements !== 'undefined') {
-            if (this.techFragments >= 10000) Achievements.unlock('FRAGMENTS_10K');
-        }
+        // Already-earned profile milestones also apply to older installations.
+        Achievements.checkMeta(this);
+        Achievements.checkIntel(this);
         // Day 5 — 100k fragments share-trigger (one-shot per save). Checked
         // at boot AND every fragment grant via _checkFragmentMilestone so
         // a player who crosses the threshold mid-run sees the pulse on
@@ -814,6 +828,9 @@ const Game = {
         attachButtonEvent('btn-abandon-run', () => this.abandonRun());
         attachButtonEvent('btn-menu', () => this.changeState(STATE.MENU));
         attachButtonEvent('btn-retry-class', () => this.retrySameClass());
+        attachButtonEvent('btn-defeat-sanctuary', () => {
+            if (this.currentState === STATE.GAMEOVER) this.changeState(STATE.META);
+        });
         attachButtonEvent('btn-combat-log', () => CombatLog.toggle());
         attachButtonEvent('btn-share-run', event => {
             Share.shareRun(this._resultShareSummary?.win === false
@@ -1663,6 +1680,7 @@ const Game = {
         this.generateMap();
         if (this.saveGame() === false) {
             Object.assign(this, previous);
+            if (this._saveProblem) this._saveProblem.retry = () => this._enterEndlessSector();
             this.showHintToast?.('Could not save the Endless route. Try again.');
             return false;
         }
@@ -1937,12 +1955,14 @@ const Game = {
 
     _enemyIntentPosition(radius, count, index) {
         if (!count) return { x: 0, y: -radius - 88 };
-        const columns = count >= 3 ? Math.ceil(count / 2) : count;
+        // Numbered moves need 85 canvas pixels vertically. Keep normal
+        // patterns in one row with a distinct touch region for each move.
+        const columns = Math.min(5, count);
         const row = Math.floor(index / columns);
         const columnsInRow = Math.min(columns, count - row * columns);
         return {
-            x: (index % columns - (columnsInRow - 1) / 2) * 60,
-            y: (count >= 3 ? -125 : -105) - radius + row * 56
+            x: (index % columns - (columnsInRow - 1) / 2) * 80,
+            y: -105 - radius - (Math.ceil(count / columns) - row - 1) * 96
         };
     },
 
@@ -2085,7 +2105,7 @@ const Game = {
                     // Display the actual mana cap (maxMana or baseMana + 5),
                     // not the per-turn refill base. Previous label read
                     // "5 / 5" while gainMana could push the pool to 10.
-                    const manaCap = ent.maxMana || ((ent.baseMana || 3) + 5);
+                    const manaCap = this._manaCap(ent);
                     txt += `\nMana: ${ent.mana}/${manaCap}`;
                     // Momentum status — explain the diamond pips above
                     // the HP bar so a long-press on the player avatar
@@ -2184,7 +2204,8 @@ startDrag(e, die, el) {
         // NEW: Check Input Lock
         if (this.inputLocked || this._endTurnRunning || this._combatActionDepth > 0
             || this.paused || document.hidden || e.isPrimary === false || e.button > 0) return;
-        if (this._stagedOnboarding && (this._isCombatHelpOpen() || this._rerollTimeout != null
+        if (this._rerollTimeout != null || this._saveProblem) return;
+        if (this._stagedOnboarding && (this._isCombatHelpOpen()
             || (!Breakout.canUseDie(die) && !Breakout.canSelectDie(die)))) return;
         // 1. Prevent default browser behavior (scrolling/zooming)
         if (e.cancelable) e.preventDefault();
@@ -2264,9 +2285,9 @@ startDrag(e, die, el) {
     _canSelectDie(die) {
         // Locking a useful die is free, even when its eventual reroll will
         // cost HP or use a class token. Only rerollDice commits that cost.
-        return !!die && !die.used && !die.archived && (!this._stagedOnboarding || (!this.inputLocked && !this.qte?.active
+        return !!die && !die.used && !die.archived && !this._saveProblem && this._rerollTimeout == null && (!this._stagedOnboarding || (!this.inputLocked && !this.qte?.active
             && !this._endTurnRunning && this._combatActionDepth === 0 && !this.paused && !document.hidden
-            && !this._isCombatHelpOpen() && this._rerollTimeout == null && Breakout.canSelectDie(die)));
+            && !this._isCombatHelpOpen() && Breakout.canSelectDie(die)));
     },
 
     _toggleDieSelection(die) {
@@ -2679,7 +2700,8 @@ startQTE(type, x, y, callback, opts) {
         if (this.currentState === STATE.BREAKOUT && !Breakout.allowsFeature('timing')) {
             return Promise.resolve(callback?.(1)).then(() => 1);
         }
-        Hints.trigger('first_qte');
+        TurnDigest.dismiss();
+        if (!this.autoQTE) Hints.trigger('first_qte');
         return new Promise(resolve => {
             const now = Date.now();
             const qteId = this._qteSequence = (this._qteSequence || 0) + 1;
@@ -3433,9 +3455,7 @@ startQTE(type, x, y, callback, opts) {
                      // and lacks playSting.
                      if (AudioMgr.playSting) AudioMgr.playSting('perfect_attack');
                      else AudioMgr.playSound('mana');
-                     if (this.runStats) this.runStats.perfectQTEs = (this.runStats.perfectQTEs || 0) + 1;
-                     // Day 4 — recap-card highlight chip ("PERFECT PARRY" / "Nx PARRIES").
-                     try { CombatStats.recordParry(); } catch (_) {}
+                     this._countPerfectTiming('criticalHits');
                      // Annihilator class rework: QTE crits grant a reroll token that
                      // bypasses the no-rerolls trait on the next reroll. Refresh
                      // the dice UI immediately so the reroll badge reflects the
@@ -3516,6 +3536,7 @@ startQTE(type, x, y, callback, opts) {
                      // Momentum: perfect parry is a high-value beat.
                      if (this._tickMomentum) this._tickMomentum('parry', 1);
                      // Day 4 — recap-card "PERFECT PARRY" chip.
+                     this._countPerfectTiming('perfectBlocks');
                      try { CombatStats.recordParry(); } catch (_) {}
                      // Diag — count perfect parries separately from QTE
                      // perfects since the parry is a defensive read.
@@ -3962,7 +3983,7 @@ startQTE(type, x, y, callback, opts) {
                     const subEl = document.querySelector('#screen-start .subtitle');
                     if (subEl && !this.corruptionLevel) {
                         const op = (Onboarding.getName && Onboarding.getName()) || 'OPERATOR';
-                        subEl.textContent = `OPERATOR ${op}`;
+                        subEl.textContent = op === 'OPERATOR' ? op : `OPERATOR ${op}`;
                         subEl.style.color = '';
                     }
                 }
@@ -4024,8 +4045,8 @@ startQTE(type, x, y, callback, opts) {
             case STATE.MAP: 
                 AudioMgr.setSectorMusic(this.sector);
                 activate('screen-map'); 
-                this.renderMap(); 
-                this.saveGame();
+                this.renderMap();
+                if (!this._mapAlreadySaved) this.saveGame();
                 break;
             case STATE.SHOP:
                 activate('screen-shop');
@@ -4433,7 +4454,8 @@ startQTE(type, x, y, callback, opts) {
             // Dynamic desc enrichment — Endless Spire surfaces its
             // deepest-sector personal best inline once the player has
             // pushed past Sector 5 at least once.
-            let descText = u.desc;
+            const className = PLAYER_CLASSES.find(cls => cls.id === u.appliesToClass)?.name;
+            let descText = className ? `${className} only. ${u.desc}` : u.desc;
             if (u.id === 's_endless') {
                 try {
                     const best = parseInt(localStorage.getItem('mvm_endless_best') || '0', 10) || 0;
@@ -4464,9 +4486,8 @@ startQTE(type, x, y, callback, opts) {
                     return;
                 }
                 if ((this.sparks || 0) >= u.cost) {
-                    if (this.spendSparks(u.cost, 'meta_' + u.id)) {
-                        this.metaUpgrades.push(u.id);
-                        try { localStorage.setItem('mvm_upgrades', JSON.stringify(this.metaUpgrades)); } catch (e) {}
+                    if (!this.isMetaOwned(u.id) && this.spendSparks(u.cost, 'meta_' + u.id,
+                        { upgrades: JSON.stringify([...this.metaUpgrades, u.id]) })) {
                         AudioMgr.playSound('upgrade');
                         this.renderMeta();
                     }
@@ -4946,12 +4967,11 @@ startQTE(type, x, y, callback, opts) {
             `;
             body.querySelectorAll('.npc-relic-pick').forEach(el => {
                 el.onclick = () => {
-                    if (!this.spendSparks(cost, 'smith_reroll')) {
+                    if (!el.isConnected || !this.spendSparks(cost, 'smith_reroll', { start_relic: el.dataset.relicId })) {
                         AudioMgr.playSound('defend');
                         ParticleSys.createFloatingText(540, 800, 'NOT ENOUGH SPARKS', '#ff3355');
                         return;
                     }
-                    try { localStorage.setItem('mvm_start_relic', el.dataset.relicId); } catch (e) {}
                     AudioMgr.playSound('upgrade');
                     ParticleSys.createFloatingText(540, 800, 'RELIC BANKED', '#ffd76a');
                     this.openSanctuaryNPC('smith'); // refresh
@@ -5154,12 +5174,11 @@ startQTE(type, x, y, callback, opts) {
         if (closeBtn) closeBtn.onclick = () => this.closeSanctuaryNPC();
         body.querySelectorAll('.npc-fusion-pick').forEach(el => {
             el.onclick = () => {
-                if (!this.spendSparks(cost, 'smith_fusion_forge')) {
+                if (!el.isConnected || !this.spendSparks(cost, 'smith_fusion_forge', { start_relic: el.dataset.fusionId })) {
                     AudioMgr.playSound('defend');
                     ParticleSys.createFloatingText(540, 800, 'NOT ENOUGH SPARKS', '#ff3355');
                     return;
                 }
-                try { localStorage.setItem('mvm_start_relic', el.dataset.fusionId); } catch (_) {}
                 AudioMgr.playSound('upgrade');
                 ParticleSys.createFloatingText(540, 800, 'FUSION BANKED', '#ff5577');
                 this.openSanctuaryNPC('smith');
@@ -5323,7 +5342,7 @@ startQTE(type, x, y, callback, opts) {
             description: "A precision commander who turns every die spent into another option later.",
             style: "Slow build, dice efficient, rewards patient planning.",
             minion: "Pawn. A sturdy frontline that grants +1 reroll on the turn after it dies.",
-            ability: "Command Track fills 1 pip per die used. Spend 3 pips for +1 reroll, +8 shield, or +5 damage primed on your next ATTACK.",
+            ability: "Attack dice fill 2 Command pips. Other dice fill 1. Spend 3 to draw a die next turn and choose 1 reroll, 8 Shield or 5 extra damage on your next attack.",
             attack: "Volley, Salvo, Checkmate. Damage and bonus rerolls scale with sector tier.",
             combo:  "PINCER (ATK + DEF + MANA in one hand). +2 rerolls and breaks any active intent obscure (Panopticon Analyse).",
             difficulty: 2,
@@ -5356,11 +5375,11 @@ startQTE(type, x, y, callback, opts) {
             difficulty: 4,
         },
         sentinel: {
-            description: "A stalwart wall who treats the first ten damage of every fight as background noise.",
+            description: "Starts each turn with 10 extra Shield. Shield powers your attacks.",
             style: "Defensive outlast, shield stacking, the only class that can perfect-block any single hit.",
             minion: "Guardian. Spawns with +10 bonus shield on top of its base HP.",
             ability: "Aegis Plates fill 1 plate per 6 shield gained, banked across turns. At 3 plates the next enemy attack is fully nullified.",
-            attack: "Bash, Slam, Aegis Break. Converts shield into damage, picks up Taunt and Thorns at higher tiers.",
+            attack: "Bash, Slam, Aegis Break. Gain Shield and deal damage. Higher tiers add Taunt and Thorns.",
             combo:  "FORTRESS (3 DEFEND dice). +5 Thorns and a bubble at climax.",
             difficulty: 2,
         },
@@ -5369,7 +5388,7 @@ startQTE(type, x, y, callback, opts) {
             style: "Swarm scaling, weak first two turns before the grove blooms, the only class with a 4-minion cap.",
             minion: "Spirit. 30% chance to revive at half HP when killed.",
             ability: "Sacred Grove. 4 plots tick Seed, Sprout, Bloom while a minion lives. Tap a Bloomed plot for a free Spirit. With 4 minions out and all 4 plots Bloomed, tap any to APEX x2 every minion's HP and damage.",
-            attack: "Call, Rouse, Primal Roar. Summon plus damage that scales with living minions.",
+            attack: "Call, Rouse, Primal Roar. Summon Spirits and deal damage. Higher tiers heal and strengthen your allies.",
             combo:  "WILD PACK (2 MINION + 1 ATK). All alive minions gain +3 HP and +3 damage for this run.",
             difficulty: 3,
         },
@@ -5511,6 +5530,7 @@ startQTE(type, x, y, callback, opts) {
     _paintEnemyPortrait(canvas, enemy) {
         if (!canvas || !enemy) return;
         const ctx = canvas.getContext('2d');
+        if (!ctx) return;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
         const origCtx = this.ctx;
@@ -5518,28 +5538,28 @@ startQTE(type, x, y, callback, opts) {
         ParticleSys.suppress = true;
         this.ctx = ctx;
 
-        // Save the enemy's world position so combat-side rendering stays intact
-        // if the corpse is still referenced elsewhere.
-        const origX = enemy.x, origY = enemy.y, origRadius = enemy.radius;
-        const origAnim = enemy.anim, origFlash = enemy.flashTimer, origSpawn = enemy.spawnTimer;
-
-        const size = Math.min(canvas.width, canvas.height);
-        enemy.x = canvas.width / 2;
-        enemy.y = canvas.height / 2 + size * 0.05;
-        // drawEntity scales enemies up by 1.6x internally — target ~half-canvas footprint.
-        enemy.radius = size * 0.18;
-        // Show the defeated state at full HP so the silhouette reads cleanly.
-        if (typeof enemy.maxHp === 'number') enemy.currentHp = enemy.maxHp;
-        enemy.anim = { type: 'idle', timer: 0, startVal: 0 };
-        enemy.flashTimer = 0;
-        enemy.spawnTimer = 0;
-
-        try { this.drawEntity(enemy); } catch (e) { /* tolerate partial render */ }
-
-        enemy.x = origX; enemy.y = origY; enemy.radius = origRadius;
-        enemy.anim = origAnim; enemy.flashTimer = origFlash; enemy.spawnTimer = origSpawn;
-        this.ctx = origCtx;
-        ParticleSys.suppress = origSuppress;
+        // Render a detached likeness. A portrait must never heal the real
+        // enemy or draw its combat markers. Boss art uses fixed world units.
+        const portrait = Object.assign(Object.create(Object.getPrototypeOf(enemy)), enemy, {
+            x: 0, y: 0, currentHp: enemy.maxHp, nextIntents: [], nextIntent: null,
+            anim: { type: 'idle', timer: 0 }, flashTimer: 0, spawnTimer: 0, shield: 0
+        });
+        try {
+            ctx.save();
+            ctx.translate(canvas.width / 2, canvas.height / 2);
+            const sector = this._spireSector() ? enemy.bossData?.spireBossVisualSector : this.sector;
+            const span = enemy.isBoss ? [0, 430, 440, 440, 460, 840][sector] || 540 : 300;
+            const scale = Math.min(canvas.width, canvas.height) / span;
+            ctx.scale(scale, scale);
+            this.drawEntity(portrait, true);
+        } catch (err) {
+            // Missing artwork cannot prevent the player reaching Retry.
+            console.warn('Enemy portrait unavailable', err);
+        } finally {
+            this.ctx = origCtx;
+            ParticleSys.suppress = origSuppress;
+            ctx.restore();
+        }
     },
 
     // Paint the class minion once into its canvas (static, no animation).
@@ -5825,10 +5845,17 @@ startQTE(type, x, y, callback, opts) {
         // class swaps so a player who tries 6 different classes in
         // their first 6 runs gets assist for runs 1-3, full damage
         // from run 4 onward.
-        try {
-            const n = parseInt(localStorage.getItem('mvm_runs_started') || '0', 10) || 0;
-            localStorage.setItem('mvm_runs_started', String(n + 1));
-        } catch (_) {}
+        const recordStart = () => {
+            try {
+                const n = parseInt(localStorage.getItem('mvm_runs_started') || '0', 10) || 0;
+                localStorage.setItem('mvm_runs_started', String(n + 1));
+            } catch (_) {}
+        };
+        if (!firstCampaign) recordStart();
+        this._starterClaim = null;
+        this._opening = firstCampaign ? { losses: 0, interrupted: false, pending: false, won: false } : null;
+        this.firedFusions = new Set();
+        this._ghostCacheUsed = false;
 
         // The confirmed checkpoint replacement succeeded before run setup.
         this._newRunConsent = null;
@@ -5901,6 +5928,7 @@ startQTE(type, x, y, callback, opts) {
         this._renderPactPills && this._renderPactPills();
         // Chronicle start marker (Roadmap Part 27).
         this.runStartedAt = Date.now();
+        this._sparksAtStart = this.sparksLifetime || 0;
         // Custom run modifiers applied here so every downstream spawn
         // (first combat, starting HP, trait overrides) sees the change.
         this._applyCustomRunModifiers();
@@ -5945,12 +5973,8 @@ startQTE(type, x, y, callback, opts) {
                 if (relic && this.player.addRelic) {
                     this.player.addRelic(relic);
                     ParticleSys.createFloatingText(540, 220, `RELIC: ${relic.name}`, '#ffd76a');
-                    // v1.9.49 — only consume the banked id when the relic
-                    // actually granted. Previously the key was removed
-                    // unconditionally, so a save that referenced a stale
-                    // id (deleted relic, fusion data unavailable) silently
-                    // lost the player's banked starter on first run.
-                    localStorage.removeItem('mvm_start_relic');
+                    // The banked module belongs to this map only once that map is durable.
+                    this._starterClaim = { id: bankedId, receipt: localStorage.getItem('mvm_start_receipt') };
                 }
             }
         } catch (e) { /* ignore storage errors */ }
@@ -5962,7 +5986,10 @@ startQTE(type, x, y, callback, opts) {
         });
 
         // Run stats reset
-        this.runStats = { turns: 0, totalDamage: 0, highestHit: 0, kills: 0, rerollsUsed: 0, perfectQTEs: 0, totalQTEs: 0, damageTaken: 0, synergies: [], deaths: 0, bossFightMinionLosses: 0 };
+        this.runStats = { turns: 0, totalDamage: 0, highestHit: 0, kills: 0, rerollsUsed: 0, perfectQTEs: 0, totalQTEs: 0, damageTaken: 0, synergies: [], deaths: 0, bossFightMinionLosses: 0, visitedShop: false };
+        // Starter modules are applied before this reset. Loading a campaign
+        // also constructs a temporary Player, which must never earn a pickup.
+        this.runStats.collectedLegendary = this.player.relics.some(item => getRewardTier(item) === 'legendary');
         this.synergiesTriggered = new Set();
         this.firstSynergyAwardedRun = false;
         
@@ -5975,7 +6002,7 @@ startQTE(type, x, y, callback, opts) {
         this._skipClassicPrologue = false;
         let firstRunDone = skipPrologue;
         try {
-            if (skipPrologue) localStorage.setItem('mvm_first_run_done', '1');
+            if (skipPrologue && !firstCampaign) localStorage.setItem('mvm_first_run_done', '1');
             firstRunDone ||= localStorage.getItem('mvm_first_run_done') === '1';
         } catch (_) {}
         if (!firstRunDone) {
@@ -6000,10 +6027,15 @@ startQTE(type, x, y, callback, opts) {
             return;
         }
 
-        this.changeState(STATE.MAP);
-
-        // Save initial state
-        this.saveGame();
+        if (this.saveGame() === false) {
+            this._afterSaveRetry(() => {
+                if (firstCampaign) recordStart();
+                this._showSavedMap();
+            });
+            return;
+        }
+        if (firstCampaign) recordStart();
+        this._showSavedMap();
 
     },
 
@@ -6029,7 +6061,7 @@ startQTE(type, x, y, callback, opts) {
         }
 
         if (relic.id === 'minion_core') {
-            return `Start combat with ${count} ${count === 1 ? 'Wisp' : 'Wisps'}, each with 5 Shield.`;
+            return `Start combat with up to ${count} extra ${count === 1 ? 'ally' : 'allies'}, each with 5 Shield. At the ally limit, give that Shield to an existing ally.`;
         }
 
         if (relic.id === 'solar_battery') {
@@ -6113,7 +6145,7 @@ startQTE(type, x, y, callback, opts) {
         // Echo Round — single-shot trigger description (relic in the
         // ONE_COPY_MAX list below; stacking is filtered from offers).
         if (relic.id === 'echo_round') {
-            return "Every 3rd attack also hits a random enemy for 50% damage.";
+            return 'Every third Attack die in a turn hits another random enemy for half damage.';
         }
 
         // Last Stand — binary safety-net trigger; stacking adds nothing.
@@ -6151,9 +6183,16 @@ startQTE(type, x, y, callback, opts) {
         // Arcanist — Flux Overload: extra +1 mana per turn per stack
         // on top of the class's baseline Flux Regen tick.
         if (relic.id === 'flux_overload') {
-            return `Flux Regen grants +${count} extra Mana per turn.`;
+            return `Flux Regen and the Mana cap each increase by ${count}.`;
         }
-
+        if (relic.id === 'loot_bot') return `Multiply combat Fragments by 1.2 per stack (×${Math.pow(1.2, count).toFixed(2)} total).`;
+        if (relic.id === 'leyline_cache') return `Multiply combat Fragments by 1.5 per stack (×${Math.pow(1.5, count).toFixed(2)} total).`;
+        if (relic.id === 'gamblers_chip') return `Gain ${2 * count} rerolls per turn. Each pickup costs 5 Max HP.`;
+        if (relic.id === 'c_void_siphon') return `Gain ${count} Base Mana after combat. Each pickup costs 5 Max HP.`;
+        if (relic.id === 'bait_drone') return `Start with a decoy with ${10 + 4 * (count - 1)} HP plus 5 HP per sector.`;
+        if (relic.id === 'venom_edge') return `Attack dice apply Poison for ${2 * count} damage per turn for 3 turns.`;
+        if (relic.id === 'titan_module') return `Multiply damage by 1.25 per stack (×${Math.pow(1.25, count).toFixed(2)} total).`;
+        if (relic.id === 'crit_lens') return `${Math.min(100, 15 * count)}% chance to deal double damage.`;
         if (relic.id === 'hologram') return '15% chance to dodge an attack completely.';
         return (relic.desc || '').replace(/(\d+)/g, (match) => {
             return parseInt(match) * count;
@@ -6167,7 +6206,7 @@ startQTE(type, x, y, callback, opts) {
 
         const counts = {};
         this.player.relics.forEach(r => {
-            counts[r.id] = (counts[r.id] || 0) + 1;
+            counts[r.id] = (counts[r.id] || 0) + (r.fused ? 4 : 1);
         });
 
         const uniqueIds = Object.keys(counts);
@@ -6274,8 +6313,43 @@ triggerPhaseGlitch() {
         });
     },
 
+    _buildAwardsEligible() {
+        return !this._firstLaunchSession && !this._practiceSession && !this._sharedGauntletStarted
+            && !this._stagedOnboarding && this.currentState !== STATE.TUTORIAL_COMBAT
+            && this.currentState !== STATE.BREAKOUT && !this._opening?.pending;
+    },
+
+    _awardBuildFeats(won) {
+        const stats = this.runStats;
+        if (!stats || !this.enemy || !this._buildAwardsEligible()
+            || (!won && this._opening && !this._opening.won)) return;
+        if (won && this.enemy._minionDamage && !this.enemy._otherDamage) Achievements.unlock('BUILD_PURE_MINION');
+        if (won && this.enemy.isBoss && !this.archiveMode && !this.challengeMode
+            && stats.pacifistSector === this.sector && !stats.usedAttackDie) {
+            Achievements.unlock('BUILD_NO_ATTACK');
+        }
+        if (stats.shieldGained >= 1000) Achievements.unlock('BUILD_SHIELD_1K');
+        // Settle hit milestones at the same boundary as victory or genuine
+        // defeat. Lost opening attempts and abandoned fights pay nothing.
+        if (stats.bestPartyHit >= 50) Achievements.unlock('BIG_HIT_50');
+        if (stats.bestPartyHit >= 100) Achievements.unlock('BIG_HIT_100');
+        if (stats.bestPartyHit >= 200) Achievements.unlock('FEAT_COMBO_CATASTROPHE');
+        if (stats.bestPartyHit >= 250) Achievements.unlock('BIG_HIT_250');
+        if (stats.fullHouse) Achievements.unlock('FEAT_FULL_HOUSE');
+        // One class per run. Hemorrhage needs an additional source of Bleed.
+        const classCombo = { tactician: 'PINCER', arcanist: 'CONVERGENCE', bloodstalker: 'FEEDING_FRENZY',
+            annihilator: 'OVERLOAD', sentinel: 'FORTRESS', summoner: 'WILD_PACK' }[this.player?.classId];
+        if (classCombo && Array.isArray(stats.comboTypes)
+            && ['FLURRY', 'DOUBLE_STRIKE', 'BULWARK', 'OVERFLOW', 'SIBLING_BOND', 'TRINITY', 'MIRROR_HAND', classCombo]
+                .every(id => stats.comboTypes.includes(id))) Achievements.unlock('BUILD_COMBO_ALL');
+    },
+
     checkSynergies(newRelic, announce = effect => effect()) {
         if (!this.player || !Array.isArray(SYNERGIES)) return;
+        if (this.runStats && this._buildAwardsEligible() && getRewardTier(newRelic) === 'legendary'
+            && this.player.hasRelic(newRelic.id)) {
+            this.runStats.collectedLegendary = true;
+        }
         const ownedIds = new Set(this.player.relics.map(r => r.id));
         this.synergiesTriggered = this.synergiesTriggered || new Set();
         for (const s of SYNERGIES) {
@@ -6297,7 +6371,6 @@ triggerPhaseGlitch() {
             }
             announce(() => {
                 Hints.trigger('first_synergy');
-                Achievements.unlock && Achievements.unlock('SYNERGY_FIRST');
                 this.showSynergyBanner(s, isFirstThisRun ? 30 : 0);
             });
         }
@@ -6825,7 +6898,7 @@ triggerPhaseGlitch() {
     },
 
     _isCombatHelpOpen() {
-        return !!document.querySelector('#modal-settings:not(.hidden), #modal-glossary:not(.hidden), #enemy-move-dialog[open], #die-action-dialog[open]');
+        return !!this._saveProblem || !!document.querySelector('#modal-settings:not(.hidden), #modal-glossary:not(.hidden), #enemy-move-dialog[open], #die-action-dialog[open]');
     },
 
     bindTabVisibility() {
@@ -8502,7 +8575,7 @@ triggerSystemCrash() {
                 break;
             case 'summon_hive':
                 label = `${ICONS.intentSummon} HIVE SURGE`;
-                body  = `Re-deploys the drone swarm — refills missing Hive Drones up to 5. Each kill restores <strong>5%</strong> of the boss's max HP via <em>Assimilate</em>.`;
+                body = 'Replaces missing drones up to five.';
                 break;
             case 'buff_voidlings':
                 label = `${ICONS.intentSummon} EMPOWER VOID`;
@@ -8541,11 +8614,9 @@ triggerSystemCrash() {
                 break;
             case 'frost_aoe':
                 label = `${ICONS.intentMultiAttack} FROST WAVE`;
-                body  = `Freezing AoE. Hits everyone for <strong>${val} damage</strong> and applies <strong>WEAK</strong> (your damage halved).`;
                 break;
             case 'immolate':
                 label = `${ICONS.intentMultiAttack} IMMOLATE`;
-                body  = `Self-destructs in flames for <strong>${val} AoE damage</strong>. Telegraphed the previous turn, block hard.`;
                 break;
             case 'charging_immolate':
                 label = `${ICONS.intentCharge} CHARGING IMMOLATE`;
@@ -8680,7 +8751,11 @@ triggerSystemCrash() {
         const inspection = inspectEnemyMove(intent, enemy || { name }, {
             player: this.player, turn: this.turnCount, hideValues: this._customHideIntentNumbers,
         });
-        if (this._customHideIntentNumbers) {
+        if (intent.type === 'immolate' || intent.type === 'frost_aoe'
+            || (name === 'HIVE PROTOCOL' && (intent.type === 'summon' || intent.type === 'summon_hive'))) {
+            body = inspection.detail;
+        }
+        if (this._customHideIntentNumbers || (enemy?._observePattern && intent.type.startsWith('observer_'))) {
             body = inspection.detail;
             secondaryLine = '';
             modLine = '';
@@ -8780,7 +8855,19 @@ triggerSystemCrash() {
         const boss = this.currentState === STATE.COMBAT && this.enemy;
         let text = '';
         let hint = '';
-        if (boss?.name === 'THE COMPILER' && boss.minionRoster) {
+        if (boss?._observePattern && boss.showIntent !== false) {
+            const strike = boss.nextIntents?.find(move => move.type === 'observer_strike');
+            if (strike?.watched) {
+                const charged = boss._watchedUses >= 2;
+                text = charged ? 'Stronger strike ready' : `Watching ${strike.watched} · ${boss._watchedUses}/2`;
+                hint = this._customHideIntentNumbers ? 'Two uses strengthen the strike' : charged
+                    ? `Defend against ${boss.getEffectiveDamage(strike.repeated)} damage`
+                    : `Two uses raise damage from ${boss.getEffectiveDamage(strike.normal)} to ${boss.getEffectiveDamage(strike.repeated)}`;
+            } else if (boss.nextIntents?.some(move => move.type === 'observer_wait')) {
+                text = 'Watching your first die';
+                hint = 'Repeating it next turn boosts the strike';
+            }
+        } else if (boss?.name === 'THE COMPILER' && boss.minionRoster) {
             const turnsUntil = (cadence, ticks) => cadence - (ticks || 0) % cadence;
             const recompile = turnsUntil(boss.bossData.recompileCadence, boss._recompileTick);
             const mechs = boss.minionRoster.count();
@@ -8807,6 +8894,14 @@ triggerSystemCrash() {
             const drones = boss.minionRoster.count();
             text = `${drones} Hive Drone${drones === 1 ? '' : 's'} active`;
             if (boss.showIntent !== false && boss.nextIntents?.some(move => move.type === 'summon_hive')) hint = 'Hive Surge queued';
+            const marked = boss._markedDrone;
+            if (boss.showIntent !== false && marked?.currentHp > 0 && boss.minions.includes(marked)) {
+                const heal = this._hiveRepair(boss);
+                text = this._customHideIntentNumbers ? 'Marked drone attacks you' : `Marked drone · ${marked.getEffectiveDamage()} damage to you`;
+                hint = boss._hiveRepairLeft === 0 ? 'Destroy it to stop the hit. Repairs exhausted.'
+                    : this._customHideIntentNumbers ? 'Destroy it to stop the hit. The Hive can heal.'
+                    : `Destroy to stop it · Hive heals ${heal} HP`;
+            }
         }
         if ((status.firstChild?.textContent || '') !== text || (status.lastElementChild?.textContent || '') !== hint) {
             status.textContent = text;
@@ -8833,6 +8928,9 @@ triggerSystemCrash() {
 
         let body = '';
         switch (eff.id) {
+            case 'reality_shift':
+                body = 'Your attacks heal enemies. Healing hurts you and your allies. Hold attacks and healing until the shift ends. Use Shield if your class can gain it safely.';
+                break;
             case 'weak':
                 body = `Outgoing damage reduced to <strong>50%</strong>.`;
                 break;
@@ -8881,7 +8979,7 @@ triggerSystemCrash() {
                 break;
             }
             case 'sig_thorns':
-                body = `Sentinel thorns active. Reflects damage back to attackers this turn.`;
+                body = 'Aegis Break grants 3 Thorns until your next turn. Each direct enemy attack can trigger them once.';
                 break;
             case 'tact_primed': {
                 const bonus = Math.max(0, Math.round(eff.val || 0));
@@ -9342,6 +9440,12 @@ triggerSystemCrash() {
     },
 
     generateMap() {
+        // A legacy mid-sector save has no trustworthy ATTACK history. Begin
+        // tracking at the next fresh map, never on restore or encounter retry.
+        if (this.runStats && this.runStats.pacifistSector !== this.sector) {
+            this.runStats.pacifistSector = this.sector;
+            this.runStats.usedAttackDie = false;
+        }
         // Archive Mode — Sector X. Single fight against THE ARCHIVIST.
         // Map is start → boss with no other nodes; visitNode hands off to
         // startCombat which sees `this.sector === 6` and picks BOSS_DATA[6].
@@ -10283,8 +10387,9 @@ triggerSystemCrash() {
 
             container.appendChild(el);
 
-            // Consume the justShifted flag once rendered.
-            node.justShifted = false;
+            // Rendering a map must not add transient flags to untouched
+            // nodes. Consume the flash only when one was requested.
+            if (node.justShifted) delete node.justShifted;
         });
 
         const svg = document.getElementById('map-svg');
@@ -10396,9 +10501,12 @@ triggerSystemCrash() {
         `).join('');
     },
 
-	completeCurrentNode() {
+    completeCurrentNode({ persist = true } = {}) {
         const node = this.map.nodes.find(n => n.id === this.map.currentIdx);
+        if (node?.status === 'completed') return true;
         if (node) {
+            if (this.runStats && node.type === 'event') this.runStats.eventsResolved = (this.runStats.eventsResolved || 0) + 1;
+            if (this.runStats && node.type === 'rest' && !this._customDisableRest) this.runStats.restVisits = (this.runStats.restVisits || 0) + 1;
             this._campaignCheckpoint = null;
             this._encounterCheckpoint = null;
             node.status = 'completed';
@@ -10410,11 +10518,11 @@ triggerSystemCrash() {
         }
         // Randomization: after a node is cleared, a few shifting un-visited nodes may reroll their type.
         this.shiftRandomNodes();
-        this.saveGame();
+        return !persist || this.saveGame();
     },
 
     visitNode(node) {
-        if (this.currentState !== STATE.MAP || this._campaignCheckpoint
+        if (this._saveProblem || this.currentState !== STATE.MAP || this._campaignCheckpoint
             || node?.status !== 'available' || !this.map.nodes.includes(node)) return;
         if (this.pendingReward) { this.changeState(STATE.REWARD); return; }
         AudioMgr.playSound('click');
@@ -10436,6 +10544,12 @@ triggerSystemCrash() {
                 return;
             }
         }
+
+        // Preserve one flat copy before a hazard or a travel cost changes the map.
+        const completed = this._serializeCampaignState();
+        delete completed.completedNode;
+        if (completed.map.nodes.some(n => n.id === completed.currentIdx && n.status === 'completed')
+            && SaveSync.isValidSave(completed)) this._completedNode = completed;
 
         // ── S5 GLITCHED EDGE resolution (Roadmap Part 30.4). 30% chance
         // to reroute to a random sibling on the same layer. Done BEFORE
@@ -10488,7 +10602,10 @@ triggerSystemCrash() {
 
         this._campaignCheckpoint = { kind: ['combat', 'elite', 'boss'].includes(node.type) ? 'combat' : 'instance',
             nodeId: node.id, type: node.type };
-        this.saveGame();
+        if (this.saveGame() === false) {
+            this._afterSaveRetry(() => this._enterNodeInstance(node));
+            return;
+        }
         this._enterNodeInstance(node);
     },
 
@@ -10587,7 +10704,7 @@ triggerSystemCrash() {
 
     handleRest(action) {
         const rest = document.getElementById('screen-rest');
-        if (!rest?.classList.contains('active')) return;
+        if (!rest?.classList.contains('active') || this._saveProblem || !this._ownsCampaign()) return;
         // Close the rest screen before applying a one-tap reward.
         if (action === 'sleep') {
             rest.classList.remove('active');
@@ -10653,6 +10770,11 @@ triggerSystemCrash() {
         const { classId, relics } = this.player;
         const pool = UPGRADES_POOL.filter(item => !item.instant && isRegularModuleEligible(item, classId, relics));
         return pickRankedRewards(pool, 1, 'combat', gameplayRandom)[0];
+    },
+
+    _rollCorruptedModule() {
+        const pool = eligibleCorruptedModules(this.player.relics);
+        return pool.length ? pool[Math.floor(gameplayRandom() * pool.length)] : null;
     },
 
     _openModulePicker() {
@@ -10833,7 +10955,7 @@ triggerSystemCrash() {
         let html = '<div class="loadout-section">';
         html += `<div class="loadout-section-title">OPERATOR</div>`;
         html += `<div class="loadout-row"><span><strong>${(cls.name || 'OPERATOR').toUpperCase()}</strong></span><span>HP ${Math.floor(p.currentHp || 0)} / ${p.maxHp || 0}</span></div>`;
-        html += `<div class="loadout-row"><span>Mana</span><span>${p.mana || 0} / ${p.maxMana || ((p.baseMana || 3) + 5)}</span></div>`;
+        html += `<div class="loadout-row"><span>Mana</span><span>${p.mana || 0} / ${this._manaCap(p)}</span></div>`;
         if (sig) {
             html += `<div class="loadout-row"><span>Signature</span><span>${sig.name} · TIER ${p.signatureTier || 1}</span></div>`;
         }
@@ -10875,7 +10997,7 @@ triggerSystemCrash() {
         const relicCounts = new Map();
         const relicMeta = new Map();
         relics.forEach(r => {
-            relicCounts.set(r.id, (relicCounts.get(r.id) || 0) + 1);
+            relicCounts.set(r.id, (relicCounts.get(r.id) || 0) + (r.fused ? 4 : 1));
             if (!relicMeta.has(r.id)) relicMeta.set(r.id, r);
         });
         html += `<div class="loadout-section-title">MODULES (${relics.length})</div>`;
@@ -11274,16 +11396,98 @@ triggerSystemCrash() {
         try { return SaveSync.isValidSave(this._migrateSave(JSON.parse(raw))); }
         catch (_) { return false; }
     },
+    _showSaveProblem(message, retry = () => { location.reload(); return false; }, label = 'Reload game') {
+        if (this._saveProblem) return false;
+        this._saveProblem = { retry };
+        this._cancelDrag?.();
+        let dialog = document.getElementById('save-recovery');
+        if (!dialog) {
+            dialog = document.createElement('dialog');
+            dialog.id = 'save-recovery';
+            dialog.className = 'checkpoint-dialog';
+            dialog.setAttribute('aria-labelledby', 'save-heading');
+            dialog.innerHTML = '<h2 id="save-heading">Progress paused</h2><p role="status"></p><button type="button" id="retry-save" class="btn primary"></button>';
+            dialog.addEventListener('cancel', e => e.preventDefault());
+            dialog.querySelector('button').onclick = () => this._retrySave();
+            document.body.appendChild(dialog);
+        }
+        dialog.querySelector('p').textContent = message;
+        dialog.querySelector('button').textContent = label;
+        if (!dialog.open) {
+            if (dialog.showModal) dialog.showModal();
+            else dialog.setAttribute('open', '');
+        }
+        return false;
+    },
+    _afterSaveRetry(next) {
+        if (!this._saveProblem) return;
+        const previous = this._saveProblem.next;
+        this._saveProblem.next = previous ? () => {
+            previous();
+            if (this._saveProblem) this._afterSaveRetry(next);
+            else next();
+        } : next;
+    },
+    _retrySave() {
+        const pending = this._saveProblem;
+        if (!pending) return false;
+        this._saveProblem = null;
+        const dialog = document.getElementById('save-recovery');
+        if (dialog?.close) dialog.close();
+        else dialog?.removeAttribute('open');
+        if (pending.retry() === false) {
+            if (pending.next) this._afterSaveRetry(pending.next);
+            return false;
+        }
+        if (this._saveProblem) {
+            if (pending.next) this._afterSaveRetry(pending.next);
+            return false;
+        }
+        pending.next?.();
+        return !this._saveProblem;
+    },
+    _saveFailure(retry) {
+        return this._showSaveProblem('Your progress could not be saved. Keep this screen open, check that storage is available and try again.', retry, 'Retry Save');
+    },
+    _finishStarterClaim(claim) {
+        if (!claim) return true;
+        try {
+            if (localStorage.getItem('mvm_start_relic') === claim.id
+                && localStorage.getItem('mvm_start_receipt') === claim.receipt) {
+                localStorage.removeItem('mvm_start_relic');
+            }
+            this._starterClaim = null;
+            return true;
+        } catch (_) {
+            return this._saveFailure(() => this._finishStarterClaim(claim));
+        }
+    },
+    _showSavedMap() {
+        this._mapAlreadySaved = true;
+        try { this.changeState(STATE.MAP); }
+        finally { this._mapAlreadySaved = false; }
+    },
     _readSaveRaw() {
+        this._protectedSaveError = null;
         try {
             const state = localStorage.getItem(this.CAMPAIGN_STATE_KEY);
             if (state === 'cleared') return null;
             const primary = localStorage.getItem(this._saveKey());
+            let decoded;
+            try { decoded = JSON.parse(primary); } catch (_) {}
+            if (decoded?.v > this.SAVE_SCHEMA_VERSION) {
+                this._protectedSaveError = 'This campaign needs a newer game version. Reopen the latest version to continue. Your save is untouched.';
+                return null;
+            }
             if (state === 'adopted' && this._usableCampaignSave(primary)) return primary;
             let selected = null;
             if (state === 'adopted') {
                 const backup = localStorage.getItem(this.CAMPAIGN_RECOVERY_KEY);
                 if (this._usableCampaignSave(backup)) selected = backup;
+                if (!selected && SaveSync.validCompletedNode(decoded)) {
+                    selected = JSON.stringify(decoded.completedNode);
+                    this._restoredMap = true;
+                }
             } else {
                 const active = localStorage.getItem('mvm_active_slot');
                 const keys = [...new Set([
@@ -11296,22 +11500,49 @@ triggerSystemCrash() {
                     if (this._usableCampaignSave(raw)) { selected = raw; break; }
                 }
             }
-            if (!selected) return null;
+            if (!selected) {
+                if (primary || state === 'adopted') this._protectedSaveError = 'The saved campaign could not be read. Your data has been kept. Check storage and reload to try again.';
+                return null;
+            }
             try {
                 if (primary && primary !== selected && !localStorage.getItem('mvm_campaign_legacy_A_v1')) {
                     localStorage.setItem('mvm_campaign_legacy_A_v1', primary);
                 }
                 if (primary !== selected) localStorage.setItem(this._saveKey(), selected);
                 localStorage.setItem(this.CAMPAIGN_STATE_KEY, 'adopted');
-            } catch (_) {}
+            } catch (_) {
+                // Keep legacy bytes readable even when the device cannot adopt them.
+                this._protectedSaveError = 'The recovered campaign could not be saved. Free some storage and reload. Your checkpoint is still available.';
+                if (!this._saveQuotaWarned) {
+                    this._saveQuotaWarned = true;
+                    ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, 80, 'CHECKPOINT PRESERVED', '#ff3355');
+                }
+            }
             return selected;
-        } catch (_) { return null; }
+        } catch (_) {
+            this._protectedSaveError = 'This browser blocked access to your save. Allow storage for this game and reload.';
+            return null;
+        }
     },
     hasCampaignSave() { return !!this._readSaveRaw(); },
     shouldAutoResumeCampaign() { return !this._suppressAutoResume && this.hasCampaignSave(); },
+    _ownsCampaign(current = this._readSaveRaw()) {
+        if (this._protectedSaveError) return this._showSaveProblem(this._protectedSaveError);
+        if (this._loadedCampaign !== undefined && this._loadedCampaign !== current) {
+            return this._showSaveProblem('Another tab changed this campaign. Reload to continue from the latest saved progress.');
+        }
+        return true;
+    },
     _writeSaveRaw(json, expectedSave) {
+        if (this._saveProblem) {
+            if (this._pendingWallet?.length && expectedSave === undefined) {
+                this._afterSaveRetry(() => this._writeSaveRaw(json));
+            }
+            return false;
+        }
         try {
             const previous = this._readSaveRaw();
+            if (!this._ownsCampaign(previous)) return false;
             if (expectedSave !== undefined && expectedSave !== previous) return false;
             if (previous && localStorage.getItem(this._saveKey()) !== previous) {
                 throw new Error('Campaign checkpoint adoption is blocked');
@@ -11321,7 +11552,13 @@ triggerSystemCrash() {
             if (previous && previous !== json) localStorage.setItem(this.CAMPAIGN_RECOVERY_KEY, previous);
             localStorage.setItem(this._saveKey(), json);
             if (!adopted) localStorage.setItem(this.CAMPAIGN_STATE_KEY, 'adopted');
+            this._loadedCampaign = json;
             this._saveQuotaWarned = false;
+            if (!this._finishStarterClaim(this._starterClaim)) return false;
+            // An unfinished combat saves its entry, not live battle progress.
+            if (this.currentState !== STATE.COMBAT || this.pendingReward || this._campaignFinale) {
+                Achievements.checkCampaignProgress(this);
+            }
             return true;
         } catch (error) {
             console.warn('[saveGame] failed:', error);
@@ -11333,11 +11570,16 @@ triggerSystemCrash() {
                     AudioMgr.playSound('snap');
                 } catch (_) {}
             }
-            return false;
+            // Exchange previews and confirmations roll back their local
+            // changes on failure. Only retry the live state in those cases.
+            return this._saveFailure(() => expectedSave === undefined
+                ? this._writeSaveRaw(json) : this.saveGame());
         }
     },
     _clearSave() {
         try {
+            if (this._saveProblem) return false;
+            if (!this._ownsCampaign()) return false;
             // The marker prevents old slots and backup copies from reviving
             // a campaign after the player deliberately clears it.
             localStorage.setItem(this.CAMPAIGN_STATE_KEY, 'cleared');
@@ -11346,6 +11588,9 @@ triggerSystemCrash() {
             localStorage.removeItem(this._saveKey());
             localStorage.removeItem(this.CAMPAIGN_RECOVERY_KEY);
         } catch (_) {}
+        this._loadedCampaign = null;
+        this._completedNode = null;
+        this._opening = null;
         this._encounterCheckpoint = null;
         this._campaignCheckpoint = null;
         this._campaignFinale = null;
@@ -11394,6 +11639,11 @@ triggerSystemCrash() {
 
         const data = {
             v: this.SAVE_SCHEMA_VERSION,
+            completedNode: this._completedNode || null,
+            starterClaim: this._starterClaim || null,
+            opening: this._opening || null,
+            firedFusions: [...(this.firedFusions || [])],
+            ghostCacheUsed: !!this._ghostCacheUsed,
             checkpoint: this._campaignCheckpoint || null,
             combatRecovery: this._combatRecoverySnapshot(),
             pendingReward: this.pendingReward || null,
@@ -11406,6 +11656,7 @@ triggerSystemCrash() {
             sector: this.sector,
             map: {
                 ...this.map,
+                nodes: this.map.nodes.map(({ justShifted, ...node }) => node),
                 ...(this.map.icedEdges ? { icedEdges: [...this.map.icedEdges] } : {}),
                 ...(this.map.glitchedEdges ? { glitchedEdges: [...this.map.glitchedEdges] } : {})
             },
@@ -11429,6 +11680,7 @@ triggerSystemCrash() {
             // survives a browser reload or mid-run resume.
             runStats: this.runStats || null,
             runStartedAt: this.runStartedAt || null,
+            sparksAtStart: this._sparksAtStart ?? this.sparksLifetime ?? 0,
             turnCount: this.turnCount || 0,
             player: {
                 classId: this.player.classId,
@@ -11456,13 +11708,31 @@ triggerSystemCrash() {
     },
 
     saveGame(expectedSave) {
+        if (this._saveProblem && !this._pendingWallet?.length) return false;
+        if (this._opening?.pending) return true;
         if (this._firstLaunchSession) return this._saveFirstLaunchLesson?.() !== false;
         if (this._practiceSession || !this.player || !this.map) return false;
         let data = this._serializeCampaignState();
         const entry = this._encounterCheckpoint;
-        if (this.currentState === STATE.COMBAT && !data.combatRecovery && !this.pendingReward
+        if (this.currentState === STATE.COMBAT && !this.pendingReward
+            && (!data.combatRecovery || (data.combatRecovery.outcome === 'death' && this._opening
+                && !this._opening.won && this._firstCampaignStage() === 'first-fight'
+                && !this.player.relics.some(r => ['second_life', 'fusion_phoenix_protocol'].includes(r.id))))
             && !this._campaignFinale && entry && entry.gen === this._combatGen && entry.player === this.player
-            && entry.nodeId === this.map.currentIdx) data = entry.data;
+            && entry.nodeId === this.map.currentIdx) {
+            if (data.combatRecovery?.outcome === 'death') {
+                return this._writeSaveRaw(JSON.stringify({ ...entry.data, opening: {
+                    ...this._opening, pending: true, losses: this._opening.losses + 1
+                } }), expectedSave);
+            }
+            data = entry.data;
+        }
+        if (!data.checkpoint && !data.finale && !data.pendingReward && !data.combatRecovery
+            && data.map.nodes?.some(n => n.id === data.currentIdx && n.status === 'completed')) {
+            // This map is itself the last completed location. Store a separate
+            // protected copy only while a later node is in progress.
+            data.completedNode = null;
+        }
         return this._writeSaveRaw(JSON.stringify(data), expectedSave);
     },
 
@@ -11549,6 +11819,12 @@ triggerSystemCrash() {
             migrate(data) {
                 if (data.checkpoint?.shop) data.checkpoint.shop.exchange = null;
             }
+        },
+        {
+            from: 10, to: 11,
+            migrate(data) {
+                data.completedNode = null;
+            }
         }
         // Future migrations append here. Example:
         // { from: 2, to: 3, migrate(data) { data.player.bloodTier = data.player.bloodTier || 0; } }
@@ -11586,9 +11862,12 @@ triggerSystemCrash() {
         return data;
     },
 
-    loadGame() {
+    loadGame({ retryOpening = false } = {}) {
         const json = this._readSaveRaw();
-        if (!json) return false;
+        if (this._protectedSaveError) return this._showSaveProblem(this._protectedSaveError);
+        if (!json) {
+            return false;
+        }
 
         try {
             const raw = JSON.parse(json);
@@ -11597,6 +11876,15 @@ triggerSystemCrash() {
             // save and route through the catch block's recovery path rather
             // than dereferencing null below.
             if (!data || !SaveSync.isValidSave(data)) throw new Error('invalid campaign checkpoint');
+            this._loadedCampaign = json;
+            if (!this._finishStarterClaim(data.starterClaim)) {
+                this._afterSaveRetry(() => this.loadGame({ retryOpening }));
+                return false;
+            }
+            this._completedNode = data.completedNode || null;
+            this._opening = data.opening || null;
+            this.firedFusions = new Set(data.firedFusions || data.player.relics?.filter(r => r.id.startsWith('fusion_')).map(r => r.id));
+            this._ghostCacheUsed = !!data.ghostCacheUsed;
             this._suppressAutoResume = false;
             this._encounterCheckpoint = null;
             this._campaignCheckpoint = data.checkpoint || null;
@@ -11659,12 +11947,14 @@ triggerSystemCrash() {
             this.player.currentHp = Math.max(0, savedHp);
             this.player.baseMana = typeof data.player.mana === 'number' ? data.player.mana : this.player.baseMana;
             this.player.relics = (data.player.relics || []).map(r => {
-                const canonical = UPGRADES_POOL.find(u => u.id === r.id) || META_UPGRADES.find(u => u.id === r.id);
-                return canonical ? { ...r, name: r.name || canonical.name, desc: r.desc ?? canonical.desc, icon: canonical.icon } : r;
+                const canonical = UPGRADES_POOL.find(u => u.id === r.id) || META_UPGRADES.find(u => u.id === r.id)
+                    || CORRUPTED_RELICS.find(u => u.id === r.id) || MODULE_FUSIONS.find(u => u.id === r.id);
+                return canonical ? { ...r, name: r.name || canonical.name, desc: canonical.desc ?? r.desc, icon: canonical.icon } : r;
             });
             this.player.diceUpgrades = data.player.upgrades || [];
             this.player.classId = data.player.classId;
             this.player.signatureTier = data.player.signatureTier || 1;
+            this.invalidateStackCache();
 
             this.player.minions = [];
             // Restore ongoing rules without repeating starting HP changes
@@ -11674,22 +11964,39 @@ triggerSystemCrash() {
 
             // Rehydrate runStats from save. Defensive merge — missing fields
             // default to 0 so older saves without the new counters still load.
-            this.runStartedAt = Number.isFinite(data.runStartedAt) ? data.runStartedAt : Date.now();
+            this.runStartedAt = Number.isFinite(data.runStartedAt) ? data.runStartedAt : null;
+            this._sparksAtStart = Number.isSafeInteger(data.sparksAtStart) ? data.sparksAtStart : this.sparksLifetime || 0;
             this.turnCount = Number.isFinite(data.turnCount) ? data.turnCount : 0;
-            if (data.runStats && typeof data.runStats === 'object') {
-                this.runStats = {
-                    turns: 0, totalDamage: 0, highestHit: 0, kills: 0,
-                    rerollsUsed: 0, perfectQTEs: 0, totalQTEs: 0, damageTaken: 0,
-                    synergies: [], deaths: 0, bossFightMinionLosses: 0,
-                    ...data.runStats
-                };
-            }
+            const completed = type => this.map.nodes.filter(n => n.type === type && n.status === 'completed').length;
+            const purchases = data.checkpoint?.shop?.stock?.filter(item => item.purchased).length || 0;
+            this.runStats = {
+                turns: 0, totalDamage: 0, highestHit: 0, kills: 0,
+                rerollsUsed: 0, perfectQTEs: 0, totalQTEs: 0, damageTaken: 0,
+                synergies: [], deaths: 0, bossFightMinionLosses: 0,
+                ...data.runStats
+            };
+            if (!this._customDisableRest && completed('rest')) this.runStats.restVisits ??= completed('rest');
+            if (completed('event')) this.runStats.eventsResolved ??= completed('event');
+            if (purchases) this.runStats.shopPurchases ??= purchases;
+            // Prior sectors of legacy campaigns have no reliable shop record.
+            if (completed('shop') || data.checkpoint?.type === 'shop') this.runStats.visitedShop = true;
+            Achievements.checkCampaignProgress(this);
             const discovered = Array.isArray(data.runStats?.synergies) ? data.runStats.synergies : [];
             this.synergiesTriggered = new Set(SYNERGIES.filter(synergy => discovered.includes(synergy.name)).map(synergy => synergy.id));
             this.firstSynergyAwardedRun = discovered.length > 0;
 
             AudioMgr.startMusic();
             this.renderRelics();
+
+            if (this._opening?.pending) {
+                this._showOpeningRematch();
+                return true;
+            }
+            if (this._opening && !this._opening.won && !retryOpening && !this.pendingReward
+                && data.checkpoint?.enemyName && this._firstCampaignStage() === 'first-fight') {
+                this._opening.interrupted = true;
+            }
+            if (this._opening?.won) this._recordOpeningResult();
 
             if (this._campaignFinale) {
                 this._showCampaignFinale();
@@ -11711,30 +12018,30 @@ triggerSystemCrash() {
                 return true;
             }
 
-            this.changeState(STATE.MAP);
-            this.renderMap();
+            this._showSavedMap();
+            if (this._restoredMap) {
+                this._restoredMap = false;
+                this._showSaveProblem('The last action could not be restored. Continue from your last completed map node.', () => this.saveGame(), 'Save and continue');
+                return true;
+            }
             const checkpoint = this._campaignCheckpoint;
             const node = this.map.nodes.find(item => item.id === checkpoint?.nodeId);
             if (checkpoint && node && node.status !== 'completed') {
                 this._resumeEnemyName = checkpoint.enemyName || null;
                 if (checkpoint.kind === 'combat') this.startCombat(checkpoint.type, { eventTitle: checkpoint.eventTitle });
                 else this._enterNodeInstance(node, checkpoint);
-            } else if (adoptedRunRules) this.saveGame();
+            } else if (adoptedRunRules || raw.v !== this.SAVE_SCHEMA_VERSION || data.completedNode === undefined) {
+                // Normalise an older or sparse map once, while it is open.
+                // A redirect or pagehide must not be the first write which
+                // adds today's defaults and changes the tab's saved identity.
+                this.saveGame();
+            }
 
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH/2, CONFIG.CANVAS_HEIGHT/2, "SYSTEM RESTORED", COLORS.GOLD);
             return true;
         } catch (e) {
             console.error("Save file corrupted", e);
-            // Retain the failed bytes and recovery copy for export.
-            // In-game floating text + log line. Replaces a JS alert() that
-            // hung modally on mobile with no user-facing context.
-            try {
-                ParticleSys.createFloatingText(
-                    CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2,
-                    'SAVE CORRUPTED — NEW RUN', '#ff3355'
-                );
-            } catch (_) {}
-            return false;
+            return this._showSaveProblem('This checkpoint could not be opened. Your progress has been kept. Reload to try again.');
         }
     },
 
@@ -11851,7 +12158,8 @@ triggerSystemCrash() {
                 ${isClassOpt ? '<span class="event-option-class-tag">CLASS</span>' : ''}
             `;
             btn.onclick = () => {
-                if (chosen || this.currentState !== STATE.EVENT || !opts.contains(btn)) return;
+                if (chosen || this.currentState !== STATE.EVENT || !opts.contains(btn)
+                    || this._saveProblem || !this._ownsCampaign()) return;
                 chosen = true;
                 for (const button of opts.querySelectorAll('button')) button.disabled = true;
                 const beforeFrags = this.techFragments || 0;
@@ -11886,6 +12194,7 @@ triggerSystemCrash() {
     },
 
     generateShop(saved = null) {
+        if (this.runStats) this.runStats.visitedShop = true;
         this.shopInventory = [];
         this._shopExchange = saved?.exchange || null;
         // Fresh shop → hack attempt available again, clear prior hack glow.
@@ -11947,7 +12256,7 @@ triggerSystemCrash() {
             },
             {
                 id: 'minion_core', type: 'item', name: "Minion Core", cost: 60, icon: ICONS.minion,
-                desc: 'Start combat with 1 Wisp and 5 Shield on that Wisp.',
+                desc: this.getRelicDescription({ id: 'minion_core' }, 1),
                 action: () => {
                     this.player.addRelic({ ...UPGRADES_POOL.find(relic => relic.id === 'minion_core') });
                 }
@@ -12617,12 +12926,13 @@ triggerSystemCrash() {
                 </span>`;
             button.onclick = () => {
                 if (this.currentState !== STATE.SHOP || !grid.contains(button) || item.purchased
-                    || !canBuy(item) || this.techFragments < item.cost) return;
+                    || !canBuy(item) || this.techFragments < item.cost || this._saveProblem || !this._ownsCampaign()) return;
                 const restoreFocus = document.activeElement === button;
                 this.techFragments -= item.cost;
                 if (upgrade) this.player.diceUpgrades.push(item.key);
                 else item.action();
                 item.purchased = true;
+                if (this.runStats) this.runStats.shopPurchases = (this.runStats.shopPurchases || 0) + 1;
                 AudioMgr.playSound(upgrade ? 'upgrade' : 'buy');
                 this.saveGame();
                 this.renderShop();
@@ -12643,8 +12953,7 @@ triggerSystemCrash() {
     },
 
     // Relics whose effect resolution flows through Game.stackCount can
-    // meaningfully fuse: fused = 3 effective stacks (vs the 2 unfused copies
-    // you traded in), a real +50% net upgrade.
+    // meaningfully fuse. Trading two copies gives one worth four stacks.
     //
     // The original 6-relic whitelist was a holdover from when only those
     // call sites used stackCount; everything else still did
@@ -12670,51 +12979,6 @@ triggerSystemCrash() {
         'relentless', 'venom_edge', 'dervish_mode', 'brutalize',
     ]),
 
-    // v1.8.3 — per-relic flavor blurbs shown on the FUSE shop card so each
-    // upgrade reads as a unique enhanced version (was a generic "+50%
-    // effect, frees slot" line that the user reasonably found unmotivating).
-    // The mechanical bonus is uniform — fused counts as 4 stacks (2× the
-    // effect of a single copy, up from the prior 3 = +50%) — but the
-    // marketing per-relic sells the upgrade. Falls back to a generic line
-    // if a relic isn't listed.
-    _fusedFlavors: {
-        mana_syphon:        'Banks 2× the mana per drain — a steady regen that compounds with every Mana die.',
-        crit_lens:          'Doubled crit chance per stack. The lens locks onto its target.',
-        titan_module:       'Doubled flat damage per stack. Every strike hits like a heavy.',
-        minion_core:        'Doubled minion stat boosts. Each spawn carries the load of two cores.',
-        spike_armor:        'Reflected damage doubled. Hostile attacks pay full price.',
-        retaliator:         'Counter-attack scaling doubled. Block-to-strike is the loop.',
-        reflection_glass:   'Reflection coefficient doubled. Their damage is yours.',
-        med_dispenser:      'Heal-on-trigger output doubled. Combat sustain becomes baseline.',
-        coolant_loop:       'Shield-on-break gain doubled. Every collapse is a fresh wall.',
-        firewall:           'Burn-on-attack damage doubled. The shield itself bites back.',
-        celestial_sync:     'Other relics scale 2× faster. The whole loadout sings.',
-        wisp_hp:            'Wisp HP scaling doubled. The spirits hold their ground.',
-        swarm_beacon:       'Swarm-bonus doubled per ally. Numbers truly become threat.',
-        nano_shield:        'Starting shield doubled. Open combats already armoured.',
-        shield_gen:         'Shield-per-turn doubled. The wall just keeps rising.',
-        warden_protocol:    'Sentinel scaling doubled. The aegis holds twice as long.',
-        tempo_loop:         'Tempo scaling doubled. Speed compounds.',
-        aegis_cycler:       'Cycle output doubled. The field never lapses.',
-        hex_fragment:       'Hex potency doubled. Their effects bleed harder.',
-        static_capacitor:   'Static charge doubled. Every spark carries weight.',
-        solar_battery:      'Solar regen doubled. The grid fills twice as fast.',
-        reroll_chip:        'Rerolls per turn doubled per stack.',
-        gamblers_chip:      'Gambler bonus doubled. The odds finally favour you.',
-        shard_reactor:      'Shard yield doubled. Every break pays.',
-        data_miner:         'Frag yield doubled per kill. The grind compresses.',
-        c_void_siphon:      'Siphon ratio doubled. The void feeds you twice as well.',
-        relentless:         'Your first Attack each turn deals triple damage.',
-        venom_edge:         'Poison stacks doubled per strike. Bleed becomes inevitable.',
-        dervish_mode:       'Dervish bonus doubled. The whirl never stops.',
-        brutalize:          'Brutalize damage doubled. Followups reduce them to nothing.',
-        loot_bot:           'Frag-find chance doubled. Every node leaves you richer.',
-        leyline_cache:      'Cache yield doubled. Reroll tokens flow.',
-        salvage_arm:        'Salvage frags doubled per kill.',
-        stim_pack:          'Stim heal doubled per trigger. Combat sustain reset.',
-        bait_drone:         'Bait charge doubled. Decoys hold longer.',
-    },
-
     renderFusionPanel(grid) {
         if (!this.player || !this.player.relics) return;
         // Count un-fused copies per relic id.
@@ -12731,7 +12995,7 @@ triggerSystemCrash() {
         fuseable.forEach(relicId => {
             const sample = this.player.relics.find(r => r.id === relicId && !r.fused);
             if (!sample) return;
-            const flavor = this._fusedFlavors[relicId] || 'Doubled effect across every stack.';
+            const flavor = this.getRelicDescription(sample, this.stackCount(relicId) + 2);
             const shortfall = Math.max(0, cost - this.techFragments);
             const button = document.createElement('button');
             button.type = 'button';
@@ -12745,7 +13009,7 @@ triggerSystemCrash() {
                 </span>
                 <span class="shop-info">
                     <span class="neon-text-gold shop-title">FUSE: ${sample.name}</span>
-                    <span class="shop-desc">Trades 2 copies for 1 enhanced version. ${flavor} The base module won't be offered again this run.</span>
+                    <span class="shop-desc">Trade 2 copies for 1 worth 4 stacks. ${flavor} The base module won't be offered again this run.</span>
                 </span>
                 <span class="shop-price">
                     ${shortfall ? `<span class="shop-shortfall">Need ${shortfall} more</span>` : ''}
@@ -12758,10 +13022,9 @@ triggerSystemCrash() {
                 const restoreFocus = document.activeElement === button;
                 this.techFragments -= cost;
                 this.player.relics.splice(this.player.relics.indexOf(copies[0]), 1);
-                copies[1].fused = true;
-                copies[1].name = '★ ' + copies[1].name;
-                // v1.8.4 — fused stack changes the cache (stackCount of
-                // the source relic id drops from 2 to 4 in one move).
+                // Never mutate a catalogue entry shared by other rewards or runs.
+                const index = this.player.relics.indexOf(copies[1]);
+                this.player.relics[index] = { ...copies[1], fused: true, name: '★ ' + copies[1].name };
                 this.invalidateStackCache && this.invalidateStackCache();
                 AudioMgr.playSound('buy');
                 ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "FUSED", COLORS.GOLD);
@@ -12813,7 +13076,7 @@ triggerSystemCrash() {
     },
 
     leaveShop() {
-        if (this.currentState !== STATE.SHOP) return;
+        if (this.currentState !== STATE.SHOP || this._saveProblem || !this._ownsCampaign()) return;
         AudioMgr.playSound('click');
         this.shopInventory = null; 
         this.completeCurrentNode(); // ADD THIS
@@ -14178,6 +14441,7 @@ updateHexBreach(dt) {
         if (!entry) return false;
         this.unlockedHiddenLore.push(id);
         try { localStorage.setItem('mvm_hidden_lore', JSON.stringify(this.unlockedHiddenLore)); } catch (_) {}
+        Achievements.checkIntel(this);
         try { Diag.event('hidden_lore_unlock', { id, reason: reason || 'unknown' }); } catch (_) {}
         // Celebration popup. The existing _showLoreUnlockPopup builds
         // its file number by adding 1 to the index, so passing
@@ -14401,6 +14665,7 @@ updateHexBreach(dt) {
             // post-run encrypted-file inventory + lore-codex unlocks.
             localStorage.setItem('mvm_encrypted', this.encryptedFiles);
             localStorage.setItem('mvm_lore', JSON.stringify(this.unlockedLore));
+            Achievements.checkIntel(this);
         } catch(e) {}
     },
 
@@ -14460,6 +14725,7 @@ updateHexBreach(dt) {
                     banner.classList.remove('active', 'exit');
                     void banner.offsetWidth;
                     banner.style.transition = '';
+                    Hints.resume();
                     resolve();
                 }, exitMs);
             }, duration);
@@ -14722,6 +14988,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         // Register this run's class signature die (tier follows sector progress)
         this._syncSignatureDie();
         this._sigThornsActive = false;
+        this.player._fortressCarry = false;
         
         const sectorDisplay = document.getElementById('sector-display');
         if(sectorDisplay) sectorDisplay.innerText = `SECTOR ${this.sector}`;
@@ -14769,7 +15036,10 @@ async startCombat(type, { eventTitle = null } = {}) {
         entryData.pendingReward = null;
         this._encounterCheckpoint = { gen: combatGen, player: this.player,
             nodeId: this.map.currentIdx, data: entryData };
-        this._writeSaveRaw(JSON.stringify(entryData));
+        if (this._writeSaveRaw(JSON.stringify(entryData)) === false) {
+            this._afterSaveRetry(() => this.loadGame());
+            return;
+        }
         this._suppressAutoResume = false;
 
         let level = 1;
@@ -15206,8 +15476,10 @@ async startCombat(type, { eventTitle = null } = {}) {
                 isMember: (m) => !!(m && m._isHiveDrone),
                 onMinionKill: (boss) => {
                     if (boss.currentHp <= 0 || boss.currentHp >= boss.maxHp) return;
-                    const heal = Math.floor(boss.maxHp * 0.05);
-                    boss.currentHp = Math.min(boss.maxHp, boss.currentHp + heal);
+                    const heal = this._hiveRepair(boss);
+                    if (!heal) return;
+                    if (boss._hiveRepairLeft !== undefined) boss._hiveRepairLeft -= heal;
+                    boss.currentHp += heal;
                     ParticleSys.createFloatingText(boss.x, boss.y - 130,
                         `ASSIMILATE +${heal}`, '#32cd32');
                     ParticleSys.createShockwave(boss.x, boss.y, '#32cd32', 30);
@@ -15364,6 +15636,9 @@ async startCombat(type, { eventTitle = null } = {}) {
         }
         // Per-combat one-shot relic flags reset alongside Apex.
         this._sparkBatteryUsed = false;
+        this._thanatosDebt = false;
+        this._salvageKills = 0;
+        this.player._kineticCounter = 0;
         // OVERCHARGE VENT module — mana-spent tracker + perm bonus reset.
         this._manaSpentThisCombat = 0;
         if (this.player) this.player._overchargeVentBonus = 0;
@@ -15410,22 +15685,23 @@ async startCombat(type, { eventTitle = null } = {}) {
             }
         }
 
+        const reserved = (this.player.hasRelic('bait_drone') ? 1 : 0) + (this.player.hasRelic('nano_forge') ? 1 : 0);
+        const limit = this.player.maxMinions - reserved;
+        const wisps = this.player.hasRelic('fusion_wisp_engine') ? 2 : 0;
         const coreStacks = this.stackCount('minion_core');
-        for(let i=0; i<coreStacks; i++) {
-            const m = new Minion(0, 0, this.player.minions.length + 1, true);
-            m.addShield(5);
-            this.player.minions.push(m);
-        }
-        // FUSION: WISP ENGINE (minion_core × wisp_hp). Start combat
-        // with 2 wisps, each at +10 HP, with 5 starting shield.
-        if (this.player.hasRelic('fusion_wisp_engine')) {
-            for (let i = 0; i < 2; i++) {
-                const m = new Minion(0, 0, this.player.minions.length + 1, true);
-                m.maxHp += 10;
-                m.currentHp = m.maxHp;
-                m.addShield(5);
-                this.player.minions.push(m);
+        const overflow = [];
+        for (let i = 0; i < wisps + coreStacks; i++) {
+            if (this.player.minions.length >= limit) {
+                overflow.push(i < wisps);
+                continue;
             }
+            const ally = new Minion(0, 0, this.player.minions.length + 1, true);
+            if (i < wisps) {
+                ally.maxHp += 10;
+                ally.currentHp = ally.maxHp;
+            }
+            ally.addShield(5);
+            this.player.minions.push(ally);
         }
 
         // Relic: BAIT DRONE — decoy whose HP scales with sector so it stays
@@ -15460,6 +15736,16 @@ async startCombat(type, { eventTitle = null } = {}) {
             this.player.minions.push(forge);
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "NANO FORGE", COLORS.GOLD);
         }
+
+        overflow.forEach((isWisp, i) => {
+            const ally = this.player.minions[i % this.player.minions.length];
+            if (!ally) return;
+            if (isWisp) {
+                ally.maxHp += 10;
+                ally.currentHp += 10;
+            }
+            ally.addShield(5);
+        });
 
         // Setup Minions
         if (isElite) {
@@ -15563,7 +15849,6 @@ async startCombat(type, { eventTitle = null } = {}) {
         await this.sleep(isBoss ? 2050 : 500);
         if (!entryCurrent()) return;
 
-        this.enemy.decideTurn();
         ClassAbility.startCombat();
         // Stamp the moment we hand control to the player so endTurn can
         // reject rogue calls during the combat-entry hand-off. Mobile taps
@@ -15812,7 +16097,6 @@ async startCombat(type, { eventTitle = null } = {}) {
         if (!enemy || !player || !current()) return false;
         const frost = intent.type === 'frost_aoe';
         const immolate = intent.type === 'immolate';
-        const minionRatio = frost ? 0.6 : (immolate ? 0.8 : 1);
         const color = frost ? '#88eaff' : (immolate ? '#ff6600' : '#ff3355');
         const label = frost ? 'CRYO FIELD' : (immolate ? 'IMMOLATE!' : 'SWEEP ARC');
         const minions = (player?.minions || []).filter(m => m && m.currentHp > 0);
@@ -15842,14 +16126,17 @@ async startCombat(type, { eventTitle = null } = {}) {
             if (frost && player.currentHp > 0) {
                 player.addEffect('weak', 2, 0, '🥶', 'Deals 50% less DMG.');
             }
-            const minionDamage = Math.floor(damage * minionRatio);
+            const minionDamage = areaDamageToAlly(intent.type, damage);
             for (const minion of minions) {
                 if (minionDamage > 0 && minion.currentHp > 0 && player.minions.includes(minion)) {
                     minion.takeDamage(minionDamage, enemy);
                 }
             }
             this._cullPlayerMinions();
-            if (immolate) enemy.currentHp = 0;
+            if (immolate) {
+                if (enemy.currentHp > 0) enemy._otherDamage = true;
+                enemy.currentHp = 0;
+            }
         }, async live => {
             if (!live()) return;
             if (immolate) ParticleSys.createFloatingText(enemy.x, enemy.y - 140, label, color);
@@ -15886,6 +16173,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         enemy._detonated = true;
         enemy._detonateOnPlayerTurn = null;
         enemy._detonatedOnPlayerTurn = (this.turnCount || 0) + 1;
+        if (enemy.currentHp > 1) enemy._otherDamage = true;
         enemy.currentHp = 1;
         enemy.shield = 0;
         enemy.nextIntents = [];
@@ -16084,6 +16372,7 @@ async startTurn() {
         }
 
         this.turnCount++;
+        this._markHiveDrone(enemy);
         this._applySpireTurnModifier(enemy, this.turnCount);
 
         // v1.9.35 — Tesseract / Hive / Compiler per-turn passives all
@@ -16167,11 +16456,20 @@ async startTurn() {
         this._tickSealedDie();
         // Per-turn stats for end-of-turn summary popup
         this.turnStats = { dmgDealt: 0, dmgTaken: 0, rerollsUsed: 0, healed: 0, shieldGained: 0 };
-        // Relic: IRON VAULT — carry up to 50 shield into the next turn.
-        if (this.player.hasRelic && this.player.hasRelic('iron_vault')) {
-            const carried = Math.min(50, this.player.shield || 0);
+        // Set the base before Shield, Kinetic Battery or Wounded Beast can grant rerolls.
+        let rerollStacks = this.stackCount('reroll_chip');
+        const gamblerStacks = this.stackCount('gamblers_chip');
+        if (this.hasMetaUpgrade('m_reroll')) rerollStacks++;
+        if (this.turnCount === 1 && this.player.hasRelic('cellkey_shard')) rerollStacks++;
+        this.rerolls = this.player.traits.noRerolls ? 0 : 2 + rerollStacks + (gamblerStacks * 2);
+        if (this._ascEffects?.rerollPenalty < 0) this.rerolls = Math.max(0, this.rerolls + this._ascEffects.rerollPenalty);
+        // Fortress Strike retains half of the Shield left after enemy attacks.
+        // Iron Vault retains all of it. Both respect the carry cap.
+        const vault = this.player.hasRelic('iron_vault');
+        if (vault || this.player._fortressCarry) {
+            const carried = Math.min(50, Math.floor((this.player.shield || 0) * (vault ? 1 : 0.5)));
             if (carried > 0) {
-                ParticleSys.createFloatingText(this.player.x, this.player.y - 100, `IRON VAULT +${carried}`, COLORS.SHIELD);
+                ParticleSys.createFloatingText(this.player.x, this.player.y - 100, `${vault ? 'IRON VAULT' : 'FORTRESS'} +${carried}`, COLORS.SHIELD);
             }
             this.player.shield = carried;
         } else {
@@ -16182,10 +16480,13 @@ async startTurn() {
             }
             this.player.shield = 0;
         }
+        this.player._fortressCarry = false;
+        this._sigThornsActive = false;
         this.player.nextAttackMult = 1;
         // Reset class-specific per-turn states
         this.player.ricochetStacks = 0;
         this.player.tempThorns = 0;
+        for (const ally of this.player.minions || []) ally.tempThorns = 0;
         if (this.enemy) this.enemy.intelDebuff = 0;
         // Ascension start-mana penalty: docks 1 mana per stack
         if (this._ascEffects && this._ascEffects.startManaPenalty < 0) {
@@ -16221,6 +16522,15 @@ async startTurn() {
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "VOID SHELL", "#555");
         }
         
+        if (this.turnCount === 1 && this.player.hasRelic('c_oracle')) {
+            this.player.takeDamage(this.sector, null, true, true, { sourceName: "Oracle's Tax", cause: 'self' });
+            if (settleDeath()) return;
+        }
+        if (this.player.hasRelic('c_inferno')) {
+            this.player.takeDamage(5, null, true, true, { sourceName: 'Inferno', cause: 'self' });
+            if (settleDeath()) return;
+        }
+
         if (this.player.hasRelic('c_blood_pact')) {
             this.player.takeDamage(2);
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "BLOOD PACT", "#ff0000");
@@ -16269,6 +16579,7 @@ async startTurn() {
         const manaStacks = this.stackCount('mana_syphon');
         if(manaStacks > 0) {
             const got = this.gainMana(manaStacks, { silent: true });
+            if (settleDeath()) return;
             if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 120, `SYPHON +${got}`, COLORS.MANA);
         }
         // FUSION: FLUX CYCLER (mana_syphon × recycle_bin) — +2 Mana at
@@ -16276,6 +16587,7 @@ async startTurn() {
         // is wired into the gainMana path where recycle_bin lives.
         if (this.player.hasRelic('fusion_flux_cycler')) {
             const got = this.gainMana(2, { silent: true });
+            if (settleDeath()) return;
             if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 120, `FLUX CYCLER +${got}`, COLORS.MANA);
         }
 
@@ -16337,16 +16649,14 @@ async startTurn() {
                  }
              }
         }
-        // FUSION: TOXIC COIL (static_field × venom_edge). Same start-of-
-        // turn random zap, but bumped to 18 DMG and applies 2 Poison
-        // stacks on land. Source relics were spliced out at fusion
-        // pickup so neither static_field nor venom_edge fire normally.
+        // Toxic Coil replaces Static Field and Venom Edge. Poison refreshes rather
+        // than stacking. Each tick is twice the strength of one Venom Edge.
         if (this.player.hasRelic('fusion_toxic_coil') && this.enemy) {
             const targets = [this.enemy, ...this._enemyMinions()].filter(e => e && e.currentHp > 0);
             const t = targets[Math.floor(gameplayRandom() * targets.length)];
             if (t) {
                 const isDead = t.takeDamage(18);
-                if (t.addEffect) t.addEffect('poison', 3, 2, '☣', 'Poison ticks 2 DMG/turn for 3 turns', 'POISON');
+                if (!isDead && t.addEffect) t.addEffect('poison', 3, 4, '☣', '4 damage per turn for 3 turns.', 'POISON');
                 ParticleSys.createFloatingText(t.x, t.y - 80, "TOXIC COIL", '#7fff00');
                 if (isDead) {
                     if (t === this.enemy) { this.winCombat(); return; }
@@ -16431,6 +16741,7 @@ async startTurn() {
         if (this.player.hasRelic('solar_battery') && this.turnCount % 2 === 0) {
              const stacks = this.stackCount('solar_battery');
              const got = this.gainMana(stacks, { silent: true });
+             if (settleDeath()) return;
              if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 80, `SOLAR (+${got})`, COLORS.GOLD);
         }
         
@@ -16439,17 +16750,6 @@ async startTurn() {
             const healAmt = Math.floor(this.enemy.maxHp * 0.05);
             this.enemy.heal(healAmt);
             ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 150, "GLITCH REGEN", "#00ff00");
-        }
-
-        let rerollStacks = this.stackCount('reroll_chip');
-        let gamblerStacks = this.stackCount('gamblers_chip');
-        if(this.hasMetaUpgrade('m_reroll')) rerollStacks++;
-        // CELLKEY SHARD — Sector 0 Breakout reward. Grants a single
-        // bonus reroll on TURN 1 of each combat (the first time a turn
-        // resolves after combat start). Applied as a stack bump only on
-        // the inaugural turn so the relic doesn't trivialise late-game.
-        if (this.turnCount === 1 && this.player.hasRelic('cellkey_shard')) {
-            rerollStacks += 1;
         }
 
         await this.player.updateEffects();
@@ -16462,6 +16762,9 @@ async startTurn() {
              // A DoT can finish a carrier immediately after its blast.
              // updateEffects already resolves that win; don't roll a new hand.
              if (settleDeath()) return;
+             if (this.turnCount === 1 && this.player.hasRelic('c_oracle')) {
+                 this.enemy.addEffect('weak', 2, 0.5, '↓', 'Deals half damage.', 'WEAK');
+             }
              if (this.enemy.affixes && this.enemy.affixes.includes('Shielded')
                  && this.enemy._detonatedOnPlayerTurn !== this.turnCount) {
                  if (this.enemy.shield <= 0) {
@@ -16474,6 +16777,7 @@ async startTurn() {
              // v1.8.3 — sweep up any 0-HP enemy minions before the boss
              // picks intents, so corpses can't be targeted as if alive.
              this._cullEnemyMinions();
+             // Choose once, after the opening effects and the living roster settle.
              this.enemy.decideTurn();
         }
         // Sector 0 Breakout — enemy phase resolved, new turn beginning.
@@ -16497,11 +16801,6 @@ async startTurn() {
             try { Breakout.notify('enemy_turn', { defenceOutcome, defences, damageTaken }); } catch (_) {}
         }
 
-         this.rerolls = (this.player.traits.noRerolls) ? 0 : (2 + rerollStacks + (gamblerStacks * 2));
-         // Ascension reroll penalty (clamp ≥ 0)
-         if (this._ascEffects && this._ascEffects.rerollPenalty < 0) {
-             this.rerolls = Math.max(0, this.rerolls + this._ascEffects.rerollPenalty);
-         }
          // Custom Run: Locked In — force reroll count to 0 so the badge reflects reality.
          if (this._customDisableReroll) this.rerolls = 0;
          // Custom Run: Steady Hand — extra rerolls per turn.
@@ -16531,6 +16830,7 @@ async startTurn() {
             }
             if (this.player.traits.baseMana === 5) {
                  const got = this.gainMana(this.deadMinionsThisTurn, { silent: true });
+                 if (settleDeath()) return;
                  if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y, `+${got} MANA`, "#bc13fe");
             }
             // Relic: SHARD REACTOR — gain +1 Mana per minion death.
@@ -16538,6 +16838,7 @@ async startTurn() {
                 const stacks = this.stackCount('shard_reactor');
                 const gain = this.deadMinionsThisTurn * stacks;
                 const got = this.gainMana(gain, { silent: true });
+                if (settleDeath()) return;
                 if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 40, `SHARD +${got}`, "#ff88cc");
             }
             // Relic: GHOST CACHE — once per run, revive a dead minion at 1 HP.
@@ -16573,6 +16874,12 @@ async startTurn() {
         // -----------------------------------------
 
         let diceToRoll = this.player.diceCount;
+        if (this.player.hasRelic('c_amputation')) diceToRoll = Math.max(3, diceToRoll - 1);
+        if (this._thanatosDebt) {
+            this._thanatosDebt = false;
+            diceToRoll = Math.max(3, diceToRoll - 1);
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 120, 'THANATOS', COLORS.PURPLE);
+        }
         if (this.enemy && this.enemy.affixes && this.enemy.affixes.includes('Jammer')) {
             diceToRoll = Math.max(3, diceToRoll - 1);
             ParticleSys.createFloatingText(this.player.x, this.player.y - 150, "JAMMED!", "#ff0000");
@@ -16606,12 +16913,9 @@ async startTurn() {
         if (this.player.traits.manaPassive > 0) {
             const fluxStacks = this.stackCount('flux_overload');
             const passive = this.player.traits.manaPassive + fluxStacks;
-            const cap = (this.player.baseMana || 3) + 5 + fluxStacks;
-            if ((this.player.mana || 0) < cap) {
-                const gain = Math.min(passive, cap - (this.player.mana || 0));
-                this.player.mana = (this.player.mana || 0) + gain;
-                if (gain > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 110, `+${gain} FLUX`, "#bc13fe");
-            }
+            const gain = this.gainMana(passive, { silent: true });
+            if (settleDeath()) return;
+            if (gain > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 110, `+${gain} FLUX`, "#bc13fe");
         }
 
         this.inputLocked = false;
@@ -16686,6 +16990,18 @@ async startTurn() {
         }, current => this._presentCombatHits('nature_dart', minion, target, 1, current, { settledDamage: true }));
     },
 
+    _hiveRepair(boss) {
+        return Math.max(0, Math.min(boss.maxHp - boss.currentHp, Math.floor(boss.maxHp * 0.05),
+            boss._hiveRepairLeft ?? Infinity));
+    },
+
+    _markHiveDrone(enemy) {
+        if (enemy?.name !== 'HIVE PROTOCOL' || this.sector !== 4 || this._endlessActive || this.archiveMode) return;
+        enemy._hiveRepairLeft ??= Math.floor(enemy.maxHp * 0.25);
+        const drones = enemy.minions.filter(m => m._isHiveDrone && m.currentHp > 0 && !m._pacifist);
+        enemy._markedDrone = drones.length ? drones[(this.turnCount - 1) % drones.length] : null;
+    },
+
     _resolveEnemyMinionStrike(minion, target, { mirror = false, voidDrain = false, multiplier = null } = {}) {
         const player = this.player;
         const enemy = this.enemy;
@@ -16714,7 +17030,8 @@ async startTurn() {
             // A perfect block cancels the strike and its secondary effects.
             damage = Math.floor(damage * block);
             if (damage <= 0) return;
-            if (!voidDrain && minion.tier >= 2 && enemy.currentHp > 0) {
+            if (!voidDrain && minion.tier >= 2 && enemy.currentHp > 0
+                && !(minion._isHiveDrone && enemy._hiveRepairLeft !== undefined)) {
                 enemy.heal(2);
                 ParticleSys.createFloatingText(enemy.x, enemy.y, 'LEECH', '#00ff00');
             }
@@ -16958,16 +17275,16 @@ async startTurn() {
             dmg += 5;
             if (!peek) this._voltPrimerUsedThisTurn = true;
         }
-        // FUSION: PULSE HAMMER (crit_lens × volt_primer). First attack
-        // each turn deals +12 flat AND auto-crits (×2). The auto-crit
-        // is applied later by setting the player's _pulseHammerCrit
-        // flag for the in-flight die; the dmg block reads it.
+        // Resolve the bonus and crit together. Signatures and class abilities
+        // also pass through here, but never enter the regular die's crit path.
         if (this._dieSlot(type) === 'attack' && this.player.hasRelic('fusion_pulse_hammer')
                 && !this._pulseHammerUsedThisTurn) {
-            dmg += 12;
+            dmg = (dmg + 12) * 2;
             if (!peek) {
                 this._pulseHammerUsedThisTurn = true;
-                this._pulseHammerCritThisHit = true;
+                const recipient = target || this.enemy;
+                if (recipient) ParticleSys.createFloatingText(recipient.x, recipient.y - 80, "PULSE HAMMER CRIT!", '#ff8800');
+                if (this.triggerScreenFlash) this.triggerScreenFlash('rgba(255, 136, 0, 0.45)', 240);
             }
         }
         
@@ -16982,6 +17299,11 @@ async startTurn() {
 
         // Class Ability: multiplicative bonus (Annihilator OVERCLOCK)
         dmg = Math.floor(dmg * (peek ? ClassAbility.peekDamageMultiplier(type) : ClassAbility.consumeDamageMultiplier(type)));
+
+        if (DICE_TYPES[type]?.slot === 'attack') {
+            if (this.player.hasRelic('c_inferno')) dmg += 5;
+            if (this.player.hasRelic('c_amputation')) dmg = Math.floor(dmg * 1.5);
+        }
 
         // Custom Run: Glass Cannon / chaotic outgoing-damage modifiers. Peek
         // uses the multiplier deterministically so the intent tooltip shows
@@ -17226,7 +17548,7 @@ async startTurn() {
         const damage = bomb.level >= 2 && bomb.currentHp <= 0 ? 15 : 10;
         return this._runCombatAction(() => {
             targets.forEach(target => {
-                if (target && target.currentHp > 0) target.takeDamage(damage);
+                if (target && target.currentHp > 0) target.takeDamage(damage, null, false, false, { cause: 'bomb_bot' });
             });
             if (enemy === this.enemy) this._cullEnemyMinions();
         }, current => this._presentCombatHits('bomb_missile', launchSource, enemy, 1, current));
@@ -17323,6 +17645,52 @@ async startTurn() {
         if (this.sealedDie.awaitingFirstHand) return;
         this.sealedDie.turnsLeft--;
         if (this.sealedDie.turnsLeft <= 0) this.sealedDie = null;
+    },
+
+    _recordOpeningResult() {
+        const opening = this._opening;
+        if (!opening?.won) return;
+        try {
+            localStorage.setItem('mvm_opening_result_v1', JSON.stringify({
+                losses: opening.losses, interrupted: opening.interrupted,
+                firstTry: opening.losses === 0 && !opening.interrupted
+            }));
+            // Award training only once the first real victory is recoverable.
+            if (localStorage.getItem('mvm_breakout_done') === '1') Achievements.unlock('TUTORIAL_DONE');
+        } catch (_) {}
+    },
+
+    _showOpeningRematch() {
+        this._showSavedMap();
+        const prompt = document.createElement('dialog');
+        prompt.id = 'opening-rematch';
+        prompt.className = 'checkpoint-dialog';
+        prompt.setAttribute('aria-labelledby', 'rematch-title');
+        prompt.innerHTML = `<h2 id="rematch-title">Try the Sentry again</h2>
+            <p>Your campaign is safe. Start this fight again with your original health and a fresh roll.</p>
+            <p>Check the Drone’s next move. Use Defend before ending your turn if it plans to attack.</p>
+            <button type="button" id="retry-opening" class="btn primary">Try again</button>
+            <button type="button" id="leave-opening" class="btn secondary">Save and return</button>`;
+        prompt.addEventListener('cancel', e => e.preventDefault());
+        prompt.querySelector('#retry-opening').onclick = () => {
+            if (!prompt.isConnected || !this._opening?.pending || this._saveProblem) return;
+            const data = JSON.parse(this._loadedCampaign);
+            data.opening.pending = false;
+            const restart = () => {
+                prompt.remove();
+                this.loadGame({ retryOpening: true });
+            };
+            if (!this._writeSaveRaw(JSON.stringify(data))) this._afterSaveRetry(restart);
+            else restart();
+        };
+        prompt.querySelector('#leave-opening').onclick = () => {
+            if (!prompt.isConnected || this._saveProblem) return;
+            prompt.remove();
+            this.saveAndReturn();
+        };
+        document.body.appendChild(prompt);
+        if (prompt.showModal) prompt.showModal();
+        else prompt.setAttribute('open', '');
     },
 
     _firstCampaignStage() {
@@ -17639,6 +18007,17 @@ async startTurn() {
         this.comboSets = {}; // id -> { name, color, members: Set<dieId> }
         this.activeCombos = [];
         if (this._stagedOnboarding) return;
+        const stats = this.currentState === STATE.COMBAT && this._buildAwardsEligible() && this.runStats;
+        // A natural hand still qualifies under the Pact of Silence. Match
+        // exact die types, excluding dice no longer playable after a reroll.
+        if (stats && !stats.fullHouse && this.dicePool?.length >= 5) {
+            const counts = new Map();
+            for (const die of this.dicePool) {
+                if (die.used || die.archived || !die.type) continue;
+                counts.set(die.type, (counts.get(die.type) || 0) + 1);
+                if (counts.get(die.type) === 5) { stats.fullHouse = true; break; }
+            }
+        }
         // Pact of Silence — combos do not trigger this run. Cleared maps
         // above mean the UI also stops glowing combo-eligible dice.
         if (this.hasPact && this.hasPact('silence')) return;
@@ -17649,7 +18028,7 @@ async startTurn() {
             // Clear last-roll's Tactician's Eye flag so a reroll that
             // breaks the matching-slot pair correctly drops the buff.
             d._tacticiansEye = false;
-            if (d.archived) continue;
+            if (d.used || d.archived) continue;
             const slot = Game._dieSlot(d.type);
             if (slot && bySlot[slot]) bySlot[slot].push(d.id);
         }
@@ -17659,7 +18038,7 @@ async startTurn() {
         // read. No-op when the player doesn't own the module.
         if (this.player && this.player.hasRelic && this.player.hasRelic('tacticians_eye')) {
             for (const d of this.dicePool) {
-                if (d.archived) continue;
+                if (d.used || d.archived) continue;
                 const slot = Game._dieSlot(d.type);
                 if (slot && bySlot[slot] && bySlot[slot].length >= 2) {
                     d._tacticiansEye = true;
@@ -17668,6 +18047,10 @@ async startTurn() {
         }
 
         const announce = (id, name, color, memberIds) => {
+            if (stats) {
+                if (!Array.isArray(stats.comboTypes)) stats.comboTypes = [];
+                if (!stats.comboTypes.includes(id)) stats.comboTypes.push(id);
+            }
             this.activeCombos.push({ name, color });
             this.comboSets[id] = { name, color, members: new Set(memberIds) };
             Hints.trigger('combo_double');
@@ -17675,11 +18058,8 @@ async startTurn() {
             // Day 4 — feed the recap card so the highlight chips can
             // surface "PINCER ×2 / FORTRESS / WILD PACK" etc.
             try { CombatStats.recordCombo(name); } catch (_) {}
+            if (this.activeCombos.length > 1) return;
             if (this.player) {
-                ParticleSys.createFloatingText(
-                    this.player.x, this.player.y - 180, `COMBO: ${name}`, color,
-                    { fontSize: 42, vy: -1.2, life: 1.8 }
-                );
                 // Detection-moment impact — combos were silent on detect
                 // beyond the floater, and players regularly missed armed
                 // combos because dice glow alone doesn't draw the eye.
@@ -17770,6 +18150,14 @@ async startTurn() {
             announce('FORTRESS', 'FORTRESS', '#ffffff', defendIds);
         } else if (cid === 'summoner' && minionIds.length >= 2 && attackIds.length >= 1) {
             announce('WILD_PACK', 'WILD PACK', '#00ff99', [...minionIds.slice(0, 2), attackIds[0]]);
+        }
+        // One cue per roll keeps multiple simultaneous combos from covering
+        // the player's HP and each other. Individual sets still score normally.
+        if (this.player && this.activeCombos.length && !document.querySelector('.boss-combat-status:not(:empty), .hint-toast.open')) {
+            const [first] = this.activeCombos;
+            const text = this.activeCombos.length > 1 ? `${this.activeCombos.length} COMBOS READY` : `COMBO: ${first.name}`;
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 268, text, first.color,
+                { fontSize: 38, vy: -0.65, life: 1.4 });
         }
     },
 
@@ -17961,6 +18349,7 @@ async startTurn() {
         const skill = SKILL_DAMAGE[type];
         if (skill) return upgraded ? skill.upgraded : skill.base;
         switch (this.player.classId) {
+            case 'tactician': return upgraded ? 8 : 5;
             case 'arcanist': return (upgraded ? 6 : 4) + Math.min(5, this.player.mana || 0) * (upgraded ? 2 : 1);
             case 'bloodstalker': return upgraded ? 9 : 6;
             case 'annihilator': return upgraded ? 12 : 8;
@@ -17987,10 +18376,23 @@ async startTurn() {
         }
     },
 
+    // Keep the die, end-turn hint, tooltip and actual spend in agreement.
+    _dieCost(data) {
+        const base = data?.cost || 0;
+        const paradox = this.player.hasRelic('c_paradox');
+        const paradoxFree = paradox && !this.diceUsedThisTurn;
+        const price = paradoxFree ? 0 : (base + (paradox ? 1 : 0));
+        const discount = data?.isSkill ? Math.min(price, this.stackCount('hex_fragment')) : 0;
+        const usesEchoChamber = data?.isSkill && this.player.hasRelic('echo_chamber') && !this._echoChamberUsedThisCombat;
+        return { effectiveCost: usesEchoChamber ? 0 : price - discount, usesEchoChamber, paradoxFree, discount };
+    },
+
     _dieCombatDescription(die, data, upgrade, target) {
         const label = data.isSignature ? (data.signatureName || 'ATTACK') : (data.name || die.type);
         let desc = upgrade ? `<strong>${upgrade.name}</strong>\n${upgrade.desc}` : `<strong>${label}</strong>\n${data.desc}`;
         const type = die.type;
+        const { effectiveCost } = this._dieCost(data);
+        if (effectiveCost !== data.cost) desc += `\nCost this play: ${effectiveCost} Mana.`;
         if (this._dieSlot(type) === 'attack' || SKILL_DAMAGE[type]) {
             const base = this._attackDieBaseDamage(type, !!upgrade);
             const power = this.calculateCardDamage(base, type, target, { peek: true });
@@ -18057,7 +18459,8 @@ async startTurn() {
             const upgradeData = DICE_UPGRADES[die.type];
 
             // Affordability: visually dim the die if player cannot pay (Phase 4c).
-            const unaffordable = !die.used && !die.archived && data.cost > 0 && this.player && this.player.mana < data.cost;
+            const { effectiveCost } = this._dieCost(data);
+            const unaffordable = !die.used && !die.archived && this.player.mana < effectiveCost;
 
             // Crescent arc slot
             const slot = document.createElement('div');
@@ -18106,7 +18509,7 @@ async startTurn() {
                 el.setAttribute('aria-label', showOpeningLabels ? `${label.textContent}, ${fullName}` : label.textContent);
             }
             // Cost chip — number only, no voltage glyph. Styled small + bottom-right by CSS.
-            if (data.cost > 0) el.innerHTML += `<div class="die-cost">${data.cost}</div>`;
+            if (effectiveCost > 0) el.innerHTML += `<div class="die-cost">${effectiveCost}</div>`;
 
             el.style.borderColor = data.color;
             el.style.color = data.color;
@@ -18187,6 +18590,7 @@ async startTurn() {
 
                 el.dataset.dieId = String(die.id);
                 el.onmouseenter = (e) => {
+                    if (e.sourceCapabilities?.firesTouchEvents) return;
                     TooltipMgr.show(describe(), e.clientX, e.clientY);
                     // Combo peer preview: outline sibling dice that combo with
                     // the one being hovered.
@@ -18213,9 +18617,12 @@ async startTurn() {
                 };
 
                 el.addEventListener('touchstart', (e) => {
+                    if (e.touches.length !== 1 || this._rerollTimeout != null || this._isCombatHelpOpen()) return;
                     const touch = e.touches[0];
                     TooltipMgr.show(describe(), touch.clientX, touch.clientY - 80);
                 }, { passive: true });
+                el.addEventListener('touchend', () => TooltipMgr.hide(), { passive: true });
+                el.addEventListener('touchcancel', () => TooltipMgr.hide(), { passive: true });
 
                 el.oncontextmenu = (e) => {
                     e.preventDefault();
@@ -18260,9 +18667,8 @@ async startTurn() {
         if (btnEnd && this.player) {
             const mana = this.player.mana || 0;
             const playable = this.dicePool.some(d => {
-                if (d.used || d.archived) return false;
-                const cost = (DICE_TYPES[d.type] && DICE_TYPES[d.type].cost) || 0;
-                return mana >= cost;
+                if (d.used || d.archived || d.sealed || !DICE_TYPES[d.type]) return false;
+                return mana >= this._dieCost(DICE_TYPES[d.type]).effectiveCost;
             });
             const enemyTurnActive = btnEnd.disabled;
             btnEnd.classList.toggle('no-moves-pulse', !playable && !enemyTurnActive);
@@ -18290,7 +18696,12 @@ async startTurn() {
         setTimeout(done, 480);
     },
 
-	gainMana(amount, opts) {
+    _manaCap(player = this.player) {
+        const extra = player === this.player && player.classId === 'arcanist' ? this.stackCount('flux_overload') : 0;
+        return player.maxMana || ((player.baseMana || 3) + 5 + extra);
+    },
+
+    gainMana(amount, opts) {
         if (!this.player) return 0;
         // Cap mana at baseMana + 5 across every gain path. Previously only
         // Flux Regen (turn-start passive) honoured the cap; CONVERGENCE,
@@ -18302,9 +18713,9 @@ async startTurn() {
         // Pass `{ silent: true }` from callers that already render their own
         // floater (Mana Syphon, Resonance, etc.) to skip the generic one.
         const silent = !!(opts && opts.silent);
-        const cap = (this.player.maxMana || ((this.player.baseMana || 3) + 5));
+        const cap = this._manaCap();
         const before = this.player.mana || 0;
-        const next = Math.min(cap, before + amount);
+        const next = Math.max(before, Math.min(cap, before + amount));
         const actual = next - before;
         this.player.mana = next;
         if (actual > 0 && !silent) {
@@ -18328,12 +18739,13 @@ async startTurn() {
                 ParticleSys.createFloatingText(this.player.x, this.player.y - 60, "RECYCLE", "#0f0");
             }
         }
-        if (actual > 0 && this.player.hasRelic('fusion_flux_cycler')) {
+        if (actual > 0 && this.player.currentHp > 0 && this.player.hasRelic('fusion_flux_cycler')) {
             this._fluxCyclerHeal = this._fluxCyclerHeal || 0;
-            if (this._fluxCyclerHeal < 8) {
-                this.player.heal(2);
-                this._fluxCyclerHeal += 2;
-                ParticleSys.createFloatingText(this.player.x, this.player.y - 60, "FLUX +2 HP", '#0f0');
+            const heal = Math.min(8 - this._fluxCyclerHeal, 2 * actual);
+            if (heal > 0) {
+                this.player.heal(heal);
+                this._fluxCyclerHeal += heal;
+                ParticleSys.createFloatingText(this.player.x, this.player.y - 60, `FLUX +${heal} HP`, '#0f0');
             }
         }
         return actual;
@@ -18351,6 +18763,15 @@ async startTurn() {
      */
     grantSparks(amount, reason, opts) {
         if (!amount || amount <= 0) return 0;
+        const extra = { ...opts?.wallet };
+        if (this.runStartedAt && /^(boss_kill_|run_win_|flawless_|sector_progress)/.test(reason || '')) {
+            const receipt = [this.runStartedAt, this.sector, this.map?.currentIdx, reason].join('/');
+            let receipts = [];
+            try { receipts = JSON.parse(this._pendingWalletValue('spark_receipts_v1') ?? localStorage.getItem('mvm_spark_receipts_v1') ?? '[]'); } catch (_) {}
+            if (!Array.isArray(receipts)) receipts = [];
+            if (receipts.includes(receipt)) return 0;
+            extra.spark_receipts_v1 = JSON.stringify([...receipts.slice(-63), receipt]);
+        }
         const silent = !!(opts && opts.silent);
         // Track first-ever grant — surfaces the introductory hint after
         // the splash so the player learns what ✦ means at the moment of
@@ -18361,7 +18782,7 @@ async startTurn() {
         // per 7-day window (mvm_sparks_catchup_used_week) so engaged
         // players don't farm it. Skipped on first-ever grant since the
         // last-ts is unset.
-        if (!firstEverGrant) {
+        if (!firstEverGrant && !opts?.fixed) {
             try {
                 const now = Date.now();
                 const lastTs = parseInt(localStorage.getItem('mvm_sparks_last_grant_ts') || '0', 10);
@@ -18379,12 +18800,10 @@ async startTurn() {
                 localStorage.setItem('mvm_sparks_last_grant_ts', String(now));
             } catch (_) {}
         }
-        this.sparks = (this.sparks || 0) + amount;
+        const before = this.sparks || 0;
+        this.sparks = before + amount;
         this.sparksLifetime = (this.sparksLifetime || 0) + amount;
-        try {
-            localStorage.setItem('mvm_sparks', String(this.sparks));
-            localStorage.setItem('mvm_sparks_lifetime', String(this.sparksLifetime));
-        } catch (_) {}
+        this._commitWallet({ ...extra, sparks: String(this.sparks), sparks_lifetime: String(this.sparksLifetime) }, before);
         // Refresh any visible Sparks counters. The Sanctuary HUD listens
         // for this id; the menu / map can subscribe by calling renderSparks.
         if (typeof this.renderSparks === 'function') this.renderSparks();
@@ -18409,12 +18828,70 @@ async startTurn() {
         return amount;
     },
 
-    spendSparks(amount, reason) {
-        if (!amount || amount <= 0) return false;
+    _pendingWalletValue(key) {
+        return this._pendingWallet?.findLast(entry => Object.hasOwn(entry.values, key))?.values[key];
+    },
+
+    _commitWallet(values, before) {
+        const queue = this._pendingWallet ||= [];
+        queue.push({ values, before });
+        if (queue.length > 1) return false;
+        // Boss, flawless and achievement awards may all land in one frame.
+        // Persist each fixed destination before allowing the next checkpoint.
+        const flush = () => {
+            while (queue.length) {
+                const entry = queue[0];
+                if (!SaveSync.writeWallet(entry.values, entry.before)) {
+                    try {
+                        if (Number(localStorage.getItem('mvm_sparks') || 0) !== entry.before && !localStorage.getItem('mvm_wallet_pending_v1')) {
+                            return this._showSaveProblem('Your Spark balance changed in another tab. Reload to use the latest balance.');
+                        }
+                    } catch (_) {}
+                    return this._saveFailure(flush);
+                }
+                queue.shift();
+            }
+            return true;
+        };
+        if (this._saveProblem) {
+            this._afterSaveRetry(flush);
+            return false;
+        }
+        return flush();
+    },
+
+    spendSparks(amount, reason, purchase = {}) {
+        if (this._saveProblem || !Number.isSafeInteger(amount) || amount <= 0) return false;
         if ((this.sparks || 0) < amount) return false;
-        this.sparks -= amount;
-        try { localStorage.setItem('mvm_sparks', String(this.sparks)); } catch (_) {}
-        if (typeof this.renderSparks === 'function') this.renderSparks();
+        if (purchase.upgrades) {
+            try {
+                const owned = JSON.parse(localStorage.getItem('mvm_upgrades') || '[]');
+                if (JSON.stringify(owned) !== JSON.stringify(this.metaUpgrades || [])) {
+                    return this._showSaveProblem('Your upgrades changed in another tab. Reload to see the latest purchases.');
+                }
+            } catch (_) {
+                return this._showSaveProblem('Your upgrades could not be checked. Check storage and reload.');
+            }
+        }
+        const balance = this.sparks - amount;
+        const apply = () => {
+            this.sparks = balance;
+            if (purchase.upgrades) {
+                this.metaUpgrades = JSON.parse(purchase.upgrades);
+                Achievements.checkMeta(this);
+            }
+            this.renderSparks();
+        };
+        const receipt = purchase.start_relic ? { start_receipt: String(Date.now()) } : {};
+        if (!this._commitWallet({ ...purchase, ...receipt, sparks: String(balance) }, this.sparks)) {
+            this._afterSaveRetry(() => {
+                apply();
+                if (purchase.start_relic) this.openSanctuaryNPC('smith');
+                else if (this.currentState === STATE.META) this.renderMeta();
+            });
+            return false;
+        }
+        apply();
         try { Analytics && Analytics.emit && Analytics.emit('sparks_spend', { amount, reason: reason || 'unknown', remaining: this.sparks }); } catch (_) {}
         return true;
     },
@@ -18433,8 +18910,9 @@ async startTurn() {
     useDie(die, el, target) {
         if (this.inputLocked || this._endTurnRunning || this.qte?.active || this._combatActionDepth > 0) return;
         if (this.currentState === STATE.BREAKOUT && !Breakout.canUseDie(die)) return;
+        if (this._rerollTimeout != null || this._saveProblem) return;
         if (this._stagedOnboarding && (this.paused || document.hidden || this._isCombatHelpOpen()
-            || this._rerollTimeout != null || !this.dicePool.includes(die))) return;
+            || !this.dicePool.includes(die))) return;
         if (!this.player) return;
         const stopForPlayerDeath = () => {
             const revive = this._revivePending;
@@ -18474,33 +18952,7 @@ async startTurn() {
             }
         }
 
-        // Paradox Loop: first die of turn is free, subsequent dice cost +1.
-        let effectiveCost = data.cost;
-        if (this.player.hasRelic('c_paradox')) {
-            const usedThisTurn = this.diceUsedThisTurn || 0;
-            if (usedThisTurn === 0) {
-                effectiveCost = 0;
-                if (data.cost > 0) {
-                    ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "PARADOX FREE", COLORS.PURPLE);
-                }
-            } else {
-                effectiveCost = data.cost + 1;
-            }
-        }
-        // Relic: HEX FRAGMENT — Skill dice cost -1 Mana per stack (min 0).
-        if (data.isSkill && this.player.hasRelic('hex_fragment')) {
-            const stacks = this.stackCount('hex_fragment');
-            const before = effectiveCost;
-            effectiveCost = Math.max(0, effectiveCost - stacks);
-            if (before !== effectiveCost) {
-                ParticleSys.createFloatingText(this.player.x, this.player.y - 120, `HEX -${before - effectiveCost}`, COLORS.PURPLE);
-            }
-        }
-        // Relic: ECHO CHAMBER — first skill die each combat costs 0 Mana.
-        const usesEchoChamber = data.isSkill && this.player.hasRelic('echo_chamber') && !this._echoChamberUsedThisCombat;
-        if (usesEchoChamber) {
-            effectiveCost = 0;
-        }
+        const { effectiveCost, usesEchoChamber, paradoxFree, discount } = this._dieCost(data);
 
         if(effectiveCost > 0 && this.player.mana < effectiveCost) {
             ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "NO MANA", "#ff0000");
@@ -18522,6 +18974,8 @@ async startTurn() {
 
         // Analyse consumes a legal play, but does not spend its mana or its
         // free-skill charge. A lethal first-play fee takes priority.
+        if (this.currentState === STATE.COMBAT && this.runStats && this._buildAwardsEligible()
+            && this._dieSlot(die.type) === 'attack') this.runStats.usedAttackDie = true;
         if (this.player._panopticonNullifyFirst) {
             this.player._panopticonNullifyFirst = false;
             if (this.enemy) this.enemy.analyzing = false;
@@ -18537,6 +18991,10 @@ async startTurn() {
         if (usesEchoChamber) {
             this._echoChamberUsedThisCombat = true;
             ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "ECHO CHAMBER", COLORS.GOLD);
+        } else if (paradoxFree && data.cost) {
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 120, 'PARADOX FREE', COLORS.PURPLE);
+        } else if (discount) {
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 120, `HEX -${discount}`, COLORS.PURPLE);
         }
 
         if(effectiveCost > 0) {
@@ -18569,6 +19027,11 @@ async startTurn() {
 
         TooltipMgr.hide();
         die.used = true;
+        if (this.enemy?._observePattern) {
+            const slot = this._dieSlot(die.type);
+            this.enemy.observePlay(slot ? slot.toUpperCase() : (data.name || die.type).toUpperCase());
+            this._updateBossCombatStatus();
+        }
         // Day 4 — turn digest "DICE N" counter.
         try { CombatStats.recordDieUsed(); } catch (_) {}
         this.haptic('die_use');
@@ -18587,6 +19050,7 @@ async startTurn() {
 
         // Class-ability: broadcast dice use (fills Tactician pips, Annihilator heat)
         ClassAbility.onEvent('dice_used', { type: die.type });
+        if (isUpgraded && die.type === 'ANH_ATTACK') ClassAbility.onEvent('heat_add', { amount: 5 });
         if (stopForPlayerDeath()) return;
 
         // Class-themed particle burst on every die use
@@ -18653,11 +19117,6 @@ async startTurn() {
                     this.player._glassLensIncomingDebt = (this.player._glassLensIncomingDebt || 0) + 1;
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 160, "GLASS LENS +50%", '#88aaff');
                 }
-                // Module: ECHO ROUND — every 3rd attack repeats at 50% damage
-                // to a random enemy. We mark the trigger here; the actual
-                // splash fires after the primary hit lands so the visual
-                // sequencing reads as "main hit, then echo".
-                const echoRoundActive = this.player.hasRelic('echo_round') && this.attacksThisTurn > 0 && (this.attacksThisTurn % 3) === 0;
                 // Momentum APEX — when the player has built to tier 6,
                 // the next attack deals 1.5× damage. Consumes the apex
                 // flag (resets momentum to 0). One-shot per build. The
@@ -18733,10 +19192,16 @@ async startTurn() {
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 140, `GLITCH x${glitchMult.toFixed(1)}`, "#ff00ff");
                 }
                 dmg = Math.floor(dmg * qteMultiplier * chargeMult * dawnBonus * duskBonus * pyreMult * glitchMult * lastStandBonus * apexBonus * glassLensBonus);
+                // Predator uses the target's condition before the hit lands.
+                if (type === 'BLD_ATTACK' && finalEnemy?.hasEffect('bleed')
+                    && finalEnemy.currentHp <= Math.floor(finalEnemy.maxHp / 2)) {
+                    dmg = Math.floor(dmg * 1.5);
+                    ParticleSys.createFloatingText(finalEnemy.x, finalEnemy.y - 130, 'PREDATOR ×1.5', '#ff1a3a');
+                }
 
-                // Relic: Thorn Mail (+2 Block) — also triggered by Sentinel signature T3 for this combat
-                if(this.player.hasRelic('thorn_mail') || this._sigThornsActive) {
-                    this.player.addShield(2);
+                // Relic: Thorn Mail grants 2 Shield per stack.
+                if (this.player.hasRelic('thorn_mail')) {
+                    this.player.addShield(2 * this.stackCount('thorn_mail'));
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "THORN MAIL", COLORS.SHIELD);
                 }
                 // FUSION: BRAMBLE CYCLE — +4 Block on damage dealt (was
@@ -18760,15 +19225,6 @@ async startTurn() {
                         dmg *= 2;
                         ParticleSys.createFloatingText(finalEnemy.x, finalEnemy.y - 80, "TESLA CRIT!", '#ffd76a');
                     }
-                }
-                // FUSION: PULSE HAMMER — first attack each turn auto-crits
-                // (in addition to the +12 flat applied earlier in calculateCardDamage).
-                // Flag is consumed here so the auto-crit is one-shot per turn.
-                if (this._pulseHammerCritThisHit) {
-                    dmg *= 2;
-                    this._pulseHammerCritThisHit = false;
-                    ParticleSys.createFloatingText(finalEnemy.x, finalEnemy.y - 80, "PULSE HAMMER CRIT!", '#ff8800');
-                    if (this.triggerScreenFlash) this.triggerScreenFlash('rgba(255, 136, 0, 0.45)', 240);
                 }
 
                 // Base crit — independent of QTE timing and Crit Lens. Gives
@@ -18803,6 +19259,13 @@ async startTurn() {
                     ParticleSys.createFloatingText(finalEnemy.x, finalEnemy.y - 110, "MAX DMG", COLORS.GOLD);
                 }
                 
+                if (isUpgraded && type === 'SEN_ATTACK') this.player._fortressCarry = true;
+                if (isUpgraded && type === 'SUM_ATTACK') {
+                    const living = this.player.minions.filter(ally => ally?.currentHp > 0).length;
+                    if (living) this.player.heal(living);
+                    if (this.player.currentHp <= 0) return;
+                }
+
                 // Lifesteal helper — fires once per actually-landed hit with
                 // a positive HP delta. Previously the heal applied BEFORE
                 // takeDamage, so phase-dodged attacks and corpse-hits still
@@ -18826,15 +19289,10 @@ async startTurn() {
                     try { CombatStats.recordLifesteal(_amt); } catch (_) {}
                 };
 
-                // Blade Storm: 30% Chance (or combo FLURRY, guaranteed AoE).
-                const aoeThisHit = (isUpgraded && gameplayRandom() < 0.30) || flurryActive;
-                if (aoeThisHit) {
-                    if (flurryActive) {
-                        this.comboFlurry = false;
-                        ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "FLURRY!", '#ff3355');
-                    } else {
-                        ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "BLADE STORM", COLORS.GOLD);
-                    }
+                // The Flurry combo spreads the full strike to all enemies.
+                if (flurryActive) {
+                    this.comboFlurry = false;
+                    ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "FLURRY!", '#ff3355');
                     const targets = [this.enemy, ...this._enemyMinions()];
                     let bossDead = false;
                     targets.forEach(t => {
@@ -18869,37 +19327,32 @@ async startTurn() {
                                      this.triggerBrutalize(finalEnemy);
                                 }
                             }
-                            return;
+                            break;
                         }
                     }
                 }
 
-                // Bloodstalker — PREDATOR state. When the target has bleed
-                // and is below 50% HP, the bloodstalker's attacks deal +50%.
-                // Class-fantasy reward for landing the bleed → finish loop.
-                if (this.player.classId === 'bloodstalker' && finalEnemy
-                    && finalEnemy.currentHp > 0
-                    && finalEnemy.hasEffect && finalEnemy.hasEffect('bleed')
-                    && finalEnemy.currentHp <= Math.floor((finalEnemy.maxHp || 1) / 2)) {
-                    dmg = Math.floor(dmg * 1.5);
-                    ParticleSys.createFloatingText(finalEnemy.x, finalEnemy.y - 130, "PREDATOR ×1.5", '#ff1a3a');
+                // Secondary hits belong to the same settled action. A defeated
+                // primary minion does not cancel hits on other living targets.
+                const strike = (target, amount, label) => {
+                    if (!target || this.player.currentHp <= 0 || !this.enemy || this.enemy.currentHp <= 0) return;
+                    const dead = target.takeDamage(amount, this.player);
+                    ParticleSys.createFloatingText(target.x, target.y - 100, `${label} ${amount}`, COLORS.MANA);
+                    if (dead && target === this.enemy) this.winCombat();
+                };
+                const others = () => [this.enemy, ...this._enemyMinions()].filter(e => e && e !== finalEnemy && e.currentHp > 0);
+                const chain = (amount, label) => {
+                    const pool = others();
+                    if (pool.length) strike(pool[Math.floor(gameplayRandom() * pool.length)], amount, label);
+                };
+                if (this.player.hasRelic('echo_round') && this.attacksThisTurn % 3 === 0) {
+                    chain(Math.max(1, Math.floor(dmg * 0.5)), 'ECHO');
                 }
-                // Module: ECHO ROUND — every 3rd attack of the turn echoes
-                // 50% damage to a random other enemy (boss + minions, exc.
-                // primary target). One-shot per attack to keep cost low.
-                if (echoRoundActive && finalEnemy && finalEnemy.currentHp > 0) {
-                    const candidates = [this.enemy, ...this._enemyMinions()].filter(e => e && e !== finalEnemy && e.currentHp > 0);
-                    if (candidates.length > 0) {
-                        const echo = candidates[Math.floor(gameplayRandom() * candidates.length)];
-                        const echoDmg = Math.max(1, Math.floor(dmg * 0.5));
-                        const dead = echo.takeDamage(echoDmg, this.player);
-                        ParticleSys.createFloatingText(echo.x, echo.y - 100, `ECHO ${echoDmg}`, COLORS.MANA);
-                        if (dead) {
-                            if (echo === this.enemy) { this.winCombat(); return; }
-                            else if (this.enemy) this.enemy.minions = this.enemy.minions.filter(m => m !== echo);
-                        }
-                    }
+                if (this.player.hasRelic('fusion_toxic_coil')) chain(5, 'TOXIC');
+                if (isUpgraded && type === 'ANH_ATTACK' && !flurryActive && dmg > 0) {
+                    for (const target of others()) strike(target, Math.max(1, Math.floor(dmg * 0.2)), 'SPLASH');
                 }
+                if (this.player.currentHp <= 0 || !this.enemy || this.enemy.currentHp <= 0) return;
                 // CLASS-SPECIFIC ATTACK BONUSES
                 const classId = this.player.classId;
                 if (this._dieSlot(type) === 'attack' && classId) {
@@ -18907,7 +19360,7 @@ async startTurn() {
                         // If enemy intends attack, grant +1 reroll. Upgraded
                         // ("Precision Strike") also adds +3 Shield — desc
                         // promised it but the code never granted it.
-                        if (this.enemy && this.enemy.nextIntents && this.enemy.nextIntents.some(i => i.type === 'attack' || i.type === 'multi_attack')) {
+                        if (this.enemy.nextIntents?.some(i => isDirectAttack(i.type))) {
                             if (!this._stagedOnboarding) {
                                 this.rerolls = (this.rerolls || 0) + 1;
                                 this.updateHUD();
@@ -18926,8 +19379,9 @@ async startTurn() {
                             ParticleSys.createFloatingText(finalEnemy.x, finalEnemy.y - 100, `BLEED ${bleedDmg}`, "#ff0000");
                         }
                     }
-                    // Arcanist: mana-scaling already handled via base damage calc
-                    // Annihilator: heat added via ClassAbility.onEvent
+                    if (isUpgraded && type === 'ARC_ATTACK' && finalEnemy?.currentHp > 0) {
+                        finalEnemy.addEffect('weak', 1, 0.5, '↓', 'Deals half damage.', 'WEAK');
+                    }
                     // Sentinel — SUNDER: while shield > 40, attacks apply
                     // Frail (+50% incoming) for 2 turns. Class fantasy:
                     // standing behind a wall lets you read openings.
@@ -18957,6 +19411,9 @@ async startTurn() {
             } else if (this._dieSlot(type) === 'defend') {
                 const defendClassId = this.player.classId;
                 let shieldAmt = isUpgraded ? 10 : 5;
+                if (type === 'SEN_DEFEND') shieldAmt = isUpgraded ? 10 : 6;
+                if (type === 'ARC_DEFEND') shieldAmt = (isUpgraded ? 5 : 3) + (this.player.mana || 0);
+                if (type === 'SUM_DEFEND') shieldAmt = isUpgraded ? 6 : 4;
                 // Module: TACTICIAN'S EYE — matching-slot peer = +2 shield per stack.
                 if (die._tacticiansEye) {
                     const eyeStacks = this.stackCount('tacticians_eye') || 1;
@@ -18970,9 +19427,10 @@ async startTurn() {
                     ParticleSys.createFloatingText(finalSelf.x, finalSelf.y - 150, "BULWARK x2", COLORS.SHIELD);
                 }
                 // Relic: IRON LUNG — first defend each turn grants +5 extra Shield.
-                if (!this.firstDefendUsedThisTurn && this.player.hasRelic('iron_lung')) {
+                const firstDefend = !this.firstDefendUsedThisTurn;
+                this.firstDefendUsedThisTurn = true;
+                if (firstDefend && this.player.hasRelic('iron_lung')) {
                     shieldAmt += 5;
-                    this.firstDefendUsedThisTurn = true;
                     ParticleSys.createFloatingText(finalSelf.x, finalSelf.y - 140, "IRON LUNG +5", COLORS.SHIELD);
                 }
                 // FUSION: VOLTAIC BULWARK (iron_lung × kinetic_battery).
@@ -18980,9 +19438,8 @@ async startTurn() {
                 // both source relics' individual effects (they're spliced
                 // out at fusion pickup so neither hasRelic check above
                 // fires for a fused player).
-                if (!this.firstDefendUsedThisTurn && this.player.hasRelic('fusion_voltaic_bulwark')) {
+                if (firstDefend && this.player.hasRelic('fusion_voltaic_bulwark')) {
                     shieldAmt += 8;
-                    this.firstDefendUsedThisTurn = true;
                     this.rerolls = (this.rerolls || 0) + 2;
                     ParticleSys.createFloatingText(finalSelf.x, finalSelf.y - 140, "VOLTAIC +8 SH +2 RR", '#ffd76a');
                     if (this.updateHUD) this.updateHUD();
@@ -18995,8 +19452,11 @@ async startTurn() {
                 // Trigger Visual
                 this.triggerVFX('hex_barrier', null, finalSelf);
 
-                // Shield Minions if Upgraded
-                if(isUpgraded) {
+                if (type === 'ARC_DEFEND' && isUpgraded) {
+                    this.gainMana(1);
+                    if (this.player.currentHp <= 0) return;
+                }
+                if (type === 'TAC_DEFEND' && isUpgraded) {
                     this.player.minions.forEach(m => {
                         m.addShield(5);
                         this.triggerVFX('hex_barrier', null, m);
@@ -19065,7 +19525,8 @@ async startTurn() {
                         if (this.player.minions) {
                             this.player.minions.forEach(m => {
                                 if (m && m.currentHp > 0) {
-                                    m.shield = (m.shield || 0) + minionShield;
+                                    m.addShield(minionShield);
+                                    if (isUpgraded) m.tempThorns = (m.tempThorns || 0) + 1;
                                     ParticleSys.createFloatingText(m.x, m.y - 50, `+${minionShield} SH`, "#00cc77");
                                 }
                             });
@@ -19081,6 +19542,7 @@ async startTurn() {
                 // mana per stack (so 2x = +2, 3x = +3 — still tighter
                 // than the dmg/shield branches).
                 const eyeStacksMana = die._tacticiansEye ? (this.stackCount('tacticians_eye') || 1) : 0;
+                const manaBefore = this.player.mana;
                 let manaGain = (isUpgraded ? 2 : 1) + eyeStacksMana;
                 this.gainMana(manaGain);
                 // Mana-triggered healing can be inverted into lethal damage.
@@ -19112,9 +19574,8 @@ async startTurn() {
                         }
                     } else if (cid === 'arcanist') {
                         // Bonus mana if already have 3+
-                        if (this.player.mana >= 3) {
-                            const bonus = isUpgraded ? 3 : 2;
-                            const got = this.gainMana(bonus - 1, { silent: true });
+                        if (manaBefore >= 3) {
+                            const got = this.gainMana(1, { silent: true });
                             if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 170, `RESONANCE +${got}`, "#d070ff");
                         }
                     } else if (cid === 'bloodstalker') {
@@ -19247,9 +19708,6 @@ async startTurn() {
                         // Relic: Minion Core Shield
                         if(this.player.hasRelic('minion_core')) m.addShield(5);
 
-                        // Relic: Neural Link (+3/+3)
-                        if(this.player.hasRelic('neural_link')) { m.maxHp += 3; m.currentHp += 3; m.dmg += 3; }
-                        
                         this.player.minions.push(m);
                         this.triggerVFX('materialize', null, {x: this.player.x, y: this.player.y});
                         // Class-fantasy summon VFX — fires after updateMinionPositions
@@ -19701,10 +20159,18 @@ async startTurn() {
             this.triggerVFX('hex_barrier', null, finalSelf);
             const base = [4, 8, 14][tier - 1];
             applyDmg(base);
-            // Tier 3: apply a combat-scoped thorns buff (stacks block on damage)
-            // rather than granting a persistent relic — dedup if already active.
+            // Taunt redirects the queued direct attacks aimed at our allies.
+            // Leave area attacks, support moves and the next turn's intents alone.
+            if (tier >= 2) {
+                for (const intent of this.enemy.nextIntents || []) {
+                    if (intent.target?.isPlayerSide && isDirectAttack(intent.type)) {
+                        intent.target = this.player;
+                    }
+                }
+            }
             if (tier === 3) {
                 this._sigThornsActive = true;
+                this.player.tempThorns = (this.player.tempThorns || 0) + 3;
             }
         } else if (classId === 'summoner') {
             const spawns = tier === 3 ? 2 : 1;
@@ -19761,7 +20227,7 @@ async startTurn() {
         if (DieActions.dialog) return;
         if (this.inputLocked || this._endTurnRunning || this.qte?.active
             || this._combatActionDepth > 0 || this.paused || document.hidden) return;
-        if (this._stagedOnboarding && (this._rerollTimeout != null || this._isCombatHelpOpen())) return;
+        if (this._rerollTimeout != null || this._saveProblem || (this._stagedOnboarding && this._isCombatHelpOpen())) return;
         if (this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT
             && this.currentState !== STATE.BREAKOUT) return;
         if (this.currentState === STATE.BREAKOUT && !Breakout.canReroll()) return;
@@ -19791,15 +20257,6 @@ async startTurn() {
         // STANDARD LOGIC
         const isAnnihilator = this.player.classId === 'annihilator';
 
-        // Relic: SPARK BATTERY — first reroll each combat grants +1 mana.
-        // The flag is set on entering combat (false → fires once → true).
-        // Resets in setupCombat alongside the other per-combat counters.
-        if (this.player.hasRelic('spark_battery') && !this._sparkBatteryUsed) {
-            this._sparkBatteryUsed = true;
-            const got = this.gainMana(1, { silent: true });
-            if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 110, "SPARK +1 MANA", COLORS.MANA);
-        }
-
         // Custom Run: Locked In — no rerolls at all.
         if (this._customDisableReroll) {
             ParticleSys.createFloatingText(this.player.x, this.player.y - 80, 'LOCKED IN', '#ff3355');
@@ -19807,10 +20264,12 @@ async startTurn() {
             return;
         }
 
-        // Allow if rerolls > 0 OR (rerolls <= 0 AND is Annihilator) OR
-        // Pact of Silence is active (rerolls are free under it).
-        const silentRerolls = (this.hasPact && this.hasPact('silence'));
-        if (this.rerolls <= 0 && !isAnnihilator && !silentRerolls) return;
+        // Free or replacement costs do not require a banked reroll.
+        const silentRerolls = this.hasPact('silence');
+        const cachedReroll = !this.freeRerollUsedThisTurn && this.player.hasRelic('dice_cache');
+        const fracture = this.player.hasRelic('c_fracture');
+        const useStandardCost = !silentRerolls && !cachedReroll && !fracture;
+        if (useStandardCost && this.rerolls <= 0 && !isAnnihilator) return;
 
         Hints.trigger('first_reroll');
 
@@ -19826,7 +20285,7 @@ async startTurn() {
         // Calculate Cost
         let hpCost = 0;
         let qteTokenSpent = false;
-        if (this.rerolls <= 0 && isAnnihilator) {
+        if (useStandardCost && this.rerolls <= 0 && isAnnihilator) {
             // Class rework: QTE-crit-earned reroll tokens spend FIRST (reward skilled play),
             // falling back to the classic HP-cost reroll only if no tokens remain.
             if ((this.player.qteRerolls || 0) > 0) {
@@ -19847,7 +20306,16 @@ async startTurn() {
         // counts every reroll regardless of how it was paid (banked,
         // QTE token, blood, free-via-Dice-Cache, fracture, silence).
         if (this.turnStats) this.turnStats.rerollsUsed = (this.turnStats.rerollsUsed || 0) + 1;
-        if (qteTokenSpent) {
+        if (silentRerolls) {
+            // Free under Silence, even with Fracture or an earned class token.
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "SILENT REROLL", "#ff77aa");
+        } else if (cachedReroll) {
+            this.freeRerollUsedThisTurn = true;
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "DICE CACHE (free reroll)", COLORS.GOLD);
+        } else if (fracture) {
+            this.player.takeDamage(2, null, false, /*bypassShield*/ true);
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "FRACTURE -2HP", "#ff4444");
+        } else if (qteTokenSpent) {
             this.player.qteRerolls = Math.max(0, (this.player.qteRerolls || 0) - 1);
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "QTE REROLL", "#ffcc00");
             this.updateHUD && this.updateHUD();
@@ -19857,18 +20325,6 @@ async startTurn() {
             // fantasy pointless.
             this.player.takeDamage(hpCost, null, false, /*bypassShield*/ true);
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, `BLOOD REROLL`, "#ff0000");
-        } else if (this.player.hasRelic && this.player.hasRelic('dice_cache') && !this.freeRerollUsedThisTurn) {
-            // Relic: DICE CACHE — first reroll each turn is free.
-            this.freeRerollUsedThisTurn = true;
-            ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "DICE CACHE (free reroll)", COLORS.GOLD);
-        } else if (this.player.hasRelic && this.player.hasRelic('c_fracture')) {
-            // Corrupted: FRACTURE — rerolls cost 2 HP but refund themselves (infinite rerolls as long as HP lasts).
-            // Same reasoning as blood reroll: bypass shield so the HP cost is real.
-            this.player.takeDamage(2, null, false, /*bypassShield*/ true);
-            ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "FRACTURE -2HP", "#ff4444");
-        } else if (this.hasPact && this.hasPact('silence')) {
-            // Pact of Silence — rerolls cost nothing this run.
-            ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "SILENT REROLL", "#ff77aa");
         } else {
             this.rerolls--;
         }
@@ -19878,6 +20334,17 @@ async startTurn() {
             this._clearRerollIntervals();
             this.gameOver();
             return;
+        }
+        // Only an accepted reroll may consume the first-reroll bonus.
+        if (this.player.hasRelic('spark_battery') && !this._sparkBatteryUsed) {
+            this._sparkBatteryUsed = true;
+            const got = this.gainMana(1, { silent: true });
+            if (this.player.currentHp <= 0) {
+                this._clearRerollIntervals();
+                this.gameOver();
+                return;
+            }
+            if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 110, "SPARK +1 MANA", COLORS.MANA);
         }
         // Diag — count rerolls for the diagnostic dump.
         try { Diag.event && Diag.event('reroll'); } catch (_) {}
@@ -21011,11 +21478,14 @@ triggerVFX(type, source, target, onHitCallback = null, opts = {}) {
         }
     },
 
-drawEffects() {
+drawEffects(dt = 1 / 60) {
         const ctx = this.ctx;
         const w = CONFIG.CANVAS_WIDTH;
         const h = CONFIG.CANVAS_HEIGHT;
         const time = Date.now() / 1000;
+        // Preserve the flight at 60 Hz. Below 38 FPS let each frame
+        // advance proportionally, capped so a stall cannot skip a shot.
+        const flightStep = Math.min(3.8, dt * 60, Math.max(1, dt * 38));
         
         for(let i = this.effects.length - 1; i >= 0; i--) {
             const e = this.effects[i];
@@ -21115,9 +21585,14 @@ drawEffects() {
             }
 
             if (e.type === 'micro_laser') {
-                // Move
-                e.x += e.vx;
-                e.y += e.vy;
+                const dx = e.vx * flightStep, dy = e.vy * flightStep;
+                if (!e.parried && (e.tx - e.x) ** 2 + (e.ty - e.y) ** 2 <= dx * dx + dy * dy) {
+                    e.x = e.tx;
+                    e.y = e.ty;
+                } else {
+                    e.x += dx;
+                    e.y += dy;
+                }
 
                 // Draw
                 ctx.save();
@@ -22318,7 +22793,7 @@ drawEffects() {
                 continue;
             }
             if (e.type === 'nature_dart') {
-                e.progress += e.speed;
+                e.progress += e.speed * flightStep;
 
                 if (e.progress >= 1) {
                     // Hit! Pass the multiplier
@@ -22700,7 +23175,7 @@ drawEffects() {
 
     async endTurn() {
       if (this.currentState === STATE.BREAKOUT && !Breakout.canEndTurn()) return;
-      if (this._stagedOnboarding && (this._rerollTimeout != null || this._isCombatHelpOpen())) return;
+      if (this._rerollTimeout != null || this._saveProblem || (this._stagedOnboarding && this._isCombatHelpOpen())) return;
       // Reject endTurn calls that land too soon after combat start or while
       // a previous endTurn is already running the enemy phase. Fixes a
       // mobile bug where the same tap that picked the map node leaked
@@ -23181,20 +23656,18 @@ drawEffects() {
                 AudioMgr.playSound('mana');
                 AudioMgr.playSound('grid_fracture');
             }
-            else if (intent.type === 'summon_hive') {
-                // v1.9.0 — HIVE PROTOCOL re-summon. Top up the drone
-                // swarm to 5 (matching the combat-start spawn count).
-                // Mirrors the setupCombat hive-spawn formula so the
-                // arc + offsets stay consistent with the original
-                // swarm position. Each drone re-spawns at full HP /
-                // full DMG.
+            else if (intent.type === 'summon_hive'
+                || (intent.type === 'summon' && this.enemy.name === 'HIVE PROTOCOL')) {
+                // The generic low-roster roll calls one drone, whereas Surge
+                // fills all five slots. Both must use Hive stats and repair
+                // rules. A generic guard would survive a full Surge as a
+                // sixth attacker and heal the boss beyond its repair budget.
                 const TARGET_COUNT = 5;
-                const livingDrones = (this.enemy.minions || []).filter(m =>
-                    m && m._isHiveDrone && m.currentHp > 0
-                );
-                const need = Math.max(0, TARGET_COUNT - livingDrones.length);
+                const occupied = this._enemyMinions().filter(m => m?.currentHp > 0).length;
+                const need = intent.type === 'summon' ? Number(occupied < 2)
+                    : Math.max(0, TARGET_COUNT - occupied);
                 for (let i = 0; i < need; i++) {
-                    const slot = livingDrones.length + i;
+                    const slot = occupied + i;
                     const offset = (slot - (TARGET_COUNT - 1) / 2) * 110;
                     const m = new Minion(
                         this.enemy.x + offset,
@@ -23216,7 +23689,7 @@ drawEffects() {
                 }
                 if (need > 0) {
                     ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 100,
-                        `HIVE SURGE × ${need}`, '#7fff00');
+                        intent.type === 'summon' ? 'DRONE DEPLOYED' : `HIVE SURGE × ${need}`, '#7fff00');
                     if (this.shake) this.shake(6);
                     AudioMgr.playSound('mana');
                     AudioMgr.playSound('grid_fracture');
@@ -23559,6 +24032,14 @@ drawEffects() {
                             if (validTarget.takeDamage(dmg, this.enemy, true) && validTarget === this.player) { chainBroken = true; this.gameOver(); return; }
 
                     } else {
+                            if (!thornsFiredThisIntent && validTarget.tempThorns > 0 && !this._tesseractCountersPaused()) {
+                                thornsFiredThisIntent = true;
+                                if (this.enemy.takeDamage(validTarget.tempThorns, this.player)) {
+                                    chainBroken = true;
+                                    this.winCombat();
+                                    return;
+                                }
+                            }
                             let dmg = intent.effectiveVal !== undefined ? intent.effectiveVal : intent.val;
                             if (validTarget.takeDamage(dmg, this.enemy)) {
                                  if (this.player.traits.maxMinions === 4 && gameplayRandom() < 0.3) {
@@ -23659,7 +24140,7 @@ drawEffects() {
                 // Use effectiveVal (Constrict applies here)
                 this.enemy.heal(intent.effectiveVal || intent.val);
             }
-            else if (intent.type === 'summon') {
+            else if (intent.type === 'summon' && this.enemy.name !== 'HIVE PROTOCOL') {
                 await this.sleep(300);
                 if (!stillLive()) return;
                 // Same null guard — the summon path reads enemy.x/.y/.minions
@@ -23783,7 +24264,8 @@ drawEffects() {
             const targets = _mirrorMinion
                 ? [this.player]
                 : [this.player, ...this.player.minions];
-            const t = _mirrorMinion ? this.player : targets[Math.floor(gameplayRandom() * targets.length)];
+            const t = _mirrorMinion || this.enemy._markedDrone === min
+                ? this.player : targets[Math.floor(gameplayRandom() * targets.length)];
             if (_mirrorMinion) {
                 ParticleSys.createFloatingText(min.x, min.y - 100, "REFLECT", "#88eaff");
             }
@@ -23863,6 +24345,46 @@ drawEffects() {
         // clears the flag on the happy path, so re-clearing here is safe.
         if (this._combatGen === gen) this._endTurnRunning = false;
       }
+    },
+
+    _countPerfectTiming(kind) {
+        if (!this.runStats) return;
+        this.runStats.perfectQTEs = (this.runStats.perfectQTEs || 0) + 1;
+        this.runStats[kind] = (this.runStats[kind] || 0) + 1;
+    },
+
+    _awardCombatFeats(won) {
+        // Only a settled result can pay. A rematch restores entry counters
+        // and a revive continues the same fight.
+        if (this.currentState !== STATE.COMBAT || this._practiceSession || this._firstLaunchSession
+            || this._sharedGauntletStarted || !this.enemy || !this.runStats
+            || (!won && this._opening && !this._opening.won)) return;
+        const stats = this.runStats;
+        this._awardBuildFeats(won);
+        if (stats.perfectBlocks >= 5) Achievements.unlock('PERFECT_BLOCK_5');
+        if (stats.criticalHits >= 10) Achievements.unlock('CRIT_10');
+        if (this.turnCount >= 30) Achievements.unlock('TURN_30_PLUS');
+        if (!won) return;
+        const entry = this._encounterCheckpoint;
+        const before = entry?.gen === this._combatGen && entry?.player === this.player ? entry?.data?.runStats : null;
+        if (before && Number.isFinite(stats.damageTaken) && stats.damageTaken === before.damageTaken
+            && CombatStats.snapshotCombat().taken === 0) Achievements.unlock('NO_HIT_COMBAT');
+        if (this.turnCount === 1 && this.enemy.maxHp >= 50) Achievements.unlock('ONE_TURN_KILL');
+        if (!this.enemy.isBoss) return;
+        if (before && Number.isFinite(stats.rerollsUsed) && before.rerollsUsed === stats.rerollsUsed) {
+            Achievements.unlock('NO_REROLL_BOSS');
+        }
+        if (this.player.currentHp === 1) Achievements.unlock('FEAT_1HP_BOSS');
+        if (this._endlessActive || this.challengeMode || this.archiveMode) return;
+        if (this.sector >= 1 && this.sector <= 4) Achievements.unlock('CLEAR_SECTOR_' + this.sector);
+        if (this.sector === 1 && stats.damageTaken === 0) Achievements.unlock('FEAT_NO_DAMAGE_S1');
+        if (stats.instantRewardSector === this.sector && stats.moduleRewardSector !== this.sector) {
+            Achievements.unlock('FEAT_SKIP_ALL_REWARDS');
+        }
+        if (this.sector !== 5 || this.enemy.name !== 'TESSERACT PRIME') return;
+        if (stats.rerollsUsed === 0) Achievements.unlock('BUILD_NO_REROLL_RUN');
+        const elapsed = Date.now() - this.runStartedAt;
+        if (this.runStartedAt > 0 && elapsed > 0 && elapsed < 15 * 60 * 1000) Achievements.unlock('FEAT_SPEEDRUN');
     },
 
     async winCombat() {
@@ -24025,8 +24547,12 @@ drawEffects() {
             }
             if (!continueWin()) return;
         }
+        // Another tab can advance during the cinematic. Check ownership
+        // before the first permanent award, not just at the reward save.
+        if (this.currentState === STATE.COMBAT && !this._ownsCampaign()) return;
         // Record permanent kill progress after the last shared cinematic.
         // Refreshing earlier restarts the fight without crediting it twice.
+        this._awardCombatFeats(true);
         if (this.currentState !== STATE.TUTORIAL_COMBAT && enemy.name) {
             if (this.runStats && !enemy._runKillRecorded) {
                 enemy._runKillRecorded = true;
@@ -24205,8 +24731,6 @@ drawEffects() {
                     // Ascension-tier achievements
                     const sel = this._getRunAscension();
                     if (sel >= 10) Achievements.unlock('ASC_10');
-                    if (sel >= 5) Achievements.unlock('ASC_5');
-                    if (sel >= 1) Achievements.unlock('ASC_1');
                     // Day 5 — share triggers (Asc 5+ clear, custom-run heavy
                     // negative load). Both fire on the post-Sector-5 win
                     // path. Asc 5+ flags every time but the localStorage
@@ -24299,6 +24823,7 @@ drawEffects() {
         if (this.enemy && this.enemy.name === "TESSERACT PRIME" && this.sector === 5) {
             const wasChallenge = !!this.challengeMode;
             const shareUrl = this._resultShareUrl?.();
+            Achievements.checkFrugalRun(this);
             this._logRunHistory('win');
             try { localStorage.setItem('mvm_gameCompleted', 'true'); } catch (_) {}
             // Reveal Challenge Mode for clear-winners too. Previously the
@@ -24317,6 +24842,9 @@ drawEffects() {
             // Ascension promotion — clearing the run on selected level unlocks N+1
             const selected = this._getRunAscension();
             const promoted = Ascension.onRunVictory(selected);
+            const highest = Ascension.getUnlocked();
+            if (highest >= 1) Achievements.unlock('ASC_1');
+            if (highest >= 5) Achievements.unlock('ASC_5');
             if (promoted) {
                 // Audit F4 — promotion was previously a quiet flag flip, so a
                 // returning player wouldn't notice the next tier was open.
@@ -24476,10 +25004,7 @@ drawEffects() {
         // combat, plus the boss/regular kill that just ended combat. Works
         // as a steady passive trickle for run-sustain builds.
         if (this.player.hasRelic('salvage_protocol')) {
-            const minionKills = Array.isArray(this.enemy.minions)
-                ? this.enemy.minions.filter(m => m && m.currentHp <= 0).length
-                : 0;
-            const salvageBonus = 3 * (1 + minionKills);
+            const salvageBonus = 3 * (1 + (this._salvageKills || 0));
             frags += salvageBonus;
             ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 120, `SALVAGE +${salvageBonus}`, COLORS.GOLD);
         }
@@ -24610,12 +25135,19 @@ drawEffects() {
         };
 
         const skipReward = wasElite && this._ascEffects?.noEliteRewards;
+        if (this._opening && !this._opening.won && this._firstCampaignStage() === 'first-fight') {
+            this._opening.won = true;
+        }
         this.pendingReward = null;
         if (!skipReward) {
             this._rewardContext = { encounterType: wasBoss ? 'boss' : (wasElite ? 'elite' : 'combat'), killName };
             this.generateRewards({ prepareOnly: true });
         } else this.completeCurrentNode();
-        this.saveGame();
+        const rewardSaved = this.saveGame();
+        if (this._opening?.won) {
+            if (rewardSaved) this._recordOpeningResult();
+            else this._afterSaveRetry(() => this._recordOpeningResult());
+        }
 
         // Persist only the boss name for the reward screen's "DESTROYED"
         // banner — non-boss kills go straight back to the map and don't
@@ -24663,8 +25195,7 @@ drawEffects() {
             try {
                 const entries = (typeof CombatLog !== 'undefined' && CombatLog._entries) || [];
                 // Biggest DEALT hit this combat
-                const playerName = this.player ? this.player.name : '';
-                const dealtHits = entries.filter(e => e.type === 'damage' && e.targetName !== playerName);
+                const dealtHits = entries.filter(e => e.type === 'damage' && e.partyHit);
                 if (dealtHits.length) {
                     const best = dealtHits.reduce((m, e) => (!m || e.amount > m.amount) ? e : m, null);
                     if (best && best.amount >= 20) {
@@ -24766,13 +25297,7 @@ drawEffects() {
         if(this.player.hasRelic('manifestor')) choices = 4;
         
         const pool = UPGRADES_POOL.filter(item => isRegularModuleEligible(item, this.player.classId, this.player.relics));
-        const corruptedLevel = this._getRunCorruption();
-        if (corruptedLevel > 0) {
-            const once = new Set(['c_quantum_core', 'c_paradox', 'c_fracture', 'c_blood_pact']);
-            pool.push(...CORRUPTED_RELICS.filter(item => corruptedLevel >= (item.minAscension || 0)
-                && !(once.has(item.id) && this.player.hasRelic(item.id))
-                && !this.player.relics.some(relic => relic.id === item.id && relic.fused)));
-        }
+        pool.push(...eligibleCorruptedModules(this.player.relics, this._getRunCorruption()));
         const starterChoices = firstCampaignReward ? pool.filter(item => Object.hasOwn(FIRST_CAMPAIGN_REWARDS, item.id)) : [];
         const encounterType = this._rewardContext?.encounterType || (this.bossDefeated ? 'boss' : 'combat');
         options = starterChoices.length ? starterChoices.slice(0, choices)
@@ -24947,10 +25472,16 @@ drawEffects() {
             
             card.onclick = () => {
                 const receipt = this.pendingReward;
-                if (!receipt || receipt.status !== 'offered' || this.currentState !== STATE.REWARD
+                if (this._saveProblem || !receipt || receipt.status !== 'offered' || this.currentState !== STATE.REWARD
                     || !receipt.options.includes(item.id)) return;
                 receipt.status = 'committed';
                 receipt.selectedId = item.id;
+                if (this.runStats) {
+                    const key = item.instant ? 'instantRewardSector' : 'moduleRewardSector';
+                    this.runStats[key] = receipt.sector;
+                }
+                const announcements = [];
+                const announce = effect => announcements.push(effect);
                 AudioMgr.playSound('click');
                 // Tier 5 acquired sting — upgrade chime layered on the click so
                 // the pick feels like adding something to your deck, not just
@@ -24988,7 +25519,8 @@ drawEffects() {
                     this.firedFusions.add(item.id);
                     if (Array.isArray(item.ids)) {
                         for (const consumeId of item.ids) {
-                            const idx = this.player.relics.findIndex(r => r.id === consumeId);
+                            let idx = this.player.relics.findIndex(r => r.id === consumeId && !r.fused);
+                            if (idx === -1) idx = this.player.relics.findIndex(r => r.id === consumeId);
                             if (idx !== -1) this.player.relics.splice(idx, 1);
                         }
                         // v1.8.4 — addRelic below invalidates anyway, but
@@ -25000,7 +25532,7 @@ drawEffects() {
                     this.player.addRelic({
                         id: item.id, name: item.name, desc: item.desc,
                         icon: item.icon, rarity: item.rarity || 'red'
-                    });
+                    }, announce);
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 200,
                         `FUSION → ${item.name.toUpperCase()}`, '#ff5577');
                     if (ParticleSys.createShockwave) ParticleSys.createShockwave(this.player.x, this.player.y, '#ff5577', 56);
@@ -25013,7 +25545,7 @@ drawEffects() {
                     let firstFusionFired = null;
                     try { firstFusionFired = localStorage.getItem('mvm_first_fusion_picked'); } catch (_) {}
                     if (!firstFusionFired) {
-                        try { localStorage.setItem('mvm_first_fusion_picked', '1'); } catch (_) {}
+                        announce(() => { try { localStorage.setItem('mvm_first_fusion_picked', '1'); } catch (_) {} });
                         if (typeof this.showPhaseBanner === 'function') {
                             // Reuse the boss-variant dramatic banner so
                             // the moment lands with the same weight as
@@ -25030,7 +25562,7 @@ drawEffects() {
                         if (this.shake) this.shake(20);
                     }
                 } else {
-                    this.player.addRelic(item);
+                    this.player.addRelic(item, announce);
                 }
                 // Ascension 11 (Hungry Relics): pay HP per pickup.
                 if (receipt.relicHpCost > 0 && this.player) {
@@ -25038,23 +25570,25 @@ drawEffects() {
                     this.player.takeDamage(cost, null, false, /*bypassShield*/ true);
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 130, `HUNGRY RELIC -${cost} HP`, '#ff0055');
                 }
-                Analytics.emit('relic_picked', { id: item.id, rarity: getRewardTier(item) });
-                Hints.trigger('first_relic');
-                this._finishPendingReward();
+                announce(() => {
+                    Analytics.emit('relic_picked', { id: item.id, rarity: getRewardTier(item) });
+                    Hints.trigger('first_relic');
+                });
+                this._finishPendingReward(announcements);
             };
 
             container.appendChild(card);
         });
     },
 
-    _finishPendingReward() {
+    _finishPendingReward(announcements = []) {
         const receipt = this.pendingReward;
         if (!receipt || receipt.status !== 'committed') return false;
-        // Persist selection and receipt together before advancing. A cold
-        // load can finish a transition without granting the module again.
-        if (this.saveGame() === false) return false;
+        // Save the destination once. Retrying must never apply the reward,
+        // shuffle the route or charge the sector crossing a second time.
         const node = this.map.nodes.find(candidate => candidate.id === receipt.nodeId);
-        if (node && node.status !== 'completed') this.completeCurrentNode();
+        if (node && node.status !== 'completed') this.completeCurrentNode({ persist: false });
+        let crossed = false;
         if (receipt.encounterType === 'boss' && this.sector === receipt.sector) {
             this.bossDefeated = false;
             if (!this.challengeMode && !this.archiveMode) {
@@ -25072,15 +25606,27 @@ drawEffects() {
                     if (drained > 0) ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2,
                         `TAX MAN -${drained}`, '#ffaa00');
                 }
+                crossed = true;
+            }
+        }
+        this.pendingReward = null;
+        const finish = () => {
+            this.pendingReward = null;
+            this._recordSpireDepth();
+            this._showSavedMap();
+            if (crossed) {
                 const display = document.getElementById('sector-display');
                 if (display) display.innerText = `SECTOR ${this.sector}`;
                 this.playSectorIntro?.(this.sector);
             }
+            announcements.forEach(effect => effect());
+        };
+        if (this.saveGame() === false) {
+            this.pendingReward = receipt;
+            this._afterSaveRetry(finish);
+            return false;
         }
-        this.pendingReward = null;
-        if (this.saveGame() === false) { this.pendingReward = receipt; return false; }
-        this._recordSpireDepth();
-        this.changeState(STATE.MAP);
+        finish();
         return true;
     },
 
@@ -25120,6 +25666,13 @@ drawEffects() {
         if (button) button.disabled = true;
         // Persist the consumed relic and its earned health immediately.
         // Reloading during this delay must not consume a second revive.
+        const entry = this._encounterCheckpoint;
+        if (entry?.gen === gen && entry?.player === player && entry.data?.player) {
+            // Pagehide and manual saves go back to the encounter entry once
+            // the delay ends. Keep that checkpoint in step with the revive.
+            entry.data.player = { ...entry.data.player, hp: player.currentHp, maxHp: player.maxHp,
+                relics: player.relics.map(relic => ({ ...relic })) };
+        }
         this.saveGame();
         const restart = () => {
             if (this._revivePending !== pending) return;
@@ -25130,6 +25683,7 @@ drawEffects() {
                 this._revivePending = null;
                 return;
             }
+            if (this._saveProblem) { this._afterSaveRetry(restart); return; }
             if (this.paused || document.hidden || this._combatActionDepth > 0
                 || this.qte?.active || this._endTurnRunning) {
                 this.setTimer(restart, 100);
@@ -25141,7 +25695,11 @@ drawEffects() {
             // consumed the revive. Settle that win instead of starting
             // a locked turn against a corpse.
             if (enemy.currentHp <= 0) this.winCombat();
-            else if (restartEncounter) this.startCombat(enemy.isBoss ? 'boss' : (enemy.isElite ? 'elite' : 'combat'));
+            else if (restartEncounter) {
+                this._resumeEnemyName = this._campaignCheckpoint?.enemyName || enemy.name;
+                this.startCombat(enemy.isBoss ? 'boss' : (enemy.isElite ? 'elite' : 'combat'),
+                    { eventTitle: this._campaignCheckpoint?.eventTitle });
+            }
             else this.startTurn();
         };
         this.setTimer(restart, 1000);
@@ -25160,6 +25718,66 @@ drawEffects() {
             try { Breakout.onPlayerWouldDie(); } catch (e) {}
             return;
         }
+        // A stale encounter cannot spend a revive or log a loss for a run
+        // that has already moved on in another tab.
+        if (this.currentState === STATE.COMBAT && !this._ownsCampaign()) return;
+        // FUSION: PHOENIX PROTOCOL (second_life × emergency_kit). Revives
+        // at full HP, clears every active debuff/effect, and refunds the
+        // emergency-kit charge counter so the heal-on-low-HP affordance
+        // is available again. Checked BEFORE plain second_life so the
+        // fused player gets the upgraded revive even though they no
+        // longer own second_life proper (the source was spliced out).
+        const phoenixIdx = this.player.relics.findIndex(r => r.id === 'fusion_phoenix_protocol');
+        if (phoenixIdx !== -1) {
+            this.player.relics.splice(phoenixIdx, 1);
+            this.player.currentHp = this.player.maxHp;
+            this.player.effects = [];
+            this.player.relics.push({ ...UPGRADES_POOL.find(item => item.id === 'emergency_kit') });
+            this.invalidateStackCache();
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 150, "PHOENIX PROTOCOL", '#ff5577');
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 110, "FULL HP · DEBUFFS CLEARED", COLORS.GOLD);
+            if (ParticleSys.createShockwave) ParticleSys.createShockwave(this.player.x, this.player.y, '#ff5577', 64);
+            AudioMgr.playSound('upgrade');
+            AudioMgr.startSectorAmbient(this.sector);
+            this.player.playAnim('pulse');
+            this.renderRelics();
+            this.updateHUD();
+            this._scheduleReviveTurn({ restartEncounter: !!this._combatRecoveryRestart });
+            return;
+        }
+        const revive = this.player.relics.findIndex(r => r.id === 'second_life');
+        if(revive !== -1) {
+            this.player.relics.splice(revive, 1);
+            this.invalidateStackCache();
+            this.player.currentHp = Math.max(1, Math.floor(this.player.maxHp * 0.5));
+
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 150, "REVIVED!", COLORS.GOLD);
+            AudioMgr.playSound('mana');
+            AudioMgr.startSectorAmbient(this.sector);
+            this.player.playAnim('pulse');
+            this.renderRelics();
+            this.updateHUD();
+
+            this._scheduleReviveTurn({ restartEncounter: !!this._combatRecoveryRestart });
+
+            return;
+        }
+
+        if (this._opening && !this._opening.won && this._firstCampaignStage() === 'first-fight'
+            && this._encounterCheckpoint?.player === this.player) {
+            if (this._opening.pending) return;
+            const entry = this._encounterCheckpoint.data;
+            this._opening = { ...this._opening, pending: true, losses: this._opening.losses + 1 };
+            this.inputLocked = true;
+            ClassAbility.endCombat();
+            AudioMgr.stopSectorAmbient();
+            const reopen = () => this.loadGame();
+            if (this._writeSaveRaw(JSON.stringify({ ...entry, opening: this._opening }))) reopen();
+            else this._afterSaveRetry(reopen);
+            return;
+        }
+        if (this.currentState === STATE.GAMEOVER) return;
+        this._awardCombatFeats(false);
         // v1.9.0 — wipe Archivist Time Control on death so the overlay
         // doesn't outlive the run.
         if (typeof this._stopArchivistTimeControl === 'function') {
@@ -25185,7 +25803,8 @@ drawEffects() {
             });
             Diag.dump();
         } catch (_) {}
-        Hints.trigger('first_death');
+        // Defeat explains permanent currency inline, including on repeat visits.
+        Hints.acknowledge('first_death');
         Unlocks.grant('daily', 'first_run_ended');
         // Record loss for the sector the run ended in — feeds dynamic assist.
         if (this.enemy && this.enemy.isBoss) {
@@ -25204,46 +25823,7 @@ drawEffects() {
         });
         ClassAbility.endCombat();
         const firstDefeat = typeof Achievements !== 'undefined' && Achievements.unlock('GAMEOVER_FIRST');
-        // FUSION: PHOENIX PROTOCOL (second_life × emergency_kit). Revives
-        // at full HP, clears every active debuff/effect, and refunds the
-        // emergency-kit charge counter so the heal-on-low-HP affordance
-        // is available again. Checked BEFORE plain second_life so the
-        // fused player gets the upgraded revive even though they no
-        // longer own second_life proper (the source was spliced out).
-        const phoenixIdx = this.player.relics.findIndex(r => r.id === 'fusion_phoenix_protocol');
-        if (phoenixIdx !== -1) {
-            this.player.relics.splice(phoenixIdx, 1);
-            this.player.currentHp = this.player.maxHp;
-            this.player.effects = [];
-            this._emergencyKitCharges = (this._emergencyKitCharges || 0) + 1;
-            ParticleSys.createFloatingText(this.player.x, this.player.y - 150, "PHOENIX PROTOCOL", '#ff5577');
-            ParticleSys.createFloatingText(this.player.x, this.player.y - 110, "FULL HP · DEBUFFS CLEARED", COLORS.GOLD);
-            if (ParticleSys.createShockwave) ParticleSys.createShockwave(this.player.x, this.player.y, '#ff5577', 64);
-            AudioMgr.playSound('upgrade');
-            AudioMgr.startSectorAmbient(this.sector);
-            this.player.playAnim('pulse');
-            this.renderRelics();
-            this.updateHUD();
-            this._scheduleReviveTurn({ restartEncounter: !!this._combatRecoveryRestart });
-            return;
-        }
-        const revive = this.player.relics.findIndex(r => r.id === 'second_life');
-        if(revive !== -1) {
-            this.player.relics.splice(revive, 1);
-            this.player.currentHp = Math.max(1, Math.floor(this.player.maxHp * 0.5));
-
-            ParticleSys.createFloatingText(this.player.x, this.player.y - 150, "REVIVED!", COLORS.GOLD);
-            AudioMgr.playSound('mana');
-            AudioMgr.startSectorAmbient(this.sector);
-            this.player.playAnim('pulse');
-            this.renderRelics();
-            this.updateHUD();
-
-            this._scheduleReviveTurn({ restartEncounter: !!this._combatRecoveryRestart });
-
-            return;
-        }
-
+        this._rewardCampaignProgress();
         // RESET BOSS SILENCE
         AudioMgr.clearSectorMusic();
         AudioMgr.setBossSilence(false);
@@ -25275,7 +25855,9 @@ drawEffects() {
         this.activePacts = new Set();
         this._renderPactPills && this._renderPactPills();
 
-        this._clearSave();
+        const endCampaign = () => this._clearSave() || this._saveFailure(endCampaign);
+        if (this._saveProblem) this._afterSaveRetry(endCampaign);
+        else endCampaign();
         document.getElementById('btn-load-save').style.display = 'none';
 
         // Chronicle entry (Roadmap Part 27) — every loss logs.
@@ -25298,11 +25880,38 @@ drawEffects() {
         this.changeState(STATE.GAMEOVER);
     },
 
+    _rewardCampaignProgress() {
+        if (this._practiceSession || this._firstLaunchSession || this.challengeMode || this.archiveMode
+            || this._endlessActive || this.customRunModifiers?.size || !this.runStartedAt) return;
+        if (this._opening?.won) {
+            try { if (localStorage.getItem('mvm_first_loss_support_v1')) return; } catch (_) { return; }
+            const shortfall = Math.max(0, 5 - (this.sparksLifetime || 0));
+            const wallet = { first_loss_support_v1: '1' };
+            if (shortfall) this.grantSparks(shortfall, 'opening_support', { fixed: true, wallet });
+            else this._commitWallet({ ...wallet, sparks: String(this.sparks || 0) }, this.sparks || 0);
+        } else if (this.sector === 1 && !this.enemy?.isBoss && this.map?.nodes?.filter(node =>
+            node.status === 'completed' && node.type === 'combat' && !node.teachDiceLabels).length >= 2) {
+            this.grantSparks(1, 'sector_progress', { fixed: true });
+        }
+    },
+
     // Rebuilds the death screen to emphasise what happened, not just stats.
     // Pulls entries from the CombatLog to surface concrete moments.
     renderDeathCards() {
         const screen = document.getElementById('screen-gameover');
         if (!screen) return;
+        const wallet = this.sparks || 0;
+        const earned = Math.max(0, (this.sparksLifetime || 0) - (this._sparksAtStart || 0));
+        const options = META_UPGRADES.filter(item => !item.appliesToClass && !this.isMetaOwned(item.id))
+            .sort((a, b) => a.cost - b.cost);
+        const suggestion = options.find(item => item.id === 'm_life' && item.cost <= wallet) || options[0];
+        const summary = document.getElementById('go-spark-summary');
+        const awards = document.querySelector('#achievement-toast:not(.hidden) .ach-toast-line');
+        if (summary) summary.textContent = (awards ? awards.textContent + '. ' : '') + `${earned} Sparks earned this run. You keep ${wallet} Sparks and all permanent upgrades.`
+            + (suggestion ? (suggestion.cost <= wallet ? ` Buy ${suggestion.name} for ${suggestion.cost} in Sanctuary.`
+                : ` Earn ${suggestion.cost - wallet} more for ${suggestion.name}.`) : '');
+        const lost = document.getElementById('run-fragments');
+        if (lost) lost.textContent = String(this._lastRunFinalFrags || 0);
 
         // Defeated-by title + operator callsign.
         const title = document.getElementById('go-title');
@@ -25315,7 +25924,7 @@ drawEffects() {
         const finalSource = killingBlow?.cause === 'reality_shift' ? 'Reality Shift'
             : killingBlow?.sourceName || 'Cause unconfirmed';
         const operator = (Onboarding.getName && Onboarding.getName()) || 'OPERATOR';
-        if (title) title.textContent = `OPERATOR ${operator}`;
+        if (title) title.textContent = operator === 'OPERATOR' ? operator : `OPERATOR ${operator}`;
         // Day 5 — Cause of Death pill replaces the bare "Defeated by NAME"
         // line. Pulls the actual killing-blow amount from CombatLog so the
         // line reads "CAUSE OF DEATH: Signal Jammer — 13 DMG" with the real
@@ -25356,14 +25965,15 @@ drawEffects() {
         if (!cards) {
             cards = document.createElement('div');
             cards.className = 'death-cards';
-            // Place right after desc line
-            (desc && desc.after) ? desc.after(cards) : screen.appendChild(cards);
+            const debrief = screen.querySelector('#defeat-debrief') || desc;
+            if (debrief) debrief.after(cards);
+            else screen.appendChild(cards);
         }
 
         // Biggest hit taken
         const biggest = damageTaken.reduce((m, e) => (!m || e.amount > m.amount) ? e : m, null);
         // Biggest hit dealt
-        const dmgDealt = entries.filter(e => e.type === 'damage' && e.targetName !== (this.player && this.player.name));
+        const dmgDealt = entries.filter(e => e.type === 'damage' && e.partyHit);
         const bestDealt = dmgDealt.reduce((m, e) => (!m || e.amount > m.amount) ? e : m, null);
         // Note: how many turns you lasted
         const turnsCard = {
@@ -25419,7 +26029,7 @@ drawEffects() {
         if (detail) detail.textContent = lesson.detail;
         if (response) response.textContent = lesson.response;
         if (rules) rules.onclick = () => this._openGlossary(lesson.rules, rules);
-        // Ensure buttons are in retry-first order.
+        // Keep the next run available after the cause and the recovery tip.
         const retryBtn = document.getElementById('btn-retry-class');
         const menuBtn  = document.getElementById('btn-menu');
         if (retryBtn && menuBtn) {
@@ -25829,8 +26439,15 @@ drawEffects() {
     },
 
     saveAndReturn() {
+        if (this._saveProblem) return false;
         if (this._firstLaunchSession) {
-            if (!this._firstLaunchReplay && this._saveFirstLaunchLesson() === false) return false;
+            if (!this._firstLaunchReplay && this._saveFirstLaunchLesson() === false) {
+                this._afterSaveRetry(() => {
+                    this._exitFirstLaunchTutorial?.();
+                    this._suppressAutoResume = true;
+                });
+                return false;
+            }
             this._exitFirstLaunchTutorial?.();
             this._suppressAutoResume = true;
             return true;
@@ -26090,46 +26707,35 @@ drawEffects() {
     },
 
     updateMinionPositions() {
-        const spacing = 280;
-        const ROW2_DX = Math.floor(spacing * 0.55);
-        const ROW2_DY = 160; // magnitude; sign set per-side so layouts mirror
-        // Shared positioner — layouts 0/1 flank the owner, slots 2-3 sit on
-        // a second row offset toward the owner's side of the battlefield.
-        //   enemy side: second row is ABOVE the first (dy = -160, behind)
-        //   player side: second row is BELOW (dy = +160, front)
-        // Slot 4 (the 5th minion) is centred on the owner's column —
-        // directly underneath the player on the player side, directly
-        // above the boss on the enemy side — so a full grove reads as
-        // a clean "+" formation instead of three offset minions piled
-        // down one diagonal. Anything past slot 4 collides onto slot 4.
-        const placeMinions = (list, ownerX, ownerY, dyDir) => {
-            if (!list || !list.length) return;
-            for (let i = 0, n = list.length; i < n; i++) {
-                const m = list[i];
-                if (!m) continue;
-                if (i === 0)      { m.x = ownerX - spacing;       m.y = ownerY; }
-                else if (i === 1) { m.x = ownerX + spacing;       m.y = ownerY; }
-                else if (i === 2) { m.x = ownerX - ROW2_DX;       m.y = ownerY + dyDir * ROW2_DY; }
-                else if (i === 3) { m.x = ownerX + ROW2_DX;       m.y = ownerY + dyDir * ROW2_DY; }
-                else              { m.x = ownerX;                 m.y = ownerY + dyDir * (ROW2_DY + 140); }
+        const hero = this.player;
+        const foe = this.enemy;
+        // Keep the owner's centre, health and intent row clear. For a
+        // full swarm, stagger the outer and inner columns so health text
+        // stays clear of the upper toolbar and the marked drone's ring.
+        for (let i = 0; i < (foe?.minions?.length || 0); i++) {
+            const m = foe.minions[i];
+            if (!m) continue;
+            const side = i % 2 ? 1 : -1;
+            if (foe.minions.length <= 2) {
+                m.x = foe.x + side * 280;
+                m.y = foe.y;
+            } else if (i < 2) {
+                m.x = foe.x + side * 367;
+                m.y = foe.y + 65;
+            } else if (i < 4) {
+                m.x = foe.x + side * 213;
+                m.y = foe.y - 20;
+            } else {
+                m.x = foe.x + side * 438;
+                m.y = foe.y - 126;
             }
-        };
-        if (this.player) {
-            // Player-side row 2 drops BELOW the player (dy positive) so
-            // the 4th and 5th minions sit in the bottom half of the
-            // battlefield instead of getting stuck at (0, 0) or
-            // overlapping the dice tray.
-            placeMinions(this.player.minions, this.player.x, this.player.y, 1);
         }
-        if (this.enemy) {
-            // Enemy-side row 2 sits behind the enemy (dy negative) so
-            // summoned drones don't clip into the enemy health bar.
-            placeMinions(this.enemy.minions, this.enemy.x, this.enemy.y, -1);
-            // (Tesseract Prime orbit override removed in v1.10.
-            // The 3 specialised orbs now use the standard slot grid
-            // alongside every other boss-minion layout, which keeps
-            // their HP bars + role colours readable instead of
-            // stacking on top of the boss.)
+        for (let i = 0; i < (hero?.minions?.length || 0); i++) {
+            const m = hero.minions[i];
+            if (!m) continue;
+            const side = i % 2 ? 1 : -1;
+            m.x = hero.x + (i < 2 ? side * 280 : i < 4 ? side * 165 : 0);
+            m.y = hero.y + (i < 2 ? 0 : i < 4 ? 155 : 245);
         }
     },
 
@@ -28743,7 +29349,7 @@ drawEffects() {
                 this.drawIntentLine(this.enemy);
                 Perf.trace.mark('drawIntentLine');
 
-                this.drawEffects();
+                this.drawEffects(dt);
                 Perf.trace.mark('drawEffects');
 
                 // QTE Updates
@@ -29425,7 +30031,7 @@ drawEffects() {
         ctx.restore();
     },
 
-drawEntity(entity) {
+drawEntity(entity, portraitOnly = false) {
         if (!entity) return;
 
         const ctx = this.ctx;
@@ -31711,18 +32317,25 @@ drawEntity(entity) {
                 // --- SECTOR 4: HIVE PROTOCOL ---
                 else if (bossSector === 4) {
                     ctx.save();
+                    // The swarm is background detail. Leave a fixed target
+                    // at the boss drop point between the five escorts.
+                    const still = this._isReducedMotion();
+                    const swarmTime = still ? 0 : time;
                     const p2 = entity.phase === 2;
                     const lime = p2 ? '#7fff00' : '#32cd32';
                     const darkLime = '#0a2a0a';
-                    const pulse = 1 + (p2 ? 0.16 : 0.1) * Math.sin(time * (p2 ? 5 : 3));
+                    const pulse = 1 + (p2 ? 0.16 : 0.1) * Math.sin(swarmTime * (p2 ? 5 : 3));
                     const coreGrad = ctx.createRadialGradient(0, 0, 20, 0, 0, 250);
                     coreGrad.addColorStop(0, p2 ? 'rgba(127, 255, 0, 0.28)' : 'rgba(50, 205, 50, 0.2)'); coreGrad.addColorStop(0.5, 'rgba(50, 205, 50, 0.05)'); coreGrad.addColorStop(1, 'transparent');
                     ctx.scale(2.0, 1.0); ctx.fillStyle = coreGrad; ctx.beginPath(); ctx.arc(0, 0, 140 * pulse, 0, Math.PI*2); ctx.fill(); ctx.scale(0.5, 1.0);
-                    const droneCount = p2 ? 55 : 40; ctx.lineWidth = p2 ? 1.5 : 1; ctx.strokeStyle = p2 ? 'rgba(127, 255, 0, 0.32)' : 'rgba(50, 205, 50, 0.15)'; ctx.beginPath();
+                    ctx.globalAlpha = 0.55;
+                    const droneCount = still || Perf.tier === 'low' ? 16 : p2 ? 32 : 24;
+                    ctx.lineWidth = p2 ? 1.5 : 1; ctx.strokeStyle = p2 ? 'rgba(127, 255, 0, 0.32)' : 'rgba(50, 205, 50, 0.15)'; ctx.beginPath();
                     const positions = [];
                     for (let i = 0; i < droneCount; i++) {
-                        const spreadX = (i / droneCount - 0.5) * 500; 
-                        const waveY = Math.sin(time * 1.5 + (i * 0.2)) * 60; const noiseY = Math.cos(time * 2.3 + (i * 0.7)) * 30;
+                        const spreadX = (i / droneCount - 0.5) * 216;
+                        const waveY = Math.sin(swarmTime * 1.5 + (i * 0.3)) * 43;
+                        const noiseY = Math.cos(swarmTime * 2.3 + (i * 0.7)) * 16;
                         positions.push({ x: spreadX, y: waveY + noiseY });
                     }
                     for (let i = 0; i < droneCount - 1; i++) {
@@ -31731,14 +32344,29 @@ drawEntity(entity) {
                     } ctx.stroke();
                     for (let i = 0; i < droneCount; i++) {
                         const pos = positions[i];
-                        ctx.save(); ctx.translate(pos.x, pos.y); ctx.rotate(time * 2 + i); const depthScale = 0.8 + 0.4 * Math.sin(time + i); ctx.scale(depthScale, depthScale);
+                        ctx.save(); ctx.translate(pos.x, pos.y); ctx.rotate(swarmTime * 2 + i); const depthScale = 0.6 + 0.3 * Math.sin(swarmTime + i); ctx.scale(depthScale, depthScale);
                         ctx.fillStyle = darkLime; ctx.strokeStyle = lime; ctx.lineWidth = 2;
                         ctx.beginPath(); ctx.moveTo(0, -15); ctx.lineTo(12, 10); ctx.lineTo(-12, 10); ctx.closePath(); ctx.fill(); ctx.stroke(); 
                         ctx.fillStyle = '#fff'; ctx.globalAlpha = 0.8; ctx.fillRect(-2, -2, 4, 4);
                         ctx.restore();
                     }
-                    ctx.fillStyle = lime; ctx.globalAlpha = 0.6;
-                    for(let k=0; k<15; k++) { const px = (Math.sin(time * 0.5 + k) * 300); const py = (Math.cos(time * 0.7 + k) * 100); ctx.fillRect(px, py, 2, 2); }
+                    ctx.globalAlpha = 1;
+                    ctx.lineWidth = 3;
+                    ctx.fillStyle = darkLime;
+                    ctx.strokeStyle = lime;
+                    for (const r of [46, 32]) {
+                        ctx.beginPath();
+                        for (let k = 0; k < 6; k++) {
+                            const angle = Math.PI / 3 * k;
+                            ctx.lineTo(r * Math.cos(angle), r * Math.sin(angle));
+                        }
+                        ctx.closePath(); ctx.fill(); ctx.stroke();
+                    }
+                    ctx.shadowColor = lime; ctx.shadowBlur = 14;
+                    ctx.fillStyle = lime;
+                    ctx.beginPath(); ctx.arc(0, 0, 15 * pulse, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.fill();
                     ctx.restore();
                 }
 
@@ -31752,7 +32380,9 @@ drawEntity(entity) {
                 else if (bossSector === 5) {
                     ctx.save();
                     const tier = (typeof Perf !== 'undefined' && Perf.tier) || 'high';
-                    const isLow = tier === 'low';
+                    const still = this._isReducedMotion();
+                    const orbitTime = still ? 0 : time;
+                    const isLow = tier === 'low' || still;
                     const isMid = tier === 'mid';
                     const phase = entity.phase || 1;
 
@@ -31772,7 +32402,7 @@ drawEntity(entity) {
                         glowColor = 'rgba(255, 215, 0, 0.7)';
                     }
 
-                    const bob = Math.sin(time * 1.4) * 3;
+                    const bob = Math.sin(orbitTime * 1.4) * 3;
                     ctx.translate(0, bob);
 
                     // === Layer 1: Cube cascade (depth field) ===
@@ -31818,19 +32448,19 @@ drawEntity(entity) {
                     };
                     for (let c = 0; c < cubeCount; c++) {
                         const size = cubeBaseSizes[c];
-                        const rot = time * (0.14 + c * 0.05) * (c % 2 === 0 ? 1 : -1);
+                        const rot = orbitTime * (0.14 + c * 0.05) * (c % 2 === 0 ? 1 : -1);
                         const alpha = 0.18 + c * 0.045;
                         const stroke = c === cubeCount - 1
                             ? `rgba(255, 255, 255, ${Math.min(0.9, alpha + 0.25)})`
                             : `rgba(255, 215, 0, ${alpha})`;
                         const lw = 1 + (c / cubeCount) * 1.5;
-                        const blur = isLow ? 0 : (isMid ? 5 : 12);
+                        const blur = !isLow && !isMid && c === 0 ? 8 : 0;
                         drawCube(size, rot, stroke, lw, blur);
                     }
                     // 9th outer cube with chromatic ghosts (high only).
                     if (!isLow && !isMid) {
                         const outerSize = 420;
-                        const outerRot = time * 0.06;
+                        const outerRot = orbitTime * 0.06;
                         drawCube(outerSize, outerRot, 'rgba(255, 255, 255, 0.18)', 0.8, 0);
                         ctx.save();
                         ctx.translate(5, 0);
@@ -31863,7 +32493,7 @@ drawEntity(entity) {
                         ctx.restore();
                         // Pentagram inscribed in pentagon.
                         ctx.save();
-                        ctx.rotate(time * 0.12);
+                        ctx.rotate(orbitTime * 0.12);
                         ctx.strokeStyle = `rgba(255, 215, 106, ${phase >= 2 ? 0.45 : 0.35})`;
                         ctx.lineWidth = 1.2;
                         ctx.shadowColor = accentColor;
@@ -31884,7 +32514,7 @@ drawEntity(entity) {
                         ctx.restore();
                         // Hexagram (Star of David).
                         ctx.save();
-                        ctx.rotate(-time * 0.18);
+                        ctx.rotate(-orbitTime * 0.18);
                         ctx.strokeStyle = `rgba(255, 215, 106, ${phase >= 2 ? 0.5 : 0.4})`;
                         ctx.lineWidth = 1.4;
                         const hexR = 125;
@@ -31903,7 +32533,7 @@ drawEntity(entity) {
                         const ringRadii = [160, 200, 245];
                         ringRadii.forEach((rr, ri) => {
                             ctx.save();
-                            ctx.rotate(time * (0.05 + ri * 0.03) * (ri % 2 === 0 ? 1 : -1));
+                            ctx.rotate(orbitTime * (0.05 + ri * 0.03) * (ri % 2 === 0 ? 1 : -1));
                             ctx.strokeStyle = `rgba(255, 215, 106, ${0.18 - ri * 0.04})`;
                             ctx.lineWidth = 0.8;
                             ctx.beginPath();
@@ -31926,7 +32556,7 @@ drawEntity(entity) {
                     // Low tier renders only the inner core (single
                     // gradient) instead of three stacked radial
                     // gradients. The outer + mid halo ate compositor
-                    // time on iOS Brave.
+                    // orbitTime on iOS Brave.
                     ctx.save();
                     const haloAlpha = phase >= 2 ? 0.55 : 0.45;
                     if (!isLow) {
@@ -31964,7 +32594,7 @@ drawEntity(entity) {
                     // Ring of 12 small zodiac circles around the figure.
                     if (!isLow) {
                         ctx.save();
-                        ctx.rotate(time * 0.08);
+                        ctx.rotate(orbitTime * 0.08);
                         ctx.fillStyle = `rgba(255, 255, 255, 0.55)`;
                         ctx.shadowColor = accentColor;
                         ctx.shadowBlur = 4;
@@ -31985,7 +32615,7 @@ drawEntity(entity) {
                     // on low (8). Each feather has gradient fill
                     // gold-to-white, gentle flutter, glowing tip.
                     const wingSetCount = isLow ? 1 : (isMid ? 3 : 4);
-                    const flutter = Math.sin(time * 1.7) * 0.07;
+                    const flutter = Math.sin(orbitTime * 1.7) * 0.07;
                     const drawFeatherSet = (sideMul) => {
                         const baseAngles = [
                             { ang: 0.45, len: 80,  spread: 0.18 },
@@ -31998,7 +32628,7 @@ drawEntity(entity) {
                             for (let f = 0; f < 4; f++) {
                                 const fSpread = (f - 1.5) * base.spread * 0.45;
                                 const a = (Math.PI / 2 + base.ang + fSpread + flutter * (1 + setIdx * 0.2)) * sideMul;
-                                const len = base.len + Math.sin(time * 2 + setIdx + f) * 4;
+                                const len = base.len + Math.sin(orbitTime * 2 + setIdx + f) * 4;
                                 const rootX = -8 * sideMul;
                                 const rootY = -8;
                                 const tipX = rootX + Math.cos(a) * len;
@@ -32017,7 +32647,7 @@ drawEntity(entity) {
                                 ctx.lineWidth = 1.2;
                                 if (!isLow) {
                                     ctx.shadowColor = accentColor;
-                                    ctx.shadowBlur = isMid ? 8 : 14;
+                                    ctx.shadowBlur = 0;
                                 }
                                 ctx.beginPath();
                                 ctx.moveTo(rootX, rootY);
@@ -32029,7 +32659,7 @@ drawEntity(entity) {
                                 // Glowing tip dot. Drop on low.
                                 if (!isLow) {
                                     ctx.fillStyle = '#fff';
-                                    ctx.shadowBlur = 10;
+                                    ctx.shadowBlur = 0;
                                     ctx.beginPath();
                                     ctx.arc(tipX, tipY, 2, 0, Math.PI * 2);
                                     ctx.fill();
@@ -32129,12 +32759,12 @@ drawEntity(entity) {
                     if (!isLow) {
                         ctx.save();
                         ctx.translate(0, headY);
-                        ctx.rotate(time * 0.25);
+                        ctx.rotate(orbitTime * 0.25);
                         ctx.fillStyle = '#ffffff';
                         ctx.strokeStyle = accentColor;
                         ctx.lineWidth = 0.8;
                         ctx.shadowColor = accentColor;
-                        ctx.shadowBlur = 6;
+                        ctx.shadowBlur = 0;
                         const glyphs = isMid ? 8 : 12;
                         for (let g = 0; g < glyphs; g++) {
                             const ga = g * Math.PI * 2 / glyphs;
@@ -32179,7 +32809,7 @@ drawEntity(entity) {
                             const segs = 6;
                             for (let s = 1; s <= segs; s++) {
                                 const sy = mBot - 4 + s * 28;
-                                const wave = Math.sin(time * 1.3 + t + s * 0.3) * 6;
+                                const wave = Math.sin(orbitTime * 1.3 + t + s * 0.3) * 6;
                                 ctx.lineTo(xOff + wave, sy);
                             }
                             ctx.stroke();
@@ -32200,12 +32830,12 @@ drawEntity(entity) {
                         for (let ri = 0; ri < ringsToDraw; ri++) {
                             const spec = ringSpec[ri];
                             ctx.save();
-                            ctx.rotate(time * spec.spin);
+                            ctx.rotate(orbitTime * spec.spin);
                             ctx.strokeStyle = `rgba(255, 215, 106, ${0.55 - ri * 0.12})`;
                             ctx.fillStyle = accentColor;
                             ctx.lineWidth = 1.2;
                             ctx.shadowColor = accentColor;
-                            ctx.shadowBlur = isLow ? 0 : (8 - ri * 2);
+                            ctx.shadowBlur = 0;
                             for (let g = 0; g < spec.count; g++) {
                                 const ga = g * Math.PI * 2 / spec.count;
                                 const gx = Math.cos(ga) * spec.r;
@@ -32239,7 +32869,7 @@ drawEntity(entity) {
                     // Phase 2: red lightning cracks emanate from boss
                     // centre. Phase 3: chromatic aberration on the
                     // figure layer.
-                    if (phase >= 2 && Math.random() < 0.06) {
+                    if (!still && phase >= 2 && Math.random() < 0.06) {
                         ctx.save();
                         ctx.strokeStyle = 'rgba(255, 50, 80, 0.55)';
                         ctx.lineWidth = 1.4;
@@ -32282,7 +32912,7 @@ drawEntity(entity) {
                         ctx.save();
                         ctx.fillStyle = '#ffd76a';
                         ctx.shadowColor = '#ffd76a';
-                        ctx.shadowBlur = 8;
+                        ctx.shadowBlur = 0;
                         for (let i = entity._tessMotes.length - 1; i >= 0; i--) {
                             const mote = entity._tessMotes[i];
                             mote.life++;
@@ -33324,6 +33954,19 @@ drawEntity(entity) {
         // 4. ENEMY MINIONS (Unified Elite Design + Mobile Fix)
         // ============================================================
         else if (entity instanceof Minion && !entity.isPlayerSide) {
+            if (this.enemy?._markedDrone === entity && entity.currentHp > 0 && this.enemy.showIntent !== false) {
+                ctx.save();
+                ctx.strokeStyle = '#ffd76a';
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.arc(0, 0, 48, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.fillStyle = '#ffd76a';
+                ctx.font = 'bold 25px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('▲', entity.x < 540 ? 60 : -60, 10);
+                ctx.restore();
+            }
             
             let mColor = '#ff0055'; let mGlow = '#ff0055'; let mFill = '#1a0505';
             if (this.sector === 1) { mColor = '#00ffff'; mGlow = '#00ffff'; mFill = '#001111'; }
@@ -33918,6 +34561,8 @@ drawEntity(entity) {
             }
             ctx.restore();
         }
+
+        if (portraitOnly) { ctx.restore(); return; }
 
         // --- FLASH EFFECT (On Hit) ---
         if (entity.flashTimer > 0) {

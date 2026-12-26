@@ -539,6 +539,213 @@ test('returning player resumes, uses a fresh hand, refreshes and resumes again',
 });
 
 
+// Fault only the requested native-storage write. The game, its storage
+// adapter and touch handlers still perform every transition and retry.
+async function recoveryProfile(page, values = {}) {
+  await page.addInitScript(({ values, prefix }) => {
+    if (!sessionStorage.getItem('qa-recovery-seeded')) {
+      for (const [key, value] of Object.entries(values)) localStorage.setItem(prefix + 'mvm_' + key, value);
+      sessionStorage.setItem('qa-recovery-seeded', '1');
+    }
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (window.__blockedWrite && key === prefix + 'mvm_' + window.__blockedWrite) {
+        throw new DOMException('Storage full during test', 'QuotaExceededError');
+      }
+      return set.call(this, key, value);
+    };
+  }, { values, prefix: storagePrefix });
+}
+
+async function blockWrite(page, key) {
+  await page.evaluate(target => { window.__blockedWrite = target; }, key);
+}
+
+async function retryWrite(page) {
+  const retry = page.locator('#save-recovery[open] #retry-save');
+  await expect(retry).toBeVisible();
+  await retry.tap();
+  await expect(retry).toBeVisible();
+  await blockWrite(page, null);
+  await retry.tap();
+  await expect(page.locator('#save-recovery')).toBeHidden();
+}
+
+async function recoverySave(page) {
+  return page.evaluate(() => JSON.parse(localStorage.getItem('mvm_save_v1__A')));
+}
+
+async function resumeProfile(page) {
+  // Returning campaigns auto-resume. Waiting for the final state avoids racing
+  // a tap against the splash's automatic dismissal on slower devices.
+  await page.goto('/');
+  await page.waitForFunction(() => window.Game?.canvas && !document.querySelector('#intro-overlay'));
+}
+
+async function openingProfile(page, { rematch = false } = {}) {
+  const save = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
+  save.v = 11;
+  Object.assign(save.map.nodes[1], { layer: 1, teachDiceLabels: true, enemyName: 'Sentry Drone', connections: ['next'] });
+  save.map.nodes.push({ id: 'next', type: 'combat', status: 'locked', layer: 3,
+    x: 50, y: 46, teachDiceLabels: true, connections: [] });
+  if (rematch) {
+    save.map.currentIdx = save.currentIdx = 'fight';
+    save.checkpoint = { kind: 'combat', type: 'combat', nodeId: 'fight', enemyName: 'Sentry Drone' };
+  } else save.player.hp = 1;
+  save.opening = { pending: rematch, losses: rematch ? 1 : 0, won: false, interrupted: false };
+  await recoveryProfile(page, { save_v1__A: JSON.stringify(save), campaign_state_v1: 'adopted', runs_started: '1',
+    settings_v1: JSON.stringify({ combatPace: 200 }), class_briefing_seen_v4: '["tactician"]' });
+  await resumeProfile(page);
+  return save;
+}
+
+test.describe('save recovery', () => {
+  test('the lethal tutorial attack waits for storage, then reloads the next lesson', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await recoveryProfile(page);
+    await openGame(page);
+    await expect(page.locator('.die[data-slot="attack"]')).not.toHaveClass(/die-entering/);
+    await blockWrite(page, 'first_launch_v1');
+    await dragDie(page, (await readState(page)).dice[0].id, 'enemy');
+    await captureActions(page, testInfo, 'lesson-retry-360', ['#retry-save']);
+    await expect.poll(async () => (await readState(page)).depth).toBe(0);
+    expect(await readState(page)).toMatchObject({ room: 0, enemyHp: 0, staged: true });
+    const room = () => page.evaluate(() => JSON.parse(localStorage.getItem('mvm_first_launch_v1')).roomIndex);
+    expect(await room()).toBe(0);
+    await retryWrite(page);
+    await expect.poll(room).toBe(1);
+    await expect(page.locator('#first-launch-coach')).toContainText('DEFEND');
+    await page.reload();
+    await expect(page.locator('#first-launch-coach')).toContainText('DEFEND');
+    expect(await readState(page)).toMatchObject({ room: 1, staged: true });
+    expect(await recoverySave(page)).toBeNull();
+  });
+
+  test('a failed module pick retries once and survives a cold reload', async ({ page }, testInfo) => {
+    const save = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
+    save.v = 10;
+    save.map.currentIdx = save.currentIdx = 'fight';
+    save.pendingReward = { v: 1, id: 'mobile-reward', status: 'offered', payoutState: 'settled',
+      sector: 1, nodeId: 'fight', encounterType: 'combat', options: ['nano_shield', 'hull_plating', 'stim_pack'] };
+    await recoveryProfile(page, { save_v1__A: JSON.stringify(save), campaign_state_v1: 'adopted' });
+    await resumeProfile(page);
+    const previous = await recoverySave(page);
+    await blockWrite(page, 'save_v1__A');
+    await page.locator('.reward-card').filter({ hasText: 'Nano-Shield' }).tap();
+    await captureActions(page, testInfo, 'module-retry-390', ['#retry-save']);
+    expect(await recoverySave(page)).toEqual(previous);
+    expect(await page.evaluate(() => localStorage.getItem('mvm_achievements_v1'))).toBeNull();
+    await retryWrite(page);
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    const settled = await recoverySave(page);
+    expect(settled.map.nodes[1].status).toBe('completed');
+    expect(settled.pendingReward).toBeNull();
+    expect(settled.player.relics.map(item => item.id)).toEqual(['nano_shield']);
+    const wallet = await page.evaluate(() => localStorage.getItem('mvm_sparks'));
+    await page.reload();
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    expect(await page.evaluate(() => Game.player.relics.map(item => item.id))).toEqual(['nano_shield']);
+    expect(await page.evaluate(() => localStorage.getItem('mvm_sparks'))).toBe(wallet);
+  });
+
+  test('a first defeat reopens the Sentry without spending another life or run', async ({ page }, testInfo) => {
+    test.setTimeout(90000);
+    await page.setViewportSize({ width: 360, height: 740 });
+    const save = await openingProfile(page);
+    await blockWrite(page, 'save_v1__A');
+    await page.getByRole('button', { name: /^Enter Combat$/i }).tap();
+    await expect(page.locator('#save-recovery[open]')).toBeVisible();
+    expect((await recoverySave(page)).currentIdx).toBe('start');
+    await retryWrite(page);
+    // Let the Sentry actually attack by passing instead of defending.
+    const prompt = page.locator('#opening-rematch[open]');
+    for (let i = 0; i < 10; i++) {
+      await page.waitForFunction(() => document.querySelector('#opening-rematch[open]')
+        || (Game.turnCount > 0 && !Game.inputLocked && !Game._endTurnRunning && !Game._combatActionDepth
+          && !Game.qte.active && Date.now() - Game._combatStartedAt >= 500));
+      if (await prompt.isVisible()) break;
+      const before = (await readState(page)).turn;
+      await tap(page, '#btn-end-turn');
+      await page.waitForFunction(turn => Game.turnCount !== turn || Game._endTurnRunning
+        || document.querySelector('#opening-rematch[open]'), before);
+    }
+    await captureActions(page, testInfo, 'opening-rematch-360', ['#retry-opening', '#leave-opening']);
+    const lost = await recoverySave(page);
+    expect(lost.opening).toMatchObject({ pending: true, losses: 1, won: false });
+    expect(lost.player.hp).toBe(save.player.hp);
+    expect(lost.completedNode.currentIdx).toBe('start');
+    expect(await page.evaluate(() => localStorage.getItem('mvm_run_history'))).toBeNull();
+    await tap(page, '#retry-opening');
+    await page.waitForFunction(() => Game.turnCount === 1 && !!Game.enemy && !Game.inputLocked);
+    expect(await readState(page)).toMatchObject({ hp: save.player.hp, turn: 1, mapCurrentIdx: 'fight' });
+    expect((await recoverySave(page)).opening).toMatchObject({ pending: false, losses: 1, won: false });
+  });
+
+  test('a rematch survives Save and Return and a failed retry, then records the win separately', async ({ page }, testInfo) => {
+    test.setTimeout(240000);
+    const save = await openingProfile(page, { rematch: true });
+    await captureActions(page, testInfo, 'opening-rematch-390', ['#retry-opening', '#leave-opening']);
+    await tap(page, '#leave-opening');
+    await expect(page.locator('#screen-start.active')).toBeVisible();
+    await tap(page, '#btn-load-save');
+    await expect(page.locator('#opening-rematch[open]')).toBeVisible();
+    await page.reload();
+    await expect(page.locator('#opening-rematch[open]')).toBeVisible();
+    await expect(page.locator('#intro-overlay')).toHaveCount(0);
+    await blockWrite(page, 'save_v1__A');
+    await tap(page, '#retry-opening');
+    await expect(page.locator('#save-recovery[open]')).toBeVisible();
+    expect((await recoverySave(page)).opening).toEqual(save.opening);
+    await retryWrite(page);
+    const ready = await playUntil(page, s => s.state === s.states.COMBAT && s.dice.length && !s.locked);
+    expect(ready).toMatchObject({ hp: 30, turn: 1, mapCurrentIdx: 'fight' });
+    expect(await page.evaluate(() => Game.enemy.name)).toBe('Sentry Drone');
+    await playUntil(page, s => s.state === s.states.REWARD);
+    expect((await recoverySave(page)).opening).toMatchObject({ pending: false, won: true, losses: 1 });
+    const awards = await page.evaluate(() => {
+      const host = document.querySelector('#achievement-toast');
+      const fragments = document.querySelector('#victory-tally');
+      return {
+        showedAward: !!host?.textContent,
+        duplicate: !!(host?.classList.contains('active') && fragments?.classList.contains('active')
+          && getComputedStyle(fragments).visibility !== 'hidden'),
+        remaining: host?.classList.contains('active')
+          ? document.querySelector('#reward-title').getBoundingClientRect().top - host.getBoundingClientRect().bottom
+          : null
+      };
+    });
+    expect(awards).toMatchObject({ showedAward: true, duplicate: false });
+    if (awards.remaining !== null) expect(awards.remaining).toBeGreaterThan(0);
+    await page.screenshot({ path: testInfo.outputPath('rematch-victory-390.png') });
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_opening_result_v1'))))
+      .toMatchObject({ losses: 1, firstTry: false });
+    expect(await page.evaluate(() => localStorage.getItem('mvm_runs_started'))).toBe('1');
+    expect(await page.evaluate(() => localStorage.getItem('mvm_run_history'))).toBeNull();
+  });
+
+  test('a Sanctuary purchase finishes exactly once after closing during a blocked write', async ({ page }) => {
+    await recoveryProfile(page, { sparks: '9', sparks_lifetime: '9', upgrades: '[]',
+      unlocks_v1: JSON.stringify({ sanctuary: true }), sanctuary_seen: '1' });
+    await openGame(page, { returning: true });
+    await tap(page, '#btn-upgrades');
+    const card = page.locator('.upgrade-card').filter({ hasText: "Gaia's Heart" });
+    await blockWrite(page, 'upgrades');
+    await card.tap();
+    await expect(page.locator('#save-recovery[open]')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('mvm_wallet_pending_v1'))).toBeTruthy();
+    await page.reload();
+    await tap(page, '#intro-overlay');
+    await expect(page.locator('#intro-overlay')).toHaveCount(0);
+    await tap(page, '#btn-upgrades');
+    await expect(card).toHaveClass(/unlocked/);
+    await expect(page.locator('#sanctuary-sparks')).toHaveText('4');
+    expect(await page.evaluate(() => ({ pending: localStorage.getItem('mvm_wallet_pending_v1'),
+      upgrades: JSON.parse(localStorage.getItem('mvm_upgrades')), balance: localStorage.getItem('mvm_sparks'),
+      lifetime: localStorage.getItem('mvm_sparks_lifetime') })))
+      .toEqual({ pending: null, upgrades: ['m_life'], balance: '4', lifetime: '9' });
+  });
+});
+
 async function captureActions(page, testInfo, name, selectors, { minGap = 6 } = {}) {
   const boxes = [];
   for (const selector of selectors) {

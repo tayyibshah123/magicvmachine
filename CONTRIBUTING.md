@@ -67,11 +67,23 @@ payloads remain frozen fixtures rather than current saves with an older
 version number substituted.
 
 Install test tooling with `npm ci` and `npx playwright install chromium`.
-Browser paths come from Playwright, not a developer's machine. The browser
+Use the Playwright default for the portable suite. For an installed browser,
+set `MVM_BROWSER_EXECUTABLE` to its executable or `PLAYWRIGHT_CHANNEL` to
+`chrome`. Set only one of these options per run. The browser
 suite runs one game at a time, targets real touch input, retains failure
 screenshots, state, saved checkpoints and resource errors, and uses no automatic retries. Enable
 `MVM_QA_TRACE=1` only for a focused diagnostic run if a trace is useful.
 Do not concurrently rebuild `www/` while another browser suite serves it.
+
+For a long playtest use `node scripts/campaign/run.mjs --development`.
+Use `--classes tactician --until opening --rematches 1` to check a loss
+and a deliberate retry. After the comprehensive check, run
+`node scripts/campaign/run.mjs --summary PATH_TO_SUMMARY` on the final
+browser bundle. Leave all six classes and victory selected for release.
+The runner records each fresh profile and its frozen inputs under
+`test-results/`. Check the recorded class, Operator rules, saved ending,
+reload and browser errors. Inspect losses separately. An interrupted run,
+an assisted fixture or an earlier build cannot supply a campaign clear.
 
 Desktop touch emulation does not verify iPhone browser chrome, the home
 indicator, installed-PWA audio/background behaviour or Android OS Back.

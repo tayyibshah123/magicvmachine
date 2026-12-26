@@ -125,6 +125,14 @@ export function setupCombatFixture({ classId = 'tactician', maxHp = 100, hp = ma
         _combatGen: 10, _combatActionDepth: 0, _combatStartedAt: 0,
         _endTurnRunning: false, _winCombatRunning: false, _resolvingSelfDestruct: false,
         pendingReward: null, _campaignCheckpoint: null, _encounterCheckpoint: null, _campaignFinale: null,
+        _loadedCampaign: undefined, _saveProblem: null, _protectedSaveError: null, _opening: null,
+        _pendingWallet: [], _starterClaim: null,
+        _completedNode: null, _ghostCacheUsed: false, firedFusions: new Set(), _restoredMap: false,
+        runStartedAt: null, sparks: 0, sparksLifetime: 0, _sparksAtStart: 0,
+        map: { currentIdx: 'fight', nodes: [
+            { id: 'start', type: 'start', status: 'completed', connections: ['fight'] },
+            { id: 'fight', type: 'combat', status: 'available', connections: [] }
+        ] },
         _revivePending: null, _turnStartOwner: null, _enemyTurnFeedback: null,
         _settledCombatVfx: undefined, _activeCombatPresentation: null,
         _combatPresentations: new Set(), _presentationEffectOwners: new WeakMap(),

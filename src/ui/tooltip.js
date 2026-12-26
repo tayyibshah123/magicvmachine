@@ -23,9 +23,9 @@ const TooltipMgr = {
         left = left - (tRect.width / 2);
         
         // Clamp to container bounds
-        if (left < 10) left = 10;
-        if (left + tRect.width > cRect.width - 10) left = cRect.width - tRect.width - 10;
+        left = Math.max(8, Math.min(left, cRect.width - tRect.width - 10));
         if (top < 10) top = clientY - cRect.top + 40; // Flip to below if too close to top
+        top = Math.max(8, Math.min(top, cRect.height - tRect.height - 10));
         
         this.el.style.top = `${top}px`;
         this.el.style.left = `${left}px`;

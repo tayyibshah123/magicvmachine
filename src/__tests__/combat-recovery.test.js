@@ -28,6 +28,78 @@ afterEach(() => {
     localStorage.clear();
 });
 
+describe('opening encounter recovery', () => {
+    function opening() {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.map.currentIdx = 'start';
+        Game.map.nodes[1] = { ...Game.map.nodes[1], enemyName: 'Sentry Drone', teachDiceLabels: true, layer: 1 };
+        Game.map.nodes.push({ id: 'later', type: 'combat', status: 'locked', connections: [], layer: 3, teachDiceLabels: true });
+        Game._opening = { won: false, losses: 0, interrupted: false, pending: false };
+        Game.visitNode(Game.map.nodes[1]);
+        return Game;
+    }
+
+    it('offers unlimited fresh retries with no completed run or defeat payout, including after reopening', async () => {
+        localStorage.setItem('mvm_breakout_done', '1');
+        let game = opening();
+        const hp = game.player.currentHp;
+        for (let i = 1; i <= 3; i++) {
+            game.player.currentHp = 0;
+            game.gameOver();
+            expect(JSON.parse(game._readSaveRaw()).opening).toMatchObject({ pending: true, losses: i });
+            expect(localStorage.getItem('mvm_run_history')).toBeNull();
+            expect(localStorage.getItem('mvm_sparks')).toBeNull();
+            expect(localStorage.getItem('mvm_achievements_v1')).toBeNull();
+            if (i === 3) {
+                document.getElementById('leave-opening').click();
+                abandon(active);
+                game = (await runtime()).Game;
+                expect(game.loadGame()).toBe(true);
+            }
+            const retry = document.getElementById('retry-opening');
+            retry.click();
+            const gen = game._combatGen;
+            retry.click();
+            expect(game._combatGen).toBe(gen);
+            expect(game._opening.pending).toBe(false);
+            expect(game.player.currentHp).toBe(hp);
+            expect(game._firstCampaignStage()).toBe('first-fight');
+            expect(game.enemy.name).toBe('Sentry Drone');
+        }
+        game.runStats.kills = (game.runStats.kills || 0) + 1;
+        game.enemy.currentHp = 0;
+        const won = game.winCombat();
+        await vi.advanceTimersByTimeAsync(1000);
+        await won;
+        expect(game.pendingReward.options.sort()).toEqual(['hull_plating', 'nano_shield', 'stim_pack']);
+        expect(JSON.parse(localStorage.getItem('mvm_opening_result_v1'))).toMatchObject({ losses: 3, firstTry: false });
+        const ids = JSON.parse(localStorage.getItem('mvm_achievements_v1'));
+        expect(ids).toEqual(expect.arrayContaining(['FIRST_KILL', 'TUTORIAL_DONE']));
+        const toast = document.querySelectorAll('#achievement-toast');
+        expect(toast).toHaveLength(1);
+        expect(toast[0].textContent).toContain(ids.length + ' ACHIEVEMENTS');
+        const sparks = localStorage.getItem('mvm_sparks');
+        game._recordOpeningResult();
+        expect(localStorage.getItem('mvm_sparks')).toBe(sparks);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(toast[0].classList.contains('hidden')).toBe(true);
+    });
+
+    it('preserves a lethal interruption and does not label a restart as a clean first win', async () => {
+        const game = opening();
+        const entry = game.player.currentHp;
+        game.player.currentHp = 0;
+        expect(game.saveGame()).toBe(true);
+        abandon(active);
+        const { Game } = await runtime();
+        expect(Game.loadGame()).toBe(true);
+        expect(Game._opening).toMatchObject({ pending: true, losses: 1 });
+        expect(Game.player.currentHp).toBe(entry);
+        expect(document.getElementById('retry-opening')).toBeTruthy();
+    });
+});
+
 describe('revive restart ownership', () => {
     it.each(['paused', 'hidden', 'qte', 'endTurn'])('waits for %s to finish before rolling one revival hand', async blocker => {
         const { Game } = active;
@@ -163,6 +235,10 @@ describe('persistent pending deaths', () => {
     it.each(['second_life', 'fusion_phoenix_protocol'])('honors %s once after a cold load during lethal presentation', async id => {
         const { Game } = active;
         grantRevive(active, id);
+        Game._resumeEnemyName = 'Sentry Drone';
+        Game.startCombat('combat');
+        await vi.advanceTimersByTimeAsync(2200);
+        expect(Game.enemy.name).toBe('Sentry Drone');
         Game.player.currentHp = 1;
         let release;
         const presentation = new Promise(resolve => { release = resolve; });
@@ -183,9 +259,60 @@ describe('persistent pending deaths', () => {
         expect(death).toHaveBeenCalledTimes(1);
         expect(JSON.parse(fresh.Game._readSaveRaw()).combatRecovery.outcome).toBe('revive');
         expect(hand).not.toHaveBeenCalled();
+        // A restart must keep the saved opponent even if a new roll would pick another.
+        vi.spyOn(Math, 'random').mockReturnValue(0.95);
         await vi.advanceTimersByTimeAsync(1700);
         expect(hand).toHaveBeenCalledTimes(1);
         expect(fresh.Game.player.currentHp).toBe(expectedHp);
+        expect(fresh.Game.enemy.name).toBe('Sentry Drone');
+    });
+
+    it.each(['second_life', 'fusion_phoenix_protocol'])('keeps %s consumed when the next hand is saved and reopened', async id => {
+        const { Game } = active;
+        grantRevive(active, id);
+        Game.startCombat('combat');
+        await vi.advanceTimersByTimeAsync(2200);
+        const name = Game.enemy.name;
+        Game.player.currentHp = 0;
+        Game.gameOver();
+        const recovery = JSON.parse(Game._readSaveRaw());
+        expect(recovery.combatRecovery.outcome).toBe('revive');
+        const expectedHp = id === 'second_life' ? 15 : 30;
+        const expectedRelics = id === 'second_life' ? [] : ['emergency_kit'];
+        expect(recovery.player.hp).toBe(expectedHp);
+        expect(recovery.player.relics.map(item => item.id)).toEqual(expectedRelics);
+        await vi.advanceTimersByTimeAsync(2200);
+        expect(Game._revivePending).toBeNull();
+        expect(Game._isInActiveRun()).toBe(true);
+        // pagehide saves the encounter entry once the revival animation has finished.
+        expect(Game.saveGame()).toBe(true);
+        abandon(active);
+        const fresh = await runtime();
+        expect(fresh.Game.loadGame()).toBe(true);
+        expect(fresh.Game.enemy.name).toBe(name);
+        expect(fresh.Game.player.currentHp).toBe(expectedHp);
+        expect(fresh.Game.player.relics.map(item => item.id)).toEqual(expectedRelics);
+    });
+
+    it('retains the Broken Beacon ambush and its warning after reopening a revive', async () => {
+        const { Game } = active;
+        grantRevive(active, 'second_life');
+        Game.map.nodes[1].type = 'event';
+        Game.startCombat('elite', { eventTitle: 'BROKEN BEACON' });
+        await vi.advanceTimersByTimeAsync(2200);
+        expect(Game.enemy.beaconAmbush).toBe(true);
+        const name = Game.enemy.name;
+        Game.player.currentHp = 0;
+        Game.gameOver();
+        abandon(active);
+        const fresh = await runtime();
+        expect(fresh.Game.loadGame()).toBe(true);
+        await vi.advanceTimersByTimeAsync(2400);
+        expect(fresh.Game.enemy.name).toBe(name);
+        expect(fresh.Game.enemy.beaconAmbush).toBe(true);
+        expect(fresh.Game.showPhaseBanner).toHaveBeenCalledWith('ELITE AMBUSH',
+            expect.stringContaining(name), expect.objectContaining({ cue: 'ambush' }));
+        expect(JSON.parse(fresh.Game._readSaveRaw()).checkpoint.eventTitle).toBe('BROKEN BEACON');
     });
 
     it('does not consume another relic when a consumed Phoenix revive is loaded again', async () => {

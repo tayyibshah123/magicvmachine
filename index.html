@@ -1052,7 +1052,7 @@
                         <div class="info-bullet"><span class="info-icon">◆</span><span><strong>Fragments</strong> drop in combat and buy upgrades for this run. <strong>Sparks</strong> buy permanent Sanctuary upgrades.</span></div>
                         <div class="info-bullet"><span class="info-icon" style="color:#ffd76a">✦</span><span><strong>Sparks</strong> drop from boss kills. Spend them on new options, modes, and quality-of-life unlocks.</span></div>
                         <div class="info-bullet"><span class="info-icon">▣</span><span>Tap a node to install. <strong>Locked</strong> nodes are dim. <strong>Installed</strong> nodes glow green.</span></div>
-                        <div class="info-bullet"><span class="info-icon">↻</span><span>Every install carries into <strong>every future run</strong>, every class.</span></div>
+                        <div class="info-bullet"><span class="info-icon">↻</span><span>Upgrades stay unlocked. Class specialisations only apply to the named class.</span></div>
                     </div>
                     <button id="btn-sanctuary-intro-dismiss" class="btn primary">GOT IT</button>
                 </div>
@@ -1089,7 +1089,9 @@
                         <button id="btn-defeat-quick-rules" type="button">Quick Rules</button>
                     </div>
                 </section>
-                <div class="currency-display neon-text-gold" style="margin-top: 20px;">Fragments: <span id="run-fragments">0</span></div>
+                <p id="go-spark-summary" class="run-exit-help"></p>
+                <div class="currency-display neon-text-gold">Fragments lost <span id="run-fragments">0</span></div>
+                <button id="btn-defeat-sanctuary" class="btn secondary">VISIT SANCTUARY</button>
                 <button id="btn-retry-class" class="btn secondary">RETRY SAME CLASS</button>
                 <button id="btn-menu" class="btn primary">REBOOT SYSTEM</button>
                 <button id="btn-share-run" class="btn secondary" style="margin-top: 6px;">SHARE RESULT</button>

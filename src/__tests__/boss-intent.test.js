@@ -3,7 +3,8 @@ import { Game } from '../game.js';
 import { Minion } from '../entities/minion.js';
 import { inspectEnemyMove, defeatDebrief } from '../services/intent-inspection.js';
 import { TooltipMgr } from '../ui/tooltip.js';
-import { installCanvasContext, setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
+import { installCanvasContext, setupCombatFixture, stubCombatUI, teardownCombatFixture } from './helpers/combat-fixture.js';
+import { renderFor } from './helpers/combat-renderer.js';
 
 beforeEach(() => setupCombatFixture({
     enemyTemplate: { name: 'Intent boss', hp: 100, dmg: 10, actionsPerTurn: 2 },
@@ -12,6 +13,126 @@ beforeEach(() => setupCombatFixture({
 afterEach(teardownCombatFixture);
 
 describe('production boss intent selection', () => {
+    it('explains every Quick Rules entry and the risk of healing during Reality Shift', () => {
+        const sections = Game._glossaryContent();
+        for (const item of Object.values(sections).flat()) {
+            expect(item.body, item.name).toBeTruthy();
+            expect(item.body, item.name).not.toMatch(/No additional info|undefined|NaN/);
+        }
+        const shift = sections.status.find(item => item.name === 'REALITY SHIFT');
+        expect(shift.body).toContain('attacks heal enemies');
+        expect(shift.body).toContain('Healing hurts');
+    });
+    it('watches the first die only and strengthens a single strike on exactly the second repeat', () => {
+        const { enemy, player } = Game;
+        Object.assign(enemy, { kind: 'observer', isBoss: false, baseDmg: 35 });
+        Object.assign(Game, { sector: 5, _endlessActive: false });
+        enemy.decideTurn();
+        expect(enemy.nextIntents[0].type).toBe('observer_wait');
+        enemy.observePlay('ATTACK');
+        enemy.observePlay('MANA');
+        enemy.decideTurn();
+        const strike = enemy.nextIntents[0];
+        expect(strike).toMatchObject({ type: 'observer_strike', watched: 'ATTACK', normal: 38, repeated: 56, effectiveVal: 38 });
+        enemy.observePlay('MANA');
+        enemy.observePlay('ATTACK');
+        expect(strike.effectiveVal).toBe(38);
+        enemy.effects.push({ id: 'weak', duration: 1, val: 0.5 });
+        const amount = enemy.getEffectiveDamage(strike.repeated);
+        expect(inspectEnemyMove(strike, enemy, { player }).detail).toContain(String(amount));
+        expect(inspectEnemyMove(strike, enemy, { player, hideValues: true }).detail).not.toContain(String(amount));
+        enemy.observePlay('ATTACK');
+        enemy.observePlay('ATTACK');
+        expect(strike.effectiveVal).toBe(amount);
+        expect(enemy.nextIntents).toHaveLength(1);
+        enemy.decideTurn();
+        expect(enemy.nextIntents[0].watched).toBe('MANA');
+        enemy.decideTurn();
+        expect(enemy.nextIntents[0].watched).toBeNull();
+    });
+
+    it('marks one existing drone, scales once, shows the cost and resolves one timed shot', async () => {
+        const { enemy, player } = Game;
+        Object.assign(Game, { sector: 4, turnCount: 1, _activeSectorMech: { minionDmgMult: 1.2 }, _endlessActive: false });
+        const drone = () => Object.assign(new Minion(100, 100, 1, false), { _isHiveDrone: true, dmg: 10, tier: 2 });
+        Object.assign(enemy, { name: 'HIVE PROTOCOL', maxHp: 100, currentHp: 52, minions: Array.from({ length: 5 }, drone),
+            minionRoster: { count: () => 5 } });
+        Game._markHiveDrone(enemy);
+        expect(enemy.minions.map(m => m.getEffectiveDamage())).toEqual([15, 12, 12, 12, 12]);
+        const status = document.createElement('div');
+        status.id = 'boss-combat-status';
+        document.body.append(status);
+        Game._updateBossCombatStatus();
+        expect(status.textContent).toContain('15 damage');
+        expect(status.textContent).toContain('heals 5 HP');
+        const prompt = vi.spyOn(Game, 'startQTE').mockResolvedValue(1);
+        const effects = vi.spyOn(Game, '_presentCombatHits').mockImplementation(async () => {
+            expect(player.currentHp).toBe(85);
+        });
+        await Game._resolveEnemyMinionStrike(enemy._markedDrone, player);
+        expect(prompt).toHaveBeenCalledOnce();
+        expect(effects).toHaveBeenCalledOnce();
+        expect(effects.mock.calls[0][3]).toBe(1);
+        expect(enemy.currentHp).toBe(52);
+        enemy._markedDrone.currentHp = 0;
+        enemy.minions[0] = drone();
+        expect(enemy.minions[0].getEffectiveDamage()).toBe(12);
+        expect(enemy._hiveRepairLeft).toBe(25);
+        enemy._hiveRepairLeft = 3;
+        expect(Game._hiveRepair(enemy)).toBe(3);
+        enemy._hiveRepairLeft = 0;
+        expect(Game._hiveRepair(enemy)).toBe(0);
+        Game._markHiveDrone(enemy);
+        Game._updateBossCombatStatus();
+        expect(status.textContent).toContain('Repairs exhausted');
+        const surge = { type: 'summon_hive', val: 0 };
+        expect(inspectEnemyMove(surge, enemy, { player }).response).toContain('Repairs exhausted');
+        expect(Game.describeIntent(surge, enemy, 1, 1)).toContain('Repairs exhausted');
+    });
+
+    it.each([
+        { types: ['summon'] },
+        { types: ['summon', 'summon_hive'] },
+        { types: ['summon_hive', 'summon'] }
+    ])('limits the Hive roster and skips leech when resolving $types', async ({ types }) => {
+        installCanvasContext();
+        stubCombatUI();
+        vi.spyOn(Game, 'sleep').mockResolvedValue();
+        const { enemy, player } = Game;
+        Object.assign(Game, { sector: 4, turnCount: 1, _activeSectorMech: { minionDmgMult: 1.2 }, _endlessActive: false });
+        Object.assign(enemy, { name: 'HIVE PROTOCOL', maxHp: 100, currentHp: 70, minions: [],
+            _hiveRepairLeft: 0, nextIntents: types.map(type => ({ type, val: 0 })) });
+        const shots = vi.spyOn(Game, 'startQTE').mockResolvedValue(1);
+        const turn = Game.endTurn();
+        await renderFor(12000);
+        await turn;
+        const count = types.includes('summon_hive') ? 5 : 1;
+        expect(enemy.minions.map(drone => drone.name)).toEqual(Array(count).fill('Hive Drone'));
+        expect(shots.mock.calls.map(call => call[4]?.incomingDamage)).toEqual(Array(count).fill(7));
+        expect([enemy.currentHp, player.currentHp]).toEqual([70, 100 - 7 * count]);
+    });
+
+    it.each([['frost_aoe', 7], ['immolate', 9]])('shows the same %s damage to allies as the actual hit', async (type, amount) => {
+        installCanvasContext();
+        stubCombatUI();
+        const { enemy, player } = Game;
+        const ally = new Minion(200, 500, 1, true);
+        ally.maxHp = ally.currentHp = 30;
+        player.minions = [ally];
+        const intent = { type, val: 25, effectiveVal: 12 };
+        vi.spyOn(Game, 'sleep').mockResolvedValue();
+        vi.spyOn(Game, 'startQTE').mockResolvedValue(1);
+        vi.spyOn(Game, 'winCombat').mockImplementation(() => {});
+        const expected = '12 damage to you and ' + amount + ' to each living ally';
+        expect(inspectEnemyMove(intent, enemy, { player }).detail).toContain(expected);
+        expect(inspectEnemyMove(intent, enemy, { player, hideValues: true }).detail).not.toMatch(/\d/);
+        expect(Game.describeIntent(intent, enemy, 1, 1)).toContain(expected);
+        const strike = Game._resolveEnemyAreaStrike(intent);
+        await renderFor(3500);
+        await strike;
+        expect([player.currentHp, ally.currentHp]).toEqual([88, 30 - amount]);
+    });
+
     it.each([{ name: 'null', moves: null }, { name: 'empty', moves: [] }])('returns null for $name move pool', ({ moves }) => {
         expect(Game.enemy._pickBossMove(moves)).toBeNull();
     });
@@ -145,7 +266,7 @@ describe('combat explanation UI', () => {
 });
 
 describe('enemy intent positioning', () => {
-    it('picks the right move at each painted badge in a three-intent grid', () => {
+    it('picks each move from a single row without overlapping value or badge targets', () => {
         const { enemy } = Game;
         enemy.nextIntents = [{ type: 'attack', val: 10 }, { type: 'shield', val: 20 }, { type: 'heal', val: 25 }];
         const context = installCanvasContext();
@@ -153,9 +274,12 @@ describe('enemy intent positioning', () => {
         Game.drawEntity(enemy);
         const badges = context.fillRect.mock.calls.filter(([, , width, height]) => width === 50 && height === 50);
         expect(badges).toHaveLength(3);
-        expect(badges[2][1]).toBeGreaterThan(badges[0][1]);
-        expect(badges[2][0]).toBeGreaterThan(badges[0][0]);
-        expect(badges[2][0]).toBeLessThan(badges[1][0]);
+        for (let i = 1; i < badges.length; i++) {
+            expect(Math.abs(badges[i][1] - badges[0][1])).toBeLessThanOrEqual(10);
+            expect(badges[i][0]).toBeGreaterThan(badges[i - 1][0] + 50);
+            const boxes = enemy.nextIntents.map((intent, j) => Game._enemyIntentHitRect(enemy, badges.length, j, intent));
+            expect(boxes[i].left).toBeGreaterThan(boxes[i - 1].right);
+        }
 
         const bounds = Game.getEnemyIntentBounds(enemy);
         const tooltip = vi.spyOn(TooltipMgr, 'show');

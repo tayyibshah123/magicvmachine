@@ -26,6 +26,110 @@ async function game() {
 const oldProfile = { sparks: '7', sparks_lifetime: '123', upgrades: '["m_life"]', save_v1__A: JSON.stringify(V2_SAVE) };
 function seed(values) { for (const [key, value] of Object.entries(values)) localStorage.setItem('mvm_' + key, value); }
 
+describe('Sanctuary wallet recovery', () => {
+    it('does not overwrite a newer purchase when another tab returns to the same balance', async () => {
+        const { Game } = await game();
+        Object.assign(Game, { sparks: 9, metaUpgrades: [] });
+        seed({ sparks: '9', upgrades: '["m_reroll"]' });
+        expect(Game.spendSparks(5, 'meta_m_life', { upgrades: '["m_life"]' })).toBe(false);
+        expect(localStorage.getItem('mvm_upgrades')).toBe('["m_reroll"]');
+        expect(localStorage.getItem('mvm_sparks')).toBe('9');
+        expect(document.querySelector('#save-recovery[open]').textContent).toContain('another tab');
+    });
+
+    it('persists all awards and their checkpoint after consecutive failed transactions', async () => {
+        const active = await game();
+        const { Game } = active;
+        Object.assign(Game, { runStartedAt: 1234, sparks: 0, sparksLifetime: 0 });
+        const original = Storage.prototype.setItem;
+        const fault = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+            if (key === 'mvm_wallet_pending_v1') throw new Error('Full');
+            original.call(this, key, value);
+        });
+        expect(Game.grantSparks(3, 'boss_kill_1')).toBe(3);
+        expect(Game.grantSparks(1, 'flawless_1')).toBe(1);
+        expect(Game.grantSparks(3, 'boss_kill_1')).toBe(0);
+        Game.techFragments = 192;
+        expect(Game.saveGame()).toBe(false);
+        expect(Game._retrySave()).toBe(false);
+        fault.mockRestore();
+        expect(Game._retrySave()).toBe(true);
+        expect(Game._retrySave()).toBe(false);
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        fresh.Game.loadGame();
+        expect(fresh.Game.techFragments).toBe(192);
+        expect(localStorage.getItem('mvm_sparks')).toBe('4');
+        expect(localStorage.getItem('mvm_sparks_lifetime')).toBe('4');
+        expect(JSON.parse(localStorage.getItem('mvm_spark_receipts_v1'))).toHaveLength(2);
+        expect(fresh.Game.grantSparks(1, 'flawless_1')).toBe(0);
+    });
+
+    it('consumes a paid starter only once the map is durable and preserves a later identical purchase', async () => {
+        const { Game } = await game();
+        const claim = { id: 'nano_shield', receipt: '12' };
+        Game._starterClaim = claim;
+        seed({ start_relic: claim.id, start_receipt: '12' });
+        const original = Storage.prototype.setItem;
+        const fault = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+            if (key === Game._saveKey()) throw new Error('Full');
+            original.call(this, key, value);
+        });
+        expect(Game.saveGame()).toBe(false);
+        expect(localStorage.getItem('mvm_start_relic')).toBe(claim.id);
+        fault.mockRestore();
+        expect(Game._retrySave()).toBe(true);
+        expect(localStorage.getItem('mvm_start_relic')).toBeNull();
+        seed({ start_relic: claim.id, start_receipt: '13' });
+        Game.loadGame();
+        expect(localStorage.getItem('mvm_start_relic')).toBe(claim.id);
+    });
+
+    it.each(['wallet_pending_v1', 'sparks', 'upgrades'])('charges once across a failure at %s', async key => {
+        const { Game } = await game();
+        Game.sparks = 9;
+        seed({ sparks: '9', upgrades: '[]' });
+        const original = Storage.prototype.setItem;
+        const fault = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (name, value) {
+            if (name === 'mvm_' + key) throw new DOMException('Full', 'QuotaExceededError');
+            return original.call(this, name, value);
+        });
+        const purchase = { upgrades: '["m_life"]' };
+        expect(Game.spendSparks(5, 'meta_m_life', purchase)).toBe(false);
+        expect(Game.spendSparks(5, 'meta_m_life', purchase)).toBe(false);
+        expect(Game._retrySave()).toBe(false);
+        fault.mockRestore();
+        expect(Game._retrySave()).toBe(true);
+        expect(Game._retrySave()).toBe(false);
+        expect(Game.sparks).toBe(4);
+        expect(Game.metaUpgrades).toEqual(['m_life']);
+        expect(SaveSync.recoverWallet()).toBe(true);
+        expect(localStorage.getItem('mvm_sparks')).toBe('4');
+        expect(localStorage.getItem('mvm_upgrades')).toBe(purchase.upgrades);
+        expect(localStorage.getItem('mvm_wallet_pending_v1')).toBeNull();
+    });
+
+    it('finishes a banked item on cold start and never overwrites a newer balance', () => {
+        seed({ sparks: '4', wallet_pending_v1: JSON.stringify({ sparks: '4', start_relic: 'nano_shield' }) });
+        expect(SaveSync.recoverWallet()).toBe(true);
+        expect(localStorage.getItem('mvm_start_relic')).toBe('nano_shield');
+        expect(SaveSync.writeWallet({ sparks: '2', upgrades: '["m_life"]' }, 7)).toBe(false);
+        expect(localStorage.getItem('mvm_sparks')).toBe('4');
+    });
+
+    it.each([[2, 2, 5], [6, 2, 2]])('tops up only lifetime earnings of %i after the first campaign', async (total, balance, expected) => {
+        const { Game } = await game();
+        Object.assign(Game, { sparks: balance, sparksLifetime: total, _opening: { won: true }, runStartedAt: 10 });
+        seed({ sparks: String(balance), sparks_lifetime: String(total) });
+        Game._rewardCampaignProgress();
+        Game._rewardCampaignProgress();
+        expect(Game.sparks).toBe(expected);
+        expect(Game.sparksLifetime).toBe(Math.max(5, total));
+        expect(localStorage.getItem('mvm_first_loss_support_v1')).toBe('1');
+    });
+});
+
 describe('validated, recoverable profile imports', () => {
     it.each([null, {}, { version: 1, data: [] }, { version: 1, data: {} },
         { version: 1, data: { sparks: 'NaN' } }, { version: 1, data: { save_v1__A: '{}' } }])('rejects malformed import %# without changing existing progress', blob => {
@@ -45,6 +149,7 @@ describe('validated, recoverable profile imports', () => {
 
     it.each([
         { ...V2_SAVE, map: undefined },
+        { ...V2_SAVE, v: 999 },
         { ...V2_SAVE, currentIdx: 'missing' },
         { ...V2_SAVE, player: { ...V2_SAVE.player, relics: [null] } },
         { ...V2_SAVE, player: { ...V2_SAVE.player, upgrades: [null] } }
@@ -178,6 +283,76 @@ describe('checkpoint navigation', () => {
 });
 
 describe('durable post-combat reward receipts', () => {
+    it.each(['combat', 'boss'])('retries a blocked %s pick without repeating the item, costs or map transition', async encounterType => {
+        const active = await game();
+        const { Game, STATE } = active;
+        const boss = encounterType === 'boss';
+        const intro = vi.spyOn(Game, 'playSectorIntro').mockImplementation(() => {});
+        Game.techFragments = 100;
+        Game.player.currentHp = 25;
+        Game.map.nodes[1].type = encounterType;
+        Game.pendingReward = {
+            v: 1, id: 'earned', status: 'offered', payoutState: 'settled', sector: 1, nodeId: 'fight',
+            encounterType, options: ['nano_shield', 'hull_plating', 'stim_pack'],
+            relicHpCost: 2, sectorCrossDamage: boss ? 3 : 0, fragDrainPerSector: boss ? 0.1 : 0
+        };
+        Game.changeState(STATE.REWARD);
+        const before = Game._readSaveRaw();
+        expect(JSON.parse(before).pendingReward.status).toBe('offered');
+        const [pick, other] = [...document.querySelectorAll('#reward-options .reward-card')].map(card => card.onclick);
+        const original = Storage.prototype.setItem;
+        const commits = [];
+        let blocked = true;
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const writes = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+            if (key === Game._saveKey()) {
+                if (blocked) throw new DOMException('Full', 'QuotaExceededError');
+                commits.push(JSON.parse(value));
+            }
+            return original.call(this, key, value);
+        });
+
+        pick();
+        const retry = document.querySelector('#save-recovery[open] #retry-save');
+        expect(retry).not.toBeNull();
+        retry.click();
+        expect(document.querySelector('#save-recovery[open]')).not.toBeNull();
+        expect(Game._readSaveRaw()).toBe(before);
+        expect(Game.currentState).toBe(STATE.REWARD);
+        expect(intro).not.toHaveBeenCalled();
+        blocked = false;
+        // Simulate stale input handlers and a lifecycle save before the player retries.
+        other();
+        pick();
+        expect(Game.saveGame()).toBe(false);
+        expect(Game._readSaveRaw()).toBe(before);
+        retry.click();
+        retry.click();
+        other();
+        expect(document.querySelector('#save-recovery[open]')).toBeNull();
+        expect(Game.currentState).toBe(STATE.MAP);
+        expect(intro).toHaveBeenCalledTimes(boss ? 1 : 0);
+        expect(commits).toHaveLength(1);
+        const [saved] = commits;
+        expect(saved).toMatchObject({
+            pendingReward: null, checkpoint: null, sector: boss ? 2 : 1, fragments: boss ? 90 : 100,
+            player: { hp: boss ? 20 : 23, relics: [expect.objectContaining({ id: 'nano_shield' })] }
+        });
+        if (!boss) expect(saved.map.nodes[1].status).toBe('completed');
+        writes.mockRestore();
+        const sparks = localStorage.getItem('mvm_sparks');
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        expect(fresh.Game.loadGame()).toBe(true);
+        expect(fresh.Game.currentState).toBe(STATE.MAP);
+        expect(fresh.Game.sector).toBe(saved.sector);
+        expect(fresh.Game.techFragments).toBe(saved.fragments);
+        expect(fresh.Game.player.currentHp).toBe(saved.player.hp);
+        expect(fresh.Game.player.relics.map(item => item.id)).toEqual(['nano_shield']);
+        expect(localStorage.getItem('mvm_sparks')).toBe(sparks);
+    });
+
     it('persists both Daily Dupes pickups and their passive effects before an immediate cold reload', async () => {
         const active = await game();
         const { Game, UPGRADES_POOL } = active;

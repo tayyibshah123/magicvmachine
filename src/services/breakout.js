@@ -984,7 +984,8 @@ export const Breakout = {
         return !this.isStaged() || !!this._room?.features?.includes(feature);
     },
     _inputBeat() {
-        return this._advancing || this._lessonActionPending ? null : this._room?.sequence[this._beatIdx];
+        return this._advancing || this._lessonActionPending || this._game?._saveProblem
+            ? null : this._room?.sequence[this._beatIdx];
     },
     canSelectDie(die) {
         if (!this.isStaged()) return true;
@@ -1177,7 +1178,13 @@ export const Breakout = {
         }
         if (this._staged) {
             if (typeof room.startMana === 'number') game.player.mana = room.startMana;
-            this._reportProgress(this.getProgress());
+            if (!this._reportProgress(this.getProgress())) {
+                const gen = game._combatGen;
+                game._afterSaveRetry(() => {
+                    if (this.isStaged() && game._combatGen === gen && this._room === room) this._runBeat(0);
+                });
+                return;
+            }
         }
 
         // Run the first beat AFTER the combat is built so spotlights
@@ -1565,8 +1572,18 @@ export const Breakout = {
     _reportProgress(progress) {
         const previous = this._reportedProgress;
         if (previous?.roomIndex === progress.roomIndex && previous.roomId === progress.roomId
-            && !!previous.complete === !!progress.complete) return;
-        if (this._onProgress?.(progress) !== false) this._reportedProgress = progress;
+            && !!previous.complete === !!progress.complete) return true;
+        const game = this._game;
+        if (game._saveProblem) return false;
+        if (this._onProgress?.(progress) === false) {
+            const gen = game._combatGen;
+            return game._saveFailure(() => {
+                if (!this.isStaged() || this._game !== game || game._combatGen !== gen) return false;
+                return this._reportProgress(progress);
+            });
+        }
+        this._reportedProgress = progress;
+        return true;
     },
 
     checkpointWin() {
@@ -1574,7 +1591,7 @@ export const Breakout = {
         const next = STAGED_ROOMS[this._roomIdx + 1];
         const progress = next ? { v: 1, roomIndex: this._roomIdx + 1, roomId: next.id }
             : { ...this.getProgress(), complete: true };
-        this._reportProgress(progress);
+        return this._reportProgress(progress);
     },
 
     /* Called after the player kills the room's scripted enemy. Advances
@@ -1595,13 +1612,26 @@ export const Breakout = {
         this._setSpotlight(null);
         const game = this._game;
         if (this._staged) {
-            this.checkpointWin();
-            this._roomIdx++;
-            game.setTimer(() => {
-                if (!this.isStaged()) return;
-                this._advancing = false;
-                this._enterRoom();
-            }, 300);
+            // The kill may already have attempted the write before its VFX.
+            // Both the save and the presentation must finish before moving on.
+            const gen = game._combatGen;
+            const current = () => this.isStaged() && this._game === game && game._combatGen === gen;
+            const advance = () => {
+                if (!current()) return;
+                // A lifecycle save may have failed just before the killing
+                // blow. Its retry alone does not save the next lesson.
+                if (!this.checkpointWin()) {
+                    game._afterSaveRetry(advance);
+                    return;
+                }
+                this._roomIdx++;
+                game.setTimer(() => {
+                    if (!current()) return;
+                    this._advancing = false;
+                    this._enterRoom();
+                }, 300);
+            };
+            advance();
             return;
         }
         const room = roomFor(this._roomIdx, game && game.player && game.player.classId);

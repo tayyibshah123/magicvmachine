@@ -105,19 +105,27 @@ export const FirstLaunch = {
         finally { this._endPractice = window.__MVM_PROFILE_SCOPE__?.beginPractice?.(); }
     },
 
-    saveProgress(progress) {
+    _writeProgress(progress) {
         if (!progress || this._game?._firstLaunchReplay) return false;
         // The lesson checkpoint is the only durable write made during training.
         // Rotate the installed storage overlay synchronously so achievements,
         // currency and diagnostics from the exercise never enter the profile.
         try {
             this.writeProfileSetting(() => localStorage.setItem(KEY, JSON.stringify(progress)));
+            this._game._firstLaunchProgress = { ...progress };
             return true;
         } catch (_) { return false; }
     },
 
+    saveProgress(progress) {
+        const game = this._game;
+        if (!this.active || !progress || game._firstLaunchReplay || game._saveProblem) return false;
+        if (this._writeProgress(progress)) return true;
+        return game._saveFailure(() => this.saveProgress(progress));
+    },
+
     start(game, { replay = false } = {}) {
-        if (this.active || game._combatActionDepth > 0 || game._endTurnRunning || game.qte?.active) return false;
+        if (this.active || game._saveProblem || game._combatActionDepth > 0 || game._endTurnRunning || game.qte?.active) return false;
         if (![STATE.BOOT, STATE.MENU, STATE.MAP, STATE.CHAR_SELECT].includes(game.currentState)) return false;
         if (!replay && !this.shouldStart(game)) return false;
         if (typeof Breakout.cancelStaged !== 'function') return false;
@@ -149,11 +157,9 @@ export const FirstLaunch = {
         game._syncSignatureDie?.();
         document.body.classList.add('first-launch-active');
         const started = Breakout.start(game, { staged: true, progress: game._firstLaunchProgress,
-            onProgress: progress => {
-                if (!this.active) return false;
-                game._firstLaunchProgress = { ...progress };
-                return replay || this.saveProgress(game._firstLaunchProgress);
-            }, onComplete: () => this.finish() });
+            // Breakout owns the retry while an action or room change is pending.
+            onProgress: progress => this.active && (replay || this._writeProgress(progress)),
+            onComplete: () => this.finish() });
         if (started === false) this.exit();
         return started !== false;
     },
@@ -197,30 +203,44 @@ export const FirstLaunch = {
     finish() {
         if (!this.active) return;
         const game = this._game;
+        if (game._saveProblem) return;
         if (game._firstLaunchReplay) { this.exit(); return; }
-        const progress = { ...(game._firstLaunchProgress || { v: 1, roomIndex: 5, roomId: 'application' }), complete: true };
-        this.saveProgress(progress);
+        if (!game._firstLaunchProgress?.complete
+            && !this.saveProgress({ v: 1, roomIndex: 5, roomId: 'ally-and-apply', complete: true })) {
+            game._afterSaveRetry(() => this.finish());
+            return;
+        }
         this._cleanup();
         this._restoreProfile();
+        this._startCampaign(game);
+    },
+
+    _startCampaign(game) {
+        // Keep the completed lesson until the initial map is safely stored.
+        // A retry of that map write must reuse the class, map and run count.
+        const markComplete = () => {
+            try {
+                localStorage.setItem('mvm_first_run_done', '1');
+                localStorage.setItem('mvm_breakout_done', '1');
+                Onboarding.markComplete();
+                if (!Onboarding.isComplete()) return game._saveFailure(markComplete);
+                localStorage.removeItem(KEY);
+                return true;
+            } catch (_) { return game._saveFailure(markComplete); }
+        };
+        if (game._readSaveRaw() || game._protectedSaveError) {
+            return game._showSaveProblem('Your campaign changed while you were learning. Reload to continue from your saved progress.');
+        }
         game._skipClassicPrologue = true;
         game.tutorialAutoRun = false;
-        let priorFirstRun = null;
-        try { priorFirstRun = localStorage.getItem('mvm_first_run_done'); } catch (_) {}
         game.selectClass(PLAYER_CLASSES.find(candidate => candidate.id === 'tactician'), { firstCampaign: true });
-        if (game._readSaveRaw?.()) {
-            Onboarding.markComplete();
-            try {
-                localStorage.setItem('mvm_breakout_done', '1');
-                localStorage.removeItem(KEY);
-            } catch (_) {}
-        } else {
-            // selectClass marks the old prologue complete before its first save.
-            // Keep the completed course resumable if that save is blocked.
-            try {
-                if (priorFirstRun == null) localStorage.removeItem('mvm_first_run_done');
-                else localStorage.setItem('mvm_first_run_done', priorFirstRun);
-            } catch (_) {}
+        if (game._saveProblem) {
+            game._afterSaveRetry(markComplete);
+            return false;
         }
+        if (game._readSaveRaw()) return markComplete();
+        // Storage can also fail before class setup, while reserving the save.
+        return game._saveFailure(() => this._startCampaign(game));
     },
 
     renderCoach({ title, story, action, canContinue, continueDelay = 0, onContinue } = {}) {

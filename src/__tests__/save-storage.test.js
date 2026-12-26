@@ -157,6 +157,92 @@ describe('final campaign result recovery', () => {
 });
 
 describe('one campaign checkpoint and recoverable failures', () => {
+    it('keeps a future primary untouched even with a playable older recovery copy', () => {
+        const { Game } = active;
+        const future = JSON.stringify(saveFixture(V2_SAVE, { v: Game.SAVE_SCHEMA_VERSION + 1, fragments: 201 }));
+        const backup = JSON.stringify(V2_SAVE);
+        localStorage.setItem(Game._saveKey(), future);
+        localStorage.setItem(Game.CAMPAIGN_STATE_KEY, 'adopted');
+        localStorage.setItem(Game.CAMPAIGN_RECOVERY_KEY, backup);
+        expect(Game.loadGame()).toBe(false);
+        expect(Game.saveGame()).toBe(false);
+        expect(localStorage.getItem(Game._saveKey())).toBe(future);
+        expect(localStorage.getItem(Game.CAMPAIGN_RECOVERY_KEY)).toBe(backup);
+    });
+
+    it('prevents an older tab from overwriting newer progress after reading it in a menu', () => {
+        const { Game } = active;
+        localStorage.setItem(Game._saveKey(), JSON.stringify(V2_SAVE));
+        expect(Game.loadGame()).toBe(true);
+        const newer = JSON.stringify({ ...JSON.parse(Game._readSaveRaw()), fragments: 211 });
+        localStorage.setItem(Game._saveKey(), newer);
+        Game.hasCampaignSave();
+        Game.techFragments = 23;
+        expect(Game.saveGame()).toBe(false);
+        expect(localStorage.getItem(Game._saveKey())).toBe(newer);
+    });
+
+    it.each(['win', 'loss'])('rejects a stale boss %s after migration before paying or logging it', async result => {
+        const { Game } = active;
+        localStorage.setItem(Game._saveKey(), JSON.stringify(V2_SAVE));
+        expect(Game.loadGame()).toBe(true);
+        Game.map.nodes[1].type = 'boss';
+        Game.runStartedAt = 4567;
+        Game.startCombat('boss');
+        await vi.advanceTimersByTimeAsync(2200);
+        const migrated = JSON.parse(Game._readSaveRaw());
+        expect(migrated.v).toBe(Game.SAVE_SCHEMA_VERSION);
+        const newer = JSON.stringify({ ...migrated, fragments: 211 });
+        const advanceOtherTab = () => localStorage.setItem(Game._saveKey(), newer);
+        const history = vi.spyOn(Game, '_logRunHistory');
+        const payout = vi.spyOn(Game, 'grantSparks');
+        if (result === 'win') {
+            Game.enemy.currentHp = 0;
+            vi.spyOn(Game, '_runBossDeathDissolve').mockResolvedValue();
+            const won = Game.winCombat();
+            await vi.advanceTimersByTimeAsync(100);
+            advanceOtherTab();
+            await vi.advanceTimersByTimeAsync(1100);
+            await won;
+        } else {
+            advanceOtherTab();
+            Game.player.currentHp = 0;
+            Game.gameOver();
+        }
+        expect(document.querySelector('#save-recovery[open] p')?.textContent).toContain('Another tab');
+        expect(localStorage.getItem(Game._saveKey())).toBe(newer);
+        expect(localStorage.getItem('mvm_encrypted')).toBeNull();
+        expect(payout).not.toHaveBeenCalled();
+        expect(history).not.toHaveBeenCalled();
+        expect(Game.pendingReward).toBeNull();
+    });
+
+    it.each(['same run', 'other run', 'dead player'])('only salvages a valid completed map from a damaged encounter (%s)', kind => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.runStartedAt = 12345;
+        Game.map.currentIdx = 'start';
+        Game.map.nodes[1].type = 'rest';
+        Game.visitNode(Game.map.nodes[1]);
+        const payload = JSON.parse(Game._readSaveRaw());
+        payload.checkpoint.nodeId = 'missing';
+        if (kind === 'other run') payload.completedNode.runStartedAt = 54321;
+        if (kind === 'dead player') payload.completedNode.player.hp = 0;
+        const damaged = JSON.stringify(payload);
+        localStorage.setItem(Game._saveKey(), damaged);
+        localStorage.setItem(Game.CAMPAIGN_RECOVERY_KEY, '{');
+        if (kind !== 'same run') {
+            expect(Game.loadGame()).toBe(false);
+            expect(localStorage.getItem(Game._saveKey())).toBe(damaged);
+            return;
+        }
+        expect(Game.loadGame()).toBe(true);
+        expect(Game.currentState).toBe(STATE.MAP);
+        expect(Game.map.currentIdx).toBe('start');
+        expect(Game.map.nodes[1].status).toBe('available');
+        expect(JSON.parse(Game._readSaveRaw())).toMatchObject({ checkpoint: null, currentIdx: 'start' });
+    });
+
     it.each(['A', 'B', 'C'])('adopts useful historical slot %s once and never resurrects it after clearing', slot => {
         const { Game } = active;
         const key = 'mvm_save_v1__' + slot;
@@ -281,6 +367,58 @@ describe('one campaign checkpoint and recoverable failures', () => {
 });
 
 describe('current save round trip', () => {
+    it('waits for a successful travel save and keeps a single pre-travel map even after a reload', async () => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.map.currentIdx = 'start';
+        const rest = Game.map.nodes[1];
+        Object.assign(rest, { type: 'rest', watched: true, connections: ['shop'] });
+        Game.map.nodes.push({ id: 'shop', type: 'shop', status: 'locked', x: 50, y: 50, connections: [] });
+        const before = Game.techFragments;
+        expect(Game.saveGame()).toBe(true);
+        const baseline = Game._readSaveRaw();
+        const enter = vi.spyOn(Game, '_enterNodeInstance');
+        const set = Storage.prototype.setItem;
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const fault = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+            if (key === Game._saveKey()) throw new DOMException('Full', 'QuotaExceededError');
+            return set.call(this, key, value);
+        });
+        Game.visitNode(rest);
+        Game.visitNode(rest);
+        expect(enter).not.toHaveBeenCalled();
+        expect(Game._readSaveRaw()).toBe(baseline);
+        fault.mockRestore();
+        Game._retrySave();
+        Game._retrySave();
+        expect(enter).toHaveBeenCalledTimes(1);
+        const saved = JSON.parse(Game._readSaveRaw());
+        expect(saved).toMatchObject({ currentIdx: 'fight', fragments: before + 5,
+            checkpoint: { type: 'rest' }, completedNode: { currentIdx: 'start', fragments: before, checkpoint: null } });
+        expect(saved.completedNode.map.nodes[1].watched).toBe(true);
+        expect(saved.map.nodes[1].watched).toBe(false);
+
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        const resumed = fresh.Game;
+        expect(resumed.loadGame()).toBe(true);
+        expect(resumed.saveGame()).toBe(true);
+        expect(JSON.parse(resumed._readSaveRaw()).completedNode).toEqual(saved.completedNode);
+        expect(document.querySelector('#screen-rest.active')).not.toBeNull();
+        resumed.handleRest('salvage');
+        expect(resumed.techFragments).toBe(before + 45);
+        expect(resumed.map.nodes[2].status).toBe('available');
+        expect(resumed.currentState).toBe(STATE.MAP);
+        expect(resumed._campaignCheckpoint).toBeNull();
+        resumed.visitNode(resumed.map.nodes[2]);
+        const next = JSON.parse(resumed._readSaveRaw());
+        expect(next).toMatchObject({ currentIdx: 'shop', checkpoint: { type: 'shop' },
+            completedNode: { currentIdx: 'fight', fragments: before + 45, checkpoint: null } });
+        expect(next.completedNode.map.nodes[1].status).toBe('completed');
+        expect(next.completedNode.completedNode ?? null).toBeNull();
+    });
+
     it('suppresses same-document automatic resume only after an explicit Save and Return', async () => {
         const { Game } = active;
         expect(Game.saveAndReturn()).toBe(true);
@@ -439,6 +577,9 @@ describe('current save round trip', () => {
         expect(Game.stackCount(targetId)).toBe(0);
         block.mockRestore();
 
+        document.querySelector('#save-recovery[open] #retry-save').click();
+        expect(Game._readSaveRaw()).toBe(before);
+        expect(Game.player.relics.map(module => module.id)).toEqual(sourceIds);
         expect(confirm([0, 1, 2], targetId)).toBe(true);
         expect(confirm([0, 1, 2], targetId)).toBe(false);
         expect(Game.stackCount(targetId)).toBe(1);

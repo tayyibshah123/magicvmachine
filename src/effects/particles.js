@@ -137,6 +137,8 @@ const ParticleSys = {
 
     // Release every pool slot — called on combat start / restart
     clear() {
+        this._recentFloatingTexts.length = 0;
+        this._textTime = 0;
         const fl = this._freeList;
         fl.length = 0;
         for (let i = this.pool.length - 1; i >= 0; i--) {
@@ -183,6 +185,19 @@ const ParticleSys = {
     },
 
     update(dt) {
+        // The status queue shares presentation time. Pausing or changing
+        // encounters cannot release a burst of old messages into a new turn.
+        if (this._recentFloatingTexts.length) {
+            this._textTime += dt * 1000;
+            for (let i = this._recentFloatingTexts.length - 1; i >= 0; i--) {
+                const item = this._recentFloatingTexts[i];
+                if (!item.shown && item.time <= this._textTime) {
+                    this._spawnFloatingText(item.x, item.y, item.text, item.color, item.opts);
+                    item.shown = true;
+                }
+                if (this._textTime - item.time >= this._FT_WINDOW) this._recentFloatingTexts.splice(i, 1);
+            }
+        }
         for (let i = 0; i < this.pool.length; i++) {
             const p = this.pool[i];
             if (!p.active) continue;
@@ -286,14 +301,17 @@ const ParticleSys = {
             if (font !== lastFont) { ctx.font = font; lastFont = font; }
             const lw = Math.max(4, fs / 6);
             if (lw !== lastLineWidth) { ctx.lineWidth = lw; lastLineWidth = lw; }
-            ctx.strokeText(p.text, p.x, p.y);
+            if (!p.textWidth) p.textWidth = Math.min(1032, ctx.measureText(p.text).width);
+            const inset = p.textWidth / 2 + 16;
+            const textX = Math.max(inset, Math.min(1080 - inset, p.x));
+            ctx.strokeText(p.text, textX, p.y, 1032);
             const adapted = Palette.adapt(p.color);
             ctx.fillStyle = adapted;
             if (useShadow) {
                 ctx.shadowColor = adapted;
                 ctx.shadowBlur = fs >= 56 ? 18 : fs >= 40 ? 12 : 8;
             }
-            ctx.fillText(p.text, p.x, p.y);
+            ctx.fillText(p.text, textX, p.y, 1032);
         }
         ctx.restore();
     },
@@ -359,7 +377,8 @@ const ParticleSys = {
     // Queued texts also receive a small vertical offset per stack-index so
     // they don't visually overlap while the earlier one is still floating up.
     _recentFloatingTexts: [],
-    _FT_NEAR: 220,        // px radius for "same region"
+    _textTime: 0,
+    _FT_NEAR: 220,
     _FT_STAGGER: 420,     // ms gap between successive nearby texts
     _FT_WINDOW: 2000,     // ms before a recent entry is pruned
     _FT_Y_STEP: 36,       // px downward offset per stack index
@@ -368,37 +387,27 @@ const ParticleSys = {
             this._spawnFloatingText(x, y, text, color, opts);
             return;
         }
-        const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-        // Prune stale entries so the list stays tiny.
-        const fresh = [];
-        for (let i = 0; i < this._recentFloatingTexts.length; i++) {
-            if (now - this._recentFloatingTexts[i].time < this._FT_WINDOW) {
-                fresh.push(this._recentFloatingTexts[i]);
-            }
-        }
-        this._recentFloatingTexts = fresh;
-        // Count how many nearby recent entries we already have so the new one
-        // knows its stack index (for vertical offset + staggered fire time).
-        let latest = 0;
+        const now = this._textTime;
+        const fresh = this._recentFloatingTexts;
+        // Estimate the footprint before rendering. Two long status labels
+        // can overlap even when their anchors are on different units.
+        const half = Math.min(516, String(text).length * (opts?.fontSize || 48) * 0.43);
+        x = Math.max(half + 16, Math.min(1064 - half, x));
+        let latest = -Infinity;
         let stackIndex = 0;
-        const nearSq = this._FT_NEAR * this._FT_NEAR;
         for (let i = 0; i < fresh.length; i++) {
             const r = fresh[i];
-            const dx = r.x - x, dy = r.y - y;
-            if (dx * dx + dy * dy < nearSq) {
+            if (Math.abs(r.x - x) < Math.max(this._FT_NEAR, half + r.half)
+                && Math.abs(r.originY - y) < this._FT_NEAR) {
+                if (r.text === text && r.originY === y && r.x === x && r.time >= now) return;
                 stackIndex++;
                 if (r.time > latest) latest = r.time;
             }
         }
-        const delay = latest > 0 ? Math.max(0, latest + this._FT_STAGGER - now) : 0;
-        const fireAt = now + delay;
-        const stackY = y + stackIndex * this._FT_Y_STEP;
-        this._recentFloatingTexts.push({ x, y: stackY, time: fireAt });
-        if (delay === 0) {
-            this._spawnFloatingText(x, stackY, text, color, opts);
-        } else {
-            setTimeout(() => this._spawnFloatingText(x, stackY, text, color, opts), delay);
-        }
+        const time = Math.max(now, latest + this._FT_STAGGER);
+        const stackY = y + Math.min(stackIndex, 3) * this._FT_Y_STEP;
+        fresh.push({ x, y: stackY, originY: y, time, half, text, color, opts, shown: time === now });
+        if (time === now) this._spawnFloatingText(x, stackY, text, color, opts);
     },
     _spawnFloatingText(x, y, text, color, opts) {
         const p = this._acquire();
@@ -409,6 +418,9 @@ const ParticleSys = {
         p.size = 0;
         p.color = color;
         p.text = text;
+        p.textWidth = 0;
+        p.drag = 1;
+        p.gravity = 0;
         p.alpha = 1;
         p.fontSize = (opts && opts.fontSize) || 48;
     },

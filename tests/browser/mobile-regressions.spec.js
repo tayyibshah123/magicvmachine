@@ -3,6 +3,56 @@ import { test, expect, storagePrefix } from './fixtures.js';
 import { openGame, configureEncounter, tap, dragDie } from './game-driver.js';
 import { STATE } from '../../src/constants.js';
 
+test('defeat keeps the boss portrait, friendly damage, advice and Sanctuary separate', async ({ page }, testInfo) => {
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'summoner', enemyName: 'TESSERACT PRIME', hp: 51,
+    minions: [{ hp: 100 }] });
+  const hp = await page.evaluate(async () => {
+    const { CombatLog } = await import('/src/services/combat-log.js');
+    CombatLog.clear();
+    Game.sector = 5;
+    Game.runStats = { turns: 3, kills: 1, damageTaken: 0, synergies: [], totalDamage: 0 };
+    const boss = Game.enemy;
+    boss.isBoss = true;
+    boss.shield = 0;
+    const ally = Game.player.minions[0];
+    ally.name = 'Spirit';
+    boss.takeDamage(12, Game.player);
+    ally.takeDamage(84, boss);
+    const before = boss.currentHp;
+    Game.player.takeDamage(51, boss);
+    Game.gameOver();
+    return { before, after: boss.currentHp, max: boss.maxHp };
+  });
+  expect(hp.before).toBeLessThan(hp.max);
+  expect(hp.before).toBe(hp.after);
+  await expect(page.locator('#screen-gameover.active')).toBeVisible();
+  await expect(page.locator('.death-card').nth(1)).toContainText('12 on TESSERACT PRIME');
+  await expect(page.locator('#go-desc')).toContainText('51 DMG');
+  await expect(page.locator('#achievement-toast')).toBeHidden();
+  await expect(page.locator('#go-spark-summary')).toContainText('permanent upgrades');
+  await page.waitForTimeout(850);
+  for (const [width, height] of [[320, 568], [360, 800], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator('#screen-gameover').evaluate(screen => screen.scrollTop = 0);
+    await expect.poll(() => page.evaluate(() => {
+      const screen = document.querySelector('#screen-gameover');
+      const canvas = screen.querySelector('canvas.go-portrait');
+      const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      const occupied = data.filter((n, i) => i % 4 === 3 && n > 100).length;
+      const bounds = ['#go-title', '.go-portrait', '#go-desc', '#defeat-debrief', '.death-cards',
+        '#go-spark-summary', '#btn-defeat-sanctuary', '#btn-retry-class', '#btn-menu']
+        .map(sel => screen.querySelector(sel).getBoundingClientRect());
+      return occupied > 500 && occupied < 0.8 * canvas.width * canvas.height
+        && bounds.every((b, index) => b.left >= 0 && b.right <= innerWidth && b.height > 0
+          && (!index || bounds[index - 1].bottom <= b.top + 1));
+    })).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath('summoner-defeat-' + width + '.png') });
+  }
+  await page.locator('#btn-defeat-sanctuary').tap();
+  await expect(page.locator('#screen-gameover')).toBeHidden();
+});
+
 for (const width of [360, 390]) {
   test(`Spire previews the incoming modifier and restores the named encounter at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
@@ -59,6 +109,63 @@ for (const width of [360, 390]) {
   });
 }
 
+test('spending Command deals seven reachable dice after a real turn transition', async ({ page }, testInfo) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'tactician', autoQTE: true,
+    dice: ['TAC_DEFEND', 'TAC_DEFEND', 'TAC_DEFEND', 'TAC_ATTACK', 'TAC_MANA', 'TAC_ATTACK'] });
+  for (let id = 0; id < 3; id++) {
+    await page.waitForFunction(() => !Game.inputLocked && Game.inputCooldown <= 0
+      && !Game._combatActionDepth && !document.querySelector('.die-entering'));
+    await dragDie(page, id, 'player');
+    await page.waitForFunction(id => Game.dicePool[id].used, id);
+  }
+  const command = page.locator('[data-action="tact-shield"]');
+  await expect(command).toBeEnabled();
+  await command.tap();
+  await expect.poll(() => page.evaluate(() => Game.player.bonusDrawNextTurn)).toBe(1);
+  await tap(page, '#btn-end-turn');
+  await page.waitForFunction(() => Game.turnCount === 4 && !Game._endTurnRunning && !Game.inputLocked
+    && !Game.player.bonusDrawNextTurn && Game.dicePool.length === 7, null, { timeout: 15000 });
+  for (const [width, height] of [[320, 568], [360, 640], [360, 800], [390, 664], [390, 844], [414, 896], [768, 1024]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(() => [...document.querySelectorAll('#dice-container .die')].every(el =>
+      !el.classList.contains('die-entering') && Number(getComputedStyle(el).opacity) > 0.99));
+    const result = await page.evaluate(() => {
+      const box = el => {
+        const b = el.getBoundingClientRect();
+        return { ...b.toJSON(), hit: el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)) };
+      };
+      const dice = [...document.querySelectorAll('#dice-container .die')].map(box);
+      const controls = [...document.querySelectorAll('#btn-reroll, #btn-end-turn, .ca-act')].map(box);
+      const gap = Math.min(...dice.flatMap(d => controls.map(c =>
+        Math.max(c.left - d.right, d.left - c.right, c.top - d.bottom, d.top - c.bottom))));
+      return { dice, controls, gap, shell: box(document.querySelector('#game-container')) };
+    });
+    const name = 'command-' + width + 'x' + height;
+    await testInfo.attach(name + '-bounds', { body: JSON.stringify(result), contentType: 'application/json' });
+    const path = testInfo.outputPath(name + '.png');
+    await page.screenshot({ path });
+    await testInfo.attach(name, { path, contentType: 'image/png' });
+    expect(result.gap, name).toBeGreaterThanOrEqual(3);
+    expect(result.dice).toHaveLength(7);
+    for (const die of result.dice) {
+      expect(die.hit, name).toBe(true);
+      expect(die.width).toBeGreaterThanOrEqual(43.9);
+      expect(die.left).toBeGreaterThanOrEqual(result.shell.left - 1);
+      expect(die.right).toBeLessThanOrEqual(result.shell.right + 1);
+    }
+    for (const id of [0, 6]) {
+      const die = result.dice[id];
+      const before = await page.evaluate(id => Game.dicePool[id].selected, id);
+      await page.touchscreen.tap(die.left + die.width / 2, die.top + die.height / 2);
+      await expect.poll(() => page.evaluate(id => Game.dicePool[id].selected, id)).toBe(!before);
+      await expect(page.locator('#tooltip')).toBeHidden();
+    }
+  }
+});
+
 test('all six class controls leave every die reachable at narrow phone widths', async ({ page }, testInfo) => {
   test.setTimeout(240000);
   await openGame(page, { returning: true });
@@ -76,7 +183,7 @@ test('all six class controls leave every die reachable at narrow phone widths', 
     });
     for (const classId of ['tactician', 'sentinel', 'arcanist', 'summoner', 'bloodstalker', 'annihilator']) {
       await configureEncounter(page, { classId, autoQTE: true });
-      for (const hand of (accessible ? [6, 8, 9, 10] : [3, 4, 5, 6, 8, 9, 10])) {
+      for (const hand of (accessible ? [6, 7, 8, 9, 10] : [3, 4, 5, 6, 7, 8, 9, 10])) {
         await page.evaluate(hand => {
           Game.dicePool = Array.from({ length: hand }, (_, id) => ({ id,
             type: id % 2 ? 'TAC_DEFEND' : 'TAC_ATTACK', used: false, selected: false }));
@@ -107,16 +214,21 @@ test('all six class controls leave every die reachable at narrow phone widths', 
         for (const control of result.controls) {
           expect(control.w, JSON.stringify(control)).toBeGreaterThanOrEqual(43.5);
           expect(control.h, JSON.stringify(control)).toBeGreaterThanOrEqual(43.5);
+          for (const die of result.dice) {
+            const gap = Math.max(control.x - die.x - die.w, die.x - control.x - control.w,
+              control.y - die.y - die.h, die.y - control.y - control.h);
+            expect(gap, JSON.stringify({ classId, width, hand, die, control })).toBeGreaterThanOrEqual(3);
+          }
         }
         if ((width === 390 || accessible) && hand === 6) {
           await testInfo.attach(classId + (accessible ? '-accessible' : '') + '-phone-combat', { body: await page.screenshot(), contentType: 'image/png' });
         }
-        if (width === 360 && !accessible && hand === 6) {
-          for (const id of [0, 5]) {
+        if (width === 360 && !accessible && (hand === 6 || hand === 7)) {
+          for (const id of [0, hand - 1]) {
             if (classId === 'annihilator') {
               // This class deliberately disables selection without rerolls.
               // Verify the same edge dice through their actual drag action.
-              await dragDie(page, id, id === 0 ? 'enemy' : 'player');
+              await dragDie(page, id, id % 2 === 0 ? 'enemy' : 'player');
               await expect.poll(() => page.evaluate(id => Game.dicePool.find(d => d.id === id).used, id)).toBe(true);
               await expect.poll(() => page.evaluate(() => !Game.qte?.active && !Game.inputLocked
                 && !(Game._combatActionDepth || 0) && Game.inputCooldown <= 0)).toBe(true);
@@ -130,8 +242,8 @@ test('all six class controls leave every die reachable at narrow phone widths', 
       }
     }
   }
-  expect(measurements).toHaveLength(150);
-  await testInfo.attach('150-phone-class-hand-layouts', { body: JSON.stringify(measurements, null, 2), contentType: 'application/json' });
+  expect(measurements).toHaveLength(174);
+  await testInfo.attach('174-phone-class-hand-layouts', { body: JSON.stringify(measurements, null, 2), contentType: 'application/json' });
 });
 
 test('mobile canvas fits the display, updates graphics quality live and preserves touch targets', async ({ browser }, testInfo) => {

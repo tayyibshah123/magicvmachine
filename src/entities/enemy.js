@@ -155,8 +155,26 @@ class Enemy extends Entity {
         return true;
     }
 
+    observePlay(type) {
+        if (!this._observePattern || !type || this.currentHp <= 0) return;
+        this._firstDie ||= type;
+        if (type !== this._watchedDie) return;
+        this._watchedUses++;
+        const strike = this.nextIntents.find(move => move.type === 'observer_strike');
+        if (strike && this._watchedUses === 2) {
+            strike.val = strike.repeated;
+            this.updateIntentValues();
+        }
+    }
+
     decideTurn() {
         this.nextIntents = [];
+        if (this.kind === 'observer' && Game.sector === 5 && !Game._endlessActive && !Game.archiveMode) {
+            this._observePattern = true;
+            this._watchedDie = this._firstDie || null;
+            this._firstDie = null;
+            this._watchedUses = 0;
+        }
         // A pending blast has its own deadline. Stun and random AI moves
         // must not hide the warning or postpone that deadline.
         if (this._armedDetonate && !this._detonated && this.currentHp > 0) {
@@ -592,12 +610,15 @@ class Enemy extends Entity {
             return { type: 'chaotic_act', val: this.baseDmg, target: getTarget() };
         }
         if (this.kind === 'observer') {
-            // Turn 1: armed (does nothing). Turn 2+: heavy strike.
+            // A play counts once regardless of how many effects or hits it produces.
             if (!this.observerArmed) {
                 this.observerArmed = true;
                 return { type: 'observer_wait', val: 0 };
             }
-            return { type: 'observer_strike', val: Math.floor(this.baseDmg * 1.6), target: Game.player };
+            if (!this._observePattern) return { type: 'observer_strike', val: Math.floor(this.baseDmg * 1.6), target: Game.player };
+            const normal = Math.floor(this.baseDmg * 1.1);
+            return { type: 'observer_strike', val: normal, normal, repeated: Math.floor(this.baseDmg * 1.6),
+                watched: this._watchedDie, target: Game.player };
         }
 
         // Standard Enemy Logic

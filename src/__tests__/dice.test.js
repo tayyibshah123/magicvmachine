@@ -152,6 +152,23 @@ describe('production once-per-hand selection and rerolls', () => {
         expect(Game.renderDiceUI).toHaveBeenCalledTimes(1);
     });
 
+    it('prevents a second reroll, selection, play and end turn until the hand settles', async () => {
+        const attack = die(0, 'TAC_ATTACK');
+        Game.dicePool = [attack];
+        Game.rerollDice();
+        await vi.advanceTimersByTimeAsync(235);
+        Game.rerollDice();
+        expect(Game._toggleDieSelection(attack)).toBe(false);
+        Game.useDie(attack, null, Game.enemy);
+        await Game.endTurn();
+        expect(Game._endTurnRunning).toBe(false);
+        expect(attack.used).toBe(false);
+        expect(Game.rerolls).toBe(1);
+        await vi.advanceTimersByTimeAsync(285);
+        expect(Game._rerollTimeout).toBeNull();
+        expect(Game._toggleDieSelection(attack)).toBe(true);
+    });
+
     it('rerolls all otherwise eligible dice when every unused die is selected', async () => {
         Game.dicePool = [die(0, 'TAC_ATTACK', { selected: true }), die(1, 'TAC_MANA', { selected: true })];
         const pick = vi.spyOn(Game, '_pickDiceType');
@@ -189,7 +206,48 @@ describe('production once-per-hand selection and rerolls', () => {
         expect(Game.rerolls).toBe(0);
     });
 
-    it.each([1, 3])('settles lethal Fracture at %i HP and cancels any earlier pending reroll', async hp => {
+    it.each([
+        ['annihilator', true, false, 0, 30],
+        ['annihilator', true, true, 1, 30],
+        ['annihilator', false, true, 0, 28],
+        ['annihilator', false, true, 1, 28],
+        ['tactician', true, true, 0, 30],
+        ['tactician', false, true, 0, 28]
+    ])('%s reroll at zero charges with Silence %s, Fracture %s and %i tokens', async (id, silence, fracture, tokens, hp) => {
+        createCombatPlayer(id, { hp: 30 });
+        Game.player.maxHp = 30;
+        Game.player.shield = 5;
+        Game.player.qteRerolls = tokens;
+        if (silence) Game.activePacts.add('silence');
+        if (fracture) Game.player.relics.push({ id: 'c_fracture' });
+        Game.invalidateStackCache();
+        Game.rerolls = 0;
+        Game.dicePool = [die(0, id === 'annihilator' ? 'ANH_ATTACK' : 'TAC_ATTACK')];
+        const pick = vi.spyOn(Game, '_pickDiceType');
+        Game.rerollDice();
+        await vi.advanceTimersByTimeAsync(520);
+        expect(pick).toHaveBeenCalledTimes(1);
+        expect(Game.player.currentHp).toBe(hp);
+        expect(Game.player.shield).toBe(5);
+        expect(Game.player.qteRerolls).toBe(tokens);
+        expect(Game.rerolls).toBe(0);
+    });
+
+    it('uses Dice Cache once before charging Fracture at zero rerolls', async () => {
+        Game.player.relics.push({ id: 'dice_cache' }, { id: 'c_fracture' });
+        Game.invalidateStackCache();
+        Game.rerolls = 0;
+        Game.dicePool = [die(0, 'TAC_ATTACK')];
+        const hp = Game.player.currentHp;
+        Game.rerollDice();
+        await vi.advanceTimersByTimeAsync(520);
+        expect(Game.freeRerollUsedThisTurn).toBe(true);
+        expect(Game.player.currentHp).toBe(hp);
+        Game.rerollDice();
+        expect(Game.player.currentHp).toBe(hp - 2);
+    });
+
+    it.each([1, 3])('settles lethal Fracture at %i HP and never deals another face after death', async hp => {
         Game.player.currentHp = hp;
         Game.player.relics.push({ id: 'c_fracture' });
         Game.invalidateStackCache();
@@ -199,6 +257,11 @@ describe('production once-per-hand selection and rerolls', () => {
             Game.rerollDice();
             expect(Game.player.currentHp).toBe(1);
             expect(Game._rerollTimeout).not.toBeNull();
+            Game.rerollDice();
+            expect(Game.player.currentHp).toBe(1);
+            await vi.advanceTimersByTimeAsync(520);
+            expect(pick).toHaveBeenCalledOnce();
+            pick.mockClear();
         }
         Game.rerollDice();
         await vi.advanceTimersByTimeAsync(520);

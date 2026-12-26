@@ -53,7 +53,7 @@ function ensureHost() {
 
 export const TurnDigest = {
     show(stats, opts) {
-        if (!stats) return;
+        if (!stats || !(stats.turn > 0)) return;
         // Audit 2026-05 — perf-low devices skip the turn digest entirely
         // since the panel build + slide costs ~8-12ms/turn. Players on
         // low tier already opted into a stripped experience via the
@@ -101,7 +101,7 @@ export const TurnDigest = {
         dismissTimer = setTimeout(() => this.dismiss(), hold);
     },
     dismiss() {
-        if (!host) return;
+        if (!host || !host.classList.contains('active')) return;
         if (dismissTimer) { clearTimeout(dismissTimer); dismissTimer = 0; }
         host.classList.remove('active');
         host.classList.add('leaving');

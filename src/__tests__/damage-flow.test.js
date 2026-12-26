@@ -67,7 +67,7 @@ describe('real shield and HP damage pipeline', () => {
     it.each([
         ['pressure_valve', 'End of turn: each unspent Mana deals 4 damage to a random enemy.'],
         ['siphon_blade', 'Killing an enemy heals 8 HP and refunds 1 Mana.'],
-        ['minion_core', 'Start combat with 2 Wisps, each with 5 Shield.']
+        ['minion_core', 'Start combat with up to 2 extra allies, each with 5 Shield. At the ally limit, give that Shield to an existing ally.']
     ])('keeps fixed effects in the stacked %s description', (id, description) => {
         expect(Game.getRelicDescription({ id }, 2)).toBe(description);
     });

@@ -75,6 +75,8 @@ Files **never** to commit: `node_modules/`, `www/` (regenerated),
 | `npm run test:browser` | Build and run mobile browser journeys and targeted checks. |
 | `npm run check` | Full tests, bundle validation and browser checks with one result summary. |
 | `npm run check:comprehensive` | Also run shuffled tests to check fixture isolation. |
+| `node scripts/campaign/run.mjs --development` | Play six independent Operator campaigns in Brave on fresh mobile profiles. See `--help` for focused runs. |
+| `node scripts/campaign/run.mjs --summary PATH_TO_SUMMARY` | Repeat the full roster on the comprehensive build before publication. |
 | `npm run build:www` | Wipes `www/`, rebuilds the shippable web bundle. |
 | `npm run build:native` | Compact Android bundle with AAC music. |
 | `npm run android:sync` | `build:native` then `npx cap sync android`. |
@@ -163,6 +165,11 @@ session re-discover them.
     aligned with the public play URLs. Retired encounter and drill links
     open the campaign. Capture terminal run data before clearing currency,
     changing modes or consuming the achievement highlight.
+
+13. **Keep save failures actionable.** Use the campaign retry dialog and
+    chain the next step after the write succeeds. Keep the last completed
+    map flat. Commit Sparks and ownership together through SaveSync. Reject
+    stale tabs and never replace data from a newer version.
 
 ---
 

@@ -21,6 +21,8 @@ beforeEach(() => {
         currentState: STATE.COMBAT, _combatGen: 7, _winCombatRunning: false,
         player: null, enemy: null, sector: 1, challengeMode: false, archiveMode: false, _endlessActive: false,
         _campaignCheckpoint: null, _encounterCheckpoint: null, _campaignFinale: null, pendingReward: null,
+        _loadedCampaign: undefined, _saveProblem: null, _protectedSaveError: null, _opening: null,
+        _completedNode: null, _restoredMap: false, runStartedAt: null, sparks: 0, sparksLifetime: 0,
         customRunModifiers: new Set(), activePacts: new Set(), map: { nodes: [], currentIdx: 'start' },
         techFragments: 0, encryptedFiles: 0, corruptionLevel: 0, godMode: false,
         _challengeTwist: null, _archivistFacedThisRun: false, _activeSectorMech: null, _ascEffects: {},

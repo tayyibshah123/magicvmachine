@@ -41,8 +41,8 @@ describe('Bomb Bot settled damage', () => {
 
         expect(Game.enemy.currentHp).toBe(30);
         expect(minion.currentHp).toBe(20);
-        expect(enemyDamage).toHaveBeenCalledWith(10);
-        expect(minionDamage).toHaveBeenCalledWith(10);
+        expect(enemyDamage).toHaveBeenCalledWith(10, null, false, false, { cause: 'bomb_bot' });
+        expect(minionDamage).toHaveBeenCalledWith(10, null, false, false, { cause: 'bomb_bot' });
         expect(Game.inputLocked).toBe(true);
         await vi.advanceTimersByTimeAsync(0);
         const missile = Game.effects.find(effect => effect.type === 'bomb_missile');
