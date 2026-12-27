@@ -30,10 +30,6 @@ const counters = {
     diceUsed: 0,
     rerolls: 0,
     attacks: 0,
-    qtePerfect: 0,
-    qteGood: 0,
-    qteFail: 0,
-    parryPerfect: 0,
     bossKills: 0,
     enemyKills: 0,
     sectorsCleared: 0,
@@ -227,10 +223,6 @@ export const Diag = {
         if (name === 'die_used')           counters.diceUsed++;
         else if (name === 'reroll')        counters.rerolls++;
         else if (name === 'attack')        counters.attacks++;
-        else if (name === 'qte_perfect')   counters.qtePerfect++;
-        else if (name === 'qte_good')      counters.qteGood++;
-        else if (name === 'qte_fail')      counters.qteFail++;
-        else if (name === 'parry_perfect') counters.parryPerfect++;
         else if (name === 'boss_kill')     counters.bossKills++;
         else if (name === 'enemy_kill')    counters.enemyKills++;
         else if (name === 'sector_clear')  counters.sectorsCleared++;
@@ -378,7 +370,6 @@ export const Diag = {
         lines.push('--- Action counters (since boot) ---');
         const c = counters;
         lines.push(`  dice ${c.diceUsed} | rerolls ${c.rerolls} | attacks ${c.attacks} | enemyKills ${c.enemyKills} | bossKills ${c.bossKills}`);
-        lines.push(`  QTE perf/good/fail ${c.qtePerfect}/${c.qteGood}/${c.qteFail} | perfectParry ${c.parryPerfect}`);
         lines.push(`  sectors cleared ${c.sectorsCleared} | runs start/win/loss ${c.runsStarted}/${c.runsWon}/${c.runsLost}`);
         lines.push(`  auto-tier down ${c.autoTierDowngrades} | up ${c.autoTierUpgrades}`);
 

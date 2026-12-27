@@ -31,7 +31,7 @@ const MAPS = {
         '#ff1100': '#ff7722',
         '#ff3333': '#ff8844',
         '#ff6b6b': '#ffb366',
-        '#ff66dd': '#ffaa22', // QTE pulse pattern — magenta → orange
+        '#ff66dd': '#ffaa22', // Magenta accent
         '#ff77aa': '#ffaa44', // mirror enemies / mid-pink (also tritan target)
         '#8f0030': '#aa6600', // MECH_DARK
         '#00ff99': '#00bfff',
@@ -54,7 +54,7 @@ const MAPS = {
         '#ff1100': '#ff9900',
         '#ff3333': '#ffa844',
         '#ff6b6b': '#ffc866',
-        '#ff66dd': '#ffbb22', // QTE pulse pattern
+        '#ff66dd': '#ffbb22', // Magenta accent
         '#ff77aa': '#ffcc66', // mirror enemies / mid-pink
         '#8f0030': '#aa7700', // MECH_DARK
         '#00ff99': '#00e5ff',

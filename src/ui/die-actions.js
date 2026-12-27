@@ -6,7 +6,7 @@ const combatStates = [STATE.COMBAT, STATE.TUTORIAL_COMBAT, STATE.BREAKOUT];
 function available(game, die) {
     return !!die && game.dicePool?.includes(die) && !die.used && !die.archived && !!DICE_TYPES[die.type]
         && combatStates.includes(game.currentState) && game.player?.currentHp > 0 && game.enemy?.currentHp > 0
-        && !game.paused && !document.hidden && !game.inputLocked && !game.qte?.active
+        && !game.paused && !document.hidden && !game.inputLocked
         && !game._endTurnRunning && !game._combatActionDepth && game._rerollTimeout == null
         && !game._isCombatHelpOpen();
 }
@@ -94,7 +94,7 @@ export const DieActions = {
                 || (game._stagedOnboarding && !Breakout.canUseDie(die))) return;
             game.useDie(die, source, target);
             if (!die.used) announce('Die still available. Check the target or your Mana.');
-            else if (!game.qte?.active) announce(`${upgraded?.name || data.signatureName || data.name} used.`);
+            else announce(`${upgraded?.name || data.signatureName || data.name} used.`);
             if (die.used && !document.querySelector('.encounter-panel[open]')) focusNext(game, slot);
         };
         const keep = element.querySelector('[data-keep]');

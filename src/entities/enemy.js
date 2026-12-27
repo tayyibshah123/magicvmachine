@@ -3,7 +3,7 @@ import { AudioMgr } from '../audio.js';
 import { ParticleSys } from '../effects/particles.js';
 import { Entity } from './entity.js';
 import { Game } from '../game.js';
-import { STATE } from '../constants.js';
+import { STATE, ELITE_AFFIXES } from '../constants.js';
 
 // Mirror reflect percentage. Linear scaling: 50% in Sector 1, +25%
 // per subsequent sector (S2 75%, S3 100%, S4 125%, S5 150%, etc).
@@ -28,7 +28,7 @@ class Enemy extends Entity {
         return gained;
     }
 
-    constructor(template, level, isElite = false) {
+    constructor(template, level, isElite = false, eliteAffix = null) {
         // Handle Boss vs Standard scaling
         let hp = template.hp;
         let dmg = template.dmg;
@@ -70,15 +70,22 @@ class Enemy extends Entity {
         
         this.affixes = [];
         if (this.isElite) {
-            // Pool of elite affixes. Each is handled as a stat mod or a
-            // small takeDamage / turn hook — see entity.js and enemy turn
-            // resolver for the handlers.
-            const pool = ['Shielded', 'Second Wind', 'Jammer', 'Reflector',
-                          'Phase', 'Multiplier', 'Anchor', 'Vampiric', 'Brittle'];
-            this.affixes.push(pool[Math.floor(gameplayRandom() * pool.length)]);
+            this.affixes.push(ELITE_AFFIXES.includes(eliteAffix) ? eliteAffix
+                : ELITE_AFFIXES[Math.floor(gameplayRandom() * ELITE_AFFIXES.length)]);
         }
         this.secondWindTriggered = false;
         this.phaseFlag = false; // Phase affix alternates HP/shield target
+    }
+
+    // Armoured elites can also roll Shielded. Both sources follow the same
+    // wear schedule so the passive cannot refill a depleted barrier forever.
+    barrierWear() {
+        return this.kind === 'armored' ? Math.max(0, Math.floor((this._armoredTick || 0) / 2) - 3) : 0;
+    }
+
+    shieldedRefill(sector) {
+        if (this.shield > 0 || !this.affixes.includes('Shielded')) return 0;
+        return Math.floor(this.maxHp * (sector === 1 ? 0.1 : 0.2) * 0.5 ** this.barrierWear());
     }
 
     getEffectiveDamage(baseVal) {
@@ -558,7 +565,13 @@ class Enemy extends Entity {
         if (this.kind === 'armored') {
             // Slow & heavy — shields itself on alternate turns.
             this._armoredTick = (this._armoredTick || 0) + 1;
-            if (this._armoredTick % 2 === 0) return { type: 'shield', val: Math.floor(this.maxHp * 0.1) };
+            if (this._armoredTick % 2 === 0) {
+                // The first three refills retain their full value. Later ones wear
+                // down so a late-game elite cannot outlast a low-power hand forever.
+                const wear = this.barrierWear();
+                const amount = Math.floor(this.maxHp * 0.1 * Math.pow(0.5, wear));
+                return { type: 'shield', val: amount, worn: wear > 0 };
+            }
             return { type: 'attack', val: Math.floor(this.baseDmg * 1.2), target: getTarget() };
         }
         if (this.kind === 'immolate') {

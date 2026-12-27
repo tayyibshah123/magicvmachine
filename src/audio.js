@@ -531,7 +531,7 @@ const AudioMgr = {
         'digital_sever', 'earthquake', 'explosion', 'glitch_attack',
         'grid_fracture', 'guard-break', 'heartbeat', 'hex_barrier', 'hit', 'laser',
         'mana', 'meteor', 'orbital_strike', 'overclock', 'print',
-        'recap', 'siren', 'snap', 'ticking', 'timing-success', 'ui-confirm', 'upgrade', 'zap'
+        'recap', 'siren', 'snap', 'ticking', 'ui-confirm', 'upgrade', 'zap'
     ]),
     _sfxBuffers: {},        // id → AudioBuffer (decoded)
     _sfxStatus: {},         // id → 'pending' | 'loaded' | 'missing'
@@ -581,7 +581,7 @@ const AudioMgr = {
     },
     _sfxFallback: {
         ambush: 'siren', 'guard-break': 'grid_fracture', recap: 'mana',
-        'timing-success': 'defend', 'ui-confirm': 'click'
+        'ui-confirm': 'click'
     },
 
     _playSfxSample(id, opts = {}) {
@@ -682,23 +682,18 @@ const AudioMgr = {
         ambush: 150,
         'guard-break': 75,
         recap: 100,
-        'timing-success': 45,
         'ui-confirm': 80,
         hit: 30,        // most frequent offender
         attack: 25,
         dart: 25,
         defend: 25,
         click: 20,
-        // v1.9.49 — snap fires on every QTE perfect-shatter (both attack
-        // and parry paths). On a multi-hit chain with crits, the burst
-        // can stack uncomfortably without a lockout. 40ms is the same
-        // window the higher-frequency hit / attack samples use.
         snap: 40,
     },
 
     /* Composed-sting registry. Each entry is an array of {id, delay, opts}
      * — playSting fires them in order via setTimeout. Use for moments
-     * where a single sound feels flat (perfect crit, parry riposte, boss
+     * where a single sound feels flat (critical hit, boss
      * phase transition). Delays are ms from the playSting call.
      *
      * Add entries to STING_REGISTRY rather than inlining if a sting will
@@ -706,18 +701,6 @@ const AudioMgr = {
      * consistent.
      */
     STING_REGISTRY: {
-        perfect_attack: [
-            { id: 'mana',       delay: 0,   opts: { volume: 0.9 } },
-            { id: 'zap',        delay: 30,  opts: { playbackRate: 1.4, volume: 0.7 } },
-            { id: 'hit',        delay: 60,  opts: { playbackRate: 0.7, volume: 1.2 } },
-            { id: 'attack',     delay: 90,  opts: { volume: 0.5 } }
-        ],
-        perfect_parry: [
-            { id: 'mana',       delay: 0,   opts: { volume: 0.6 } },
-            { id: 'defend',     delay: 0,   opts: { volume: 1.0 } },
-            { id: 'beam',       delay: 30,  opts: { volume: 0.8 } },
-            { id: 'chains',     delay: 120, opts: { playbackRate: 0.6, volume: 0.6 } }
-        ],
         boss_phase: [
             { id: 'grid_fracture', delay: 0, opts: { playbackRate: 0.65, volume: 0.85, duration: 0.48, fadeOut: 0.14 } },
             { id: 'beam', delay: 90, opts: { playbackRate: 0.8, volume: 0.3, duration: 0.5, fadeOut: 0.22 } }

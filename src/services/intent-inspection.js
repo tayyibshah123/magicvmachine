@@ -13,18 +13,33 @@ export function isDirectAttack(type) {
     return attacks.has(type);
 }
 
+// A direct strike redirected to an ally retains its full strength. The
+// secondary damage of a sweep uses the scaled primary hit as its base.
+export function intentValue(intent, player, scripted = false, target = intent.target) {
+    const value = intent.effectiveVal ?? intent.val ?? 0;
+    if (scripted || value <= 0) return value;
+    const playerHit = !target || target === player || target.currentHp <= 0;
+    if ((isDirectAttack(intent.type) && playerHit) || intent.type === 'aoe_sweep'
+        || intent.type === 'frost_aoe' || intent.type === 'debuff' || intent.type === 'minion_strike') {
+        return Math.floor(value * 0.6);
+    }
+    return value;
+}
+
 export function inspectEnemyMove(intent, enemy, {
-    player, turn = 0, hideValues = false, name = '',
+    player, turn = 0, hideValues = false, name = '', scripted = false, forecast = null,
 } = {}) {
     const type = intent.type;
-    const value = intent.effectiveVal ?? intent.val ?? 0;
+    const value = intentValue(intent, player, scripted);
     const amount = (number, unit) => hideValues ? unit : `${number} ${unit}`;
     const nextPhase = 'After you end this turn.';
     const aim = intent.target;
     const playerTarget = aim && aim !== player && aim.currentHp > 0
         ? `${aim.name}. If it falls first, the attack targets you.` : 'You.';
-    const guard = 'Use a defensive die before ending the turn. Watch for the timing prompt.';
-    const move = { name, target: 'Depends on the move.', timing: nextPhase,
+    const guard = 'Build Shield before you end your turn.';
+    const loss = forecast && !hideValues && !intent.random
+        ? `${forecast.bleed} HP at risk${forecast.shield ? ' · ' + forecast.shield + ' Shield used' : ''}` : '';
+    const move = { name, loss, target: 'Depends on the move.', timing: nextPhase,
         detail: '', response: 'Review your dice and any active effects.', rules: 'dice' };
 
     if (type === 'observer_wait' && enemy._observePattern) {
@@ -33,23 +48,24 @@ export function inspectEnemyMove(intent, enemy, {
     }
     if (type === 'observer_strike' && intent.watched) {
         const charged = enemy._watchedUses >= 2;
-        const normal = enemy.getEffectiveDamage(intent.normal);
-        const boosted = enemy.getEffectiveDamage(intent.repeated);
+        const strength = n => intentValue({ type, val: enemy.getEffectiveDamage(n) }, player, scripted);
+        const normal = strength(intent.normal);
+        const boosted = strength(intent.repeated);
         return { ...move, target: 'You.', detail: charged
             ? `Repeated ${intent.watched}. The stronger strike is ready${hideValues ? '.' : ' for ' + boosted + ' damage.'}`
             : `Playing ${intent.watched} twice this turn ${hideValues ? 'strengthens the strike.' : 'raises damage from ' + normal + ' to ' + boosted + '.'}`,
-        response: charged ? guard : 'Switch die type after one use or defend against the stronger strike.', rules: 'qte' };
+        response: charged ? guard : 'Switch die type after one use or defend against the stronger strike.' };
     }
     if (isDirectAttack(type)) {
         const hits = intent.hits || 1;
         const dynamicTarget = enemy.dimensionActive && player?.minions?.some(minion => minion.currentHp > 0);
         const target = intent.random ? 'You or one of your allies. The target is chosen when the move resolves.'
             : `${playerTarget}${dynamicTarget ? ' The boss can redirect the attack to another unit.' : ''}`;
-        return { ...move, target, detail: hits > 1
-            ? `${hits} hits for ${amount(value, 'damage')} each.` : `Deals ${amount(value, 'damage')}.`,
-        response: type === 'shield_strip_attack' ? 'This hit clears your Shield first. Use the timing prompt to reduce damage.'
+        return { ...move, target, detail: (hits > 1
+            ? `${hits} hits for ${amount(value, 'damage')} each.` : `Deals ${amount(value, 'damage')}.`),
+        response: type === 'shield_strip_attack' ? 'This hit clears your Shield first. Weaken the enemy or defeat it now.'
             : aim && aim !== player && aim.currentHp > 0 ? 'Protect the targeted ally if your dice can shield it.'
-                : guard, rules: 'qte' };
+                : guard };
     }
     if (areaAttacks.has(type)) {
         const frost = type === 'frost_aoe';
@@ -70,6 +86,11 @@ export function inspectEnemyMove(intent, enemy, {
             response: 'Defeat it now to stop the blast, or build Shield to absorb the damage.' };
         }
         case 'shield': {
+            if (enemy.kind === 'armored') {
+                const detail = !value ? 'Its worn armour no longer restores Shield.'
+                    : 'Gains ' + amount(value, 'Shield') + '. ' + (intent.worn ? 'Each refill now halves.' : 'Refills weaken after the third use.');
+                return { ...move, target: enemy.name + '.', detail, response: 'Use the break between heavy strikes to attack.' };
+            }
             const refill = enemy.name === 'TESSERACT PRIME';
             return { ...move, target: `${enemy.name}.`, detail: refill
                 ? (hideValues ? 'Refills its Shield.' : `Refills to ${value} Shield.`)
@@ -157,7 +178,7 @@ export function defeatDebrief({ killer, finalHit, playerMaxHp, enemyName }) {
         ? ['Inspect Hive Surge before deciding whether to target a drone or the Hive itself.', 'sectors']
         : enemyName === 'THE ARCHIVIST' ? ['Check which mechanic the Archivist has queued. Hold healing and attacks during Reality Shift.', 'status']
             : finalHit?.amount >= playerMaxHp * .6
-                ? ['Use a defensive die before a heavy enemy move. If a timing prompt appears, time the block as well.', 'qte']
+                ? ['Use a defensive die before a heavy enemy move.', 'dice']
                 : ['Inspect the next enemy move before ending your turn. Choose a defence for the target it shows.', 'dice']);
     return { detail, response, rules };
 }

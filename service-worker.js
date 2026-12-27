@@ -6,7 +6,7 @@
 // worker context that can't import ES modules, so the version string is
 // duplicated by design. Old caches are deleted on activate.
 const CACHE_PREFIX = 'mvm-stable-shell-v';
-const CACHE_NAME = 'mvm-stable-shell-v1-12-6';
+const CACHE_NAME = 'mvm-stable-shell-v1-13-0';
 const SCOPE = new URL(self.registration.scope);
 const ACTIVE_CACHE = SCOPE.pathname + '|' + CACHE_NAME;
 const SHELL_ASSETS = [
@@ -35,6 +35,11 @@ const SHELL_ASSETS = [
     './src/game.js',
     './src/constants.js',
     './src/audio.js',
+    './src/effects/facets.js',
+    './src/assets/sectors.png',
+    './src/ui/operator-menu.js',
+    './src/ui/progression.js',
+    './src/ui/special-routes.js',
     './src/effects/particles.js',
     './src/effects/presentation/impact-glint.png',
     './src/effects/presentation/weak-point-flare.png',
@@ -120,7 +125,6 @@ const SHELL_ASSETS = [
     './sfx/ambush.ogg',      './sfx/ambush.m4a',
     './sfx/guard-break.ogg', './sfx/guard-break.m4a',
     './sfx/recap.ogg',       './sfx/recap.m4a',
-    './sfx/timing-success.ogg', './sfx/timing-success.m4a',
     './sfx/ui-confirm.ogg',  './sfx/ui-confirm.m4a'
 ];
 

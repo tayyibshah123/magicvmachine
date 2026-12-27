@@ -126,19 +126,15 @@ const ROOMS = [
                 spot: 'enemy_intent',
                 wait: 'tap'
             },
-            // ── ATTACK QTE TEACHING ──
-            // Two-beat split: a "tell" (tap-advance) explaining the
-            // timing ring, then a "do" (drag the die) so the player
-            // reads the rule before the action happens.
             {
-                story: 'When you ATTACK, a TIMING RING appears on the target.',
-                action: 'Tap anywhere when the ring reaches the INNER TIMING BAND. PERFECT timing = CRITICAL HIT (+60% damage).',
-                sub: 'TIMING PROTOCOL · CRITICAL WINDOW',
+                story: 'ATTACK damages the target you choose.',
+                action: 'Check the red bar above the drone to see its health.',
+                sub: 'ATTACK · ENEMY HEALTH',
                 spot: 'enemy',
                 wait: 'tap'
             },
             {
-                story: 'Drag the ATTACK die now. Tap anywhere as the ring reaches its inner timing band.',
+                story: 'Drag the ATTACK die now.',
                 action: 'Drag the ATTACK die ONTO the drone.',
                 sub: 'OFFENSIVE PROTOCOL · STRIKE AUTHORIZED',
                 spot: 'die:attack',
@@ -152,19 +148,15 @@ const ROOMS = [
                 spot: 'die:defend',
                 wait: 'die_used:defend'
             },
-            // ── DEFEND QTE / PARRY TEACHING ──
-            // Read this BEFORE pressing END TURN so the player is
-            // primed to tap when the parry ring appears. The defend
-            // QTE only fires during the enemy phase.
             {
-                story: 'When you END TURN, the drone will strike. A RING will appear ON YOU.',
-                action: 'Tap anywhere at the INNER TIMING BAND to PARRY. It halves the hit and counterattacks.',
-                sub: 'PARRY PROTOCOL · COUNTER-WINDOW',
+                story: 'When you END TURN, the drone will strike.',
+                action: 'Your shield absorbs damage before you lose HP.',
+                sub: 'DEFENCE · ENEMY PHASE',
                 spot: 'player',
                 wait: 'tap'
             },
             {
-                story: 'Press END TURN now. Watch the parry ring on yourself, then tap anywhere at the timing band.',
+                story: 'Press END TURN now. Watch your shield.',
                 action: 'Press the END TURN button on the right.',
                 sub: 'YIELD TO ENEMY · STAY ALERT',
                 spot: 'end_turn',
@@ -173,8 +165,7 @@ const ROOMS = [
             // ── FINISH ──
             {
                 story: 'Now finish the drone.',
-                defenceFeedback: true,
-                action: 'ATTACK to finish. Time the ring again for a critical kill.',
+                action: 'ATTACK to finish.',
                 sub: 'TARGET DEGRADED · TERMINATE',
                 spot: null,
                 wait: 'enemy_dies'
@@ -250,14 +241,14 @@ const ROOMS = [
             },
             {
                 story: 'End the turn. Your minion will fight while the hive spawns its brood.',
-                action: 'Press END TURN. Your ally gets a short timing prompt: Perfect +30%, Good +10%, rounded up. A miss keeps base damage.',
+                action: 'Press END TURN. Your ally attacks first.',
                 sub: 'TURN PHASE · MINION DEPLOYED',
                 spot: 'end_turn',
                 wait: 'enemy_turn'
             },
             {
                 story: 'Multiple enemies on the field. ATTACK dice can target either one.',
-                action: 'Finish the hive and brood. Short defensive prompts block hostile minions: Perfect prevents the hit; Good reduces it.',
+                action: 'Finish the hive and brood. Watch their next moves.',
                 sub: 'CLEANUP PROTOCOL ACTIVE',
                 spot: null,
                 wait: 'enemy_dies'
@@ -267,15 +258,15 @@ const ROOMS = [
 
     // ──────────────────────────────────────────────────────────────
     // ROOM 3 — GLITCH CIPHER
-    // Mechanics: status effects (Weak debuff) + parry timing on a
+    // Mechanics: status effects (Weak debuff) + shield use on a
     // heavy strike. The cipher applies WEAK to the player on its
     // first action (50% damage cut), then loads a heavy strike on
-    // turn 2 that the player has to parry. Player has a 3-die hand
+    // turn 2 that the player can shield. Player has a 3-die hand
     // including a defend so they can buffer the heavy hit.
     // ──────────────────────────────────────────────────────────────
     {
         id: 'glitch-cipher',
-        teaches: 'status effects + parry timing',
+        teaches: 'status effects + shield use',
         enemy: {
             name: 'GLITCH CIPHER',
             hp: 39,
@@ -294,7 +285,7 @@ const ROOMS = [
         storyboard: {
             tag: 'DATA-VAULT 9',
             title: 'GLITCH CIPHER',
-            body: 'A cipher unit phases out of the wall. Half-corrupted, half-spider. Its first move applies WEAK (you deal 50% less damage). Its second is an EXECUTE-class strike. Time the parry on the heavy swing.',
+            body: 'A cipher unit phases out of the wall. Half-corrupted, half-spider. Its first move applies WEAK (you deal 50% less damage). Its second is an EXECUTE-class strike. Keep a shield ready for the heavy swing.',
             glyph: 'glitch'
         },
         sequence: [
@@ -328,21 +319,20 @@ const ROOMS = [
                 // the entire rest of the fight because the wait was
                 // 'enemy_dies' — the spotlight never refreshed mid-beat.
                 story: 'EXECUTE 12 incoming. Use what you learned. SHIELD up first.',
-                action: 'Defend the EXECUTE. PARRY the ring on yourself.',
-                sub: 'EXECUTE INCOMING · PARRY THE RING',
+                action: 'Defend the EXECUTE.',
+                sub: 'EXECUTE INCOMING · RAISE YOUR SHIELD',
                 spot: 'die:defend',
                 wait: 'die_used:defend'
             },
             {
                 story: 'Your defensive action is ready. The EXECUTE happens when you end the turn.',
-                action: 'Press END TURN, then time the defensive ring.',
+                action: 'Press END TURN.',
                 sub: 'EXECUTE INCOMING',
                 spot: 'end_turn',
                 wait: 'enemy_turn'
             },
             {
                 story: 'Now strike as WEAK fades from your own damage.',
-                defenceFeedback: true,
                 action: 'ATTACK to finish the cipher.',
                 sub: 'COUNTER STRIKE · CLOSE THE GAP',
                 spot: 'die:attack',
@@ -393,7 +383,7 @@ const ROOMS = [
         storyboard: {
             tag: 'OUTER GATE · WARDEN\'S DOMAIN',
             title: 'CAGE GUARDIAN',
-            body: 'The cell wall fractures. Light pours through the seams. The CAGE GUARDIAN steps through the breach. The Warden\'s lieutenant. Hulking, plated, slow but devastating. Use everything: shield through plating turns, strike through gaps, parry the executes.',
+            body: 'The cell wall fractures. Light pours through the seams. The CAGE GUARDIAN steps through the breach. The Warden\'s lieutenant. Hulking, plated, slow but devastating. Use everything: shield through plating turns, strike through gaps, block the heavy hits.',
             glyph: 'seal'
         },
         sequence: [
@@ -412,7 +402,7 @@ const ROOMS = [
                 wait: 'tap'
             },
             {
-                story: 'Diamond pips above your HP track MOMENTUM. Combos, perfect parries and crits fill them.',
+                story: 'Diamond pips above your HP track MOMENTUM. Combos, full blocks and crits fill them.',
                 action: 'At 6 pips, APEX READY appears. Your next attack deals x1.5 damage.',
                 sub: 'MOMENTUM PROTOCOL · COMBO BONUS',
                 spot: 'player',
@@ -793,9 +783,6 @@ function roomFor(roomIdx, classId) {
         } else if (classId === 'annihilator') {
             defence.story = 'RICOCHET PLATE reduces incoming damage by 20% next turn instead of adding shield. Three stacks grant immunity.';
         }
-        if (classId === 'sentinel') {
-            sequence[4].action = 'Tap anywhere at the INNER TIMING BAND. Sentinel PERFECT timing blocks the incoming attack completely.';
-        }
         return { ...r, sequence };
     }
     if (r.id === 'class-fantasy') {
@@ -842,8 +829,8 @@ function roomFor(roomIdx, classId) {
         const sequence = r.sequence.map(beat => ({ ...beat }));
         for (const beat of sequence.filter(beat => beat.wait === 'die_used:defend')) {
             beat.story = classId === 'bloodstalker'
-                ? 'SANGUINE PACT restores HP; it does not block the hit or prevent WEAK. Time the incoming ring as well.'
-                : 'RICOCHET PLATE reduces incoming damage; it does not prevent WEAK. Time the incoming ring as well.';
+                ? 'SANGUINE PACT restores HP; it does not block the hit or prevent WEAK.'
+                : 'RICOCHET PLATE reduces incoming damage; it does not prevent WEAK.';
             beat.action = 'Drag your DEFEND die onto yourself.';
         }
         return { ...r, sequence };
@@ -899,26 +886,26 @@ const STAGED_ROOMS = [
         ]
     },
     {
-        id: 'optional-timing', title: 'Timing', features: ['attack', 'defend', 'endTurn', 'timing'],
-        enemy: { name: 'TIMING SENTRY', hp: 16, dmg: 4, shape: 'drone', radius: 85 },
+        // Preserve the original checkpoint ID so existing saves resume this lesson.
+        id: 'optional-timing', title: 'Plan your turn', features: ['attack', 'defend', 'endTurn'],
+        enemy: { name: 'PATROL SENTRY', hp: 10, dmg: 4, shape: 'drone', radius: 85 },
         intents: [{ type: 'attack', val: 4, label: 'STRIKE 4' }],
         diceFn: () => ['TAC_ATTACK', 'TAC_DEFEND'],
         sequence: [
-            { story: 'A miss still hits. Perfect timing adds 60% damage.',
-                action: 'Tap at the inner ring.', spot: 'enemy', wait: 'tap' },
-            { story: 'You can still hit if you miss the ring.',
-                action: 'Drag ATTACK onto the sentry, then try the timing tap.', spot: 'die:attack', wait: 'die_used:attack' },
-            { story: 'The enemy attack will show a defensive ring after End Turn.',
-                action: 'Use DEFEND on yourself first.', spot: 'die:defend', wait: 'die_used:defend' },
-            { story: 'A timed block reduces damage. Perfect blocks also hit back.',
-                action: 'Press END TURN, then try tapping the defensive ring.', spot: 'end_turn', wait: 'enemy_turn' },
-            { story: 'Defend and end your turn for fresh dice.', defenceFeedback: true,
-                action: 'Finish the sentry with ATTACK.',
-                wait: 'enemy_dies', play: ['attack', 'defend'], freeTurn: true }
+            { story: 'The arrow above this sentry shows its next move.',
+                action: 'It will strike for 4 when you end your turn.', spot: 'enemy', wait: 'tap' },
+            { story: 'The sentry has 10 HP. Your attack will leave it alive.',
+                action: 'Drag ATTACK onto the sentry.', spot: 'die:attack', wait: 'die_used:attack' },
+            { story: 'Look above the sentry. It plans to strike for 4 damage.',
+                action: 'Drag DEFEND onto yourself.', spot: 'die:defend', wait: 'die_used:defend' },
+            { story: 'Your shield is up. The sentry acts when you finish.',
+                action: 'Press END TURN.', spot: 'end_turn', wait: 'enemy_turn' },
+            { story: 'Your dice are ready again. One more hit will do it.',
+                action: 'Finish the sentry with ATTACK.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack'] }
         ]
     },
     {
-        id: 'keep-and-reroll', title: 'Keep and reroll', features: ['attack', 'defend', 'endTurn', 'timing', 'reroll'],
+        id: 'keep-and-reroll', title: 'Keep and reroll', features: ['attack', 'defend', 'endTurn', 'reroll'],
         enemy: { name: 'JAMMED LOCK', hp: 10, dmg: 0, shape: 'drone', radius: 90 },
         intents: [{ type: 'shield', val: 0, label: 'IDLE' }],
         diceFn: () => ['TAC_ATTACK', 'TAC_DEFEND'], rerollTypes: ['TAC_ATTACK'],
@@ -933,7 +920,7 @@ const STAGED_ROOMS = [
     },
     {
         id: 'mana-and-skill', title: 'Mana and a paid skill',
-        features: ['attack', 'defend', 'endTurn', 'timing', 'reroll', 'mana', 'skill'], startMana: 0,
+        features: ['attack', 'defend', 'endTurn', 'reroll', 'mana', 'skill'], startMana: 0,
         enemy: { name: 'SEALED TERMINAL', hp: 5, dmg: 0, shape: 'tank', radius: 90 },
         intents: [{ type: 'shield', val: 0, label: 'IDLE' }],
         diceFn: () => ['TAC_MANA', 'TAC_MANA', 'EARTHQUAKE'],
@@ -947,7 +934,7 @@ const STAGED_ROOMS = [
         ]
     },
     {
-        id: 'ally-and-apply', title: 'Your ally', features: ['attack', 'defend', 'endTurn', 'timing', 'reroll', 'mana', 'skill', 'minion'],
+        id: 'ally-and-apply', title: 'Your ally', features: ['attack', 'defend', 'endTurn', 'reroll', 'mana', 'skill', 'minion'],
         enemy: { name: 'EXIT SENTRY', hp: 16, dmg: 3, shape: 'tank', radius: 90 },
         intents: [{ type: 'attack', val: 3, label: 'STRIKE 3' }],
         diceFn: () => ['TAC_MINION', 'TAC_ATTACK', 'TAC_DEFEND'],
@@ -958,7 +945,7 @@ const STAGED_ROOMS = [
                 action: 'Use ATTACK on the sentry.', spot: 'die:attack', wait: 'die_used:attack' },
             { story: 'Prepare for the enemy phase.',
                 action: 'Use DEFEND on yourself.', spot: 'die:defend', wait: 'die_used:defend' },
-            { story: 'Your Pawn attacks first. Time a tap for extra damage.',
+            { story: 'Your Pawn attacks first. It acts automatically.',
                 action: 'Press END TURN and watch your ally act.', spot: 'end_turn', wait: 'enemy_turn' },
             { story: 'Summon another Pawn if yours falls. Defend before ending your turn.',
                 action: 'Finish the sentry.',
@@ -975,6 +962,10 @@ export const Breakout = {
 
     isActive() { return !!this._active; },
     currentRoomIdx() { return this._roomIdx; },
+    practiceLessons() {
+        return STAGED_ROOMS.map(({ id, title }, roomIndex) => ({ v: 1, roomIndex, roomId: id, title }));
+    },
+
     totalRooms() { return this._staged ? STAGED_ROOMS.length : ROOMS.length; },
     isStaged() { return !!this._active && !!this._staged; },
     getProgress() {
@@ -1063,13 +1054,7 @@ export const Breakout = {
                 // Don't steal taps from the storyboard slate (it has
                 // its own click handler).
                 if (e.target && e.target.closest && e.target.closest('#breakout-storyboard')) return;
-                // CRITICAL: when a QTE is in flight, the player's tap
-                // is for the QTE (crit/parry timing), NOT for advancing
-                // the tutorial. Without this guard the QTE tap would
-                // also pop the next teaching beat — players miss reading
-                // the next instruction because it switched mid-tap.
-                const g = this._game;
-                if (g && g.qte && g.qte.active) return;
+                if (this._game?.inputLocked || this._game?._combatActionDepth > 0) return;
                 this._tapAdvanceArmed = false;
                 this._advanceBeat();
             };
@@ -1161,7 +1146,6 @@ export const Breakout = {
         this._room = room;
         this._beatIdx = 0;
         this._lessonActionPending = false;
-        this._lastDefenceOutcome = 'none';
         this._tapAdvanceArmed = false;
 
         // Sector 0 — light-weight spawn. We deliberately bypass the
@@ -1217,7 +1201,7 @@ export const Breakout = {
             const continueAt = Date.now() + continueDelay;
             this._game._renderFirstLaunchLesson({
                 title: `LESSON ${this._roomIdx + 1} OF ${STAGED_ROOMS.length} · ${this._room.title}`,
-                story: (beat.defenceFeedback ? this._defenceFeedback() + ' ' : '') + (beat.story || ''),
+                story: (beat.story || ''),
                 action: beat.action,
                 canContinue: beat.wait === 'tap',
                 continueDelay,
@@ -1236,7 +1220,7 @@ export const Breakout = {
         const sub = document.getElementById('breakout-warden-sub');
         const tapHint = document.getElementById('breakout-tap-hint');
         if (pane) pane.classList.remove('hidden');
-        if (story) story.textContent = (beat.defenceFeedback ? this._defenceFeedback() + ' ' : '') + (beat.story || '');
+        if (story) story.textContent = (beat.story || '');
         if (action) action.textContent = beat.action || '';
         if (sub) sub.textContent = beat.sub || '';
         // Tap-to-continue hint — only when the beat waits on a tap.
@@ -1247,7 +1231,7 @@ export const Breakout = {
         this._setSpotlight(beat.spot || null);
         // Tap-advance arming. Disarm immediately, then re-arm after a
         // 600ms grace window. Without this, the trailing tap from the
-        // previous beat (a die-drop, a QTE tap, or even the storyboard
+        // previous beat (a die-drop, or even the storyboard
         // dismiss) would land BEFORE the player has read the new beat
         // and instantly advance again — the tutorial felt like it was
         // racing past instructions.
@@ -1304,16 +1288,9 @@ export const Breakout = {
      * winCombat with a labelled event. If the current beat's `wait`
      * matches, advance.
      *
-     * For die_used events we delay the advance by ~1200ms so the
-     * attack/defend QTE has time to resolve before the next beat's
-     * narration appears. Without the delay, the player drops a die,
-     * sees the panel switch to the next instruction, then notices a
-     * QTE ring still shrinking on the previous target — confusing.
-     * For other events (reroll, enemy_turn) the action is already
-     * complete, so they advance immediately. */
+     * Die steps wait for presentation to finish before changing the instruction. */
     notify(event, data) {
         if (!this._active || !this._room) return;
-        if (event === 'enemy_turn') this._lastDefenceOutcome = data && data.defenceOutcome || 'none';
         const seq = this._room.sequence;
         if (!Array.isArray(seq)) return;
         // Match against the CURRENT beat first.
@@ -1368,15 +1345,6 @@ export const Breakout = {
         }
     },
 
-    _defenceFeedback() {
-        switch (this._lastDefenceOutcome) {
-            case 'perfect': return 'Perfect defensive timing.';
-            case 'good': return 'Good defensive timing.';
-            case 'miss': return 'The timing missed. Try again next time.';
-            default: return 'The enemy phase is complete.';
-        }
-    },
-
     _afterAction(continueLesson) {
         const game = this._game;
         const room = this._room;
@@ -1385,7 +1353,7 @@ export const Breakout = {
         const ready = () => {
             if (!this._active || this._room !== room || this._beatIdx !== beatIdx
                 || game && game._combatGen !== gen) return;
-            if (game && (game.paused || game.qte && game.qte.active
+            if (game && (game.paused
                 || game.inputLocked || game._combatActionDepth > 0)) {
                 schedule();
                 return;
@@ -1411,7 +1379,7 @@ export const Breakout = {
         if (!target || !this._active) return;
         const spotlight = document.getElementById('tutorial-spotlight');
         if (!spotlight) return;
-        const rect = this._game.qte?.active ? null : this._resolveSpotTarget(target);
+        const rect = this._resolveSpotTarget(target);
         if (!rect) {
             spotlight.classList.add('hidden');
             return;
@@ -1625,6 +1593,9 @@ export const Breakout = {
                     return;
                 }
                 this._roomIdx++;
+                const next = STAGED_ROOMS[this._roomIdx];
+                const coach = document.querySelector('#first-launch-coach .first-launch-action');
+                if (next && coach) coach.textContent = 'Next up · ' + next.title;
                 game.setTimer(() => {
                     if (!current()) return;
                     this._advancing = false;
@@ -1720,10 +1691,6 @@ export const Breakout = {
         game._breakoutForcedDice = null;
         game._breakoutScript = null;
         game._inBreakout = false;
-        // Cancel any in-flight QTE so a stale qte.active doesn't keep
-        // the document-level QTE pointerdown handler intercepting taps
-        // on the closing screen / Sector 1 map.
-        if (game.qte) game.qte.active = false;
         // Hide the in-combat narration pane immediately. The closing
         // beat lives in a full-screen storyboard slate instead, so
         // the pane lingering on top of the kill cinematic just
@@ -1761,7 +1728,6 @@ export const Breakout = {
         this._lessonActionPending = false;
         this._onProgress = this._onComplete = null;
         game._combatGen = (game._combatGen || 0) + 1;
-        game._cancelQTE?.();
         for (const group of [...(game._combatPresentations || [])]) group.finish(false);
         game.clearTrackedTimers?.();
         game._clearRerollIntervals?.();

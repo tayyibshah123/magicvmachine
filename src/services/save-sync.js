@@ -19,14 +19,14 @@
 // This keeps cloud integration a one-day swap instead of a refactor.
 
 const PREFIX = 'mvm_';
-import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_UPGRADES, SPIRE_MODIFIERS } from '../constants.js';
+import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_UPGRADES, SPIRE_MODIFIERS, ELITE_AFFIXES, GLITCH_MODIFIERS } from '../constants.js';
 import { validRunRules } from './run-rules.js';
 import { validShopExchange } from './module-exchange.js';
 const RECOVERY_KEY = 'mvm_import_recovery_v1';
 const WALLET_KEY = 'mvm_wallet_pending_v1';
 const walletFields = new Set(['sparks', 'sparks_lifetime', 'upgrades', 'start_relic', 'start_receipt',
     'achievements_v1', 'spark_receipts_v1', 'first_loss_support_v1', 'frag_to_spark_migrated']);
-export const CAMPAIGN_SCHEMA_VERSION = 11;
+export const CAMPAIGN_SCHEMA_VERSION = 13;
 const regularRewardIds = new Set(UPGRADES_POOL.map(item => item.id));
 const rewardIds = new Set([...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS].map(item => item.id));
 const plain = value => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -108,6 +108,9 @@ function validate(blob) {
                 || !nodeIds.has(checkpoint.nodeId) || checkpoint.nodeId !== save.currentIdx
                 || !(checkpoint.kind === 'combat' ? ['combat', 'elite', 'boss'] : ['shop', 'rest', 'event', 'pact']).includes(checkpoint.type)
                 || (checkpoint.enemyName !== undefined && typeof checkpoint.enemyName !== 'string')
+                || (checkpoint.eliteAffix != null && (checkpoint.type !== 'elite' || !ELITE_AFFIXES.includes(checkpoint.eliteAffix)))
+                || (checkpoint.glitchId != null && (!['combat', 'elite'].includes(checkpoint.type)
+                    || !GLITCH_MODIFIERS.some(mod => mod.id === checkpoint.glitchId)))
                 || (checkpoint.spireModifier != null && (!save.endlessActive || save.sector < 6
                     || save.archiveMode || save.challengeMode || !['combat', 'elite'].includes(checkpoint.type)
                     || !Object.hasOwn(SPIRE_MODIFIERS, checkpoint.spireModifier)))

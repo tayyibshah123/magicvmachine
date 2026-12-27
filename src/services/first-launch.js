@@ -22,7 +22,7 @@ export const FIRST_CAMPAIGN_REWARDS = {
 };
 const TRANSIENT = new Set(['currentState', '_combatGen', '_timers', '_loops', '_intervals',
     '_combatPresentations', '_activeCombatPresentation', '_presentationEffectOwners', '_settledCombatVfx',
-    '_turnStartOwner', 'qte', 'dragState', '_endTurnRunning', '_winCombatRunning', '_combatActionDepth',
+    '_turnStartOwner', 'dragState', '_endTurnRunning', '_winCombatRunning', '_combatActionDepth',
     '_revivePending', '_menuPulseRaf', '_compactPhaseTimer', 'inputLocked', 'inputCooldown', 'effects',
     'lastTime', '_lastRenderTime', '_statusFrameId', '_targetFrameInterval', '_canvasSizeDirty', '_canvasShadowScale']);
 
@@ -124,8 +124,35 @@ export const FirstLaunch = {
         return game._saveFailure(() => this.saveProgress(progress));
     },
 
-    start(game, { replay = false } = {}) {
-        if (this.active || game._saveProblem || game._combatActionDepth > 0 || game._endTurnRunning || game.qte?.active) return false;
+    choosePractice(game) {
+        if (game.currentState !== STATE.MENU || this.active || game._saveProblem || document.getElementById('practice-picker')) return;
+        const dialog = document.createElement('dialog');
+        dialog.id = 'practice-picker';
+        dialog.setAttribute('aria-labelledby','practice-title');
+        const title = text('h2','practice-title','Replay the tutorial');
+        title.id = 'practice-title';
+        dialog.append(title, text('p','','Start at any lesson. Your campaign stays safe.'));
+        const close = () => { dialog.close(); dialog.remove(); };
+        for (const lesson of Breakout.practiceLessons()) {
+            const button = text('button','', (lesson.roomIndex + 1) + '   ' + lesson.title);
+            button.type = 'button';
+            button.onclick = () => {
+                close();
+                game.startMenuTutorial(lesson);
+            };
+            dialog.append(button);
+        }
+        const cancel = text('button','practice-cancel','Back');
+        cancel.type = 'button';
+        cancel.onclick = close;
+        dialog.oncancel = event => { event.preventDefault(); close(); };
+        dialog.append(cancel);
+        document.body.append(dialog);
+        dialog.showModal();
+    },
+
+    start(game, { replay = false, lesson = null } = {}) {
+        if (this.active || game._saveProblem || game._combatActionDepth > 0 || game._endTurnRunning) return false;
         if (![STATE.BOOT, STATE.MENU, STATE.MAP, STATE.CHAR_SELECT].includes(game.currentState)) return false;
         if (!replay && !this.shouldStart(game)) return false;
         if (typeof Breakout.cancelStaged !== 'function') return false;
@@ -137,7 +164,7 @@ export const FirstLaunch = {
         this.active = true;
         game._firstLaunchSession = true;
         game._firstLaunchReplay = replay;
-        game._firstLaunchProgress = replay ? null : this.readProgress();
+        game._firstLaunchProgress = replay ? lesson : this.readProgress();
         if (game._firstLaunchProgress?.complete) {
             this.finish();
             return true;
@@ -168,7 +195,6 @@ export const FirstLaunch = {
         const game = this._game;
         Breakout.cancelStaged?.();
         game.clearTrackedTimers?.();
-        game._cancelQTE?.();
         ClassAbility.endCombat();
         this.clearCoach();
         game._firstLaunchSession = false;
@@ -263,6 +289,9 @@ export const FirstLaunch = {
         instructions.className = 'first-launch-instructions';
         instructions.append(text('p', 'first-launch-story', story));
         card.append(instructions);
+        if (Breakout.canEndTurn() && game.player?.minions?.some(m => m.currentHp > 0)) {
+            card.append(text('p','lesson-order','Pawn attacks  ›  Enemy acts  ›  New dice'));
+        }
         if (action) {
             card.append(text('p', 'first-launch-action', action));
             if (/^(Drag|Tap .*keep)/i.test(action)) {
@@ -285,7 +314,7 @@ export const FirstLaunch = {
                 game.setTimer(() => { if (next.isConnected) next.disabled = false; }, continueDelay);
             }
             next.onclick = () => {
-                if (!card.isConnected || game.qte?.active || game._combatActionDepth > 0 || game.inputLocked
+                if (!card.isConnected || game._combatActionDepth > 0 || game.inputLocked
                     || game.paused || document.hidden || game._isCombatHelpOpen()) return;
                 next.disabled = true;
                 onContinue?.();

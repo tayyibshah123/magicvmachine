@@ -94,10 +94,10 @@ function buildChips(snap) {
             });
         });
     }
-    if (snap.parries > 0) {
+    if (snap.blocks > 0) {
         chips.push({
-            cls: 'recap-chip-parry',
-            label: snap.parries === 1 ? 'PERFECT PARRY' : `${snap.parries}× PARRIES`
+            cls: 'recap-chip-block',
+            label: snap.blocks === 1 ? 'FULL BLOCK' : `${snap.blocks}× FULL BLOCKS`
         });
     }
     if (snap.lifesteal > 0) {
@@ -110,7 +110,7 @@ function buildChips(snap) {
 }
 
 // Render the frag breakdown — base kill payout plus any bonus lines
-// supplied by winCombat (full health, flawless, parries, quick kill).
+// supplied by winCombat (full health, flawless, blocks, quick kill).
 function renderTally(opts) {
     const tier = opts && opts.tier;
     const baseFrag = (opts && opts.baseFrag) || 0;

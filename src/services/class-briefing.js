@@ -10,9 +10,6 @@
 
 import { Analytics } from './analytics.js';
 
-// Bumped to _v4 — copy now mentions Annihilator's QTE-crit reroll mechanic
-// and Bloodstalker's vulnerable trait + Thrall siphon, both previously
-// invisible to first-run players.
 const KEY_SEEN = 'mvm_class_briefing_seen_v4';
 
 // Per-class copy. `ability` describes the class ability widget; `signature`
@@ -24,38 +21,38 @@ const COPY = {
     tactician: {
         headline: 'TACTICIAN',
         pillars: 'Patient utility. Adapts every turn.',
-        ability: 'COMMAND TRACK fills 1 pip per die used. Spend 3 pips for +1 reroll, +8 shield, or +5 damage on your next ATTACK.',
-        signature: 'Volley: 7 damage plus a bonus reroll next turn.'
+        ability: 'Attacks build 2 Command points. Other dice build 1. Spend 3 pips for +1 reroll, +8 shield, or +5 damage on your next ATTACK.',
+        signature: 'Volley: 7 base damage plus a bonus reroll next turn.'
     },
     arcanist: {
         headline: 'ARCANIST',
-        pillars: 'Big mana economy. Timing-driven payoff.',
-        ability: 'GLYPH WHEEL cycles Fire, Ice, Lightning. Tap when your pick is lit. Once per turn.',
-        signature: 'Spark: 6 damage and +1 mana.'
+        pillars: 'Build Mana and choose an element.',
+        ability: 'Choose Fire, Ice or Lightning once per turn.',
+        signature: 'Spark: 6 base damage and +1 mana.'
     },
     bloodstalker: {
         headline: 'BLOODSTALKER',
         pillars: 'HP as resource. Lifesteal sustain. Vulnerable: takes +1 damage from every source.',
         ability: 'BLOOD POOL fills from damage taken. At full, spend HP for Minor (reroll), Major (20 damage + Bleed), or Grand Tribute (40 damage + Bleed + mana + rerolls). Blood Thrall minion siphons damage it takes back to you as healing (x2 once upgraded).',
-        signature: 'Bite: 8 damage and heal 3 HP.'
+        signature: 'Bite: 8 base damage and heal 3 HP.'
     },
     annihilator: {
         headline: 'ANNIHILATOR',
-        pillars: 'Glass cannon. No baseline rerolls — earn them through perfect QTEs.',
-        ability: 'OVERHEAT CORE builds heat per die used. Vent yellow for x1.4 next attack. Vent red for 20 AoE and 5 self damage. Perfect QTE crits grant a single-use reroll token that bypasses the no-rerolls trait. Pay 20% MAX HP for an extra reroll any time.',
-        signature: 'Blast: 12 damage that ignores shield.'
+        pillars: 'Start each fight with one reroll token.',
+        ability: 'OVERHEAT CORE builds heat per die used. Vent yellow for x1.4 next attack. Vent red for 20 AoE and 5 self damage. Your first damaging die each turn earns one reroll token. When you run out, another reroll costs 20% of your max HP.',
+        signature: 'Blast: 12 base damage that ignores shield.'
     },
     sentinel: {
         headline: 'SENTINEL',
         pillars: 'Wall, absorb, retaliate.',
         ability: 'AEGIS PLATES bank 1 plate per 6 shield gained, across turns. At 3 plates the next enemy attack is fully nullified — every hit of a multi-hit chain.',
-        signature: 'Bash: 10 shield and 4 damage.'
+        signature: 'Bash: 10 shield and 4 base damage.'
     },
     summoner: {
         headline: 'SUMMONER',
         pillars: 'Swarm scaling. Free Spirits while minions live.',
         ability: 'Four SACRED GROVE plots tick Seed, Sprout, Bloom while a minion lives. Tap a Bloomed plot for a free Spirit, or APEX x2 every minion when all four plots bloom and 4 minions are out.',
-        signature: 'Call: summon a Spirit and 4 damage.'
+        signature: 'Call: summon a Spirit and 4 base damage.'
     }
 };
 

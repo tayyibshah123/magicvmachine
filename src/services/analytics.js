@@ -22,7 +22,6 @@ const ALLOWED_EVENTS = new Set([
     'error_client',
     'combo_triggered',
     'milestone_claimed',
-    'qte_resolved',
     'feature_unlocked',
     'tooltip_shown'
 ]);
