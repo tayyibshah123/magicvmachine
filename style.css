@@ -981,8 +981,9 @@ body.cosmetic-title-centurion h1.title {
  * ───────────────────────────────────────────────────────────────── */
 .turn-digest {
     position: absolute;
-    top: max(88px, 18%);
+    top: 38%;
     left: 50%;
+    width: max-content;
     transform: translateX(-50%) translateY(-12px);
     z-index: 7800;
     display: flex;
@@ -1013,6 +1014,10 @@ body.cosmetic-title-centurion h1.title {
     white-space: nowrap;
 }
 .turn-digest.hidden { display: none; }
+/* The log retains these figures. Never cover a threat, a teaching
+   prompt, or a timed tap with the optional turn summary. */
+#game-container:has(.boss-combat-status:not(:empty), .hint-toast.open, #phase-banner.active:not(.compact-notice)) > .turn-digest,
+body.breakout-active .turn-digest { display: none; }
 .turn-digest.active {
     opacity: 1;
     transform: translateX(-50%) translateY(0);
@@ -1638,6 +1643,9 @@ body.reduced-motion .recap-file-icon { animation: none !important; opacity: 1; t
     container-type: size;
     container-name: gc;
     overflow: hidden;
+    /* A focused control must not pan the whole game to reveal a sliding
+       toast. Menus and panels still scroll inside this fixed frame. */
+    overflow: clip;
 }
 
 canvas {
@@ -6722,7 +6730,7 @@ body[data-hand="left"] .control-bar #btn-end-turn {
 .reward-card:active, .shop-item:active { transform: scale(0.97); transition: transform 70ms; filter: brightness(1.15); }
 .relic-strip-tile:active { transform: translateX(3px) scale(0.92); transition: transform 70ms; }
 .badge {
-    position: absolute; top: -5px; right: -5px; width: 28px; height: 28px;
+    position: absolute; top: -5px; right: -5px; min-width: 28px; padding-inline: 3px; height: 28px;
     background: var(--neon-pink); border-radius: 50%;
     font-family: var(--font-cyber); font-size: 0.9rem; font-weight: bold;
     display: flex; justify-content: center; align-items: center;
@@ -6732,6 +6740,7 @@ body[data-hand="left"] .control-bar #btn-end-turn {
    player can tell "regular reroll" from "earned via skilled play". */
 .badge.has-qte-token {
     background: var(--neon-gold);
+    color: #130c00;
     box-shadow: 0 0 14px var(--neon-gold);
     animation: qte-token-pulse 1.4s ease-in-out infinite;
 }
@@ -9188,7 +9197,20 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
 .currency-display { font-family: var(--font-cyber); font-size: 1.5rem; margin-bottom: 20px; text-shadow: 0 0 10px currentColor; }
 
 /* Relic Stack Badge */
-.relic-wrapper { position: relative; display: inline-block; }
+.relic-wrapper {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 3px;
+    color: inherit;
+    border: 1px solid transparent;
+    background: transparent;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.relic-wrapper:is(:hover, :focus-visible) { border-color: var(--neon-blue); }
 .relic-count {
     position: absolute;
     bottom: -2px;
@@ -9960,7 +9982,8 @@ body:has(#modal-settings:not(.hidden), #modal-glossary:not(.hidden)) #tooltip { 
     letter-spacing: 0.065em;
     color: #8deeff;
 }
-.first-launch-coach p { margin: 0 0 6px; }
+.first-launch-coach p { margin: 0; }
+.first-launch-instructions:has(.first-launch-feedback) .first-launch-story { display: none; }
 .first-launch-coach .first-launch-action {
     flex: none;
     margin: 5px 0 0;
@@ -9969,17 +9992,38 @@ body:has(#modal-settings:not(.hidden), #modal-glossary:not(.hidden)) #tooltip { 
     font-weight: 700;
     line-height: 1.25;
 }
-@container gc (max-height: 680px) {
+@container gc (max-height: 810px) {
     .first-launch-coach:not(.coach-reading) {
-        top: 30%;
-        max-height: 37%;
+        top: 31%;
+        max-height: 36%;
     }
+    .first-launch-coach { line-height: 1.22; }
     .first-launch-coach h2 { line-height: 1.18; letter-spacing: 0.035em; }
     .first-launch-coach .first-launch-action { line-height: 1.18; }
 }
+@container gc (max-height: 680px) {
+    .first-launch-coach { padding: 6px 8px; }
+    .first-launch-coach h2 { margin-bottom: 3px; font-size: min(var(--text-base), 5.9cqw); }
+    .first-launch-coach .first-launch-action { margin-top: 3px; padding-top: 3px; }
+    .first-launch-coach:not(.coach-reading) { top: 30%; max-height: 37%; }
+}
 .first-launch-coach .first-launch-feedback { color: #ffd78a; font-weight: 700; animation: firstLaunchFadeIn 180ms ease-out both; }
 .first-launch-coach .btn { min-height: 44px; margin: 6px 0 0; width: 100%; }
-.first-launch-coach .first-launch-exit { min-height: 44px; padding: 6px; border: 0; color: #bdcfdf; background: transparent; font: inherit; }
+.first-launch-exit {
+    position: absolute;
+    z-index: 6500;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    min-height: 44px;
+    padding: 6px 10px;
+    border: 1px solid #65d6eb;
+    border-radius: 6px;
+    color: #def7ff;
+    background: #0c1425;
+    font: 700 var(--text-sm)/1.15 var(--font-main);
+    animation: firstLaunchFadeIn 180ms ease-out both;
+}
 @keyframes firstLaunchFadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes firstLaunchFadeOut { from { opacity: var(--coach-leaving-opacity, 1); } to { opacity: 0; } }
 body.reduced-motion .first-launch-coach,
@@ -11205,6 +11249,7 @@ body.breakout-active #tutorial-spotlight { transition: none; }
         margin: 0 auto;
         box-shadow: 0 0 30px rgba(0,0,0,1);
         overflow: hidden; /* FIX: Clips banner on mobile/tablet */
+        overflow: clip;
     }
 
     /* 2. CANVAS FIX: Ensure it fills container without distorting */
@@ -13481,6 +13526,13 @@ body.reduced-motion.first-launch-active #phase-banner { transition: none; }
     pointer-events: none;
 }
 .achievement-toast.hidden { display: none; }
+#game-container:has(#screen-gameover.active) > .achievement-toast { display: none; }
+/* Combat Win already lists the exact Fragment total. Avoid placing its
+   duplicate animation behind an award on short or narrow screens. */
+#game-container:has(.achievement-toast:not(.hidden)) .victory-tally { visibility: hidden; }
+#game-container:has(#screen-reward.active, #screen-combat-win.active) .achievement-toast {
+    top: 12px;
+}
 .achievement-toast.active { transform: translateX(0); opacity: 1; }
 .achievement-toast .ach-toast-line {
     font-size: 0.62rem;
@@ -13896,6 +13948,13 @@ canvas + .game-icon { filter: none; }
     padding-top: 60px;
     padding-bottom: 70px;
 }
+/* The Drop Bay shell already reserves space for its header and footer.
+   Keep a safe inset without reducing the usable menu height by 130px. */
+#screen-start.dropbay {
+    padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+}
+#screen-start.dropbay .db-shell { padding-top: max(58px, 7cqh); }
+#screen-start.dropbay .db-orb-stage { flex: 1 1 90px; min-height: 48px; }
 
 /* Glitch/phase-in: clipped wipes + horizontal RGB-split flickers + final
    settle. Uses steps() timing so the glitch frames are crisp, not eased. */
@@ -15294,10 +15353,7 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
 #game-container:has(:is(#screen-rest.active, #screen-module-pick.active, #screen-event.active[data-event-risk])) > .hint-toast {
     visibility: hidden;
 }
-#game-container:has(.compact-notice.active:not(.exit)) > .hint-toast {
-    transform: translate(-50%, 40px);
-}
-#game-container:has(#relic-dropdown.active) > .hint-toast {
+#game-container:has(#relic-dropdown.active) :is(.hint-toast, .achievement-toast, #btn-inspect-enemy-move) {
     opacity: 0;
     visibility: hidden;
 }
@@ -15600,11 +15656,14 @@ body.high-contrast #custom-run-modal {
 }
 /* Top-bar / HUD pills: keep them readable as flat outlined chips
    instead of glowing translucent badges. */
-body.high-contrast .top-bar,
-body.high-contrast .control-bar,
-body.high-contrast .bottom-controls {
+body.high-contrast .top-bar .sector-turn-group,
+body.high-contrast .top-bar .btn-icon,
+body.high-contrast .bottom-controls .class-ability {
     background: #000 !important;
     border-color: #fff !important;
+}
+body.high-contrast .bottom-controls {
+    background: linear-gradient(to top, #000 0%, #000 calc(100% - 74px), transparent calc(100% - 74px)) !important;
 }
 /* Status-effect aura rings drawn in CSS (not the canvas-side ones)
    are softened in normal mode via opacity; high-contrast bumps them
@@ -15799,6 +15858,10 @@ body.reduced-motion.bloodstalker-critical::after {
 #screen-gameover > * {
     flex-shrink: 0 !important;
 }
+#screen-gameover > :is(.btn, .run-summary) {
+    align-self: center;
+    margin-inline: auto;
+}
 #screen-gameover::before {
     content: '';
     position: absolute;
@@ -15974,6 +16037,7 @@ body.perf-low      .go-cause.stutter { animation: none; }
 }
 .action-dialog [hidden] { display: none; }
 .first-launch-select-instructions { display: none; }
+body.select-and-apply .first-launch-action:has(+ .first-launch-select-instructions) { display: none; }
 body.select-and-apply .first-launch-select-instructions { display: block; }
 #dice-container .die:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 #run-share-dialog .btn {
@@ -16134,7 +16198,6 @@ body.perf-low      .share-trigger-pulse {
 }
 /* Retry button emphasised on death screen. */
 #screen-gameover #btn-retry-class {
-    order: -1;
     min-height: 56px;
     font-size: 1.05rem;
     background: rgba(0, 243, 255, 0.12);
@@ -19044,7 +19107,20 @@ body.reduced-motion.player-critical-hp::before {
 
 /* Separate controls, dice and class actions so every hand is touchable. */
 .bottom-controls {
-    padding: 68px 10px calc(96px + env(safe-area-inset-bottom, 0px)) !important;
+    padding: 74px 10px calc(96px + env(safe-area-inset-bottom, 0px)) !important;
+    pointer-events: none;
+}
+.bottom-controls :is(.die-slot, .reroll-wrapper, #btn-end-turn, #class-ability-widget) { pointer-events: auto; }
+.top-bar .sector-mech-pill {
+    padding-inline: 2px;
+    letter-spacing: .025em;
+    font-size: min(.62rem, 3.25cqw);
+    text-wrap: balance;
+}
+#btn-inspect-enemy-move {
+    max-width: 33%;
+    padding-inline: 4px;
+    font-size: min(var(--text-sm), 4.2cqw);
 }
 #dice-container {
     display: flex;
@@ -19061,10 +19137,25 @@ body.reduced-motion.player-critical-hp::before {
     position: relative;
     left: auto;
     bottom: auto;
-    flex: 0 0 clamp(44px, calc((100cqw - 52px) / 6), 56px);
-    width: clamp(44px, calc((100cqw - 52px) / 6), 56px) !important;
-    height: clamp(44px, calc((100cqw - 52px) / 6), 56px) !important;
+    --die-size: clamp(44px, calc((100cqw - 52px) / 6), 56px);
+    flex: 0 0 var(--die-size);
+    width: var(--die-size) !important;
+    height: var(--die-size) !important;
     transform: none;
+}
+#dice-container:has(.die-slot:nth-child(7)):not(:has(.die-slot:nth-child(8))) .die-slot {
+    --die-size: clamp(44px, calc((100cqw - 52px) / 7), 56px);
+}
+/* Split longer hands into balanced rows. The second row must leave each
+   ally and the central character visible above the dice. */
+#dice-container:has(.die-slot:nth-child(8)) {
+    max-width: min(100%, calc(5 * clamp(44px, (100cqw - 52px) / 6, 56px) + 23px));
+}
+#dice-container:has(.die-slot:nth-child(8)):not(:has(.die-slot:nth-child(9))) {
+    max-width: calc(4 * clamp(44px, (100cqw - 52px) / 6, 56px) + 18px);
+}
+@container gc (max-width: 359px) {
+    #dice-container:has(.die-slot:nth-child(7)):not(:has(.die-slot:nth-child(8))) { max-width: 194px; }
 }
 #dice-container .die-slot > .die {
     width: 100% !important;
@@ -19075,8 +19166,51 @@ body.reduced-motion.player-critical-hp::before {
 .bottom-controls .reroll-wrapper,
 .bottom-controls .control-bar #btn-end-turn {
     top: 6px !important;
+    margin: 0 !important;
     width: 56px !important;
     height: 56px !important;
+}
+body[data-hand="left"] .bottom-controls .reroll-wrapper { left: auto !important; right: 8px !important; }
+body[data-hand="left"] .bottom-controls .control-bar #btn-end-turn { right: auto !important; left: 8px !important; }
+/* A full-width lock caption overlapped adjacent dice and the row above. */
+#dice-container .die-slot:has(> .die.selected)::after {
+    content: '';
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    top: -4px;
+    left: 0;
+    transform: none;
+    animation: none;
+    background-position: center;
+    background-size: 12px;
+}
+/* Keep the same anchor until the hint is fully hidden. The enemy move
+   button and open class can disappear ahead of the fade. */
+#game-container:has(#hud:not(.hidden)) > .hint-toast {
+    top: 41%;
+    transform: translate(-50%, -50%);
+    transition-property: opacity;
+}
+#game-container:has(.boss-combat-status:not(:empty), #phase-banner.active:not(.compact-notice),
+    #boss-intro:not(.hidden), .dramatic-banner, #screen-combat-win.active) > .hint-toast,
+body:has(> .class-briefing-overlay) #game-container > .hint-toast {
+    visibility: hidden;
+}
+body.high-contrast .bottom-controls .control-bar #btn-end-turn:not(:disabled) {
+    background: #ffee00 !important;
+    color: #000 !important;
+}
+body.high-contrast #reroll-badge {
+    background: #fff;
+    color: #000;
+    box-shadow: none;
+    animation: none;
+}
+.boss-combat-status {
+    top: 41%;
+    transform: translate(-50%, -50%);
+    text-wrap: balance;
 }
 .class-ability {
     bottom: calc(8px + env(safe-area-inset-bottom, 0px));
@@ -19106,3 +19240,23 @@ body.reduced-motion.player-critical-hp::before {
 .cipher-intro-actions .btn { min-height: 44px; flex: 1 1 120px; }
 .intel-cipher-header { flex-wrap: wrap; gap: 8px; }
 #btn-cipher-practice { min-height: 44px; }
+.checkpoint-dialog {
+    box-sizing: border-box;
+    margin: auto;
+    width: min(90vw, 48dvh, 420px);
+    max-height: 88dvh;
+    padding: clamp(14px, 4vw, 24px);
+    overflow-y: auto;
+    border: 1px solid var(--neon-cyan, #00f3ff);
+    border-radius: 12px;
+    color: #fff;
+    background: #0a1120;
+    font: 500 calc(1rem * var(--text-scale-multiplier, 1))/1.45 var(--font-main);
+    text-align: center;
+    animation: checkpoint-in .18s ease-out;
+}
+.checkpoint-dialog::backdrop { background: rgb(2 5 14 / 78%); }
+.checkpoint-dialog h2 { color: #6dfaff; line-height: 1.25; font-size: 1.2em; margin: 0; }
+.checkpoint-dialog p { margin: 12px auto; }
+.checkpoint-dialog .btn { display: block; margin: 10px auto 0; min-height: 48px; width: 100%; white-space: normal; }
+@keyframes checkpoint-in { from { opacity: 0; } to { opacity: 1; } }

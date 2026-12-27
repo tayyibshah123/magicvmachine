@@ -369,7 +369,7 @@ export const ClassAbility = {
     peekPreDamageBonus(dieType) {
         if (!state) return 0;
         let bonus = 0;
-        if (classId === 'tactician' && state.pendingAttackBonus > 0 && dieType === 'ATTACK') {
+        if (classId === 'tactician' && state.pendingAttackBonus > 0 && (dieType === 'ATTACK' || dieType === 'TAC_ATTACK')) {
             bonus += state.pendingAttackBonus;
         }
         return bonus;
@@ -408,7 +408,7 @@ export const ClassAbility = {
     consumePreDamageBonus(dieType) {
         if (!state) return 0;
         let bonus = 0;
-        if (classId === 'tactician' && state.pendingAttackBonus > 0 && dieType === 'ATTACK') {
+        if (classId === 'tactician' && state.pendingAttackBonus > 0 && (dieType === 'ATTACK' || dieType === 'TAC_ATTACK')) {
             bonus += state.pendingAttackBonus;
             state.pendingAttackBonus = 0;
             ParticleSys.createFloatingText(Game.player.x, Game.player.y - 140, "TACTIC +" + CFG.tactician.attackBonus, "#00f3ff");
@@ -477,7 +477,8 @@ export const ClassAbility = {
     _activate(action, el) {
         const player = Game && Game.player;
         if (!state || !player || player.currentHp <= 0 || !Game.enemy || Game.enemy.currentHp <= 0
-            || Game.inputLocked || Game.qte?.active || Game._endTurnRunning || Game.paused || document.hidden) return;
+            || Game.inputLocked || Game.qte?.active || Game._endTurnRunning || Game.paused || document.hidden
+            || Game._rerollTimeout != null || Game._combatActionDepth > 0 || Game._isCombatHelpOpen?.()) return;
         const glyphAttack = classId === 'arcanist' && action === 'arc-tap'
             && !state.usedThisTurn && state.activeGlyph === 0;
         const tributeCost = this._tributeCost(action);
@@ -869,8 +870,13 @@ export const ClassAbility = {
         // the import promise so callers can chain off of it (e.g. to clear
         // _suppressBloomOnTap AFTER the new minion's constructor has fired
         // the minion_summoned event).
+        const player = Game.player;
+        const enemy = Game.enemy;
+        const generation = Game._combatGen;
+        const owner = state;
         return import('../entities/minion.js').then(mod => {
-            if (!Game.player) return;
+            if (state !== owner || Game.player !== player || Game.enemy !== enemy || generation !== Game._combatGen
+                || !player || player.currentHp <= 0 || !enemy || enemy.currentHp <= 0) return;
             // Honour maxMinions so the bloom-tap fallback path can't push a
             // 5th minion past the class cap (the MINION-die path already has
             // this guard; the fallback historically didn't).
@@ -1368,5 +1374,5 @@ export const ClassAbility = {
 };
 
 function isDamageDie(t) {
-    return t === 'ATTACK' || t === 'METEOR' || t === 'EARTHQUAKE';
+    return t === 'ATTACK' || t === 'ANH_ATTACK' || t === 'METEOR' || t === 'EARTHQUAKE';
 }

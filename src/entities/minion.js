@@ -78,12 +78,12 @@ class Minion extends Entity {
             this.currentHp += (5 * stacks);
         }
 
-        // Relic: Neural Link (+3 HP / +3 Dmg) - Initial application
-        // (Note: Dynamic addition in useDie handles new spawns, this handles init)
-        if(isPlayerSide && Game.player && Game.player.hasRelic('neural_link')) {
-            this.maxHp += 3;
-            this.currentHp += 3;
-            this.dmg += 3;
+        // Both initial allies and die summons come through this constructor.
+        if (isPlayerSide && Game.player?.hasRelic('neural_link')) {
+            const bonus = 3 * Game.stackCount('neural_link');
+            this.maxHp += bonus;
+            this.currentHp += bonus;
+            this.dmg += bonus;
         }
 
         // Module: PHALANX DRIVE — minion damage scales by the count of
@@ -124,7 +124,8 @@ class Minion extends Entity {
 
     getEffectiveDamage(baseVal = this.dmg) {
         const resonance = this.isPlayerSide ? 1 : Game._activeSectorMech?.minionDmgMult || 1;
-        return super.getEffectiveDamage(Math.floor(baseVal * resonance));
+        const marked = this._isHiveDrone && Game.enemy?._markedDrone === this && this.currentHp > 0;
+        return super.getEffectiveDamage(Math.floor((baseVal + (marked ? 3 : 0)) * resonance));
     }
 
     upgrade() {

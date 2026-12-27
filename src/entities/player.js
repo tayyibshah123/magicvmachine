@@ -100,7 +100,7 @@ class Player extends Entity {
         }
     }
     
-    addRelic(relic) {
+    addRelic(relic, announce = effect => effect()) {
         this.relics.push(relic);
         // v1.8.4 — invalidate Game.stackCount() Map cache. The cache
         // returns sums per relic id; any push/splice on the relic list
@@ -112,7 +112,7 @@ class Player extends Entity {
             const dupe = Object.assign({}, relic, { _dupeMarker: true });
             // Both pickups, their passive effects and synergy checks must
             // settle before the caller persists its selected reward.
-            this.addRelic(dupe);
+            this.addRelic(dupe, announce);
         }
         // Custom Run: Cursed Relics — picking a relic damages the player.
         // Fires once per real pickup (skip duplicated _dupeMarker entries so
@@ -147,13 +147,17 @@ class Player extends Entity {
             ParticleSys.createFloatingText(this.x, this.y - 100, "-5 MAX HP", "#ff0000");
         }
         Game.renderRelics();
-        Game.checkSynergies && Game.checkSynergies(relic);
+        // During construction Game.player can still be the previous run.
+        // Its inventory must never be credited for temporary starter rolls.
+        if (Game.player === this) Game.checkSynergies?.(relic, announce);
         // Achievement: first relic acquired
         if (typeof window !== 'undefined' && window.Achievements) {
-            window.Achievements.unlock('FIRST_RELIC');
-            if (this.relics && this.relics.length >= 10) window.Achievements.unlock('RELIC_10');
             const corruptedCount = (this.relics || []).filter(r => r.rarity === 'corrupted').length;
-            if (corruptedCount >= 3) window.Achievements.unlock('CORRUPTED_3');
+            announce(() => {
+                window.Achievements.unlock('FIRST_RELIC');
+                if (this.relics.length >= 10) window.Achievements.unlock('RELIC_10');
+                if (corruptedCount >= 3) window.Achievements.unlock('CORRUPTED_3');
+            });
         }
     }
     

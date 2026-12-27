@@ -879,7 +879,7 @@ const STAGED_ROOMS = [
         intents: [{ type: 'shield', val: 0, label: 'IDLE' }],
         diceFn: () => ['TAC_ATTACK'],
         sequence: [{
-            story: 'The cyan figure below is you. The lock above is your target.',
+            story: 'You’re the cyan figure. Aim at the lock above.',
             action: 'Drag the ATTACK die onto the lock.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack']
         }]
     },
@@ -889,11 +889,11 @@ const STAGED_ROOMS = [
         intents: [{ type: 'attack', val: 4, label: 'STRIKE 4' }],
         diceFn: () => ['TAC_DEFEND', 'TAC_ATTACK'],
         sequence: [
-            { story: 'The red 4 above the drone means it will attack for 4 when you end your turn.',
+            { story: 'The red 4 means the drone will hit you for 4.',
                 action: 'Drag DEFEND onto yourself for 5 Shield.', spot: 'die:defend', wait: 'die_used:defend' },
             { story: 'Shield is ready. The drone acts before you get fresh dice.',
                 action: 'Press END TURN.', spot: 'end_turn', wait: 'enemy_turn' },
-            { story: 'Unused dice were replaced. Defend and end the turn any time you need a new hand.',
+            { story: 'Each new turn gives you fresh dice.',
                 action: 'Use ATTACK on the drone.',
                 spot: 'die:attack', wait: 'enemy_dies', play: ['attack', 'defend'], freeTurn: true }
         ]
@@ -906,13 +906,13 @@ const STAGED_ROOMS = [
         sequence: [
             { story: 'A miss still hits. Perfect timing adds 60% damage.',
                 action: 'Tap at the inner ring.', spot: 'enemy', wait: 'tap' },
-            { story: 'You can practise without needing a Perfect result.',
+            { story: 'You can still hit if you miss the ring.',
                 action: 'Drag ATTACK onto the sentry, then try the timing tap.', spot: 'die:attack', wait: 'die_used:attack' },
             { story: 'The enemy attack will show a defensive ring after End Turn.',
                 action: 'Use DEFEND on yourself first.', spot: 'die:defend', wait: 'die_used:defend' },
-            { story: 'Defensive timing reduces damage. Perfect timing also counterattacks.',
+            { story: 'A timed block reduces damage. Perfect blocks also hit back.',
                 action: 'Press END TURN, then try tapping the defensive ring.', spot: 'end_turn', wait: 'enemy_turn' },
-            { story: 'A miss won’t stop the lesson. Defend and end the turn if you need fresh dice.', defenceFeedback: true,
+            { story: 'Defend and end your turn for fresh dice.', defenceFeedback: true,
                 action: 'Finish the sentry with ATTACK.',
                 wait: 'enemy_dies', play: ['attack', 'defend'], freeTurn: true }
         ]
@@ -923,9 +923,9 @@ const STAGED_ROOMS = [
         intents: [{ type: 'shield', val: 0, label: 'IDLE' }],
         diceFn: () => ['TAC_ATTACK', 'TAC_DEFEND'], rerollTypes: ['TAC_ATTACK'],
         sequence: [
-            { story: 'A tap keeps an unused die. Reroll changes the unused dice you have not kept.',
+            { story: 'Reroll changes only the unused dice you don’t keep.',
                 action: 'Tap ATTACK to keep it. Don’t drag it yet.', spot: 'die:attack', wait: 'die_selected:attack' },
-            { story: 'The kept ATTACK stays. This practice reroll will turn the other die into ATTACK.',
+            { story: 'ATTACK stays. This time, DEFEND will become ATTACK.',
                 action: 'Press REROLL on the left.', spot: 'reroll', wait: 'reroll' },
             { story: 'You now have two attacks. Kept dice can still be played.',
                 action: 'Drag both ATTACK dice onto the lock.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack'] }
@@ -938,12 +938,12 @@ const STAGED_ROOMS = [
         intents: [{ type: 'shield', val: 0, label: 'IDLE' }],
         diceFn: () => ['TAC_MANA', 'TAC_MANA', 'EARTHQUAKE'],
         sequence: [
-            { story: 'Mana pays for skills. This Earthquake costs 2 Mana. You currently have none.',
+            { story: 'Your SKILL costs 2 Mana. You have 0.',
                 action: 'Drag one MANA die onto yourself.', spot: 'die:mana', wait: 'die_used:mana' },
             { story: 'You gained 1 Mana. The skill needs 2.',
                 action: 'Use the second MANA die on yourself.', spot: 'die:mana', wait: 'die_used:mana' },
-            { story: 'You have enough Mana. Earthquake spends 2 and damages every enemy.',
-                action: 'Drag EARTHQUAKE onto the terminal.', spot: 'die:skill', wait: 'enemy_dies', play: ['earthquake'] }
+            { story: 'Earthquake spends 2 Mana to hit every enemy.',
+                action: 'Drag SKILL onto the terminal.', spot: 'die:skill', wait: 'enemy_dies', play: ['earthquake'] }
         ]
     },
     {
@@ -952,13 +952,13 @@ const STAGED_ROOMS = [
         intents: [{ type: 'attack', val: 3, label: 'STRIKE 3' }],
         diceFn: () => ['TAC_MINION', 'TAC_ATTACK', 'TAC_DEFEND'],
         sequence: [
-            { story: 'A Pawn fights automatically when you end your turn and can absorb enemy hits.',
-                action: 'Drag MINION into the play area beside you.', spot: 'die:minion', wait: 'die_used:minion' },
+            { story: 'Your Pawn attacks at turn end and can take hits for you.',
+                action: 'Drag MINION beside you.', spot: 'die:minion', wait: 'die_used:minion' },
             { story: 'Your Pawn is ready. You still control your own attack.',
                 action: 'Use ATTACK on the sentry.', spot: 'die:attack', wait: 'die_used:attack' },
             { story: 'Prepare for the enemy phase.',
                 action: 'Use DEFEND on yourself.', spot: 'die:defend', wait: 'die_used:defend' },
-            { story: 'Your Pawn attacks first. Its short timing prompt offers a bonus, and a miss keeps its base damage.',
+            { story: 'Your Pawn attacks first. Time a tap for extra damage.',
                 action: 'Press END TURN and watch your ally act.', spot: 'end_turn', wait: 'enemy_turn' },
             { story: 'Summon another Pawn if yours falls. Defend before ending your turn.',
                 action: 'Finish the sentry.',
@@ -984,7 +984,8 @@ export const Breakout = {
         return !this.isStaged() || !!this._room?.features?.includes(feature);
     },
     _inputBeat() {
-        return this._advancing || this._lessonActionPending ? null : this._room?.sequence[this._beatIdx];
+        return this._advancing || this._lessonActionPending || this._game?._saveProblem
+            ? null : this._room?.sequence[this._beatIdx];
     },
     canSelectDie(die) {
         if (!this.isStaged()) return true;
@@ -1177,7 +1178,13 @@ export const Breakout = {
         }
         if (this._staged) {
             if (typeof room.startMana === 'number') game.player.mana = room.startMana;
-            this._reportProgress(this.getProgress());
+            if (!this._reportProgress(this.getProgress())) {
+                const gen = game._combatGen;
+                game._afterSaveRetry(() => {
+                    if (this.isStaged() && game._combatGen === gen && this._room === room) this._runBeat(0);
+                });
+                return;
+            }
         }
 
         // Run the first beat AFTER the combat is built so spotlights
@@ -1365,7 +1372,7 @@ export const Breakout = {
         switch (this._lastDefenceOutcome) {
             case 'perfect': return 'Perfect defensive timing.';
             case 'good': return 'Good defensive timing.';
-            case 'miss': return 'The timing missed. You can try again on the next attack.';
+            case 'miss': return 'The timing missed. Try again next time.';
             default: return 'The enemy phase is complete.';
         }
     },
@@ -1565,8 +1572,18 @@ export const Breakout = {
     _reportProgress(progress) {
         const previous = this._reportedProgress;
         if (previous?.roomIndex === progress.roomIndex && previous.roomId === progress.roomId
-            && !!previous.complete === !!progress.complete) return;
-        if (this._onProgress?.(progress) !== false) this._reportedProgress = progress;
+            && !!previous.complete === !!progress.complete) return true;
+        const game = this._game;
+        if (game._saveProblem) return false;
+        if (this._onProgress?.(progress) === false) {
+            const gen = game._combatGen;
+            return game._saveFailure(() => {
+                if (!this.isStaged() || this._game !== game || game._combatGen !== gen) return false;
+                return this._reportProgress(progress);
+            });
+        }
+        this._reportedProgress = progress;
+        return true;
     },
 
     checkpointWin() {
@@ -1574,7 +1591,7 @@ export const Breakout = {
         const next = STAGED_ROOMS[this._roomIdx + 1];
         const progress = next ? { v: 1, roomIndex: this._roomIdx + 1, roomId: next.id }
             : { ...this.getProgress(), complete: true };
-        this._reportProgress(progress);
+        return this._reportProgress(progress);
     },
 
     /* Called after the player kills the room's scripted enemy. Advances
@@ -1595,13 +1612,26 @@ export const Breakout = {
         this._setSpotlight(null);
         const game = this._game;
         if (this._staged) {
-            this.checkpointWin();
-            this._roomIdx++;
-            game.setTimer(() => {
-                if (!this.isStaged()) return;
-                this._advancing = false;
-                this._enterRoom();
-            }, 300);
+            // The kill may already have attempted the write before its VFX.
+            // Both the save and the presentation must finish before moving on.
+            const gen = game._combatGen;
+            const current = () => this.isStaged() && this._game === game && game._combatGen === gen;
+            const advance = () => {
+                if (!current()) return;
+                // A lifecycle save may have failed just before the killing
+                // blow. Its retry alone does not save the next lesson.
+                if (!this.checkpointWin()) {
+                    game._afterSaveRetry(advance);
+                    return;
+                }
+                this._roomIdx++;
+                game.setTimer(() => {
+                    if (!current()) return;
+                    this._advancing = false;
+                    this._enterRoom();
+                }, 300);
+            };
+            advance();
             return;
         }
         const room = roomFor(this._roomIdx, game && game.player && game.player.classId);

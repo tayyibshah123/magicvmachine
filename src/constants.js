@@ -327,7 +327,7 @@ const PLAYER_CLASSES = [
     },
     {
         id: 'sentinel', name: 'Sentinel', icon: ICONS.classSentinel, color: '#ffffff',
-        desc: 'Starts combat with 10 shield.\nCounter: 4 damage back when your shield breaks.\nAegis Plates bank shield gain into a guaranteed nullify.\nMinion: Guardian. +10 shield on spawn.',
+        desc: 'Gain 10 Shield at the start of each turn.\nCounter: 4 damage back when your shield breaks.\nAegis Plates bank shield gain into a guaranteed nullify.\nMinion: Guardian. +10 shield on spawn.',
         traits: { startShield: 10, shieldCounter: 4, minionName: "Guardian", minionTrait: "Spawn: +10 Shield." },
         classDice: { attack: 'SEN_ATTACK', defend: 'SEN_DEFEND', mana: 'SEN_MANA', minion: 'SEN_MINION' }
     },
@@ -354,7 +354,7 @@ const REFLECT_DAMAGE = { elite: 0.5, mirror: 0.4 };
 
 const DICE_TYPES = {
     // ─── TACTICIAN ───
-    TAC_ATTACK: { name: "Tactical Strike",  icon: ICONS.tacAttack, color: '#00f3ff', desc: 'Deal 5 DMG. If enemy intends attack, +1 Reroll.', cost: 0, target: 'enemy', classId: 'tactician', slot: 'attack' },
+    TAC_ATTACK: { name: "Tactical Strike",  icon: ICONS.tacAttack, color: '#00f3ff', desc: 'Deal 5 DMG. Gain 1 Reroll if the enemy plans a direct attack.', cost: 0, target: 'enemy', classId: 'tactician', slot: 'attack' },
     TAC_DEFEND: { name: "Field Barrier",    icon: ICONS.tacDefend, color: '#00d4e6', desc: 'Gain 5 Shield. +1 Reroll.', cost: 0, target: 'self', classId: 'tactician', slot: 'defend' },
     TAC_MANA:   { name: "Battle Intel",     icon: ICONS.tacMana,   color: '#00b8cc', desc: '+1 Mana. Enemy takes +1 DMG this turn.', cost: 0, target: 'self', classId: 'tactician', slot: 'mana' },
     TAC_MINION: { name: "Deploy Pawn",      icon: ICONS.tacMinion, color: '#00f3ff', desc: 'Deploy Pawn.', cost: 0, target: 'any', classId: 'tactician', slot: 'minion' },
@@ -439,7 +439,7 @@ const META_UPGRADES = [
     { id: 'cls_arcanist',     name: "Conduit Reservoir", desc: "Arcanist: Flux Regen ticks 2 Mana per turn (was 1).",  cost: 8, icon: ICONS.classArcanist,     appliesToClass: 'arcanist' },
     { id: 'cls_bloodstalker', name: "Sanguine Primer",   desc: "Blood Stalker: each Blood Tier grants +2 lifesteal (was +1).", cost: 8, icon: ICONS.classBloodstalker, appliesToClass: 'bloodstalker' },
     { id: 'cls_annihilator',  name: "Overcore Tuning",   desc: "Annihilator: outgoing damage multiplier 1.7× (was 1.5×).",     cost: 8, icon: ICONS.classAnnihilator,  appliesToClass: 'annihilator' },
-    { id: 'cls_sentinel',     name: "Aegis Surplus",     desc: "Sentinel: combat-start shield 18 (was 10).",           cost: 8, icon: ICONS.classSentinel,     appliesToClass: 'sentinel' },
+    { id: 'cls_sentinel',     name: "Aegis Surplus",     desc: "Gain 18 Shield each turn instead of 10.",            cost: 8, icon: ICONS.classSentinel,     appliesToClass: 'sentinel' },
     { id: 'cls_summoner',     name: "Verdant Awakening", desc: "Summoner: starting Spirits scale to +60% stats (was +40%).",   cost: 8, icon: ICONS.classSummoner,     appliesToClass: 'summoner' }
 ];
 
@@ -449,7 +449,7 @@ const UPGRADES_POOL = [
     { id: 'repair',          name: "Field Repair",    desc: "Heal 30% Max HP (Instant).",                                                         icon: ICONS.intentHeal,   instant: true, rarity: 'common' },
     { id: 'titan_module',    name: "Titan Module",    desc: "+25% Damage Output.",                                                                icon: ICONS.relicTitan, rarity: 'epic' },
     { id: 'hull_plating',    name: "Hull Plating",    desc: "+10 Max HP.",                                                                        icon: ICONS.relicHull,    instant: true, rarity: 'rare' },
-    { id: 'minion_core',     name: "Minion Core",     desc: 'Start combat with 1 Wisp and 5 Shield on that Wisp.',                               icon: ICONS.minion, rarity: 'epic' },
+    { id: 'minion_core',     name: "Minion Core",     desc: 'Start combat with 1 extra ally with 5 Shield, or give the Shield to an ally if full.',                               icon: ICONS.minion, rarity: 'epic' },
     { id: 'spike_armor',     name: "Double Edge",     desc: "Reflect 30% of damage taken back to enemy.",                                         icon: ICONS.relicDoubleEdge, rarity: 'rare' },
     { id: 'crit_lens',       name: "Crit Lens",       desc: "15% chance to deal Double Damage.",                                                  icon: ICONS.relicCrit, rarity: 'rare' },
     { id: 'loot_bot',        name: "Loot Bot",        desc: "+20% Fragment gain.",                                                                icon: ICONS.relicLoot, rarity: 'common' },
@@ -473,7 +473,7 @@ const UPGRADES_POOL = [
     { id: 'neural_link',     name: "Neural Link",     desc: "Minions gain +3 HP and +3 DMG.",                                                     icon: ICONS.constrict, classLocked: 'summoner', rarity: 'epic' },
     { id: 'recycle_bin',     name: "Recycle Bin",     desc: "Gaining Mana heals 1 HP (Max 5/turn).",                                              icon: ICONS.metaRecycler, rarity: 'epic' },
     { id: 'firewall',        name: "Firewall",        desc: `On ${FIREWALL.threshold}+ unblocked damage, prevent ${FIREWALL.baseReduction} and gain ${FIREWALL.baseReduction} Shield. Once per combat.`, icon: ICONS.defend, rarity: 'epic' },
-    { id: 'thorn_mail',      name: "Thorn Mail",      desc: "Gain 2 Block whenever you deal damage.",                                             icon: ICONS.thorns, rarity: 'epic' },
+    { id: 'thorn_mail',      name: "Thorn Mail",      desc: "Gain 2 Shield for each Attack die you play.",                                             icon: ICONS.thorns, rarity: 'epic' },
     { id: 'data_miner',      name: "Data Miner",      desc: "Gain 20 Fragments if you end combat with full HP.",                                  icon: ICONS.relicMiner, rarity: 'common' },
     { id: 'med_dispenser',   name: "Med Dispenser",   desc: "Heal 3 HP whenever you defeat an enemy.",                                            icon: ICONS.relicStim, rarity: 'rare' },
     { id: 'coolant_loop',    name: "Coolant Loop",    desc: "When your Shield breaks, heal 2 HP.",                                                icon: ICONS.relicCoolant, rarity: 'common' },
@@ -492,7 +492,7 @@ const UPGRADES_POOL = [
     { id: 'dusk_protocol',   name: "Dusk Protocol",   desc: "After turn 5, deal +10% damage per turn beyond.",                                    icon: ICONS.annDuskProtocol, classLocked: 'annihilator', rarity: 'rare' },
     { id: 'dawn_protocol',   name: "Dawn Protocol",   desc: "First attack of each combat deals +100% damage.",                                    icon: ICONS.annDawnProtocol, classLocked: 'annihilator', rarity: 'epic' },
     { id: 'reflection_glass',name: "Reflection Glass",desc: "When Hologram dodges an attack, deal 8 DMG to the attacker.",                                     icon: ICONS.relicHologram, rarity: 'common' },
-    { id: 'venom_edge',      name: "Venom Edge",      desc: "Attacks apply 1 stack of Poison (2 DMG/turn for 3 turns).",                          icon: ICONS.attack, rarity: 'epic' },
+    { id: 'venom_edge',      name: "Venom Edge",      desc: "Attack dice apply Poison for 2 damage per turn for 3 turns.",                          icon: ICONS.attack, rarity: 'epic' },
     { id: 'kinetic_battery', name: "Kinetic Battery", desc: "Every 5 shields gained grants +1 Reroll.",                                           icon: ICONS.metaReroll, rarity: 'legendary' },
     { id: 'salvage_arm',     name: "Salvage Arm",     desc: "Elite kills drop +15 Fragments.",                                                    icon: ICONS.relicLoot, rarity: 'common' },
     { id: 'ghost_cache',     name: "Ghost Cache",     desc: "Once per run, auto-revive a dead minion with 1 HP.",                                 icon: ICONS.relicSecondLife, rarity: 'common' },
@@ -524,7 +524,7 @@ const UPGRADES_POOL = [
     { id: 'pressure_valve',  name: "Pressure Valve",  desc: "End of turn: each unspent Mana deals 4 damage to a random enemy.",                   icon: ICONS.overcharge, rarity: 'legendary' },
     { id: 'overcharge_vent', name: "Overcharge Vent", desc: "Every 5 Mana spent in a combat: +2 damage until combat ends (perm).",                icon: ICONS.relicBattery, rarity: 'rare' },
     { id: 'phalanx_drive',   name: "Phalanx Drive",   desc: "Minions: +1 damage per other minion-affecting Module owned.",                        icon: ICONS.constrict, rarity: 'epic' },
-    { id: 'echo_round',      name: "Echo Round",      desc: "Every 3rd attack also hits a random enemy for 50% damage.",                          icon: ICONS.attack, rarity: 'rare' },
+    { id: 'echo_round',      name: "Echo Round",      desc: "Every third Attack die in a turn hits another random enemy for half damage.",                          icon: ICONS.attack, rarity: 'rare' },
     { id: 'tidal_recycler',  name: "Tidal Recycler",  desc: "When Shield > Max HP/2 at turn start, gain +1 Mana.",                                icon: ICONS.relicShieldGen, rarity: 'common' },
     { id: 'munitions_belt',  name: "Munitions Belt",  desc: "Skill dice (Meteor, Earthquake, etc.) gain +25% effect.",                            icon: ICONS.classAnnihilator, classLocked: 'annihilator', rarity: 'rare' },
     { id: 'tacticians_eye',  name: "Tactician's Eye", desc: "Each die rolled with matching slot (2+ same): +2 to its effect.",                    icon: ICONS.classTactician,   classLocked: 'tactician', rarity: 'epic' },
@@ -540,7 +540,7 @@ const UPGRADES_POOL = [
     { id: 'vermilion_hunger',name: "Vermilion Hunger",desc: "Each kill grants +1 extra Blood Tier.",                                              icon: ICONS.bldMana,                      classLocked: 'bloodstalker', rarity: 'epic' },
     { id: 'predators_mark',  name: "Predator's Mark", desc: "Killing a Bleeding enemy heals 5 HP and grants +1 Reroll.",                          icon: ICONS.bldDefend,                    classLocked: 'bloodstalker', rarity: 'rare' },
     // Arcanist (mana). hex_fragment + echo_chamber + flux_overload = 3.
-    { id: 'flux_overload',   name: "Flux Overload",   desc: "Flux Regen grants +1 extra Mana per turn.",                                          icon: ICONS.arcFluxOverload,               classLocked: 'arcanist', rarity: 'epic' },
+    { id: 'flux_overload',   name: "Flux Overload",   desc: "Flux Regen and the Mana cap each increase by 1.",                                          icon: ICONS.arcFluxOverload,               classLocked: 'arcanist', rarity: 'epic' },
 
     // --- Sector 0 Breakout reward — Cellkey Shard ---
     // Awarded once, on completion of the Cage Guardian fight in the
@@ -552,25 +552,25 @@ const UPGRADES_POOL = [
 
 const CORRUPTED_RELICS = [
     { id: 'c_blood_pact',    name: "Blood Pact",    desc: "Deal +50% DMG, but take 2 DMG at start of turn.",                                       icon: ICONS.corBlood,    rarity: 'corrupted' },
-    { id: 'c_unstable_core', name: "Unstable Core", desc: "+2 Base Mana, but 25% chance to lose turn when casting skills.",                        icon: ICONS.corUnstable, rarity: 'corrupted' },
-    { id: 'c_void_shell',    name: "Void Shell",    desc: "Start each combat with 40 Shield. Shield plays are disabled.",                          icon: ICONS.corVoid,     rarity: 'corrupted' },
+    { id: 'c_unstable_core', name: "Unstable Core", desc: "+2 Base Mana. Skills have a 25% chance to fail. You still spend the die and its Mana cost.", icon: ICONS.corUnstable, rarity: 'corrupted' },
+    { id: 'c_void_shell',    name: "Void Shell",    desc: "Start each combat with 40 Shield. You cannot gain more Shield from dice or modules.", icon: ICONS.corVoid,     rarity: 'corrupted' },
     { id: 'c_glitch_blade',  name: "Glitch Blade",  desc: "Attacks deal random DMG (1 to 3x Base).",                                               icon: ICONS.corGlitch,   rarity: 'corrupted' },
-    { id: 'c_entropy',       name: "Entropy",       desc: "Enemies start with -20% HP, but deal +50% DMG.",                                        icon: ICONS.corEntropy,  rarity: 'corrupted' },
-    { id: 'c_quantum_core',  name: "Quantum Core",  desc: "Every 3rd Attack is a guaranteed CRIT. -15 Max HP.",                                    icon: ICONS.corQuantum,  rarity: 'corrupted', minAscension: 2 },
+    { id: 'c_entropy',       name: "Entropy",       desc: "The main enemy starts with 20% less HP. Enemy attacks deal 50% more damage to you.", icon: ICONS.corEntropy,  rarity: 'corrupted' },
+    { id: 'c_quantum_core',  name: "Quantum Core",  desc: "Every third Attack die in a turn deals 50% more damage. Lose 15 Max HP.", icon: ICONS.corQuantum,  rarity: 'corrupted', minAscension: 2 },
     { id: 'c_overclock',     name: "Overclock",     desc: "+2 Base Mana. Take 3 DMG at the start of every turn.",                                  icon: ICONS.corOverclock,rarity: 'corrupted', minAscension: 3 },
     { id: 'c_paradox',       name: "Paradox Loop",  desc: "First die each turn costs 0 Mana. All others cost +1.",                                 icon: ICONS.corParadox,  rarity: 'corrupted', minAscension: 4 },
 
     // --- V1.1 corrupted expansion ---
     { id: 'c_fracture',      name: "Fracture",      desc: "Rerolls cost 2 HP instead of a reroll token. Rerolls never deplete.",                  icon: ICONS.corUnstable, rarity: 'corrupted' },
-    { id: 'c_void_siphon',   name: "Void Siphon",   desc: "Killing an enemy grants +1 Max Mana. Max HP -5 on pickup.",                             icon: ICONS.corVoid,     rarity: 'corrupted', minAscension: 1 },
+    { id: 'c_void_siphon',   name: "Void Siphon",   desc: "Gain 1 Base Mana after combat. Each pickup costs 5 Max HP.", icon: ICONS.corVoid,     rarity: 'corrupted', minAscension: 1 },
     { id: 'c_mirror_shard',  name: "Mirror Shard",  desc: "50% of damage taken is also dealt to a random enemy.",                                 icon: ICONS.corGlitch,   rarity: 'corrupted' },
     { id: 'c_pyre',          name: "Pyre",          desc: "Attacks deal +30% DMG but you take +1 DMG per attack made.",                           icon: ICONS.corBlood,    rarity: 'corrupted' },
 
     // ── Corrupted expansion (round 2)
-    { id: 'c_amputation',  name: "Amputation",  desc: "Lose 1 die slot. Remaining dice deal +50% effect.",                                          icon: ICONS.corBlood,    rarity: 'corrupted', minAscension: 2 },
-    { id: 'c_oracle',      name: "Oracle's Tax", desc: "See enemy intents 2 turns ahead. Pay HP equal to current sector at combat start.",          icon: ICONS.corVoid,     rarity: 'corrupted', minAscension: 1 },
-    { id: 'c_thanatos',    name: "Thanatos",    desc: "Killing an enemy stuns you for 1 turn. Kills grant +2 Mana, +20 Frags.",                    icon: ICONS.corQuantum,  rarity: 'corrupted', minAscension: 3 },
-    { id: 'c_inferno',     name: "Inferno",     desc: "All attacks deal +5 flat damage. You ignite for 5 DMG/turn (resets each combat).",          icon: ICONS.corBlood,    rarity: 'corrupted' }
+    { id: 'c_amputation',  name: "Amputation",  desc: "Roll 1 fewer die each turn (minimum 3). Attack dice deal 50% more damage.",                                          icon: ICONS.corBlood,    rarity: 'corrupted', minAscension: 2 },
+    { id: 'c_oracle',      name: "Oracle's Tax", desc: "Pay HP equal to the sector at combat start. Apply Weak to the main enemy for 2 turns unless immune.",          icon: ICONS.corVoid,     rarity: 'corrupted', minAscension: 1 },
+    { id: 'c_thanatos',    name: "Thanatos",    desc: "Kills by you or your allies grant 2 Mana and 20 Fragments. Killing any enemy minions costs 1 die next turn (minimum 3).",                    icon: ICONS.corQuantum,  rarity: 'corrupted', minAscension: 3 },
+    { id: 'c_inferno',     name: "Inferno",     desc: "Attack dice deal 5 extra damage. Lose 5 HP through Shield at each turn start.",          icon: ICONS.corBlood,    rarity: 'corrupted' }
 ];
 
 // SPARKS_UPGRADES — persistent meta unlocks bought with Sparks. Unlike
@@ -598,7 +598,7 @@ const SYNERGIES = [
     // ── New build clusters surfacing the expanded module pool. Each
     // bundles 3-4 ids that pay off as a coherent identity. The detect-
     // and-banner path in game.js already iterates this array.
-    { id: 'skill_caster',  name: "SKILL CASTER",   ids: ['hex_fragment', 'echo_chamber', 'munitions_belt', 'overcharge_vent'], desc: "Skills are your weapon." },
+    { id: 'skill_caster',  name: "SKILL CASTER",   ids: ['hex_fragment', 'echo_chamber', 'flux_overload', 'overcharge_vent'], desc: "Skills are your weapon." },
     { id: 'dot_stalker',   name: "DOT STALKER",    ids: ['venom_edge', 'kindling', 'siphon_blade', 'last_stand'],              desc: "Bleed them dry." },
     { id: 'shield_engine', name: "SHIELD ENGINE",  ids: ['iron_vault', 'tidal_recycler', 'iron_lung', 'kinetic_battery'],      desc: "The wall pays you back." }
 ];
@@ -618,8 +618,8 @@ const MODULE_FUSIONS = [
         id: 'fusion_voltaic_bulwark',
         ids: ['kinetic_battery', 'iron_lung'],
         name: "Voltaic Bulwark",
-        desc: "First Defend each turn: +8 Shield AND +2 Rerolls. Every 5 Shield gained still rolls Kinetic.",
-        netGain: "Adds the +2 reroll trigger on top of every defend, plus your Kinetic shield-rolls keep going.",
+        desc: "First Defend each turn grants 8 extra Shield and 2 rerolls. Every 5 Shield gained grants another reroll.",
+        netGain: "Gain 3 more Shield on the first Defend each turn and 2 extra rerolls. Keep the Kinetic Battery bonus.",
         icon: '⚡',
         rarity: 'red'
     },
@@ -627,8 +627,8 @@ const MODULE_FUSIONS = [
         id: 'fusion_toxic_coil',
         ids: ['static_field', 'venom_edge'],
         name: "Toxic Coil",
-        desc: "Static Field strikes apply 2 stacks of Poison. Attacks also chain a 5 DMG static spark to a random other enemy.",
-        netGain: "Doubles your poison output and chains every attack to a second target. Synergy you cannot get from the parts alone.",
+        desc: "Turn start hits a random enemy for 18 and applies Poison for 4 damage per turn for 3 turns. Attack dice arc 5 damage to another enemy.",
+        netGain: "The opening strike applies stronger Poison. Each Attack die now hits a second enemy if one is alive.",
         icon: '☣',
         rarity: 'red'
     },
@@ -636,8 +636,8 @@ const MODULE_FUSIONS = [
         id: 'fusion_phoenix_protocol',
         ids: ['second_life', 'emergency_kit'],
         name: "Phoenix Protocol",
-        desc: "Revive at 100% HP and clear all debuffs. Emergency Kit charges restored on revive.",
-        netGain: "Full-HP revive, debuff wipe, and your kit gets a fresh charge. The two parts cannot do this alone.",
+        desc: "Revive once at full HP, clear all effects and gain 1 Emergency Kit.",
+        netGain: "Revive at full HP with a fresh Emergency Kit.",
         icon: '🜂',
         rarity: 'red'
     },
@@ -645,8 +645,8 @@ const MODULE_FUSIONS = [
         id: 'fusion_tesla_lens',
         ids: ['static_capacitor', 'crit_lens'],
         name: "Tesla Lens",
-        desc: "Static Capacitor zaps for 25 DMG and counts as a guaranteed Crit. Crit Lens chance +10%.",
-        netGain: "Capacitor zap is now 25 DMG (up from 10) and always crits. Lens crit chance still climbs.",
+        desc: "Start a turn with 3 or more Mana to zap a random enemy for 25 damage. Attack dice have a 25% chance to deal double damage.",
+        netGain: "Zap damage rises from 10 to 25. The chance of double damage rises from 15% to 25%.",
         icon: '✦',
         rarity: 'red'
     },
@@ -654,8 +654,8 @@ const MODULE_FUSIONS = [
         id: 'fusion_reflective_plating',
         ids: ['shield_gen', 'spike_armor'],
         name: "Reflective Plating",
-        desc: "Shield Gen is +8/turn (was 5) and refunds 30% reflected damage as DPS to a random enemy.",
-        netGain: "Shield tick is +3/turn higher and your thorns finally hit something useful.",
+        desc: "Gain 8 Shield each turn. Reflect 30% of damage taken and deal 30% of that amount to another enemy.",
+        netGain: "Gain 3 more Shield per turn. Reflected damage can hit another enemy.",
         icon: '◈',
         rarity: 'red'
     },
@@ -663,8 +663,8 @@ const MODULE_FUSIONS = [
         id: 'fusion_flux_cycler',
         ids: ['mana_syphon', 'recycle_bin'],
         name: "Flux Cycler",
-        desc: "+2 Mana at start of turn. Each Mana gained heals 2 HP (max 8/turn).",
-        netGain: "Mana income matches your two stacks AND every gain heals you. The combo is the upgrade.",
+        desc: "Gain 2 Mana at turn start. Each point of Mana gained heals 2 HP, up to 8 HP per turn.",
+        netGain: "Gain one more Mana at turn start and heal up to 8 HP each turn.",
         icon: '⟁',
         rarity: 'red'
     },
@@ -702,8 +702,8 @@ const MODULE_FUSIONS = [
         id: 'fusion_bramble_cycle',
         ids: ['thorn_mail', 'coolant_loop'],
         name: "Bramble Cycle",
-        desc: "Gain 4 Block on every damage you deal. Heal 5 HP whenever your shield breaks.",
-        netGain: "Damage now feeds shield. Shield breaks now heal. Loop your defence into your offence.",
+        desc: "Gain 4 Shield for each Attack die played. Heal 5 HP when your Shield breaks.",
+        netGain: "Attack dice grant twice as much Shield. Shield breaks heal 5 HP instead of 2.",
         icon: '✺',
         rarity: 'red'
     },
@@ -711,8 +711,8 @@ const MODULE_FUSIONS = [
         id: 'fusion_wisp_engine',
         ids: ['minion_core', 'wisp_hp'],
         name: "Wisp Engine",
-        desc: "Start combat with 2 Wisps at +10 HP each AND 5 starting Shield.",
-        netGain: "Two Wisps instead of one, each tougher, plus 5 shield on you for the opener.",
+        desc: "Start with up to 2 extra allies, each with 10 bonus HP and 5 Shield, within the ally limit. At capacity, existing allies gain the bonuses.",
+        netGain: "Both new allies start with 10 extra HP and 5 Shield.",
         icon: '✧',
         rarity: 'red'
     },
@@ -720,8 +720,8 @@ const MODULE_FUSIONS = [
         id: 'fusion_wounded_beast',
         ids: ['last_stand', 'retaliator'],
         name: "Wounded Beast",
-        desc: "Below 33% HP: +30% damage, +1 Reroll/turn, AND every reflect deals 3× damage.",
-        netGain: "Three effects fire at once below 33% HP. The parts only ever gave you one or the other.",
+        desc: "Start a turn at a third HP or less for 30% more Attack damage and 1 extra reroll. Hits of 10 or more damage trigger a 30 damage counter that turn.",
+        netGain: "At low HP, counter hits of 10 instead of 20 and strike back for 30 instead of 10.",
         icon: '⚔',
         rarity: 'red'
     }
@@ -761,50 +761,50 @@ const SIGNATURE_DICE = {
     ],
     sentinel: [
         { key: 'SIG_SENT_1', name: 'Bash',        icon: ICONS.classSentinel, color: '#ffffff', desc: 'Gain 10 Shield. Deal 4 DMG.\n[QTE]: Perfect +60% damage', cost: 0, target: 'enemy' },
-        { key: 'SIG_SENT_2', name: 'Slam',        icon: ICONS.classSentinel, color: '#ffffff', desc: 'Gain 15 Shield. Deal 8 DMG. Taunt.\n[QTE]: Perfect +60% damage', cost: 0, target: 'enemy' },
-        { key: 'SIG_SENT_3', name: 'Aegis Break', icon: ICONS.classSentinel, color: '#ffffff', desc: 'Gain 22 Shield. Deal 14 DMG. Taunt + Thorns.\n[QTE]: Perfect +60% damage', cost: 0, target: 'enemy' }
+        { key: 'SIG_SENT_2', name: 'Slam',        icon: ICONS.classSentinel, color: '#ffffff', desc: 'Gain 15 Shield. Deal 8 DMG. Taunt direct attacks aimed at allies this turn.\n[QTE]: Perfect +60% damage', cost: 0, target: 'enemy' },
+        { key: 'SIG_SENT_3', name: 'Aegis Break', icon: ICONS.classSentinel, color: '#ffffff', desc: 'Gain 22 Shield. Deal 14 DMG. Taunt direct attacks aimed at allies and gain 3 Thorns this turn.\n[QTE]: Perfect +60% damage', cost: 0, target: 'enemy' }
     ],
     summoner: [
         { key: 'SIG_SUM_1', name: 'Call',        icon: ICONS.classSummoner, color: '#00ff99', desc: 'Summon a Spirit. Deal 4 DMG.\n[QTE]: Perfect +60% damage', cost: 0, target: 'enemy' },
         { key: 'SIG_SUM_2', name: 'Rouse',       icon: ICONS.classSummoner, color: '#00ff99', desc: 'Summon a Spirit. Deal 8 DMG. Heal Minions 3 HP.\n[QTE]: Perfect +60% damage', cost: 0, target: 'enemy' },
-        { key: 'SIG_SUM_3', name: 'Primal Roar', icon: ICONS.classSummoner, color: '#00ff99', desc: 'Summon 2 Spirits. Deal 12 DMG. Minions: +3 DMG this turn.\n[QTE]: Perfect +60% damage', cost: 0, target: 'enemy' }
+        { key: 'SIG_SUM_3', name: 'Primal Roar', icon: ICONS.classSummoner, color: '#00ff99', desc: 'Summon 2 Spirits. Deal 12 DMG. Heal minions 3 HP and give them +3 DMG this fight.\n[QTE]: Perfect +60% damage', cost: 0, target: 'enemy' }
     ]
 };
 
 const DICE_UPGRADES = {
     // ─── TACTICIAN ───
-    TAC_ATTACK: { name: "Precision Strike",   rarity: 'epic', desc: "Deal 8 DMG. If enemy intends attack, +1 Reroll + 3 Shield.", cost: 190, icon: ICONS.tacAttack },
+    TAC_ATTACK: { name: "Precision Strike",   rarity: 'epic', desc: "Deal 8 DMG. Gain 1 Reroll and 3 Shield if the enemy plans a direct attack.", cost: 190, icon: ICONS.tacAttack },
     TAC_DEFEND: { name: "Holo Barrier",       rarity: 'epic', desc: "Gain 10 Shield. +5 Shield to minions. +2 Rerolls.", cost: 175, icon: ICONS.tacDefend },
-    TAC_MANA:   { name: "Battle Analysis",    rarity: 'rare', desc: "+2 Mana. Enemy takes +2 DMG this turn.", cost: 200, icon: ICONS.tacMana },
+    TAC_MANA:   { name: "Battle Analysis",    rarity: 'rare', desc: "+2 Mana. Heal 1 HP. Enemy takes +2 attack DMG this turn.", cost: 200, icon: ICONS.tacMana },
     TAC_MINION: { name: "Elite Pawn",         rarity: 'epic', desc: "Deploy L2 Pawn (+5 Block, +5 DMG).", cost: 200, icon: ICONS.tacMinion },
 
     // ─── ARCANIST ───
-    ARC_ATTACK: { name: "Arcane Barrage",     rarity: 'epic', desc: "Deal 6 DMG + 2 per Mana held. Apply Weak.", cost: 190, icon: ICONS.arcAttack },
+    ARC_ATTACK: { name: "Arcane Barrage",     rarity: 'epic', desc: "Deal 6 DMG + 2 per Mana held (max +10). Apply Weak for 1 turn.", cost: 190, icon: ICONS.arcAttack },
     ARC_DEFEND: { name: "Prismatic Ward",     rarity: 'rare', desc: "Shield = 5 + current Mana. +1 Mana.", cost: 175, icon: ICONS.arcDefend },
-    ARC_MANA:   { name: "Resonance",          rarity: 'rare', desc: "+2 Mana. +3 if you have 3+ Mana.", cost: 200, icon: ICONS.arcMana },
+    ARC_MANA:   { name: "Resonance",          rarity: 'rare', desc: "Heal 1 HP. Gain 2 Mana, or 3 if you already have 3+ Mana.", cost: 200, icon: ICONS.arcMana },
     ARC_MINION: { name: "Greater Wisp",       rarity: 'epic', desc: "Conjure L2 Mana Wisp (+5 Block, +5 DMG).", cost: 200, icon: ICONS.arcMinion },
 
     // ─── BLOODSTALKER ───
     BLD_ATTACK: { name: "Crimson Cascade",    rarity: 'epic', desc: "Deal 9 DMG + 3 Bleed (3 DMG/turn, 2 turns). Lifesteal 2.", cost: 190, icon: ICONS.bldAttack },
     BLD_DEFEND: { name: "Transfusion",        rarity: 'rare', desc: "Heal 5 HP. Overflow feeds the Blood Pool.", cost: 175, icon: ICONS.bldDefend },
-    BLD_MANA:   { name: "Blood Tithe",        rarity: 'epic', desc: "+3 Mana. Pay 1 HP. Apply Frail to enemy.", cost: 200, icon: ICONS.bldMana },
+    BLD_MANA:   { name: "Blood Tithe",        rarity: 'epic', desc: "+3 Mana. Heal 1 HP, then pay 1 HP. Apply Frail to enemy.", cost: 200, icon: ICONS.bldMana },
     BLD_MINION: { name: "Alpha Thrall",       rarity: 'epic', desc: "Raise L2 Thrall (+5 HP, +5 DMG). Damage it takes heals you ×2.", cost: 200, icon: ICONS.bldMinion },
 
     // ─── ANNIHILATOR ───
-    ANH_ATTACK: { name: "Plasma Cannon",      rarity: 'epic', desc: "Deal 12 DMG. +15 Heat. 20% AoE splash.", cost: 190, icon: ICONS.anhAttack },
+    ANH_ATTACK: { name: "Plasma Cannon",      rarity: 'epic', desc: "Deal 12 DMG. +15 Heat. Other enemies take 20% of the damage.", cost: 190, icon: ICONS.anhAttack },
     ANH_DEFEND: { name: "Deflector Array",    rarity: 'epic', desc: "Ricochet reduces direct hits by 30% per stack. Three stacks block the next direct hit. Reflect 5 damage when stacks are spent.", cost: 175, icon: ICONS.anhDefend },
-    ANH_MANA:   { name: "Reactor Core",       rarity: 'rare', desc: "+2 Mana. +8 Heat. If Heat > 50, +1 extra Mana.", cost: 200, icon: ICONS.anhMana },
+    ANH_MANA:   { name: "Reactor Core",       rarity: 'rare', desc: "+2 Mana. Heal 1 HP. +8 Heat. If Heat > 50, +1 extra Mana.", cost: 200, icon: ICONS.anhMana },
     ANH_MINION: { name: "Heavy Bomb Bot",     rarity: 'epic', desc: "Deploy L2 Bomb Bot (+5 Block, 15 DMG on death).", cost: 200, icon: ICONS.anhMinion },
 
     // ─── SENTINEL ───
-    SEN_ATTACK: { name: "Fortress Strike",    rarity: 'epic', desc: "Deal 5 DMG + 40% of current Shield. Retain 50% Shield.", cost: 190, icon: ICONS.senAttack },
+    SEN_ATTACK: { name: "Fortress Strike",    rarity: 'epic', desc: "Deal 5 DMG + 40% of current Shield. Carry half your remaining Shield into next turn (max 50).", cost: 190, icon: ICONS.senAttack },
     SEN_DEFEND: { name: "Reinforced Plate",   rarity: 'rare', desc: "Gain 10 Shield + 3 Thorns until next turn.", cost: 175, icon: ICONS.senDefend },
-    SEN_MANA:   { name: "Bastion Protocol",   rarity: 'rare', desc: "+1 Mana + 5 Shield. If Shield > 15, +1 extra Mana.", cost: 200, icon: ICONS.senMana },
+    SEN_MANA:   { name: "Bastion Protocol",   rarity: 'rare', desc: "+2 Mana and 5 Shield. Heal 1 HP. Gain 1 extra Mana if Shield then exceeds 15.", cost: 200, icon: ICONS.senMana },
     SEN_MINION: { name: "Elite Guardian",     rarity: 'epic', desc: "Deploy L2 Guardian (+5 Block, +5 DMG, 15 Shield on spawn).", cost: 200, icon: ICONS.senMinion },
 
     // ─── SUMMONER ───
     SUM_ATTACK: { name: "Wrath of the Wild",  rarity: 'epic', desc: "Deal 6 DMG + 3 per alive minion. Heal self 1 per minion.", cost: 190, icon: ICONS.sumAttack },
-    SUM_DEFEND: { name: "Living Fortress",    rarity: 'epic', desc: "6 Shield self + 4 Shield each minion. Minions gain 1 Thorns.", cost: 175, icon: ICONS.sumDefend },
+    SUM_DEFEND: { name: "Living Fortress",    rarity: 'epic', desc: "6 Shield self + 4 Shield each minion. Minions gain 1 Thorns until next turn.", cost: 175, icon: ICONS.sumDefend },
     SUM_MANA:   { name: "Deep Roots",         rarity: 'rare', desc: "+2 Mana. Heal yourself 3 HP and each ally 2 HP.", cost: 200, icon: ICONS.sumMana },
     SUM_MINION: { name: "Elder Spirit",       rarity: 'epic', desc: "Call L2 Spirit (+5 Block, +5 DMG, 30% Revive).", cost: 200, icon: ICONS.sumMinion },
 
@@ -1373,8 +1373,11 @@ const EVENTS_DB = [
         desc: "A crate bound in red tape. The label warns of side effects.",
         options: [
             { text: "Open (random Corrupted relic)", icon: 'gem', effect: (g) => {
-                const pool = CORRUPTED_RELICS;
-                const item = pool[Math.floor(Math.random() * pool.length)];
+                const item = g._rollCorruptedModule();
+                if (!item) {
+                    g.techFragments += 40;
+                    return "No new module fits. Salvaged 40 Fragments.";
+                }
                 g.player.addRelic(item);
                 return "WARNING: " + item.name + " installed.";
             } },
@@ -1492,14 +1495,11 @@ const EVENTS_DB = [
                 return "The altar drinks. The vault opens.";
             } },
             { text: "Tithe lightly (-5 HP, random Corrupted Module)", icon: 'gem', effect: (g) => {
+                const item = g._rollCorruptedModule();
+                if (!item) return "No module fits. You keep your HP.";
                 g.player.takeDamage(5);
-                const pool = (typeof CORRUPTED_RELICS !== 'undefined') ? CORRUPTED_RELICS : [];
-                if (pool.length) {
-                    const item = pool[Math.floor(Math.random() * pool.length)];
-                    g.player.addRelic && g.player.addRelic(item);
-                    return "BLOOD GRANTED: " + item.name;
-                }
-                return "The altar receives. Nothing rises.";
+                g.player.addRelic(item);
+                return "BLOOD GRANTED: " + item.name;
             } },
             { text: "Spit on it (curse: next combat foes hit +10%)", icon: 'cross', effect: (g) => {
                 g.player.maxHp += 1;
@@ -1612,11 +1612,12 @@ const EVENTS_DB = [
         condition: (g) => (g.sector || 1) >= 3,
         options: [
             { text: "Reach through (-8 HP, random Module + random Corrupted)", icon: 'gem', effect: (g) => {
-                g.player.takeDamage(8);
                 const module = g._rollInstalledModule();
-                const b = (typeof CORRUPTED_RELICS !== 'undefined') ? CORRUPTED_RELICS : [];
-                if (module) g.player.addRelic(module);
-                if (b.length) g.player.addRelic && g.player.addRelic(b[Math.floor(Math.random() * b.length)]);
+                const corrupted = g._rollCorruptedModule();
+                if (!module || !corrupted) return "The breach closes. You keep your HP.";
+                g.player.takeDamage(8);
+                g.player.addRelic(module);
+                g.player.addRelic(corrupted);
                 return "The breach pays double, in two coins.";
             } },
             { text: "Seal it (+2 Sparks)", icon: 'shield', effect: (g) => {

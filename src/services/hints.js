@@ -1,7 +1,8 @@
 // Contextual hint system (first-time-see-X tooltips).
 // Each hint is shown at most once per install. Call `Hints.trigger(id)` from
 // the relevant game code; if the hint hasn't been seen yet it's enqueued and
-// a lightweight overlay surfaces on screen. The user dismisses with GOT IT.
+// a lightweight overlay surfaces on screen. Leaving a prompt unread does
+// not mark it seen, and it can be triggered again in the right context.
 //
 // Content is data-driven so designers can add/tweak hints without touching
 // game code.
@@ -11,6 +12,20 @@ import { Analytics } from './analytics.js';
 
 const STORAGE_KEY = 'mvm_hints_seen';
 const PENDING_KEY = 'mvm_hints_pending_v1';
+// A saved tip may outlive its encounter. Only carry it to a screen where
+// the player can still use it. Results and cinematics own their whole frame.
+const PLAY_SCREENS = new Set([STATE.MAP, STATE.COMBAT, STATE.REWARD, STATE.SHOP]);
+const MODULE_SCREENS = new Set([STATE.MAP, STATE.REWARD, STATE.SHOP, STATE.EVENT]);
+const SCREEN_HINTS = new Map([
+    ['first_shop', STATE.SHOP], ['first_reward', STATE.REWARD], ['first_fusion', STATE.REWARD],
+    ['first_event', STATE.EVENT], ['first_sanctuary_spend', STATE.META], ['first_death', STATE.GAMEOVER]
+]);
+const COMBAT_HINTS = new Set([
+    'first_qte', 'first_chain', 'first_crit', 'first_shield', 'first_shield_break', 'first_shield_decay',
+    'first_mana_spent', 'first_reroll', 'combo_double', 'first_momentum', 'first_minion',
+    'first_blood_pool', 'first_overheat_red', 'first_overheat_yellow', 'first_shield_wall',
+    'first_grove_bloom', 'first_arcanist_glyph', 'first_nullified_die', 'low_refresh'
+]);
 
 // Hint library. Keep copy under 8 words per the roadmap.
 const HINTS = {
@@ -119,7 +134,7 @@ export const Hints = {
         try {
             const pending = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
             this._queue = [...new Set(Array.isArray(pending) ? pending : [])]
-                .filter(id => HINTS[id] && !this._seen.has(id));
+                .filter(id => typeof id === 'string' && Object.hasOwn(HINTS, id) && !this._seen.has(id));
         } catch (_) { this._queue = []; }
         if (!this._visibilityHandler) {
             this._visibilityHandler = () => this.resume();
@@ -141,7 +156,8 @@ export const Hints = {
     },
 
     _screenDefersHints() {
-        return !!document.querySelector('#screen-rest:not(.hidden), #screen-module-pick:not(.hidden), #screen-event[data-event-risk]:not(.hidden)');
+        return globalThis.window?.Game?.currentState === STATE.COMBAT_WIN ||
+            !!document.querySelector('#screen-rest:not(.hidden), #screen-gameover.active, #screen-module-pick:not(.hidden), #screen-event[data-event-risk]:not(.hidden), .boss-combat-status:not(:empty), #phase-banner.active:not(.compact-notice), #boss-intro:not(.hidden), .dramatic-banner, .class-briefing-overlay');
     },
 
     _place() {
@@ -161,8 +177,18 @@ export const Hints = {
     },
 
     _appliesHere(id) {
-        if (id !== 'first_volley' && id !== 'first_tactic_ready') return true;
         const game = globalThis.window?.Game;
+        const state = game?.currentState;
+        if (SCREEN_HINTS.has(id)) return game?.currentState === SCREEN_HINTS.get(id);
+        if (id === 'first_rest') return state === STATE.MAP && !!document.querySelector('#screen-rest.active');
+        if (id === 'first_synergy' || id === 'first_relic') return MODULE_SCREENS.has(state);
+        if (id === 'first_sparks') return PLAY_SCREENS.has(state) || state === STATE.MENU
+            || state === STATE.COMBAT_WIN || state === STATE.META;
+        if (id.startsWith('sector_rule_')) return PLAY_SCREENS.has(state) && id === `sector_rule_${game?.sector}`;
+        if (COMBAT_HINTS.has(id)) return game?.currentState === STATE.COMBAT;
+        if (id === 'first_boss') return game?.currentState === STATE.COMBAT && !!game.enemy?.isBoss;
+        if (id === 'first_elite' || id.startsWith('elite_')) return game?.currentState === STATE.COMBAT && !!game.enemy?.isElite;
+        if (id !== 'first_volley' && id !== 'first_tactic_ready') return PLAY_SCREENS.has(state);
         if (game?.currentState !== STATE.COMBAT) return false;
         if (id === 'first_tactic_ready') return game.player?.classId === 'tactician'
             && !!document.querySelector('#class-ability-widget.ready:not(.hidden)');
@@ -171,13 +197,27 @@ export const Hints = {
     },
 
     resume() {
+        const game = globalThis.window?.Game;
+        // Loading an unfinished node draws its map before opening the
+        // encounter. Neither the splash nor that map is the destination.
+        if (this._suspended || game?.currentState === STATE.BOOT
+            || (game?.currentState === STATE.MAP && game._mapAlreadySaved && game._campaignCheckpoint)) return;
+        if (this._activeId && !this._appliesHere(this._activeId)) {
+            this._dismiss(false);
+            this._root?.classList.add('hidden');
+        }
+        // A dismissal clears _activeId before the fade has finished. Do not
+        // move the fading toast over the next result, even for one frame.
+        if (this._closing && !PLAY_SCREENS.has(game?.currentState)) this._root?.classList.add('hidden');
         this._place();
-        if (this._queue.some(id => !this._appliesHere(id))) {
+        // Returning from practice restores the campaign's unread queue on
+        // the menu. Wait for a real destination before discarding those tips.
+        if (game?.currentState !== STATE.MENU && this._queue.some(id => !this._appliesHere(id))) {
             this._queue = this._queue.filter(id => this._appliesHere(id));
             this._persistPending();
         }
         const canShow = this._canShow() && !this._screenDefersHints();
-        if (this._active && !this._closing && (!canShow || !this._appliesHere(this._activeId))) this._dismiss(false);
+        if (this._active && !this._closing && !canShow) this._dismiss(false);
         else if (!this._active && canShow) this._showNext();
     },
 
@@ -222,9 +262,10 @@ export const Hints = {
 
     _showNext() {
         if (!this._canShow() || this._screenDefersHints()) return;
-        if (this._queue.length === 0) { this._active = false; return; }
+        const index = this._queue.findIndex(id => this._appliesHere(id));
+        if (index < 0) { this._active = false; return; }
         this._active = true;
-        const id = this._queue.shift();
+        const [id] = this._queue.splice(index, 1);
         this._activeId = id;
         this._persistPending();
         const hint = HINTS[id];
@@ -257,7 +298,10 @@ export const Hints = {
         this._root.querySelector('.hint-toast-title').textContent = hint.title;
         this._root.querySelector('.hint-toast-body').textContent = hint.body;
         this._root.classList.remove('hidden');
-        requestAnimationFrame(() => this._root.classList.add('open'));
+        const id = this._activeId;
+        requestAnimationFrame(() => {
+            if (this._activeId === id && !this._closing) this._root?.classList.add('open');
+        });
         // Auto-dismiss after a generous reading window. Body copy is
         // ~8 words so 4 seconds is comfortable.
         if (this._dismissTimer) clearTimeout(this._dismissTimer);

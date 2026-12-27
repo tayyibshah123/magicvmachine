@@ -24,7 +24,7 @@ const TRANSIENT = new Set(['currentState', '_combatGen', '_timers', '_loops', '_
     '_combatPresentations', '_activeCombatPresentation', '_presentationEffectOwners', '_settledCombatVfx',
     '_turnStartOwner', 'qte', 'dragState', '_endTurnRunning', '_winCombatRunning', '_combatActionDepth',
     '_revivePending', '_menuPulseRaf', '_compactPhaseTimer', 'inputLocked', 'inputCooldown', 'effects',
-    '_targetFrameInterval', '_canvasSizeDirty', '_canvasShadowScale']);
+    'lastTime', '_lastRenderTime', '_statusFrameId', '_targetFrameInterval', '_canvasSizeDirty', '_canvasShadowScale']);
 
 function cloneValue(value) {
     if (value instanceof Set) return new Set([...value].map(cloneValue));
@@ -105,19 +105,27 @@ export const FirstLaunch = {
         finally { this._endPractice = window.__MVM_PROFILE_SCOPE__?.beginPractice?.(); }
     },
 
-    saveProgress(progress) {
+    _writeProgress(progress) {
         if (!progress || this._game?._firstLaunchReplay) return false;
         // The lesson checkpoint is the only durable write made during training.
         // Rotate the installed storage overlay synchronously so achievements,
         // currency and diagnostics from the exercise never enter the profile.
         try {
             this.writeProfileSetting(() => localStorage.setItem(KEY, JSON.stringify(progress)));
+            this._game._firstLaunchProgress = { ...progress };
             return true;
         } catch (_) { return false; }
     },
 
+    saveProgress(progress) {
+        const game = this._game;
+        if (!this.active || !progress || game._firstLaunchReplay || game._saveProblem) return false;
+        if (this._writeProgress(progress)) return true;
+        return game._saveFailure(() => this.saveProgress(progress));
+    },
+
     start(game, { replay = false } = {}) {
-        if (this.active || game._combatActionDepth > 0 || game._endTurnRunning || game.qte?.active) return false;
+        if (this.active || game._saveProblem || game._combatActionDepth > 0 || game._endTurnRunning || game.qte?.active) return false;
         if (![STATE.BOOT, STATE.MENU, STATE.MAP, STATE.CHAR_SELECT].includes(game.currentState)) return false;
         if (!replay && !this.shouldStart(game)) return false;
         if (typeof Breakout.cancelStaged !== 'function') return false;
@@ -149,11 +157,9 @@ export const FirstLaunch = {
         game._syncSignatureDie?.();
         document.body.classList.add('first-launch-active');
         const started = Breakout.start(game, { staged: true, progress: game._firstLaunchProgress,
-            onProgress: progress => {
-                if (!this.active) return false;
-                game._firstLaunchProgress = { ...progress };
-                return replay || this.saveProgress(game._firstLaunchProgress);
-            }, onComplete: () => this.finish() });
+            // Breakout owns the retry while an action or room change is pending.
+            onProgress: progress => this.active && (replay || this._writeProgress(progress)),
+            onComplete: () => this.finish() });
         if (started === false) this.exit();
         return started !== false;
     },
@@ -197,30 +203,44 @@ export const FirstLaunch = {
     finish() {
         if (!this.active) return;
         const game = this._game;
+        if (game._saveProblem) return;
         if (game._firstLaunchReplay) { this.exit(); return; }
-        const progress = { ...(game._firstLaunchProgress || { v: 1, roomIndex: 5, roomId: 'application' }), complete: true };
-        this.saveProgress(progress);
+        if (!game._firstLaunchProgress?.complete
+            && !this.saveProgress({ v: 1, roomIndex: 5, roomId: 'ally-and-apply', complete: true })) {
+            game._afterSaveRetry(() => this.finish());
+            return;
+        }
         this._cleanup();
         this._restoreProfile();
+        this._startCampaign(game);
+    },
+
+    _startCampaign(game) {
+        // Keep the completed lesson until the initial map is safely stored.
+        // A retry of that map write must reuse the class, map and run count.
+        const markComplete = () => {
+            try {
+                localStorage.setItem('mvm_first_run_done', '1');
+                localStorage.setItem('mvm_breakout_done', '1');
+                Onboarding.markComplete();
+                if (!Onboarding.isComplete()) return game._saveFailure(markComplete);
+                localStorage.removeItem(KEY);
+                return true;
+            } catch (_) { return game._saveFailure(markComplete); }
+        };
+        if (game._readSaveRaw() || game._protectedSaveError) {
+            return game._showSaveProblem('Your campaign changed while you were learning. Reload to continue from your saved progress.');
+        }
         game._skipClassicPrologue = true;
         game.tutorialAutoRun = false;
-        let priorFirstRun = null;
-        try { priorFirstRun = localStorage.getItem('mvm_first_run_done'); } catch (_) {}
         game.selectClass(PLAYER_CLASSES.find(candidate => candidate.id === 'tactician'), { firstCampaign: true });
-        if (game._readSaveRaw?.()) {
-            Onboarding.markComplete();
-            try {
-                localStorage.setItem('mvm_breakout_done', '1');
-                localStorage.removeItem(KEY);
-            } catch (_) {}
-        } else {
-            // selectClass marks the old prologue complete before its first save.
-            // Keep the completed course resumable if that save is blocked.
-            try {
-                if (priorFirstRun == null) localStorage.removeItem('mvm_first_run_done');
-                else localStorage.setItem('mvm_first_run_done', priorFirstRun);
-            } catch (_) {}
+        if (game._saveProblem) {
+            game._afterSaveRetry(markComplete);
+            return false;
         }
+        if (game._readSaveRaw()) return markComplete();
+        // Storage can also fail before class setup, while reserving the save.
+        return game._saveFailure(() => this._startCampaign(game));
     },
 
     renderCoach({ title, story, action, canContinue, continueDelay = 0, onContinue } = {}) {
@@ -246,9 +266,12 @@ export const FirstLaunch = {
         if (action) {
             card.append(text('p', 'first-launch-action', action));
             if (/^(Drag|Tap .*keep)/i.test(action)) {
-                const alternative = /^Drag/i.test(action) ? 'You can also tap the die, choose its target and select Apply.'
-                    : 'Tap the die and choose Keep for reroll.';
-                card.append(text('p', 'first-launch-story first-launch-select-instructions', alternative));
+                const die = action.match(/\b[A-Z]{3,}\b/)?.[0];
+                const alternative = /^Tap/i.test(action) ? 'Tap ATTACK, then Keep for reroll.'
+                    : /^Drag both/.test(action) ? 'Tap each ATTACK and choose Apply.'
+                    : /^Drag the ATTACK/.test(action) ? 'You can also tap the die, then Apply.'
+                    : 'Tap ' + (die || 'the die') + ', pick a target and tap Apply.';
+                card.append(text('p', 'first-launch-action first-launch-select-instructions', alternative));
             }
         }
         const controls = document.createElement('div');
@@ -269,11 +292,11 @@ export const FirstLaunch = {
             };
             controls.append(next);
         }
-        if (game._firstLaunchReplay) {
+        if (game._firstLaunchReplay && !host.querySelector('.first-launch-exit')) {
             const exit = text('button', 'first-launch-exit', 'EXIT PRACTICE');
             exit.type = 'button';
             exit.onclick = () => this.exit();
-            controls.append(exit);
+            host.append(exit);
         }
         if (controls.childElementCount) card.append(controls);
         host.append(card);
@@ -311,7 +334,10 @@ export const FirstLaunch = {
         } else {
             card?.remove();
         }
-        if (removeClass) document.body.classList.remove('first-launch-active', 'first-launch-end-turn', 'first-launch-reroll');
+        if (removeClass) {
+            document.querySelector('.first-launch-exit')?.remove();
+            document.body.classList.remove('first-launch-active', 'first-launch-end-turn', 'first-launch-reroll');
+        }
         return !!animate;
     }
 };

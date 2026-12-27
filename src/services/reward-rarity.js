@@ -12,6 +12,9 @@ export const REWARD_TIERS = Object.freeze({
 
 const regularModules = new Map(UPGRADES_POOL.map(item => [item.id, item]));
 const corruptedIds = new Set(CORRUPTED_RELICS.map(item => item.id));
+// These pay another Base Mana bonus on pickup or after each combat.
+// Other Corrupted effects check only whether the module is installed.
+const stackableCorrupted = new Set(['c_unstable_core', 'c_overclock', 'c_void_siphon']);
 const fusionIds = new Set(MODULE_FUSIONS.map(item => item.id));
 const stackCaps = new Map(Object.entries({
     minion_core: 2, titan_module: 3, relentless: 3, crit_lens: 5, gamblers_chip: 3, hologram: 1, firewall: 3,
@@ -44,6 +47,14 @@ export function isRegularModuleEligible(item, classId, relics = []) {
 
 export function getRegularModuleCap(id) {
     return stackCaps.get(id);
+}
+
+// Special events can grant Corrupted modules even in an uncorrupted run.
+// Ordinary combat rewards pass their run's corruption level explicitly.
+export function eligibleCorruptedModules(relics, corruption = Infinity) {
+    if (corruption <= 0) return [];
+    return CORRUPTED_RELICS.filter(item => corruption >= (item.minAscension || 0)
+        && !relics.some(copy => copy.id === item.id && (copy.fused || !stackableCorrupted.has(item.id))));
 }
 
 export function rewardTierBadge(tier) {

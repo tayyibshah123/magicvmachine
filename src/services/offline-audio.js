@@ -107,14 +107,20 @@ export const OfflineAudio = {
         this.status = { state, cached: result.cached || [], missing: result.missing || [], error: result.error };
         const label = document.getElementById?.('offline-audio-status');
         const size = document.getElementById?.('offline-audio-size');
+        // Streamed tracks can also populate the cache. A partial cache on
+        // launch shows progress without assuming a failed download.
+        const saved = this.status.cached.length;
+        const total = saved + this.status.missing.length;
+        const partial = saved > 0 && saved < total;
+        const progress = `${saved} of ${total} tracks saved offline.`;
         const messages = {
             unavailable: 'Soundtrack downloads are unavailable here.',
             bundled: 'The soundtrack is included in this app.',
             checking: 'Checking for saved tracks.',
-            available: 'Download all tracks to listen offline.',
-            downloading: 'Downloading the soundtrack. You can keep playing.',
+            available: partial ? progress : 'Download all tracks to listen offline.',
+            downloading: 'Downloading tracks.',
             ready: 'The full soundtrack is ready to play offline.',
-            incomplete: 'Some tracks could not be saved. Check your connection and available storage, then try again.'
+            incomplete: (partial ? progress : 'Some tracks could not be saved.') + ' Check your connection and storage, then retry.'
         };
         if (label) label.textContent = messages[state];
         if (size) {
@@ -124,7 +130,13 @@ export const OfflineAudio = {
         if (this._button) {
             this._button.disabled = !['available', 'incomplete'].includes(state);
             this._button.hidden = state === 'bundled';
-            this._button.textContent = state === 'incomplete' ? 'Retry download' : 'Download soundtrack';
+            const actions = {
+                available: partial ? 'Finish download' : 'Download soundtrack',
+                downloading: 'Downloading',
+                incomplete: 'Retry download',
+                ready: 'Saved offline'
+            };
+            this._button.textContent = actions[state] || 'Download soundtrack';
         }
         return this.status;
     }

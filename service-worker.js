@@ -6,7 +6,7 @@
 // worker context that can't import ES modules, so the version string is
 // duplicated by design. Old caches are deleted on activate.
 const CACHE_PREFIX = 'mvm-stable-shell-v';
-const CACHE_NAME = 'mvm-stable-shell-v1-11-4';
+const CACHE_NAME = 'mvm-stable-shell-v1-12-6';
 const SCOPE = new URL(self.registration.scope);
 const ACTIVE_CACHE = SCOPE.pathname + '|' + CACHE_NAME;
 const SHELL_ASSETS = [
@@ -182,6 +182,10 @@ self.addEventListener('install', event => {
 // stays in `waiting` state until the player explicitly triggers it,
 // so a long combat session isn't interrupted by a silent reload.
 self.addEventListener('message', event => {
+    if (event.data?.type === 'SHELL_VERSION') {
+        event.ports?.[0]?.postMessage({ cache: CACHE_NAME });
+        return;
+    }
     if (event.data && event.data.type === 'SKIP_WAITING') {
         self.skipWaiting();
     }
