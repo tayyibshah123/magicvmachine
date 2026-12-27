@@ -10,7 +10,7 @@ import { Breakout } from '../services/breakout.js';
 import { CombatLog } from '../services/combat-log.js';
 import { makeRunRules } from '../services/run-rules.js';
 import { AudioMgr } from '../audio.js';
-import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
+import { createCombatPlayer, setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { renderFor } from './helpers/combat-renderer.js';
 
 beforeEach(() => {
@@ -143,6 +143,98 @@ function addBossStatus() {
 }
 
 describe('attack previews and lethal attribution', () => {
+    it.each([
+        [false, 0, 3, 7],
+        [false, 1, 3, 6],
+        [true, 1, 3, 10],
+        [true, 1, 7, 16]
+    ])('uses remaining Mana for Arcanist previews (upgrade %s, prior dice %i, Mana %i)', async (upgraded, prior, mana, power) => {
+        const player = createCombatPlayer('arcanist');
+        player.relics = [{ id: 'c_paradox' }];
+        player.diceUpgrades = upgraded ? ['ARC_ATTACK'] : [];
+        player.traits = { ...player.traits, critChance: 0 };
+        player.mana = mana;
+        Game._momentumApexArmed = false;
+        Game.diceUsedThisTurn = prior;
+        const die = { type: 'ARC_ATTACK', id: 0, used: false };
+        Game.dicePool = [die];
+        const desc = Game._dieCombatDescription(die, DICE_TYPES.ARC_ATTACK, upgraded ? DICE_UPGRADES.ARC_ATTACK : null, Game.enemy);
+        expect(desc).toContain(upgraded ? '6 base DMG + 2 per Mana' : '4 base DMG + 1 per Mana');
+        expect(desc).toContain(`POWER BEFORE TIMING: ${power}`);
+        expect(desc.includes('per Mana left after cost')).toBe(prior > 0);
+        expect(player.mana).toBe(mana);
+        let finish;
+        vi.spyOn(Game, 'startQTE').mockImplementation((kind, x, y, callback) => { finish = callback; });
+        Game.useDie(die, document.createElement('div'), Game.enemy);
+        const action = finish(1);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(player.mana).toBe(mana - prior);
+        expect(Game.enemy.currentHp).toBe(100 - power);
+        await renderFor(4000);
+        await action;
+    });
+
+    it.each([
+        ['sentinel', 'SEN_ATTACK', '3 base DMG + 30% of current Shield', 6],
+        ['summoner', 'SUM_ATTACK', '4 base DMG + 2 per alive minion', 8]
+    ])('keeps %s base and scaled power separate', (classId, type, formula, power) => {
+        const player = createCombatPlayer(classId);
+        player.shield = 10;
+        Game._momentumApexArmed = false;
+        const desc = Game._dieCombatDescription({ type }, DICE_TYPES[type], null, Game.enemy);
+        expect(desc).toContain(formula);
+        expect(desc).toContain(`POWER BEFORE TIMING: ${power}`);
+    });
+
+    it.each([
+        [false, false, 0],
+        [true, false, 4],
+        [false, true, 9],
+        [true, true, 24]
+    ])('previews a shielded Attack without a false one-hit total (Double Strike %s, Relentless %s)', async (double, triple, damage) => {
+        Game.player.relics = triple ? [{ id: 'relentless' }] : [];
+        Game.invalidateStackCache();
+        Game.player.traits = { ...Game.player.traits, critChance: 0 };
+        Game._momentumApexArmed = false;
+        Game.attacksThisTurn = 2;
+        Game.comboDoubleStrike = double;
+        Game.enemy.shield = 6;
+        const die = { type: 'TAC_ATTACK', id: 0, used: false };
+        Game.dicePool = [die];
+        const desc = Game._dieCombatDescription(die, DICE_TYPES.TAC_ATTACK, null, Game.enemy);
+        expect(desc).toContain('POWER BEFORE TIMING: 5');
+        expect(desc.includes('5 per hit · up to 2 hits')).toBe(double);
+        expect(desc.includes('Your next Attack deals triple damage.')).toBe(triple);
+        expect(desc.includes('HP damage after')).toBe(!double && !triple);
+        expect(Game.comboDoubleStrike).toBe(double);
+        let finish;
+        vi.spyOn(Game, 'startQTE').mockImplementation((kind, x, y, callback) => { finish = callback; });
+        Game.useDie(die, document.createElement('div'), Game.enemy);
+        const action = finish(1);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(Game.enemy.currentHp).toBe(100 - damage);
+        await renderFor(4000);
+        await action;
+    });
+
+    it.each(['glitch', 'sector', 'custom'])('avoids exact HP for %s variance on Attack dice only', mode => {
+        const original = Game._customCritVariance;
+        try {
+            if (mode === 'glitch') Game.player.relics = [{ id: 'c_glitch_blade' }];
+            if (mode === 'sector') Game._activeSectorMech = { damageNoiseRange: 0.2 };
+            if (mode === 'custom') Game._customCritVariance = 'double_or_none';
+            Game.enemy.shield = 6;
+            const describeDie = type => Game._dieCombatDescription({ type }, DICE_TYPES[type], null, Game.enemy);
+            const attack = describeDie('TAC_ATTACK');
+            expect(attack).toContain('Target has 6 Shield.');
+            expect(attack).not.toContain('HP damage after');
+            if (mode === 'glitch') expect(attack).toContain('Glitch Blade rolls a random');
+            expect(describeDie('METEOR')).toContain('44 HP damage after 6 shield');
+        } finally {
+            Game._customCritVariance = original;
+        }
+    });
+
     it.each([
         [[], [false, false, false]],
         [[{ id: 'relentless' }], [false, false, true]],

@@ -538,6 +538,39 @@ test('screen hints leave reward, Fabricator and Rest actions unobstructed', asyn
   await testInfo.attach('rest-no-overlap', { body: await page.screenshot(), contentType: 'image/png' });
 });
 
+test('boss warnings and the victory grade stay clear of pending hints', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'arcanist', enemyName: 'THE PANOPTICON' });
+  const toast = page.locator('.hint-toast.open');
+  await page.evaluate(async () => {
+    const { Hints } = await import('/src/services/hints.js');
+    Game.tutorialHintsEnabled = true;
+    Game.enemy.isBoss = true;
+    Game._showBossIntro(Game.enemy);
+    Hints.trigger('first_boss');
+  });
+  await expect(page.locator('#boss-intro.active')).toBeVisible();
+  await expect(toast).toBeHidden();
+  await expect(toast).toContainText('BOSS AHEAD');
+  await expect(page.locator('#boss-intro')).toBeHidden();
+  await page.evaluate(() => { Game._showDramaticBanner('RECOMPILE', 'Shield online', 'warning'); });
+  await expect(page.locator('.dramatic-banner.active')).toBeVisible();
+  await expect(toast).toBeHidden();
+  await page.evaluate(async state => {
+    const { Hints } = await import('/src/services/hints.js');
+    localStorage.setItem('mvm_hints_pending_v1', JSON.stringify(['first_synergy', 'first_relic', 'first_heal']));
+    Hints.init();
+    Game.changeState(state);
+  }, STATE.VICTORY);
+  await expect(page.locator('#screen-victory.active')).toBeVisible();
+  expect(await page.locator('.dramatic-banner, .dramatic-tint').count()).toBe(0);
+  await expect(page.locator('.hint-toast')).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_hints_pending_v1')))).toEqual([]);
+  await expect(page.locator('#victory-grade-ring')).toHaveCSS('opacity', '1');
+  await testInfo.attach('unobstructed-victory-360', { body: await page.screenshot(), contentType: 'image/png' });
+});
+
 test('closing a shared result returns focus to the actual defeat or victory share action', async ({ page }) => {
   await openGame(page, { returning: true });
   await configureEncounter(page, { classId: 'tactician', hp: 100 });

@@ -3769,6 +3769,10 @@ startQTE(type, x, y, callback, opts) {
             AudioMgr.stopSectorAmbient();
             this._clearCompactPhaseNotice();
             TurnDigest.dismiss();
+            // A warning can still be fading when the player wins or leaves.
+            // Its timer may resolve, but it must not cover the next screen.
+            document.querySelectorAll('.dramatic-banner, .dramatic-tint').forEach(node => node.remove());
+            document.getElementById('boss-intro')?.remove();
         }
         if (COMBAT_LIKE.has(prev) && !COMBAT_LIKE.has(newState)) {
             // Sleeping turns and delayed cinematic callbacks belong to the
@@ -7784,7 +7788,10 @@ triggerPhaseGlitch() {
         setTimeout(() => {
             host.classList.remove('active');
             host.classList.remove('settle');
-            setTimeout(() => host.classList.add('hidden'), 600);
+            setTimeout(() => {
+                host.classList.add('hidden');
+                if (host.isConnected) Hints.resume();
+            }, 600);
         }, 1900);
     },
 
@@ -14790,9 +14797,11 @@ updateHexBreach(dt) {
                 tint.classList.add('exit');
                 bn.classList.add('exit');
                 setTimeout(() => {
+                    const visible = bn.isConnected;
                     tint.remove();
                     bn.remove();
                     resolve();
+                    if (visible) Hints.resume();
                 }, exitMs);
             }, duration);
         });
@@ -15817,6 +15826,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         if (this.currentState === STATE.COMBAT && this.player && this.player.classId) {
             try { await ClassBriefing.show(this.player.classId); } catch (e) { /* swallow */ }
             if (!entryCurrent()) return;
+            Hints.resume();
         }
 
         // One label after the briefing. Independent, drifting labels crossed
@@ -18389,12 +18399,12 @@ async startTurn() {
         }
     },
 
-    _attackDieBaseDamage(type, upgraded) {
+    _attackDieBaseDamage(type, upgraded, mana = this.player.mana) {
         const skill = SKILL_DAMAGE[type];
         if (skill) return upgraded ? skill.upgraded : skill.base;
         switch (this.player.classId) {
             case 'tactician': return upgraded ? 8 : 5;
-            case 'arcanist': return (upgraded ? 6 : 4) + Math.min(5, this.player.mana || 0) * (upgraded ? 2 : 1);
+            case 'arcanist': return (upgraded ? 6 : 4) + Math.min(5, mana || 0) * (upgraded ? 2 : 1);
             case 'bloodstalker': return upgraded ? 9 : 6;
             case 'annihilator': return upgraded ? 12 : 8;
             case 'sentinel': return (upgraded ? 5 : 3) + Math.floor((this.player.shield || 0) * (upgraded ? 0.4 : 0.3));
@@ -18460,22 +18470,34 @@ async startTurn() {
         if (data.isSkill && this.player.hasRelic('c_unstable_core')) {
             desc += '\nUnstable Core gives this skill a 25% chance to fail.';
         }
-        if (this._dieSlot(type) === 'attack' || SKILL_DAMAGE[type]) {
-            const base = this._attackDieBaseDamage(type, !!upgrade);
+        const attack = this._dieSlot(type) === 'attack';
+        if (attack || SKILL_DAMAGE[type]) {
+            // Live attacks read Mana after paying the die's actual cost.
+            const base = this._attackDieBaseDamage(type, !!upgrade, Math.max(0, this.player.mana - effectiveCost));
             const power = this.calculateCardDamage(base, type, target, { peek: true, die, upgraded: !!upgrade });
-            const glitch = this._dieSlot(type) === 'attack' && this.player.hasRelic('c_glitch_blade');
-            const chainHits = upgrade && SKILL_DAMAGE[type]?.hits || 1;
-            desc = desc.replace(/Deal (\d+) (damage|DMG)/i, `Deal ${power} $2`);
+            const glitch = attack && this.player.hasRelic('c_glitch_blade');
+            const variable = attack && (glitch || this._activeSectorMech?.damageNoiseRange || this._customCritVariance === 'double_or_none');
+            const nextAttack = attack && !die.used && !die.sealed && !die.archived;
+            const relentless = nextAttack && this._isRelentlessAttack((this.attacksThisTurn || 0) + 1);
+            const doubleStrike = nextAttack && this.comboDoubleStrike && !this.comboFlurry;
+            const chainHits = doubleStrike ? 2 : (upgrade && SKILL_DAMAGE[type]?.hits || 1);
+            // Keep the printed base for scaling dice. The power line already includes their bonus.
+            if (type === 'ARC_ATTACK' || type === 'SEN_ATTACK' || type === 'SUM_ATTACK') {
+                desc = desc.replace(/Deal (\d+) DMG/, '$1 base DMG');
+                if (effectiveCost) desc = desc.replace('per Mana held', 'per Mana left after cost');
+            } else {
+                desc = desc.replace(/Deal (\d+) (damage|DMG)/i, `Deal ${power} $2`);
+            }
             if (chainHits > 1) desc = desc.replace(/at \d+ DMG each/, `at ${power} DMG each`);
             const valueLabel = chainHits > 1 ? `${power} per hit · up to ${chainHits} hits` : power;
             desc += `\n\n<strong style="color:#ffd700;">POWER BEFORE TIMING: ${valueLabel}</strong>`;
             if (glitch) desc += '\nGlitch Blade rolls a random ×1 to ×3 bonus.';
-            if (data.slot === 'attack' && !die.used && !die.sealed && !die.archived && this._isRelentlessAttack((this.attacksThisTurn || 0) + 1)) {
+            if (relentless) {
                 desc += '\n<strong>Relentless:</strong> Your next Attack deals triple damage.';
             }
             if (target?.minionRoster?.shouldGateBossDamage()) desc += '\nInvulnerable while its fragments live. Target fragments first.';
             else if (target?.shield > 0) {
-                if (glitch || chainHits > 1 || target.kind === 'phase_shift' || target.kind === 'armored' || target.armorPlating > 0 || target.blindProtocol) {
+                if (variable || relentless || chainHits > 1 || target.kind === 'phase_shift' || target.kind === 'armored' || target.armorPlating > 0 || target.blindProtocol) {
                     desc += `\nTarget has ${target.shield} Shield. Timing, armor or misses can change HP damage.`;
                 } else {
                     desc += `\nBefore timing or critical bonuses: ${Math.max(0, power - target.shield)} HP damage after ${target.shield} shield.`;

@@ -12,6 +12,10 @@ import { Analytics } from './analytics.js';
 
 const STORAGE_KEY = 'mvm_hints_seen';
 const PENDING_KEY = 'mvm_hints_pending_v1';
+// A saved tip may outlive its encounter. Only carry it to a screen where
+// the player can still use it. Results and cinematics own their whole frame.
+const PLAY_SCREENS = new Set([STATE.MAP, STATE.COMBAT, STATE.REWARD, STATE.SHOP]);
+const MODULE_SCREENS = new Set([STATE.MAP, STATE.REWARD, STATE.SHOP, STATE.EVENT]);
 const SCREEN_HINTS = new Map([
     ['first_shop', STATE.SHOP], ['first_reward', STATE.REWARD], ['first_fusion', STATE.REWARD],
     ['first_event', STATE.EVENT], ['first_sanctuary_spend', STATE.META], ['first_death', STATE.GAMEOVER]
@@ -20,7 +24,7 @@ const COMBAT_HINTS = new Set([
     'first_qte', 'first_chain', 'first_crit', 'first_shield', 'first_shield_break', 'first_shield_decay',
     'first_mana_spent', 'first_reroll', 'combo_double', 'first_momentum', 'first_minion',
     'first_blood_pool', 'first_overheat_red', 'first_overheat_yellow', 'first_shield_wall',
-    'first_grove_bloom', 'first_arcanist_glyph', 'first_nullified_die'
+    'first_grove_bloom', 'first_arcanist_glyph', 'first_nullified_die', 'low_refresh'
 ]);
 
 // Hint library. Keep copy under 8 words per the roadmap.
@@ -152,7 +156,8 @@ export const Hints = {
     },
 
     _screenDefersHints() {
-        return !!document.querySelector('#screen-rest:not(.hidden), #screen-gameover.active, #screen-module-pick:not(.hidden), #screen-event[data-event-risk]:not(.hidden), .boss-combat-status:not(:empty), #phase-banner.active:not(.compact-notice)');
+        return globalThis.window?.Game?.currentState === STATE.COMBAT_WIN ||
+            !!document.querySelector('#screen-rest:not(.hidden), #screen-gameover.active, #screen-module-pick:not(.hidden), #screen-event[data-event-risk]:not(.hidden), .boss-combat-status:not(:empty), #phase-banner.active:not(.compact-notice), #boss-intro:not(.hidden), .dramatic-banner, .class-briefing-overlay');
     },
 
     _place() {
@@ -173,13 +178,17 @@ export const Hints = {
 
     _appliesHere(id) {
         const game = globalThis.window?.Game;
+        const state = game?.currentState;
         if (SCREEN_HINTS.has(id)) return game?.currentState === SCREEN_HINTS.get(id);
-        if (id === 'first_rest') return !!document.querySelector('#screen-rest.active');
-        if (id.startsWith('sector_rule_')) return id === `sector_rule_${game?.sector}`;
+        if (id === 'first_rest') return state === STATE.MAP && !!document.querySelector('#screen-rest.active');
+        if (id === 'first_synergy' || id === 'first_relic') return MODULE_SCREENS.has(state);
+        if (id === 'first_sparks') return PLAY_SCREENS.has(state) || state === STATE.MENU
+            || state === STATE.COMBAT_WIN || state === STATE.META;
+        if (id.startsWith('sector_rule_')) return PLAY_SCREENS.has(state) && id === `sector_rule_${game?.sector}`;
         if (COMBAT_HINTS.has(id)) return game?.currentState === STATE.COMBAT;
         if (id === 'first_boss') return game?.currentState === STATE.COMBAT && !!game.enemy?.isBoss;
         if (id === 'first_elite' || id.startsWith('elite_')) return game?.currentState === STATE.COMBAT && !!game.enemy?.isElite;
-        if (id !== 'first_volley' && id !== 'first_tactic_ready') return true;
+        if (id !== 'first_volley' && id !== 'first_tactic_ready') return PLAY_SCREENS.has(state);
         if (game?.currentState !== STATE.COMBAT) return false;
         if (id === 'first_tactic_ready') return game.player?.classId === 'tactician'
             && !!document.querySelector('#class-ability-widget.ready:not(.hidden)');
@@ -197,6 +206,9 @@ export const Hints = {
             this._dismiss(false);
             this._root?.classList.add('hidden');
         }
+        // A dismissal clears _activeId before the fade has finished. Do not
+        // move the fading toast over the next result, even for one frame.
+        if (this._closing && !PLAY_SCREENS.has(game?.currentState)) this._root?.classList.add('hidden');
         this._place();
         // Returning from practice restores the campaign's unread queue on
         // the menu. Wait for a real destination before discarding those tips.

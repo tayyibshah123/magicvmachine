@@ -158,6 +158,58 @@ describe('learning eligibility and queued reading', () => {
         expect(Hints._seen.has('first_crit')).toBe(false);
     });
 
+    it('keeps cold results and full-screen transitions clear of unread play tips', async () => {
+        const tips = ['first_synergy', 'first_relic', 'first_heal', 'low_refresh', 'sector_rule_5', 'first_sparks'];
+        Game.sector = 5;
+        for (const state of [STATE.ENDING, STATE.VICTORY, STATE.COMBAT_WIN, STATE.GAMEOVER,
+            STATE.STORY, STATE.CHAR_SELECT, STATE.ACHIEVEMENTS, STATE.INTEL, STATE.CODEX, STATE.HEX]) {
+            Game.currentState = state;
+            localStorage.setItem('mvm_hints_pending_v1', JSON.stringify(tips));
+            Hints.init();
+            Hints.resume();
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(Hints._activeId).toBeNull();
+            expect(Hints._seen.size).toBe(0);
+            expect(document.querySelector('.hint-toast.open')).toBeNull();
+        }
+        Game.currentState = STATE.MAP;
+        Hints.trigger('first_synergy');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(document.querySelector('.hint-toast.open .hint-toast-title').textContent).toBe('SYNERGY');
+        Game.currentState = STATE.VICTORY;
+        Hints.resume();
+        expect(document.querySelector('.hint-toast:not(.hidden)')).toBeNull();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(Hints._seen.has('first_synergy')).toBe(false);
+        expect(Hints._queue).not.toContain('first_synergy');
+    });
+
+    it('resumes a tip only after the last blocking combat announcement closes', async () => {
+        Game.currentState = STATE.COMBAT;
+        const boss = document.createElement('div');
+        boss.id = 'boss-intro';
+        const briefing = document.createElement('div');
+        briefing.className = 'class-briefing-overlay';
+        const warning = document.createElement('div');
+        warning.className = 'dramatic-banner warning-banner';
+        document.body.append(boss, briefing, warning);
+        Hints.trigger('first_crit');
+        for (const overlay of [briefing, boss, warning]) {
+            Hints.resume();
+            await vi.advanceTimersByTimeAsync(4500);
+            expect(Hints._activeId).toBeNull();
+            expect(Hints._seen.has('first_crit')).toBe(false);
+            overlay.remove();
+        }
+        Hints.resume();
+        await vi.advanceTimersByTimeAsync(10);
+        expect(document.querySelector('.hint-toast.open .hint-toast-title').textContent).toBe('CRITICAL');
+        Hints.acknowledge('first_crit');
+        Game.currentState = STATE.ENDING;
+        Hints.resume();
+        expect(document.querySelector('.hint-toast:not(.hidden)')).toBeNull();
+    });
+
     it('does not count hidden time as a reading window', async () => {
         Game.currentState = STATE.COMBAT;
         let hidden = false;
