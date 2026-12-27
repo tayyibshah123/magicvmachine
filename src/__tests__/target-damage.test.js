@@ -4,7 +4,7 @@ import { Minion } from '../entities/minion.js';
 import { BossMinionRoster } from '../services/boss-minion-roster.js';
 import { ClassAbility } from '../ui/class-ability.js';
 import { TooltipMgr } from '../ui/tooltip.js';
-import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
+import { createCombatPlayer, setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { renderFor } from './helpers/combat-renderer.js';
 
 beforeEach(() => {
@@ -82,11 +82,30 @@ describe('target damage has one authoritative receiving step', () => {
         expect(Game.calculateCardDamage(power, 'ATTACK', Game.enemy, { peek: true })).toBe(damage);
         const action = ClassAbility._activate(actionName);
         expect(Game.enemy.currentHp).toBe(100 - damage);
-        expect(Game.enemy.hasEffect('bleed')).toMatchObject({ val: bleed, duration: 3 });
+        expect(Game.enemy.hasEffect('bleed')).toMatchObject({ val: bleed, duration: 3, playerOwned: true });
         expect(receive).toHaveBeenCalledWith(power, Game.player);
         await renderFor(3500);
         await action;
         expect(receive).toHaveBeenCalledTimes(1);
+    });
+
+    it('Crimson Rend earns a Blood Tier when its Bleed finishes a targeted minion next turn', async () => {
+        const player = createCombatPlayer('bloodstalker');
+        player.traits = { ...player.traits, critChance: 0 };
+        ClassAbility.startCombat();
+        const target = new Minion(100, 100, 1, false, 2);
+        Game.enemy.minions = [target];
+        const die = { id: 0, type: 'BLD_ATTACK', used: false, selected: false };
+        Game.dicePool = [die];
+        Game.useDie(die, document.createElement('div'), target);
+        await renderFor(3000);
+        expect(target.currentHp).toBe(2);
+        expect(target.hasEffect('bleed')).toMatchObject({ duration: 2, val: 2 });
+        expect(player.bloodTier || 0).toBe(0);
+        vi.spyOn(Game, 'rollDice').mockImplementation(() => {});
+        await Game.startTurn();
+        expect(Game.enemy.minions).toHaveLength(0);
+        expect(player.bloodTier).toBe(1);
     });
 
     it('previews a late outgoing flat bonus before receiving Frail without consuming the bonus', async () => {

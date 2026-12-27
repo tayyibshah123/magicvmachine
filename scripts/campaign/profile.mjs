@@ -6,7 +6,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createControls, auditDefaults } from './input.mjs';
 import { createJourney } from './journey.mjs';
-import { combatAction, chooseRoute, chooseEvent } from './strategy.mjs';
+import { combatAction, chooseRoute, chooseEvent, chooseRest } from './strategy.mjs';
 import { evidence } from './evidence.mjs';
 
 export async function runProfile(config) {
@@ -511,13 +511,7 @@ async function play({
                 continue;
             }
             if (s.currentRest) {
-                const preferModule = s.classId === 'arcanist' || s.classId === 'bloodstalker';
-                const action =
-                    s.hp < s.max * 0.86 || (s.hp < 30 && s.hp < s.max)
-                        ? 'sleep'
-                        : !preferModule && s.upgrades?.length < 2
-                          ? 'tinker'
-                          : 'module';
+                const action = chooseRest(s);
                 log('rest', { sector: s.sector, node: s.node, hp: s.hp, action });
                 await click('#btn-rest-' + action);
                 continue;

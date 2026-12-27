@@ -25,6 +25,25 @@ export const rewardScore = (text, player = {}) => {
         [/max hp|heal|damage|shield/i, 25],
         [/fragments|file/i, 7]
     ];
+    if (player.classId === 'bloodstalker') {
+        const has = id => player.relics?.includes(id);
+        // Test the dependent module before matching Hologram in its description.
+        if (/Reflection Glass/i.test(text)) return has('hologram') ? 145 : 0;
+        if (/Hologram/i.test(text)) return has('hologram') ? 0 : 187;
+        if (/Tidal Recycler/i.test(text) && !(player.shield > player.max / 2)) return 0;
+        if (/Iron Lung/i.test(text) && has('iron_lung') && !/Voltaic Bulwark/i.test(text)) return 0;
+        if (player.sector >= 2 && /Starfall|Digital Rot/i.test(text)) return 200;
+        if (/Alpha Thrall|Crimson Cascade|Blood Tithe/i.test(text)) return 198;
+        if (/Transfusion|Crimson Tithe|Vermilion Hunger|Predator['’]s Mark/i.test(text)) return 188;
+        if (/Voltaic Bulwark|Tyrant Engine|Shield Gen/i.test(text)) return 190;
+        if (/Iron Lung|Thorn Mail|Titan Module|Static Field|Cataclysm|Static Capacitor|Tesla Lens/i.test(text)) return 177;
+        if (/Celestial Sync|Bait Drone|Firewall|Reroll Chip|Reinforced Shell/i.test(text)) return 170;
+        if (/Hull Plating|Power Cell/i.test(text)) return player.max < 45 ? 180 : 155;
+        if (/Luck Drive|Reflect Drive|Shield Matrix|Mana Core/i.test(text)) return 140;
+        if (/Kinetic Battery|Coolant Loop/i.test(text))
+            return has('iron_lung') || has('shield_gen') || has('thorn_mail') ? 160 : 22;
+        if (/Med Dispenser|Nano-Shield|Emergency Kit|Siphon Blade|Mana Syphon|Overcharge Vent/i.test(text)) return 152;
+    }
     if (/Second Life|Phoenix Protocol|Starfall|Digital Rot/i.test(text)) return 195;
     if (
         player.classId === 'sentinel' &&
@@ -43,7 +62,6 @@ export const rewardScore = (text, player = {}) => {
         /Hex Fragment|Echo Chamber|Flux Overload|Resonance|Pressure Valve/i.test(text)
     )
         return 152;
-    if (player.classId === 'bloodstalker' && /Crimson Tithe|Vermilion Hunger|Blood Tithe/i.test(text)) return 188;
     if (
         player.classId === 'summoner' &&
         /Living Fortress|Wrath of the Wild|Elder Spirit|Sacred Grove|Entity Shield/i.test(text)
@@ -56,25 +74,6 @@ export const rewardScore = (text, player = {}) => {
         /Arcane Barrage|Prismatic Ward|Mana Syphon|Leyline Tap|Leyline Flux/i.test(text)
     )
         return 145;
-    if (player.classId === 'bloodstalker') {
-        if (player.sector >= 4 && /FUSE: Celestial Sync/i.test(text)) return 0;
-        if (/Digital Rot|Cataclysm|Transfusion|Alpha Thrall/i.test(text)) return 185;
-        if (/Celestial Sync|Titan Module|Reflection Glass|Mirror.Null/i.test(text)) return 181;
-        if (/Second Life|Shield Gen|Tempo Loop|Iron Lung|Kinetic Battery|Blood Well/i.test(text)) return 165;
-        if (player.sector <= 2 && player.max < 45 && /Hull Plating|Power Cell/i.test(text)) return 166;
-        if (
-            /Med Dispenser|Static Field|Firewall|Reinforced Shell|Nano-Shield|Hull Plating|Emergency Kit|Reroll Chip/i.test(
-                text
-            )
-        )
-            return 152;
-        if (
-            /Siphon Blade|Crimson Cascade|Alpha Thrall|Blood Well|Mana Core|Mana Syphon|Cataclysm|Digital Rot|Starfall/i.test(
-                text
-            )
-        )
-            return 147;
-    }
     if (player.max - player.hp >= 12 && /Nano-Repair|Field Repair|heal (?:30|50)% Max HP \(Instant\)/i.test(text))
         return 148;
     if (
@@ -89,6 +88,18 @@ export const rewardScore = (text, player = {}) => {
         (/-\d+ max HP|below 33% HP/i.test(text) ? 60 : 0)
     );
 };
+
+export function chooseRest(s) {
+    if (s.hp < s.max * 0.86 || (s.hp < 30 && s.hp < s.max)) return 'sleep';
+    // Tinker gives a random eligible upgrade. Build towards two per sector
+    // through Sector 3 so the pilot has more than basic dice against the Mechs.
+    let target = 2;
+    if (s.classId === 'bloodstalker' && s.sector >= 2) {
+        target = s.sector === 2 ? 4 : 6;
+        if (!s.upgrades.includes('METEOR')) target++;
+    }
+    return s.classId !== 'arcanist' && s.upgrades?.length < target ? 'tinker' : 'module';
+}
 
 export function chooseRoute(s) {
     const { classId } = s;
@@ -124,7 +135,7 @@ export function chooseEvent(buttons, s) {
     return buttons.map((text, i) => ({ text, i, score: score(text) })).sort((a, b) => b.score - a.score)[0];
 }
 
-function assess(s) {
+function assess(s, usedRerolls) {
     const unused = s.dice.filter((d) => !d.used && !d.archived);
     const afford = unused.filter((d) => d.cost <= s.mana);
     const defend = afford.find((d) => d.slot === 'defend');
@@ -135,7 +146,6 @@ function assess(s) {
     const aoe = afford.find((d) => d.type === 'EARTHQUAKE');
     const nuke = afford.find((d) => d.type === 'METEOR');
     const sig = afford.find((d) => d.type === 'SIGNATURE');
-    const bloodFinale = s.classId === 'bloodstalker' && s.enemy?.name === 'TESSERACT PRIME';
     const roughDamage = s.incoming * 0.55;
     const enemyMinionThreat =
         s.hostiles.filter((h) => !h.pacifist).length * (s.sector === 1 && s.enemy?.boss ? 8 : 3);
@@ -161,7 +171,9 @@ function assess(s) {
     const compilerMechs = s.sector === 3 && s.enemy?.name === 'THE COMPILER' && s.hostiles.length > 0;
     const dangerous = s.incoming >= (s.hp <= 25 ? 7 : 13) || enemyMinionThreat >= 8 || mirrorRisk;
     const oneUnspent = unused.length === 1;
-    const spendableRerolls = unused.some((d) => !d.sealed) ? s.rerolls + s.rerollTokens : 0;
+    const canReroll = usedRerolls < (s.enemy.boss ? 5 : 2);
+    const spendableRerolls = (!s.blood || canReroll) && unused.some(d => !d.sealed)
+        ? s.rerolls + (s.rerollTokens || 0) + Number(!!s.blood?.freeReroll) : 0;
     const emergency = s.hp <= 18 && dangerous;
     const defendReroll =
         (needShield && dangerous && !defend && !atk && oneUnspent && spendableRerolls > 0) ||
@@ -177,7 +189,6 @@ function assess(s) {
         aoe,
         nuke,
         sig,
-        bloodFinale,
         roughDamage,
         needShield,
         reflectsDamage,
@@ -186,13 +197,36 @@ function assess(s) {
         fragments,
         compilerMechs,
         dangerous,
+        canReroll,
         spendableRerolls,
         defendReroll
     };
 }
 
+function chooseTribute(s, hand) {
+    if (!s.blood || s.realityShift) return;
+    const { risk, tributes: { minor, major, grand }, recompileSoon } = s.blood;
+    const { reflectsDamage, fragments, unused, spendableRerolls, nuke, sig, atk, control } = hand;
+    const hp = s.enemy.hp + s.enemyShield;
+    const offensive = !reflectsDamage && !fragments;
+    // Prefer a free finish. The preview includes Shield and visible modifiers,
+    // but rolls like dodge, Blind and sector damage variance remain uncertain.
+    if (!s.enemy.nullify && unused.some(d => d.cost <= s.mana && d.power >= hp)) return;
+    if (offensive && major?.power >= hp) return 'major';
+    if (offensive && grand?.power >= hp) return 'grand';
+    if (risk >= s.hp && !control && minor && !spendableRerolls && hand.canReroll && unused.some(d => !d.sealed)
+        && !nuke && !sig && !atk) return 'minor';
+    if (!offensive || recompileSoon || s.hp < s.max * 0.7) return;
+    // Fight through the shield with dice before spending HP. In an exposed
+    // window, follow Blood Tithe's Frail with Tribute, then heal via the hand.
+    if (!s.enemy.frail && s.upgrades?.includes('BLD_MANA') && hand.mana && !s.enemy.nullify) return;
+    if (grand && s.hp >= s.max * 0.9 && s.hp - grand.cost > risk + 12 && unused.length >= 2
+        && s.enemy.boss && !s.hostiles.length && s.enemyShield < grand.power) return 'grand';
+    if (major && s.hp - major.cost > risk + 8 && s.enemyShield < major.power) return 'major';
+}
+
 async function activateAbility(s, hand, { page, visible, click, short, log }) {
-    const { unused, atk, nuke, sig, aoe, roughDamage, needShield, reflectsDamage, mirrorRisk } = hand;
+    const { unused, atk, nuke, sig, aoe, roughDamage, needShield, mirrorRisk } = hand;
     const command =
         '#class-ability-widget [data-action="tact-' +
         (needShield || s.realityShift ? 'shield' : 'dmg') +
@@ -247,19 +281,75 @@ async function activateAbility(s, hand, { page, visible, click, short, log }) {
         log('used class ability', { classId: s.classId, action: 'vent', sector: s.sector, turn: s.turn });
         return true;
     }
-    if (
-        s.classId === 'bloodstalker' &&
-        !reflectsDamage &&
-        !['THE COMPILER', 'TESSERACT PRIME'].includes(s.enemy?.name) &&
-        !s.realityShift &&
-        s.hp > Math.max(24, s.max * 0.82, roughDamage + Math.ceil(0.15 * s.max) + 10) &&
-        (await visible(widgetSelector + ' [data-action="tribute-major"]:enabled'))
-    ) {
-        await click(widgetSelector + ' [data-action="tribute-major"]');
-        log('used class ability', { classId: s.classId, action: 'major tribute', sector: s.sector, turn: s.turn });
+    const tribute = s.classId === 'bloodstalker' && chooseTribute(s, hand);
+    const selector = widgetSelector + ' [data-action="tribute-' + tribute + '"]:enabled';
+    if (tribute && await visible(selector)) {
+        await click(selector);
+        log('used class ability', { classId: s.classId, action: tribute + ' tribute', sector: s.sector, turn: s.turn });
         return true;
     }
     return false;
+}
+
+function bloodDie(s, hand) {
+    const { unused, afford, defend, atk, minion, mana, control, aoe, nuke, sig, reflectsDamage,
+        fragments, compilerMechs, spendableRerolls } = hand;
+    const { risk, firstDefend, weak } = s.blood;
+    const highRisk = risk >= s.hp - 5;
+    const room = s.allies < s.maxAllies;
+    const panopticon = s.enemy.name === 'THE PANOPTICON';
+    const needsThrall = panopticon && !s.allies && s.phase !== 3;
+    const healing = s.hp <= s.max - 3 && defend;
+    const shieldGain = firstDefend ? (s.relics.includes('iron_lung') ? 5 : 0)
+        + (s.relics.includes('fusion_voltaic_bulwark') ? 8 : 0) : 0;
+    const protection = shieldGain && defend;
+    const generate = mana && s.hp > 3 && mana;
+    const weaken = !weak && s.upgrades.includes('EARTHQUAKE') && aoe;
+    const hit = nuke || sig || atk || aoe;
+    if (s.enemy.nullify) {
+        // Feed Analyse a low-value face. Never sacrifice the only summon
+        // when Eye Lock would double the incoming volley.
+        return mana || (!needsThrall && minion) || (!protection && defend) || atk || aoe || sig || defend || control || nuke || minion;
+    }
+    if (reflectsDamage) {
+        // Reflection is per strike. A healthy Mirror is still safe to chip
+        // with Bite or Rend. Leave room for the next volley and for crits,
+        // and never rely on Lifesteal to survive a lethal reflection.
+        const rate = (s.enemy.kind === 'mirror' ? 0.4 : 0) + (s.enemy.affixes.includes('Reflector') ? 0.5 : 0);
+        const safe = [sig, atk].find(d => d?.power > 0
+            && s.hp + s.shield > Math.ceil(d.power * rate * 2) + risk + 4);
+        return (!s.constrict && control) || protection || healing || (room && minion)
+            || safe || (s.mana < 3 && generate) || (!spendableRerolls && minion);
+    }
+    const finish = afford.find(d => d.power >= s.enemy.hp + s.enemyShield);
+    if (finish) return finish;
+    if (needsThrall && minion) return minion;
+    if (!s.constrict && risk >= 8 && control) return control;
+    if (highRisk && weaken) return weaken;
+    if (s.mana < 5 && generate && unused.some(d => d.cost > s.mana && ['METEOR', 'CONSTRICT', 'EARTHQUAKE'].includes(d.type))) return mana;
+    if (s.upgrades.includes('BLD_MANA') && !s.enemy.frail && !fragments && !compilerMechs && hit && s.hp > 8 && mana) return mana;
+    if (s.enemy.armed && hit) return hit;
+    const amplify = afford.find(d => d.type === 'OVERCHARGE');
+    if (amplify && !fragments && !compilerMechs && hit && !s.enemy.frail) return amplify;
+    // Re-evaluate the threat after each play. When only one die remains,
+    // reroll for control instead of using an action that still leaves us dead.
+    if (unused.length === 1 && spendableRerolls && highRisk && !nuke) {
+        if ((protection || healing) && risk < shieldGain + Math.min(s.max, s.hp + (s.upgrades.includes('BLD_DEFEND') ? 5 : 3))) return defend;
+        if (sig && s.hp < s.max && risk < s.max) return sig;
+        return null;
+    }
+    if (protection && (risk || s.hp < s.max)) return defend;
+    if (nuke) return nuke;
+    if (aoe && (fragments || weaken)) return aoe;
+    if (sig || atk) return sig || atk;
+    if (healing) return defend;
+    if (minion && room) return minion;
+    if (protection) return defend;
+    if (aoe && s.hostiles.length >= 2) return aoe;
+    if (s.mana < 3 && generate && (unused.length > 1 || !spendableRerolls)) return mana;
+    if (spendableRerolls) return null;
+    return aoe || (!s.constrict && control) || (s.hp < s.max && defend) || minion
+        || (s.mana < 5 && generate) || defend;
 }
 
 function chooseDie(s, hand) {
@@ -274,7 +364,6 @@ function chooseDie(s, hand) {
         aoe,
         nuke,
         sig,
-        bloodFinale,
         roughDamage,
         needShield,
         reflectsDamage,
@@ -292,10 +381,10 @@ function chooseDie(s, hand) {
         const safeBlock = s.classId !== 'bloodstalker' && defend;
         return safeBlock || (!s.constrict && control) || (s.allies < s.maxAllies && minion) || null;
     }
+    if (s.classId === 'bloodstalker') return bloodDie(s, hand) || null;
     const prioritizeDefense =
         (s.classId === 'annihilator' && dangerous && s.ricochet < 3) ||
         (s.classId === 'sentinel' && !!atk && s.shield < 50) ||
-        (s.classId === 'bloodstalker' && s.hp < s.max - 3) ||
         (needShield && (dangerous || s.classId === 'summoner'));
     let die =
         ((s.enemy.boss || reflectsDamage) && s.constrict <= 1 && dangerous && control) ||
@@ -349,62 +438,6 @@ function chooseDie(s, hand) {
         )
             die = null;
     }
-    if (s.classId === 'bloodstalker' && s.enemy?.boss && !mirrorRisk) {
-        const highThreat = s.incoming > 15 || s.hostiles.length;
-        const useMana = s.mana < (control || s.constrict ? 5 : 6) && s.hp > 3 && mana;
-        const sustain = s.hp <= s.max - 3 && defend;
-        const challengeMinions = s.hostiles.length && (aoe || (s.sector === 5 && (nuke || sig)) || atk);
-        die =
-            (highThreat && s.constrict <= 1 && (control || (s.mana < 3 && useMana))) ||
-            challengeMinions ||
-            sig ||
-            sustain ||
-            (minion && s.allies < s.maxAllies && highThreat && minion) ||
-            (highThreat && s.shield < roughDamage && useMana) ||
-            nuke ||
-            atk ||
-            useMana ||
-            defend ||
-            (minion && s.allies < s.maxAllies && minion) ||
-            aoe ||
-            (!s.constrict && control);
-        if (s.sector === 5 && s.incoming >= 85 && s.hp + s.shield < s.incoming * 0.7 && s.constrict <= 1) {
-            die =
-                control ||
-                (s.mana < 3 && useMana) ||
-                sustain ||
-                (s.allies < s.maxAllies && minion) ||
-                (s.rerolls <= 0 && die);
-        }
-    }
-    if (bloodFinale && s.incoming >= 100) {
-        const enoughMana = mana && s.mana < 3 && s.hp > 3 && mana;
-        const concession = s.constrict <= 1 && (control || enoughMana);
-        if (concession && s.hp + s.shield < s.incoming * 0.73) die = concession;
-    }
-    if (bloodFinale && !s.hostiles.length) {
-        if (s.hp < s.max - 6 && defend && s.incoming >= 60) die = defend;
-        if (s.incoming >= 100 && s.constrict <= 1 && control) die = control;
-    }
-    if (s.classId === 'bloodstalker' && mirrorRisk) {
-        die =
-            (!s.constrict && control) ||
-            (s.hp < s.max && defend) ||
-            (s.allies < s.maxAllies && minion) ||
-            (mana && s.mana < 8 && s.hp > 3 && mana) ||
-            (s.hp + s.shield > 36 && (sig || atk));
-    }
-    if (
-        bloodFinale &&
-        s.incoming > 55 &&
-        s.hp + s.shield < s.incoming * 0.48 &&
-        s.constrict === 0 &&
-        !control &&
-        spendableRerolls > 0
-    ) {
-        const defensiveOrLethal = defend || (!s.hostiles.length && s.enemy.hp <= 115 && (nuke || sig));
-        die = defensiveOrLethal || null;
-    }
     if (s.hostiles.length && s.hp < 12 && !needShield && atk && s.hostiles[0].hp <= 7) die = atk;
     // Only use the visible hand, current threats and owned effects. Never advance RNG or preview future rolls.
     if (!mirrorRisk) {
@@ -426,15 +459,6 @@ function chooseDie(s, hand) {
             if (s.ricochet >= 3 && die === defend && spendableRerolls > 0 && !s.hostiles.length)
                 die = atk || sig || nuke;
         }
-        if (
-            s.classId === 'bloodstalker' &&
-            s.upgrades?.includes('BLD_MANA') &&
-            !s.enemy.frail &&
-            (atk || sig || nuke) &&
-            mana &&
-            s.hp > 8
-        )
-            die = mana;
         const amplify = afford.find((d) => d.type === 'OVERCHARGE');
         if (amplify && !s.enemy.frail && !fragments && (atk || sig || nuke || aoe) && !s.enemy.nullify) die = amplify;
         if (!s.enemy.nullify && s.enemy.armed) die = nuke || sig || atk || aoe || die;
@@ -448,11 +472,12 @@ function chooseTarget(s, die, { fragments, compilerMechs }) {
     const priorityMinion =
         s.hostiles.find((h) => h.name === 'Tesseract Mender') || s.hostiles.find((h) => h.marked) || weakest;
     const weakestAlly = [...s.companions].sort((a, b) => a.hp + (a.shield || 0) - (b.hp + (b.shield || 0)))[0];
-    const reinforce = s.classId === 'summoner' && s.allies === s.maxAllies && weakestAlly;
+    const reinforce = ['summoner', 'bloodstalker'].includes(s.classId) && s.allies === s.maxAllies && weakestAlly;
     const hive = s.enemy?.name === 'HIVE PROTOCOL';
     const stopMarked = hive && priorityMinion?.marked && (s.hp + s.shield < 25 || s.hp <= s.max * 0.45);
     const targetAdd =
         priorityMinion &&
+        !(s.classId === 'bloodstalker' && die.power >= s.enemy.hp + s.enemyShield) &&
         !['CONSTRICT', 'EARTHQUAKE', 'OVERCHARGE', 'VOODOO'].includes(die.type) &&
         (fragments ||
             compilerMechs ||
@@ -468,13 +493,12 @@ function chooseTarget(s, die, { fragments, compilerMechs }) {
           : s.player;
 }
 
-export async function combatAction(s, controls, usedRerolls) {
-    const hand = assess(s);
+export async function combatAction(s, controls, usedRerolls = 0) {
+    const hand = assess(s, usedRerolls);
     if (await activateAbility(s, hand, controls)) return { kind: 'ability' };
     const die = chooseDie(s, hand);
     if (die) return { kind: 'die', die, target: chooseTarget(s, die, hand) };
-    const cap = s.enemy.boss ? 5 : 2;
-    if (hand.spendableRerolls > 0 && usedRerolls < cap && (await controls.visible('#btn-reroll'))) {
+    if (hand.spendableRerolls > 0 && hand.canReroll && (await controls.visible('#btn-reroll'))) {
         return { kind: 'reroll' };
     }
     return { kind: 'end' };

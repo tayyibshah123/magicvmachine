@@ -125,6 +125,7 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
             if (best.score < (s.classId === 'bloodstalker' ? 45 : 55)) break;
             await page.locator(selector).nth(best.i).tap({ timeout: 3000 });
             log('shop purchase', { text: best.text.trim().replace(/\s+/g, ' ') });
+            if (s.classId === 'bloodstalker') s = await inspect();
         }
         await click('#btn-leave-shop');
     }

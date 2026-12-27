@@ -22,6 +22,19 @@ export async function createControls(page, trace) {
     const click = async (selector) => {
         trace('tap', { selector });
         const locator = page.locator(selector).first();
+        if (selector.startsWith('#class-ability-widget [data-action="tribute-')) {
+            // Grand Tribute pulses continuously. Its centre stays put, so
+            // check what a real touch would hit without waiting for stillness.
+            const point = await locator.evaluate(button => {
+                const box = button.getBoundingClientRect();
+                const x = box.left + box.width / 2, y = box.top + box.height / 2;
+                if (button.disabled || !button.contains(document.elementFromPoint(x, y))) return null;
+                return { x, y };
+            }, undefined, { timeout: 3000 });
+            if (!point) throw new Error('Tribute is not reachable by touch: ' + selector);
+            await nativeTap(point.x, point.y);
+            return;
+        }
         if (['#btn-end-turn', '#btn-reroll'].includes(selector)) {
             if (!(await locator.isEnabled())) return;
             const rect = await locator.boundingBox();
@@ -73,7 +86,7 @@ export async function createControls(page, trace) {
 const inspect = (page) =>
     page.evaluate(async () => {
         const { Breakout } = await import(new URL('src/services/breakout.js', location.href).href);
-        const { DICE_TYPES, STATE } = await import(new URL('src/constants.js', location.href).href);
+        const { DICE_TYPES, SKILL_DAMAGE, STATE } = await import(new URL('src/constants.js', location.href).href);
         const g = Game,
             rect = g.canvas.getBoundingClientRect();
         const rel = (entity) =>
@@ -84,7 +97,48 @@ const inspect = (page) =>
         };
         const enemy = g.enemy,
             player = g.player;
+        // Use the same read-only previews as Inspect Move and the die tooltips.
+        // No rolls, live defence spending or predictions of random targets.
+        const bloodCombat = player?.classId === 'bloodstalker' && enemy && g.currentState === STATE.COMBAT;
+        const blood = bloodCombat ? (() => {
+            const defence = g._forecastDefences();
+            let risk = 0;
+            const visible = enemy.showIntent !== false && !g._customHideIntentNumbers;
+            if (visible) {
+                for (const intent of enemy.nextIntents || []) {
+                    const value = g._intentValue(intent);
+                    const preview = g._intentShieldSplit(intent, value, defence);
+                    if (preview) risk += preview.bleed;
+                    else if (intent.type === 'self_destruct' || (defence.uncertain && g._HP_THREATENING_INTENTS.has(intent.type)))
+                        risk += value * (intent.hits || 1);
+                }
+            }
+            // Reserve for enemy minions separately. Even with Thralls alive,
+            // a random shot can still hit the player.
+            for (const m of enemy.minions || []) {
+                if (m.currentHp <= 0 || m._pacifist) continue;
+                const hit = player._incomingPower(g._hostileShotPower(m, enemy.kind === 'mirror'), m, defence.frail);
+                const leak = Math.max(0, hit - defence.shield);
+                defence.shield = Math.max(0, defence.shield - hit);
+                if (leak) risk += leak + 1;
+            }
+            const tributes = {};
+            for (const btn of document.querySelectorAll('#class-ability-widget .ca-tribute:enabled')) {
+                const cost = Number(btn.title.match(/\((\d+) HP\)/)?.[1]);
+                const base = Number(btn.title.match(/(\d+) base damage/)?.[1]);
+                if (cost) tributes[btn.dataset.action.slice('tribute-'.length)] = {
+                    cost, power: base ? g.calculateCardDamage(base, 'ATTACK', enemy, { peek: true }) : 0
+                };
+            }
+            return {
+                risk, tributes, firstDefend: !g.firstDefendUsedThisTurn,
+                recompileSoon: /Recompile in 1(?!\d)/i.test(document.querySelector('#boss-combat-status')?.textContent || ''),
+                weak: !!enemy.hasEffect('weak'),
+                freeReroll: !!player.hasRelic('dice_cache') && !g.freeRerollUsedThisTurn
+            };
+        })() : undefined;
         return {
+            blood,
             state: Object.keys(STATE).find((k) => STATE[k] === g.currentState),
             room: Breakout._room?.id,
             wait: Breakout._room?.sequence?.[Breakout._beatIdx]?.wait,
@@ -133,7 +187,17 @@ const inspect = (page) =>
             dice: g.dicePool.map((d) => {
                 const data = DICE_TYPES[d.type];
                 const cost = player ? g._dieCost(data).effectiveCost : 0;
+                let power;
+                if (blood && !d.used && !d.archived && g._isAttackSlot(d.type)) {
+                    const upgraded = player.hasDiceUpgrade(d.type);
+                    const base = data.isSignature ? g._signaturePower(data.signatureTier)
+                        : g._attackDieBaseDamage(d.type, upgraded, Math.max(0, player.mana - cost));
+                    const hits = (d.type === 'BLD_ATTACK' && g.comboDoubleStrike && !g.comboFlurry)
+                        ? 2 : (upgraded && SKILL_DAMAGE[d.type]?.hits) || 1;
+                    power = g.calculateCardDamage(base, d.type, enemy, { peek: true, die: d, upgraded }) * hits;
+                }
                 return {
+                    power,
                     id: d.id,
                     type: d.type,
                     used: d.used,

@@ -636,6 +636,33 @@ it.each([
     expect(p.shield).toBe(shield);
 });
 
+it.each([
+    [[], 0, 0],
+    [['iron_lung'], 5, 0],
+    [['fusion_voltaic_bulwark'], 8, 3],
+    [['fusion_voltaic_bulwark', 'iron_lung'], 13, 4]
+])('Sanguine Pact grants only the earned first Defend bonuses for %j', async (modules, shield, rerolls) => {
+    const p = load('bloodstalker', ...modules);
+    p.currentHp = 18;
+    Game.rerolls = 0;
+    await play('BLD_DEFEND', p);
+    expect([p.currentHp, p.shield, Game.rerolls]).toEqual([21, shield, rerolls]);
+    await play('BLD_DEFEND', p, true);
+    expect([p.currentHp, p.shield, Game.rerolls]).toEqual([26, shield, rerolls]);
+});
+
+it.each([[false, 1, 6], [false, 2, 12], [true, 2, 6]])(
+    'siphons actual HP lost with decoy=%s and level=%i', (isDecoy, level, healed) => {
+        const p = load('bloodstalker');
+        const ally = new Minion(300, 500, 1, true);
+        Object.assign(ally, { isDecoy, level, maxHp: 6, currentHp: 6 });
+        p.minions.push(ally);
+        p.currentHp = 18;
+        ally.takeDamage(40, Game.enemy);
+        expect(p.currentHp).toBe(18 + healed);
+    }
+);
+
 it('a refreshed Iron Lung cannot cancel Voltaic Bulwark', async () => {
     const p = load('tactician', 'fusion_voltaic_bulwark', 'iron_lung');
     await play('TAC_DEFEND', p);

@@ -19,6 +19,54 @@ function prepare(classId) {
 }
 
 describe('settled widget attacks', () => {
+    it('refreshes Tribute costs and unlocks a newly affordable attack immediately after healing', () => {
+        const widget = document.createElement('div');
+        widget.id = 'class-ability-widget';
+        document.body.append(widget);
+        Game.player.maxHp = 30;
+        Game.player.currentHp = 9;
+        prepare('bloodstalker');
+        ClassAbility.onEvent('damage_taken', { amount: 10 });
+        const grand = widget.querySelector('[data-action="tribute-grand"]');
+        expect(grand.disabled).toBe(true);
+        expect(grand.textContent).toContain('Too low');
+        Game.player.heal(15);
+        expect(grand.disabled).toBe(false);
+        expect(grand.textContent).toContain('15 HP left');
+        Game.player.heal(4);
+        expect(grand.getAttribute('aria-label')).toContain('19 HP left');
+        expect(grand.textContent).toContain('19 HP left');
+    });
+
+    it.each([['tribute-major', 60], ['tribute-grand', 120]])(
+        'applies an armed charge once when %s commits', async (action, damage) => {
+            prepare('bloodstalker');
+            Game.enemy.maxHp = Game.enemy.currentHp = 200;
+            Game.player.nextAttackMult = 3;
+            ClassAbility.onEvent('damage_taken', { amount: 10 });
+            const attack = ClassAbility._activate(action);
+            expect(Game.enemy.currentHp).toBe(200 - damage);
+            expect(Game.player.nextAttackMult).toBe(1);
+            expect(Game.enemy.hasEffect('bleed')).toBeTruthy();
+            await renderFor(2800);
+            await attack;
+            expect(Game.enemy.currentHp).toBe(200 - damage);
+        }
+    );
+
+    it('keeps an armed charge on unaffordable and non-damaging Tributes', () => {
+        prepare('bloodstalker');
+        Game.player.currentHp = 30;
+        Game.player.nextAttackMult = 3;
+        ClassAbility.onEvent('damage_taken', { amount: 10 });
+        ClassAbility._activate('tribute-grand');
+        expect(ClassAbility.isBloodReady()).toBe(true);
+        ClassAbility._activate('tribute-minor');
+        expect(ClassAbility.isBloodReady()).toBe(false);
+        expect(Game.player.nextAttackMult).toBe(3);
+        expect(Game.player.currentHp).toBe(25);
+    });
+
     it.each([100, 5])('settles fire damage first and finishes its real lightning with enemy HP %i', async hp => {
         prepare('arcanist');
         Game.enemy.currentHp = hp;

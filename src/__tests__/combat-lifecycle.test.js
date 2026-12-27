@@ -9,7 +9,8 @@ import { Intel } from '../services/intel.js';
 import { CombatRecap } from '../services/combat-recap.js';
 import { ClassBriefing } from '../services/class-briefing.js';
 import { Challenge } from '../services/dailies.js';
-import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
+import { BossMinionRoster } from '../services/boss-minion-roster.js';
+import { createCombatPlayer, setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { trackBrowserListeners } from './helpers/browser-events.js';
 
 function makeEnemy(boss = false) {
@@ -335,6 +336,96 @@ describe('combat lifecycle cancellation', () => {
 });
 
 describe('start-turn deaths', () => {
+    it('ticks Bleed once on each living hostile before intents and pays the killing tick once', async () => {
+        const player = createCombatPlayer('bloodstalker', { hp: 50 });
+        player.relics.push({ id: 'predators_mark' }, { id: 'vermilion_hunger' });
+        Game.invalidateStackCache();
+        Game.runStats = { kills: 0 };
+        const guard = new Minion(20, 30, 1, false);
+        const mech = new Minion(80, 30, 2, false, 2);
+        guard.addPlayerBleed(1, 2);
+        mech.addPlayerBleed(1, 2);
+        mech.addPlayerBleed(1, 1);
+        mech.shield = 1;
+        mech.addEffect('weak', 2, 0.5, '', 'Weakened');
+        const onMinionKill = vi.fn();
+        Game.enemy.minions = [guard, mech];
+        Game.enemy.minionRoster = new BossMinionRoster(Game.enemy, { onMinionKill });
+        const intents = vi.spyOn(Game.enemy, 'decideTurn').mockImplementation(() => {
+            expect(Game.enemy.minions).toEqual([mech]);
+        });
+
+        await Game.startTurn();
+
+        expect(intents).toHaveBeenCalledTimes(1);
+        expect(guard.currentHp).toBe(0);
+        expect(mech.currentHp).toBe(7);
+        expect(mech.hasEffect('bleed')).toMatchObject({ duration: 1, val: 2 });
+        expect(mech.hasEffect('weak').duration).toBe(2);
+        expect(player.bloodTier).toBe(2);
+        expect(player.currentHp).toBe(55);
+        expect(Game.rerolls).toBe(3);
+        await Game.startTurn();
+        expect(mech.currentHp).toBe(5);
+        expect(mech.hasEffect('bleed')).toBeUndefined();
+        expect(onMinionKill).toHaveBeenCalledTimes(1);
+        expect(Game.runStats.kills).toBe(1);
+        expect(player.bloodTier).toBe(2);
+        expect(Game.rerolls).toBe(2);
+    });
+
+    it('credits a final Bleed tick before victory, without contact damage or ticking the defeated roster', async () => {
+        const player = createCombatPlayer('bloodstalker', { hp: 50 });
+        player.relics.push({ id: 'predators_mark' });
+        Game.invalidateStackCache();
+        Game.enemy.affixes = ['Reflector'];
+        Game.enemy.currentHp = 2;
+        Game.enemy.addPlayerBleed(1, 2);
+        const guard = new Minion(20, 30, 1, false);
+        guard.addPlayerBleed(1, 2);
+        Game.enemy.minions = [guard];
+        const win = vi.spyOn(Game, 'winCombat').mockResolvedValue();
+
+        await Game.startTurn();
+
+        expect(win).toHaveBeenCalledTimes(1);
+        expect(Game.rollDice).not.toHaveBeenCalled();
+        expect(player.currentHp).toBe(55);
+        expect(player.bloodTier).toBe(1);
+        expect(Game.rerolls).toBe(3);
+        expect(guard.currentHp).toBe(2);
+    });
+
+    it('leaves unowned status damage outside player kill credit', async () => {
+        const player = createCombatPlayer('bloodstalker', { hp: 50 });
+        player.relics.push({ id: 'predators_mark' });
+        Game.invalidateStackCache();
+        const guard = new Minion(20, 30, 1, false);
+        guard.addEffect('bleed', 1, 2, '', 'Bleed');
+        Game.enemy.minions = [guard];
+        await Game.startTurn();
+        expect(Game.enemy.minions).toHaveLength(0);
+        expect(player.currentHp).toBe(50);
+        expect(player.bloodTier || 0).toBe(0);
+        expect(Game.rerolls).toBe(2);
+    });
+
+    it('stops ticking the roster when Reality Shift turns a Mark heal lethal', async () => {
+        const player = createCombatPlayer('bloodstalker', { hp: 4 });
+        player.relics.push({ id: 'predators_mark' });
+        Game.invalidateStackCache();
+        player.addEffect('reality_shift', 1, 1, '', 'Inverted healing');
+        const guards = [1, 2].map(id => new Minion(20, 30, id, false));
+        for (const guard of guards) guard.addPlayerBleed(1, 2);
+        Game.enemy.minions = guards;
+        const death = vi.spyOn(Game, 'gameOver').mockImplementation(() => {});
+        await Game.startTurn();
+        expect(death).toHaveBeenCalledTimes(1);
+        expect(player.currentHp).toBe(0);
+        expect(guards[1].currentHp).toBe(2);
+        expect(Game.rollDice).not.toHaveBeenCalled();
+    });
+
     it.each(['c_blood_pact', 'c_overclock', 'bleed'])('resolves lethal %s before rolling a hand', async id => {
         Game.player.currentHp = 1;
         if (id === 'bleed') Game.player.effects.push({ id, duration: 1, val: 2 });

@@ -51,6 +51,19 @@ afterEach(teardownCombatFixture);
 
 
 describe('Reality Shift support actions', () => {
+    it.each([[50, 51, 0], [99, 100, 0], [100, 100, 1]])(
+        'charges only actual excess when Constrict reduces healing at %i HP', async (hp, result, charge) => {
+            Game.player.currentHp = hp;
+            Game.player.effects.push({ id: 'constrict', duration: 2, val: 0.5 });
+            const event = vi.spyOn(ClassAbility, 'onEvent');
+            play('BLD_DEFEND');
+            await settleActions();
+            expect(Game.player.currentHp).toBe(result);
+            const gained = event.mock.calls.filter(([, detail]) => detail?.source === 'sanguine_overflow');
+            expect(gained.map(([, detail]) => detail.amount)).toEqual(charge ? [charge] : []);
+        }
+    );
+
     it('does not charge Blood Pool as healing overflow when Sanguine Pact inverts', async () => {
         const event = vi.spyOn(ClassAbility, 'onEvent');
         Game.player.currentHp = Game.player.maxHp;

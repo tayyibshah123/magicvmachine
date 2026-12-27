@@ -129,6 +129,8 @@ export function evidence({ page, context, base, requestedClass, current }) {
                 enemyShield: s.enemyShield,
                 phase: s.phase,
                 incoming: s.incoming,
+                estimatedHpLoss: s.blood?.risk,
+                tributeChoices: s.blood && Object.keys(s.blood.tributes),
                 dice: s.dice.map((d) => (d.used ? 'used:' : '') + d.type),
                 rerolls: s.rerolls,
                 frags: s.frags,

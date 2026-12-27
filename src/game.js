@@ -4220,10 +4220,10 @@ startDrag(e, die, el) {
         },
         bloodstalker: {
             description: "A vampiric predator who turns damage taken into a brutal payback.",
-            style: "High risk burst, lifesteal sustain, takes +1 incoming damage on every hit.",
+            style: "Drain HP with Attack and Bite. Kills boost Lifesteal for this fight. Each unblocked hit costs 1 extra HP.",
             minion: "Blood Thrall. Damage it takes is siphoned back as healing for you (×2 once upgraded).",
             ability: "Blood Pool fills as you take damage. At full, spend HP for one of three tributes. Minor: +1 reroll. Major: 20 damage plus Bleed. Grand: 40 damage plus Bleed plus mana plus rerolls.",
-            attack: "Bite, Gouge, Maul. Predatory strike that heals on hit and applies Frail at top tier.",
+            attack: "Bite, Gouge and Maul heal you even against Shield. Maul also applies Frail.",
             combo:  "FEEDING FRENZY (2 ATK + 1 DEF). Heal 5 HP at climax on top of the per-hit lifesteal.",
             difficulty: 4,
         },
@@ -15735,8 +15735,15 @@ async startTurn() {
              await this.enemy.updateEffects();
              if (!stillLive()) return;
              // A DoT can finish a carrier immediately after its blast.
-             // updateEffects already resolves that win; don't roll a new hand.
              if (settleDeath()) return;
+             // Bleed ticks once before intents. A lethal tick can remove
+             // a minion, kill a linked sibling or trigger a boss roster hook.
+             for (const minion of this._enemyMinions().slice()) {
+                 if (!minion || minion.isPlayerSide || minion.currentHp <= 0
+                     || !minion.hasEffect?.('bleed') || !this._enemyMinions().includes(minion)) continue;
+                 minion.updateEffects('bleed');
+                 if (settleDeath()) return;
+             }
              if (this.turnCount === 1 && this.player.hasRelic('c_oracle')) {
                  this.enemy.addEffect('weak', 2, 0.5, '↓', 'Deals half damage.', 'WEAK');
              }
@@ -17161,8 +17168,7 @@ async startTurn() {
             announce('MIRROR_HAND', 'MIRROR HAND', '#88aaff', [...attackIds, ...defendIds]);
         }
 
-        // HEMORRHAGE — 2+ ATK in hand AND target has bleed. Refreshes
-        // bleed duration and adds a stack per attack played.
+        // Hemorrhage extends existing Bleed without multiplying its tick.
         if (attackIds.length >= 2 && this.enemy && this.enemy.hasEffect && this.enemy.hasEffect('bleed')) {
             this.comboHemorrhage = true;
             announce('HEMORRHAGE', 'HEMORRHAGE', '#ff1a3a', attackIds);
@@ -17293,14 +17299,10 @@ async startTurn() {
                 break;
             }
             case 'HEMORRHAGE': {
-                // Refresh bleed on the boss + add a stack. Extends the
-                // DoT window the player is committing to. Capped at 3
-                // stacks via the existing addEffect stacking rule in
-                // entity.js so it can't grow unbounded.
                 if (this.enemy && this.enemy.hasEffect && this.enemy.hasEffect('bleed')) {
                     const cur = this.enemy.hasEffect('bleed');
                     const tickDmg = (cur && cur.val) || 3;
-                    this.enemy.addEffect('bleed', 3, tickDmg, '🩸', `Takes ${tickDmg} DMG at end of turn.`, 'BLEED');
+                    this.enemy.addPlayerBleed(3, tickDmg);
                     ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 130, "BLEED REFRESHED", '#ff1a3a');
                 }
                 ParticleSys.createShockwave(px, py, '#ff1a3a', 26);
@@ -18442,7 +18444,7 @@ async startTurn() {
                         // Apply 2 bleed (upgraded: 3) for 2 turns
                         if (finalEnemy && finalEnemy.currentHp > 0) {
                             const bleedDmg = isUpgraded ? 3 : 2;
-                            finalEnemy.addEffect('bleed', 2, bleedDmg, '🩸', `Takes ${bleedDmg} DMG at end of turn.`, 'BLEED');
+                            finalEnemy.addPlayerBleed(2, bleedDmg);
                             ParticleSys.createFloatingText(finalEnemy.x, finalEnemy.y - 100, `BLEED ${bleedDmg}`, "#ff0000");
                         }
                     }
@@ -18478,6 +18480,8 @@ async startTurn() {
             } else if (this._dieSlot(type) === 'defend') {
                 const defendClassId = this.player.classId;
                 let shieldAmt = isUpgraded ? 10 : 5;
+                // Sanguine Pact replaces only the die's base Shield.
+                if (defendClassId === 'bloodstalker') shieldAmt = 0;
                 if (type === 'SEN_DEFEND') shieldAmt = isUpgraded ? 10 : 6;
                 if (type === 'ARC_DEFEND') shieldAmt = (isUpgraded ? 5 : 3) + (this.player.mana || 0);
                 if (type === 'SUM_DEFEND') shieldAmt = isUpgraded ? 6 : 4;
@@ -18488,7 +18492,7 @@ async startTurn() {
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 110, `EYE +${2 * eyeStacks}`, "#00f3ff");
                 }
                 // Combo: BULWARK doubles the first shield gained this roll.
-                if (this.comboBulwark) {
+                if (this.comboBulwark && shieldAmt > 0) {
                     shieldAmt *= 2;
                     this.comboBulwark = false;
                     ParticleSys.createFloatingText(finalSelf.x, finalSelf.y - 150, "BULWARK x2", COLORS.SHIELD);
@@ -18511,10 +18515,7 @@ async startTurn() {
                     ParticleSys.createFloatingText(finalSelf.x, finalSelf.y - 140, "VOLTAIC +8 SH +2 RR", '#ffd76a');
                     if (this.updateHUD) this.updateHUD();
                 }
-                // Bloodstalker: Blood Ward — heal instead of shielding
-                if (defendClassId !== 'bloodstalker') {
-                    finalSelf.addShield(shieldAmt);
-                }
+                if (shieldAmt > 0) finalSelf.addShield(shieldAmt);
 
                 // Trigger Visual
                 this.triggerVFX('hex_barrier', null, finalSelf);
@@ -18554,11 +18555,7 @@ async startTurn() {
                         // reduction debuff) actually applies — previous code
                         // wrote currentHp directly and silently bypassed it.
                         const healAmt = isUpgraded ? 5 : 3;
-                        const before = this.player.currentHp;
-                        const inverted = this.player.hasEffect('reality_shift');
-                        this.player.heal(healAmt);
-                        const actualHeal = this.player.currentHp - before;
-                        const overflow = inverted ? 0 : Math.max(0, healAmt - actualHeal);
+                        const overflow = this.player.heal(healAmt);
                         if (overflow > 0) {
                             ClassAbility.onEvent('damage_taken', { amount: overflow, source: 'sanguine_overflow' });
                             ParticleSys.createFloatingText(this.player.x, this.player.y - 140, `+${overflow} BLOOD POOL`, "#ff2244");
