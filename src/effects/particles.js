@@ -1,3 +1,4 @@
+import { deferImpact } from './impact.js';
 import { Palette } from '../services/palette.js';
 
 // Particle system with object pool + adaptive quality.
@@ -110,6 +111,7 @@ const ParticleSys = {
     },
 
     createPresentationCue(cue, x, y, size, reducedMotion) {
+        if (deferImpact(() => this.createPresentationCue(...arguments))) return;
         const image = cueImage(cue);
         if (!image?.complete || !image.naturalWidth || this.activeCount >= this.maxParticles) return false;
         const particle = this._acquire();
@@ -384,6 +386,7 @@ const ParticleSys = {
     },
 
     createExplosion(x, y, count, color) {
+        if (deferImpact(() => this.createExplosion(...arguments))) return;
         // Quality scales spawn count down on low-end devices
         const c = Math.max(2, Math.round(count * this.quality));
         for (let i = 0; i < c; i++) {
@@ -418,6 +421,7 @@ const ParticleSys = {
     _FT_WINDOW: 2000,     // ms before a recent entry is pruned
     _FT_Y_STEP: 36,       // px downward offset per stack index
     createFloatingText(x, y, text, color, opts) {
+        if (deferImpact(() => this.createFloatingText(...arguments))) return;
         if (opts && opts.immediate) {
             this._spawnFloatingText(x, y, text, color, opts);
             return;
@@ -463,17 +467,21 @@ const ParticleSys = {
     // Tiered damage text. Picks font size by damage magnitude and color by
     // source attribution. `sourceKind` is one of 'player' | 'minion' | 'enemy'
     // (undefined falls back to the legacy tier palette).
+    damageTier(amount) {
+        return amount < 10 ? 'chip' : amount < 30 ? 'solid' : amount < 100 ? 'heavy' : 'catastrophic';
+    },
+
     // Returns the tier key so callers can pair it with shake/haptic/sound.
     createDamageText(x, y, amount, isPlayerTarget, sourceKind, isCrit) {
-        let tier = 'solid';
+        const tier = this.damageTier(amount);
         let color = '#ff3333';
         let fontSize = 48;
         let vy = -1.5;
         if (amount <= 0) return 'zero';
-        if (amount < 10)      { tier = 'chip';         color = '#e6e6e6'; fontSize = 30; }
-        else if (amount < 30) { tier = 'solid';        color = '#ff3333'; fontSize = 44; }
-        else if (amount < 100){ tier = 'heavy';        color = '#ff1100'; fontSize = 64; vy = -2.0; }
-        else                  { tier = 'catastrophic'; color = '#ffdd33'; fontSize = 84; vy = -2.4; }
+        if (tier === 'chip') { color = '#e6e6e6'; fontSize = 30; }
+        else if (tier === 'solid') { color = '#ff3333'; fontSize = 44; }
+        else if (tier === 'heavy') { color = '#ff1100'; fontSize = 64; vy = -2.0; }
+        else { color = '#ffdd33'; fontSize = 84; vy = -2.4; }
         if (isPlayerTarget && tier === 'solid') color = '#ff5566';
         // v1.9.38 — crit text gets a noticeable size + speed bump on top
         // of the tier scaling, plus the gold colour, so a crit on a chip
@@ -521,6 +529,7 @@ const ParticleSys = {
     },
 
     createShockwave(x, y, color, count = 40) {
+        if (deferImpact(() => this.createShockwave(...arguments))) return;
         const c = Math.max(8, Math.round(count * this.quality));
         for (let i = 0; i < c; i++) {
             const angle = (Math.PI * 2 / c) * i;
@@ -565,6 +574,7 @@ const ParticleSys = {
     // Tapered-line SPARK burst — for sword-hit feel. Uses a separate effect
     // type so callers can opt in. Particles streak linearly then fade.
     createSparks(x, y, color, count = 8) {
+        if (deferImpact(() => this.createSparks(...arguments))) return;
         const c = Math.max(3, Math.round(count * this.quality));
         for (let i = 0; i < c; i++) {
             const angle = Math.random() * Math.PI * 2;
@@ -590,6 +600,7 @@ const ParticleSys = {
 
     // Tactician: geometric cyan shards radiating in a precise ring
     createTacticianBurst(x, y) {
+        if (deferImpact(() => this.createTacticianBurst(x, y))) return;
         const c = Math.max(4, Math.round(12 * this.quality));
         for (let i = 0; i < c; i++) {
             const angle = (Math.PI * 2 / c) * i;
@@ -616,6 +627,7 @@ const ParticleSys = {
 
     // Arcanist: purple arcane spirals with sparkle trail
     createArcanistBurst(x, y) {
+        if (deferImpact(() => this.createArcanistBurst(x, y))) return;
         const c = Math.max(6, Math.round(16 * this.quality));
         for (let i = 0; i < c; i++) {
             const angle = (Math.PI * 2 / c) * i + Math.sin(i * 0.8) * 0.4;
@@ -634,6 +646,7 @@ const ParticleSys = {
 
     // Bloodstalker: red droplets with downward drip + splatter
     createBloodstalkerBurst(x, y) {
+        if (deferImpact(() => this.createBloodstalkerBurst(x, y))) return;
         const c = Math.max(5, Math.round(14 * this.quality));
         for (let i = 0; i < c; i++) {
             const angle = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.2;
@@ -652,6 +665,7 @@ const ParticleSys = {
 
     // Annihilator: explosive orange sparks flying outward with heat shimmer
     createAnnihilatorBurst(x, y) {
+        if (deferImpact(() => this.createAnnihilatorBurst(x, y))) return;
         const c = Math.max(6, Math.round(18 * this.quality));
         for (let i = 0; i < c; i++) {
             const angle = Math.random() * Math.PI * 2;
@@ -677,6 +691,7 @@ const ParticleSys = {
 
     // Sentinel: white/silver metallic flashes — sharp, angular
     createSentinelBurst(x, y) {
+        if (deferImpact(() => this.createSentinelBurst(x, y))) return;
         const c = Math.max(5, Math.round(10 * this.quality));
         for (let i = 0; i < c; i++) {
             const angle = (Math.PI * 2 / c) * i;
@@ -706,6 +721,7 @@ const ParticleSys = {
 
     // Summoner: green nature leaves spiraling outward + pollen dust
     createSummonerBurst(x, y) {
+        if (deferImpact(() => this.createSummonerBurst(x, y))) return;
         const c = Math.max(5, Math.round(12 * this.quality));
         for (let i = 0; i < c; i++) {
             const angle = (Math.PI * 2 / c) * i + Math.random() * 0.3;
@@ -734,6 +750,7 @@ const ParticleSys = {
 
     // Dispatch: call the right class burst by classId
     createClassBurst(x, y, classId) {
+        if (deferImpact(() => this.createClassBurst(...arguments))) return;
         const fn = {
             tactician:    'createTacticianBurst',
             arcanist:     'createArcanistBurst',

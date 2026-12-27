@@ -1,3 +1,4 @@
+import { ImpactTimeline, deferImpact } from './effects/impact.js';
 import { CONFIG, COLORS, IMPACT_COLORS, SECTOR_CONFIG, SECTOR_MECHANICS, STATE, LORE_DATABASE, TUTORIAL_PAGES, POST_TUTORIAL_PAGES, TUTORIAL_NARRATION, PLAYER_CLASSES, DICE_TYPES, META_UPGRADES, SPARKS_UPGRADES, UPGRADES_POOL, CORRUPTED_RELICS, GLITCH_MODIFIERS, DICE_UPGRADES, SIGNATURE_DICE, ENEMIES, BOSS_DATA, EVENTS_DB, SYNERGIES, MODULE_FUSIONS, CUSTOM_RUN_MODIFIERS, FEATURE_CUSTOM_RUNS, DMG_TYPES, SECTOR_DMG_TYPE, FIREWALL } from './constants.js';
 import { REFLECT_DAMAGE, SKILL_DAMAGE } from './constants.js';
 import { AudioMgr } from './audio.js';
@@ -6,7 +7,7 @@ import { Entity, registerEntityClasses } from './entities/entity.js';
 import { Player } from './entities/player.js';
 import { Minion } from './entities/minion.js';
 import { Enemy } from './entities/enemy.js';
-import { paintOperator, paintSignature, signatureTime, signatureLaunch, paintBackdrop, paintMachine } from './effects/facets.js';
+import { paintOperator, paintSignature, signatureTime, signatureLaunch, signatureImpact, paintBackdrop, paintMachine } from './effects/facets.js';
 import { ParticleSys } from './effects/particles.js';
 import { TooltipMgr } from './ui/tooltip.js';
 import { IntelModal } from './ui/intel-modal.js';
@@ -2370,13 +2371,8 @@ startDrag(e, die, el) {
                     setTimeout(() => { if (ghost && ghost.parentNode) ghost.remove(); }, 180);
                     this.dragState.ghostElement = null;
                 }
-                // Pulse the drop target so a hit-landing is felt even before
-                // the class-attack VFX fires. Self-targets (DEFEND / MANA /
-                // MINION) pulse the player so the die feels received.
-                const pulseTarget = target || this.player;
-                if (pulseTarget && typeof pulseTarget.playAnim === 'function') {
-                    pulseTarget.playAnim('pulse');
-                }
+                // Self-targets acknowledge the drop. Enemies react at contact.
+                if (!target || target === this.player) this.player.playAnim?.('pulse');
                 if (this.haptic) this.haptic('tap');
                 this.useDie(dieToUse, elToUse, target);
             } else {
@@ -5577,6 +5573,7 @@ triggerPhaseGlitch() {
     },
 
     haptic(intensity = 'tap') {
+        if (deferImpact(() => this.haptic(...arguments))) return;
         if (this.hapticsEnabled === false) return;
         if (!('vibrate' in navigator)) return;
         // Throttle — drop a haptic if the previous one fired within
@@ -6141,6 +6138,7 @@ triggerPhaseGlitch() {
     // shortened (>0 so feedback still registers on critical hits)
     // but never long enough to feel like a vestibular pause.
     hitStop(durationMs = 60) {
+        if (deferImpact(() => this.hitStop(...arguments))) return;
         if (this._isReducedMotion()) durationMs = Math.min(durationMs, 30);
         const until = performance.now() + durationMs;
         if (!this.hitStopUntil || until > this.hitStopUntil) {
@@ -6169,6 +6167,7 @@ triggerPhaseGlitch() {
     // we don't break colour-tinted flashes that came from boss-phase
     // / pattern-specific code paths.
     triggerScreenFlash(color = 'rgba(255,255,255,0.4)', durationMs = 220) {
+        if (deferImpact(() => this.triggerScreenFlash(...arguments))) return;
         // Tier-gated flash budget: low-tier devices only get strong-alpha
         // flashes (catastrophic moments), mid-tier softens by 30%. High
         // honours the call as-is. Single chokepoint covers every flash
@@ -7419,7 +7418,7 @@ triggerSystemCrash() {
     _forecastDefences() {
         const player = this.player;
         return {
-            shield: Math.max(0, player?.shield || 0),
+            shield: Math.max(0, this._visibleVitals(player)?.shield || 0),
             primed: ClassAbility.peekBuffs().some(buff => buff.id === 'aegis_primed'),
             ricochet: player?.ricochetStacks || 0, armour: player?.armorPlating || 0,
             lens: player?._glassLensIncomingDebt || 0, firewall: player?._firewallTriggersUsed || 0,
@@ -7840,6 +7839,7 @@ triggerSystemCrash() {
     },
 
     _updateBossCombatStatus() {
+        if (deferImpact(() => this._updateBossCombatStatus())) return;
         const status = document.getElementById('boss-combat-status');
         if (!status) return;
         const boss = this.currentState === STATE.COMBAT && this.enemy;
@@ -13819,7 +13819,7 @@ updateHexBreach(dt) {
         this.enemy.y = (CONFIG && CONFIG.CANVAS_HEIGHT ? CONFIG.CANVAS_HEIGHT : 1920) * 0.28;
         if (this.player) {
             this.player.x = this.enemy.x;
-            this.player.y = (CONFIG && CONFIG.CANVAS_HEIGHT ? CONFIG.CANVAS_HEIGHT : 1920) * 0.68;
+            this.player.y = (CONFIG && CONFIG.CANVAS_HEIGHT ? CONFIG.CANVAS_HEIGHT : 1920) * (Breakout.isStaged() ? 0.58 : 0.68);
         }
 
         // Scripted intent — first move shown immediately so the player
@@ -14773,6 +14773,35 @@ async startCombat(type, { eventTitle = null } = {}) {
         this.startTurn();
     },
 
+    _visibleVitals(actor) {
+        if (actor && this._combatPresentations?.size) {
+            for (const group of this._combatPresentations) {
+                const view = group.impacts?.view?.get(actor);
+                if (view && group.current()) return view;
+            }
+        }
+        return actor;
+    },
+
+    // Only display the already settled result. Bind contact to the effect's
+    // owner so cancellation, pause and frame stalls follow the animation.
+    _impactContact(kind = 'hit', feedback = null) {
+        const owner = this._activeCombatPresentation;
+        const reveal = owner?.current.impacts?.claim(kind);
+        if (!reveal && !feedback) return;
+        let played = false;
+        return () => {
+            if (played) return;
+            played = true;
+            const show = () => {
+                reveal?.();
+                feedback?.();
+            };
+            if (owner) this._captureCombatPresentation(owner, show);
+            else show();
+        };
+    },
+
     _createCombatPresentation(current) {
         const group = {
             current, effects: new Set(), jobs: [], delays: [], elapsed: 0,
@@ -14797,6 +14826,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         }
         const finish = completed => {
             if (group.finished) return;
+            if (completed && current()) group.impacts?.drain(true);
             group.finished = true;
             group.completed = completed;
             this._combatPresentations.delete(group);
@@ -14928,7 +14958,13 @@ async startCombat(type, { eventTitle = null } = {}) {
             try {
                 // Only the synchronous settlement step collects effects.
                 this._settledCombatVfx = present ? previousQueue : queued;
-                resolved = this._captureCombatPresentation(presentation, resolveDamage);
+                // Nested presentation groups share this action's current()
+                // guard. Only the parent owns and retires the displayed view.
+                if (waitForPresentation) {
+                    presentation.impacts = current.impacts = new ImpactTimeline(player, enemy);
+                }
+                resolved = this._captureCombatPresentation(presentation, () =>
+                    presentation.impacts ? presentation.impacts.settle(resolveDamage) : resolveDamage());
             } finally {
                 this._settledCombatVfx = previousQueue;
             }
@@ -14950,7 +14986,7 @@ async startCombat(type, { eventTitle = null } = {}) {
                         if (effect.signature) {
                             this.triggerSignatureVFX(effect.signature, effect.source, effect.target, effect.source.currentHp > effect.hpBefore);
                         } else if (effect.source === player && effect.type.startsWith('impact_')) {
-                            this._presentAttackBlade(effect, presentation);
+                            this._presentAttackBlade(effect);
                         } else {
                             this.triggerVFX(effect.type, effect.source, effect.target, null, effect.opts);
                             if (effect.opts?.attackSound) AudioMgr.playSound('attack');
@@ -14959,6 +14995,10 @@ async startCombat(type, { eventTitle = null } = {}) {
                 }
             }
             if (current()) {
+                // Actions without travelling effects (e.g. Vent) show immediately.
+                if (!presentation.jobs.length && !presentation.impacts?.beats.some(beat => beat.claimed)) {
+                    presentation.impacts?.drain(true);
+                }
                 const completed = this._finishCombatPresentation(presentation,
                     mustWait ? Math.max(minimumPresentationMs, queued.length ? this._combatDelay(1200) : 0) : 0);
                 if (mustWait) await completed;
@@ -15000,7 +15040,7 @@ async startCombat(type, { eventTitle = null } = {}) {
     async _presentCombatHits(type, source, target, count, current, opts = {}) {
         const presentation = this._createCombatPresentation(current);
         try {
-        // VFX callbacks are deliberately absent. Even a lethal first hit
+        // Damage callbacks are deliberately absent. Even a lethal first hit
         // gets the complete committed animation, with no later HP mutation.
         for (let hit = 0; hit < count; hit++) {
             if (!current()) { presentation.finish(false); return; }
@@ -15059,6 +15099,9 @@ async startCombat(type, { eventTitle = null } = {}) {
                 if (enemy.currentHp > 0) enemy._otherDamage = true;
                 enemy.currentHp = 0;
             }
+            ParticleSys.createShockwave(player.x, player.y, color, 60);
+            AudioMgr.playSound(frost ? 'grid_fracture' : 'explosion');
+            this.shake(immolate ? 24 : 10);
         }, async live => {
             if (!live()) return;
             ParticleSys.createFloatingText(enemy.x, enemy.y - 140, label, color);
@@ -15068,9 +15111,6 @@ async startCombat(type, { eventTitle = null } = {}) {
             for (const target of [player, ...minions]) {
                 this.triggerVFX('glitch_spike', enemy, target, null, { guarded: target === player && (block.absorbed || block.prevented) });
             }
-            ParticleSys.createShockwave(player.x, player.y, color, 60);
-            AudioMgr.playSound(frost ? 'grid_fracture' : 'explosion');
-            this.shake(immolate ? 24 : 10);
             await this.sleep(1200);
         });
     },
@@ -15900,6 +15940,7 @@ async startTurn() {
             }
         };
         if (volley) {
+            if (volley.length) this._activeCombatPresentation?.impacts?.next();
             volley.push({ source: minion, target, x: target.x, y: target.y });
             settle();
             return true;
@@ -16003,7 +16044,7 @@ async startTurn() {
                 } else {
                     player.minions = player.minions.filter(m => m !== target);
                     this.deadMinionsThisTurn++;
-                    if (player.traits.minionName === 'Bomb Bot') counter = this._settleBombBlast(target);
+                    if (player.traits.minionName === 'Bomb Bot') counter = this._settleBombBlast(target, target.x, target.y, true);
                 }
             }
         }, async current => {
@@ -16523,10 +16564,11 @@ async startTurn() {
 
     // A death blast belongs to the incoming action. Settle both hits now,
     // then play the counter from the bot's final slot before advancing.
-    _settleBombBlast(bomb, sx = bomb.x, sy = bomb.y) {
+    _settleBombBlast(bomb, sx = bomb.x, sy = bomb.y, counter = false) {
         const enemy = this.enemy;
         if (!enemy || enemy.currentHp <= 0) return null;
         const targets = [enemy, ...this._enemyMinions()];
+        if (counter) this._activeCombatPresentation?.impacts?.next('counter');
         const damage = bomb.level >= 2 && bomb.currentHp <= 0 ? 15 : 10;
         targets.forEach(target => {
             if (target && target.currentHp > 0) target.takeDamage(damage, null, false, false, { cause: 'bomb_bot' });
@@ -18092,13 +18134,11 @@ async startTurn() {
         if (isUpgraded && die.type === 'ANH_ATTACK') ClassAbility.onEvent('heat_add', { amount: 5 });
         if (stopForPlayerDeath()) return;
 
-        // Class-themed particle burst on every die use
-        if (this.player && this.player.classId) {
-            const burstTarget = (DICE_TYPES[die.type] && DICE_TYPES[die.type].target === 'enemy' && this.enemy)
-                ? this.enemy : this.player;
-            ParticleSys.createClassBurst(burstTarget.x, burstTarget.y, this.player.classId);
+        // The caster acknowledges the die. The target reacts only at contact.
+        if (this.player?.classId) {
+            ParticleSys.createClassBurst(this.player.x, this.player.y, this.player.classId);
         }
-        
+
         const type = die.type;
         const finalEnemy = (target instanceof Enemy || (target instanceof Minion && !target.isPlayerSide)) ? target : this.enemy;
         const finalSelf = (target instanceof Player || (target instanceof Minion && target.isPlayerSide)) ? target : this.player;
@@ -18187,10 +18227,10 @@ async startTurn() {
                     summoner:     'impact_verdant_lash'
                 };
                 const _vfxKey = _impactVfxByClass[this.player.classId] || (isUpgraded ? 'blade_storm' : 'slash_heavy');
-                this.triggerVFX(_vfxKey, this.player, finalEnemy, null, { upgraded: isUpgraded, attackSound: !isUpgraded });
+                if (!flurryActive) this.triggerVFX(_vfxKey, this.player, finalEnemy, null, { upgraded: isUpgraded, attackSound: !isUpgraded });
                 // A committed Double Strike keeps its second visual even
                 // when the first logical hit is lethal.
-                if (doubleActive) this.triggerVFX(_vfxKey, this.player, finalEnemy, null, { upgraded: isUpgraded });
+                if (doubleActive && !flurryActive) this.triggerVFX(_vfxKey, this.player, finalEnemy, null, { upgraded: isUpgraded });
                 
                 const strikeInfo = { critical: false, counted: false };
                 let dmg = this.calculateCardDamage(this._attackDieBaseDamage(type, isUpgraded), type, finalEnemy, { strikeInfo });
@@ -18323,7 +18363,7 @@ async startTurn() {
                     const targets = [this.enemy, ...this._enemyMinions()];
                     let bossDead = false;
                     targets.forEach(t => {
-                        this.triggerVFX('digital_sever', this.player, t);
+                        this.triggerVFX(_vfxKey, this.player, t, null, { upgraded: isUpgraded, simultaneous: true });
                         const beforeHp = t.currentHp;
                         const killed = t.takeDamage(dmg, this.player, false, false, strikeInfo);
                         applyLifesteal(beforeHp - t.currentHp);
@@ -18342,6 +18382,7 @@ async startTurn() {
                     }
                     for (let h = 0; h < hits; h++) {
                         if (!finalEnemy || finalEnemy.currentHp <= 0) break;
+                        if (h) this._activeCombatPresentation?.impacts?.next();
                         const beforeHp = finalEnemy.currentHp;
                         const killed = finalEnemy.takeDamage(dmg, this.player, false, false, strikeInfo);
                         applyLifesteal(beforeHp - finalEnemy.currentHp);
@@ -18494,7 +18535,7 @@ async startTurn() {
                 try { AudioMgr.playSound('defend'); } catch(e) {}
 
                 // CLASS-SPECIFIC DEFEND BONUSES
-                if (this._dieSlot(type) === 'defend' && this.player.classId) {
+                if (!this._stagedOnboarding && this._dieSlot(type) === 'defend' && this.player.classId) {
                     const cid = this.player.classId;
                     if (cid === 'tactician') {
                         const rerollBonus = isUpgraded ? 2 : 1;
@@ -18590,7 +18631,7 @@ async startTurn() {
                 this.triggerVFX('overclock', null, this.player);
 
                 // CLASS-SPECIFIC MANA BONUSES
-                if (this._dieSlot(type) === 'mana' && this.player.classId) {
+                if (!this._stagedOnboarding && this._dieSlot(type) === 'mana' && this.player.classId) {
                     const cid = this.player.classId;
                     if (cid === 'tactician') {
                         // Enemy takes +1 DMG this turn (intel debuff)
@@ -18886,6 +18927,7 @@ async startTurn() {
                 player.nextAttackMult = 1;
                 for (let i = 0; i < hits; i++) {
                     if (finalEnemy.currentHp <= 0 || player.currentHp <= 0 || enemy.currentHp <= 0) break;
+                    if (i) this._activeCombatPresentation?.impacts?.next();
                     const damage = Math.floor(this.calculateCardDamage(base, type) * this._diePowerFactor() * charge);
                     if (finalEnemy.takeDamage(damage, player) && finalEnemy !== enemy) {
                         enemy.minions = enemy.minions.filter(m => m !== finalEnemy);
@@ -18947,6 +18989,7 @@ async startTurn() {
         const duration = this._signatureDuration();
         this.effects.push({
             type: 'signature', classId, source, healed,
+            onContact: this._impactContact(), onReturn: this._impactContact('return'),
             sx: source.x, sy: source.y, tx: target.x, ty: target.y,
             radius: source.radius || 120, startMs: performance.now(), duration
         });
@@ -18977,6 +19020,10 @@ async startTurn() {
             // the hit, and on-hit relics (lifesteal etc) trigger correctly.
             const beforeHp = finalEnemy.currentHp;
             const dead = finalEnemy.takeDamage(dmg, this.player, false, bypassShield, strikeInfo);
+            ParticleSys.createFloatingText(finalEnemy.x, finalEnemy.y - 100, name.toUpperCase(), label);
+            if (classId === 'bloodstalker' && this.player.currentHp > 0) {
+                this._activeCombatPresentation?.impacts?.next('return');
+            }
             // Honour the Bloodstalker "Lifesteal 2 HP on every hit" promise
             // on signature strikes too — the per-class signature heals at
             // the bottom of each branch are class-specific, but the basic
@@ -18991,7 +19038,6 @@ async startTurn() {
                 // Day 4 — recap chip.
                 try { CombatStats.recordLifesteal(_amt); } catch (_) {}
             }
-            ParticleSys.createFloatingText(finalEnemy.x, finalEnemy.y - 100, name.toUpperCase(), label);
             return dead;
         };
 
@@ -19365,17 +19411,14 @@ async startTurn() {
 
     // One short blade per committed basic hit. Charge, travel and the
     // existing class impact all fit the normal attack presentation.
-    _presentAttackBlade(effect, group) {
+    _presentAttackBlade(effect) {
         const { source, target, type, opts } = effect;
         const duration = this._combatDelay(480);
         this.effects.push({
             type: 'attack_blade', sx: source.x, sy: source.y, tx: target.x, ty: target.y,
-            color: source.classColor || COLORS.MANA, startMs: performance.now(), duration
+            color: source.classColor || COLORS.MANA, startMs: performance.now(), duration,
+            onContact: this._impactContact('hit', () => this.triggerVFX(type, source, target, null, opts))
         });
-        this._scheduleCombatPresentation(group, () => {
-            this.triggerVFX(type, source, target, null, opts);
-            if (opts?.attackSound) AudioMgr.playSound('attack');
-        }, duration);
     },
 
     _presentShieldWall(target) {
@@ -19387,7 +19430,7 @@ async startTurn() {
         const presentation = this._activeCombatPresentation;
         const setTimeout = (fn, ms) => this._scheduleCombatPresentation(presentation, fn, ms);
         if (this._settledCombatVfx) {
-            this._settledCombatVfx.push({ type, source, target, opts });
+            this._settledCombatVfx.push({ type, source, target, opts, together: opts.simultaneous });
             // Damage belongs to the settled action. The later animation
             // receives no callback and cannot change HP or grant rewards.
             if (onHitCallback) onHitCallback();
@@ -19396,14 +19439,16 @@ async startTurn() {
         const x = target ? target.x : (source ? source.x : CONFIG.CANVAS_WIDTH/2);
         const y = target ? target.y : (source ? source.y : CONFIG.CANVAS_HEIGHT/2);
 
-        // Use the same clock as the incoming strike. A travelling laser
-        // triggers the wall at contact instead, including on slow frames.
-        if (opts.guarded && target && type !== 'micro_laser') {
-            const impact = { compiler_smash: 800, reality_shift_strike: 800, orbital_strike: 620,
-                hive_swarm_strike: 220, observer_strike: 400, glitch_spike: source?.isBoss ? 0 : 80 };
-            setTimeout(() => this._presentShieldWall(target), impact[type] || 0);
-        }
+        const contact = (feedback = null) => {
+            const kind = type === 'bomb_missile' && presentation?.current.impacts?.beats.some(b => b.kind === 'counter')
+                ? 'counter' : 'hit';
+            return this._impactContact(kind, opts.guarded && target ? () => {
+                this._presentShieldWall(target);
+                feedback?.();
+            } : feedback);
+        };
         if (type === 'digital_sever') {
+            contact()?.();
             this.effects.push({
                 type: 'digital_sever',
                 x: x, y: y,
@@ -19414,6 +19459,7 @@ async startTurn() {
             AudioMgr.playSound('digital_sever');
         } 
         else if (type === 'blade_storm') {
+            contact()?.();
             for(let i=0; i<3; i++) {
                 setTimeout(() => {
                     this.effects.push({
@@ -19449,6 +19495,13 @@ async startTurn() {
             ParticleSys.createExplosion(x, y, 30, COLORS.NATURE_LIGHT);
             AudioMgr.playSound('print');
         }
+        else if (type === 'beam') {
+            this.effects.push({
+                type, sx: source.x, sy: source.y, tx: x, ty: y,
+                color: opts.color || COLORS.PURPLE, startMs: performance.now(), duration: this._combatDelay(300)
+            });
+            contact()?.();
+        }
         else if (type === 'grid_fracture') {
             this.effects.push({
                 type: 'grid_fracture',
@@ -19466,6 +19519,7 @@ async startTurn() {
             // progress so the meteor lands at the same wall-clock
             // moment regardless of frame rate.
             this.effects.push({
+                onContact: contact(),
                 type: 'orbital_strike',
                 x: x, y: -200, targetY: y,
                 startMs: performance.now(),
@@ -19480,6 +19534,7 @@ async startTurn() {
             AudioMgr.playSound('orbital_strike');
         }
         else if (type === 'chains') {
+            contact()?.();
             // v1.9.41 — link count is overridable via opts so callers
             // tied to a multi-hit chain (Bloodstalker bite combo,
             // Druid lash) can pass the hit count and the visual reads
@@ -19496,6 +19551,7 @@ async startTurn() {
             AudioMgr.playSound('chains');
         }
         else if (type === 'logic_bomb') {
+            contact()?.();
             this.effects.push({
                 type: 'logic_bomb',
                 x: x, y: y - 100,
@@ -19503,6 +19559,7 @@ async startTurn() {
             });
         }
         else if (type === 'lightning') {
+            contact()?.();
             this.effects.push({
                 type: 'lightning',
                 x: x, y: y,
@@ -19677,7 +19734,7 @@ async startTurn() {
                 // Beam line — bumped life to 24 so the plasma streak hangs
                 // visible an extra few frames as the impact lands.
                 this.effects.push({
-                    type: 'beam',
+                    type: 'beam', startMs: performance.now(), duration: this._combatDelay(400),
                     sx: sx, sy: sy,
                     tx: tx, ty: ty,
                     color: COLORS.ORANGE,
@@ -19894,7 +19951,6 @@ async startTurn() {
                     color: '#7a0020'
                 });
             }
-            AudioMgr.playSound('hit');
             this.shake(8);
             if (this.haptic) this.haptic('heavy');
             if (onHitCallback) onHitCallback();
@@ -19931,6 +19987,7 @@ async startTurn() {
         }
 
         else if (type === 'slash' || type === 'slash_heavy') {
+            const arrive = contact();
             const heavy = (type === 'slash_heavy');
             // Anticipation flash on the player, then the slash lands after 180ms.
             const sx = source ? source.x : x;
@@ -19954,16 +20011,11 @@ async startTurn() {
                     heavy: heavy
                 });
                 AudioMgr.playSound('digital_sever');
+                arrive?.();
                 if (heavy) this.shake(10);
             }, 180);
         }
-        // v1.9.32 — boss-signature attack VFX. Each routes from the boss
-        // attack dispatch (game.js:21123 area) so a Compiler hit reads as
-        // an industrial slam, a Tesseract hit reads as a reality split,
-        // a Hive drone reads as a glitching swarm strike, and a
-        // Panopticon hit reads as a surveillance beam. Damage is still
-        // applied via the onHitCallback at the moment of impact, same
-        // contract as the existing slash / glitch_spike paths.
+        // Boss wind-ups end at their own visible contact frames.
         else if (type === 'compiler_smash') {
             const lowTier = (typeof Perf !== 'undefined' && Perf.tier === 'low');
             const sx = source ? source.x : x;
@@ -19977,28 +20029,7 @@ async startTurn() {
                 life: lowTier ? 18 : 30, maxLife: lowTier ? 18 : 30,
                 color: '#ff8800'
             });
-            // Strike — descending arc with motion-blur trail, lands at 650ms
-            setTimeout(() => {
-                this.effects.push({
-                    type: 'compiler_smash',
-                    sx: sx, sy: sy - 220,           // start above the target
-                    tx: x,  ty: y,                  // land at the player
-                    progress: 0,
-                    // v1.9.34 — wall-clock timing. The renderer recomputes
-                    // progress from (now - startMs) / durationMs each
-                    // frame, so a 30Hz device still completes the descent
-                    // in 300ms instead of taking twice as long. Damage
-                    // still fires from the impact-phase setTimeout below
-                    // so visual + damage land together regardless of FPS.
-                    startMs: performance.now(),
-                    durationMs: 300,
-                    life: 30, maxLife: 30,
-                    color: '#ff8800'
-                });
-                AudioMgr.playSound('siren', { playbackRate: 0.45, volume: 0.55, duration: 0.25 });
-            }, 500);
-            // Impact — ground crack + dust cloud + heavy shake at 800ms
-            setTimeout(() => {
+            const arrive = contact(() => {
                 AudioMgr.playSound('explosion');
                 if (this.shake) this.shake(lowTier ? 12 : 18);
                 if (this.triggerScreenFlash) {
@@ -20034,9 +20065,23 @@ async startTurn() {
                 });
                 if (this.haptic) this.haptic('boss_attack');
                 if (onHitCallback) onHitCallback();
-            }, 800);
+            });
+            setTimeout(() => {
+                this.effects.push({
+                    type: 'compiler_smash', onContact: arrive,
+                    sx: sx, sy: sy - 220,           // start above the target
+                    tx: x,  ty: y,                  // land at the player
+                    progress: 0,
+                    startMs: performance.now(),
+                    durationMs: 300,
+                    life: 30, maxLife: 30,
+                    color: '#ff8800'
+                });
+                AudioMgr.playSound('siren', { playbackRate: 0.45, volume: 0.55, duration: 0.25 });
+            }, 500);
         }
         else if (type === 'reality_shift_strike') {
+            const arrive = contact();
             const lowTier = (typeof Perf !== 'undefined' && Perf.tier === 'low');
             const sx = source ? source.x : x;
             const sy = source ? source.y : y;
@@ -20104,6 +20149,7 @@ async startTurn() {
                 ParticleSys.createShockwave(x, y, '#bc13fe', lowTier ? 28 : 44);
                 if (this.shake) this.shake(lowTier ? 10 : 14);
                 if (this.haptic) this.haptic('boss_attack');
+                arrive?.();
                 if (onHitCallback) onHitCallback();
             }, 800);
             // Distortion ripples settle for 300ms after impact
@@ -20129,8 +20175,14 @@ async startTurn() {
             // Wavy green distortion line. Reuses glitch_spike's render
             // contract but with a sin-modulated path so a Hive Drone
             // strike reads visually distinct from a generic enemy.
+            const arrive = contact(() => {
+                ParticleSys.createShockwave(x, y, '#7fff00', lowTier ? 18 : 28);
+                ParticleSys.createExplosion(x, y, lowTier ? 14 : 22, '#7fff00');
+                if (this.shake) this.shake(4);
+                if (onHitCallback) onHitCallback();
+            });
             this.effects.push({
-                type: 'hive_swarm_strike',
+                type: 'hive_swarm_strike', onContact: arrive,
                 sx: sx, sy: sy,
                 tx: x, ty: y,
                 life: 18, maxLife: 18,
@@ -20139,15 +20191,9 @@ async startTurn() {
             AudioMgr.playSound('glitch_attack');
             // Per-drone spawn pop telegraph at the source
             ParticleSys.createSparks(sx, sy, '#7fff00', lowTier ? 6 : 10);
-            // Impact burst at the player + shake
-            setTimeout(() => {
-                ParticleSys.createShockwave(x, y, '#7fff00', lowTier ? 18 : 28);
-                ParticleSys.createExplosion(x, y, lowTier ? 14 : 22, '#7fff00');
-                if (this.shake) this.shake(4);
-                if (onHitCallback) onHitCallback();
-            }, 220);
         }
         else if (type === 'observer_strike') {
+            const arrive = contact();
             const lowTier = (typeof Perf !== 'undefined' && Perf.tier === 'low');
             const sx = source ? source.x : x;
             const sy = source ? source.y : y;
@@ -20179,6 +20225,7 @@ async startTurn() {
                 AudioMgr.playSound('digital_sever');
                 ParticleSys.createSparks(x, y, '#00f3ff', lowTier ? 8 : 14);
                 if (this.shake) this.shake(8);
+                arrive?.();
                 if (onHitCallback) onHitCallback();
             }, 400);
         }
@@ -20224,6 +20271,7 @@ async startTurn() {
                 }, k * 140);
             }
             this.effects.push({
+                onContact: contact(() => this.shake(18)),
                 type: 'earthquake_fissure',
                 sx: sx, sy: sy,
                 tx: target ? target.x : sx,
@@ -20238,7 +20286,6 @@ async startTurn() {
                 color: COLORS.ORANGE
             });
             AudioMgr.playSound('grid_fracture');
-            this.shake(18);
         }
         // Minion/Enemy Specifics
         else if (type === 'glitch_spike') {
@@ -20262,7 +20309,9 @@ async startTurn() {
             // for ~80ms before the spike spawns so the player gets a
             // half-beat to read "incoming" before the line lands.
             const useCharge = isEnemySource && !(source && source.isBoss);
+            const arrive = contact();
             const spawnSpike = () => {
+                arrive?.();
                 this.effects.push({
                     type: 'glitch_spike',
                     sx: source.x, sy: source.y,
@@ -20290,9 +20339,6 @@ async startTurn() {
                 const rv = parseInt(hx.slice(0,2), 16), gv = parseInt(hx.slice(2,4), 16), bv = parseInt(hx.slice(4,6), 16);
                 this.triggerScreenFlash(`rgba(${rv},${gv},${bv},0.22)`, 180);
             }
-            // Damage callback delayed an extra 80ms when the charge fires
-            // so the impact still lands as the spike line crosses the
-            // target — preserves the spike-life-vs-damage relationship.
             if (onHitCallback) setTimeout(onHitCallback, useCharge ? 280 : 200);
         }
         else if (type === 'nature_dart') {
@@ -20300,6 +20346,7 @@ async startTurn() {
             const pColor = (this.player && this.player.classColor) ? this.player.classColor : COLORS.NATURE_LIGHT;
             
             this.effects.push({
+                onContact: contact(),
                 type: 'nature_dart',
                 sx: source.x, sy: source.y, 
                 tx: target.x, ty: target.y, 
@@ -20321,6 +20368,7 @@ async startTurn() {
             const angle = Math.atan2(target.y - source.y, target.x - source.x);
 
             this.effects.push({
+                onContact: contact(),
                 type: 'micro_laser',
                 x: source.x, y: source.y,
                 tx: target.x, ty: target.y,
@@ -20332,7 +20380,6 @@ async startTurn() {
                 color: '#ff0055',
 
                 settledDamage: !!opts.settledDamage,
-                guardTarget: opts.guarded ? target : null,
                 onHit: onHitCallback
             });
             AudioMgr.playSound('laser');
@@ -20340,6 +20387,7 @@ async startTurn() {
         else if (type === 'void_tendril') {
             // Eldritch dark tendrils reach from source, wrap target, then retract.
             this.effects.push({
+                onContact: contact(),
                 type: 'void_tendril',
                 sx: source.x, sy: source.y,
                 tx: target.x, ty: target.y,
@@ -20356,6 +20404,7 @@ async startTurn() {
             const tx = target ? target.x : x;
             const ty = target ? target.y : y;
             this.effects.push({
+                onContact: contact(),
                 type: 'bomb_missile',
                 sx, sy, tx, ty,
                 x: sx, y: sy,
@@ -20386,10 +20435,14 @@ drawEffects(dt = 1 / 60) {
             
             if (e.type === 'attack_blade' || e.type === 'shield_wall') {
                 const t = Math.max(0, (performance.now() - e.startMs) / e.duration);
-                if (t >= 1) { this.effects.splice(i, 1); continue; }
+                if (t >= 1) {
+                    e.onContact?.();
+                    this.effects.splice(i, 1);
+                    continue;
+                }
                 const lowMotion = this._isReducedMotion();
                 ctx.save();
-                ctx.globalAlpha *= Math.min(1, t * 10, (1 - t) * 5);
+                ctx.globalAlpha *= Math.min(1, t * 10, e.type === 'attack_blade' ? 1 : (1 - t) * 5);
                 if (e.type === 'attack_blade') {
                     const travel = Math.max(0, (t - 0.22) / 0.78);
                     const k = lowMotion ? 0.88 : 0.09 + 0.91 * travel * travel;
@@ -20439,6 +20492,7 @@ drawEffects(dt = 1 / 60) {
                 }
                 // 0.0–0.5 = reach out & wrap. 0.5–1.0 = drag back, victim fades.
                 const reach = Math.min(1, pr * 2);
+                if (reach >= 1) e.onContact?.();
                 const retract = Math.max(0, pr - 0.5) * 2;
                 const dx = e.tx - e.sx;
                 const dy = e.ty - e.sy;
@@ -20577,11 +20631,7 @@ drawEffects(dt = 1 / 60) {
                     if (_ldx * _ldx + _ldy * _ldy < 400 /* 20² */) {
                         if (e.onHit) e.onHit();
                         this.effects.splice(i, 1);
-                        if (e.guardTarget) {
-                            const group = this._presentationEffectOwners?.get(e);
-                            if (group) this._captureCombatPresentation(group, () => this._presentShieldWall(e.guardTarget));
-                            else this._presentShieldWall(e.guardTarget);
-                        }
+                        e.onContact?.();
                         ParticleSys.createExplosion(e.x, e.y, 15, e.color);
                     }
                 }
@@ -20707,7 +20757,7 @@ drawEffects(dt = 1 / 60) {
                 // v1.9.37 — wall-clock progress. Falls back to legacy
                 // per-frame speed if startMs/durationMs aren't set
                 // (defensive against any third-party spawner).
-                if (e.startMs && e.durationMs) {
+                if (e.startMs != null && e.durationMs) {
                     const elapsed = performance.now() - e.startMs;
                     const progress = Math.min(1, elapsed / e.durationMs);
                     e.y = -200 + (e.targetY + 200) * progress;
@@ -20754,6 +20804,7 @@ drawEffects(dt = 1 / 60) {
                 ctx.fill();
                 ctx.restore();
                 if (e.y >= e.targetY) {
+                    e.onContact?.();
                     this.effects.splice(i, 1);
                     if (e.onHit) e.onHit();
                 }
@@ -21087,18 +21138,22 @@ drawEffects(dt = 1 / 60) {
             // --- COMPILER SMASH (descending arc projectile, wall-clock timed) ---
             if (e.type === 'compiler_smash') {
                 e.life--;
-                if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 // v1.9.34 — wall-clock progress so a low-FPS device still
                 // completes the arc in `durationMs`. Falls back to the
                 // legacy per-frame increment when startMs is missing
                 // (defensive against any spawner that didn't set it).
-                if (e.startMs && e.durationMs) {
+                if (e.startMs != null && e.durationMs) {
                     const elapsed = performance.now() - e.startMs;
                     e.progress = Math.min(1, elapsed / e.durationMs);
                 } else {
                     e.progress = Math.min(1, e.progress + (e.speed || 0.07));
                 }
                 const p = e.progress;
+                if (p >= 1) {
+                    e.onContact?.();
+                    this.effects.splice(i, 1);
+                    continue;
+                }
                 // Linear x interpolation; y arcs down via gravity-like curve
                 const cx = e.sx + (e.tx - e.sx) * p;
                 const cy = e.sy + (e.ty - e.sy) * (p * p); // ease-in for "falling"
@@ -21293,6 +21348,7 @@ drawEffects(dt = 1 / 60) {
             // --- HIVE SWARM STRIKE (sin-modulated wavy distortion line) ---
             if (e.type === 'hive_swarm_strike') {
                 e.life--;
+                if ((1 - e.life / e.maxLife) * 1.4 >= 1) e.onContact?.();
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
                 const dx = e.tx - e.sx;
@@ -21546,13 +21602,16 @@ drawEffects(dt = 1 / 60) {
                 // v1.9.37 — wall-clock progress. Falls back to legacy
                 // per-frame increment (0.04) if startMs/durationMs
                 // aren't set.
-                if (e.startMs && e.durationMs) {
+                if (e.startMs != null && e.durationMs) {
                     const elapsed = performance.now() - e.startMs;
                     e.progress = Math.min(1, elapsed / e.durationMs);
                 } else {
                     e.progress = Math.min(1, e.progress + 0.04);
                 }
-                if (e.life <= 0) { this.effects.splice(i, 1); continue; }
+                if (e.progress >= 1) {
+                    e.onContact?.();
+                    if (e.life <= 0) { this.effects.splice(i, 1); continue; }
+                }
                 const segs = 10;
                 const cx = e.sx + (e.tx - e.sx) * e.progress;
                 const cy = e.sy + (e.ty - e.sy) * e.progress;
@@ -21607,8 +21666,9 @@ drawEffects(dt = 1 / 60) {
 
             // --- NATURE DART (Wisp Attack - Wavy & Wispy) ---
             if (e.type === 'bomb_missile') {
-                e.progress += e.speed;
+                e.progress += e.speed * flightStep;
                 if (e.progress >= 1) {
+                    e.onContact?.();
                     // IMPACT — explosion + radial shrapnel + extra spark burst.
                     ParticleSys.createExplosion(e.tx, e.ty, 60, '#ff8800');
                     ParticleSys.createExplosion(e.tx, e.ty, 30, '#ffdd33');
@@ -21692,7 +21752,7 @@ drawEffects(dt = 1 / 60) {
                 e.progress += e.speed * flightStep;
 
                 if (e.progress >= 1) {
-                    // Hit! Pass the multiplier
+                    e.onContact?.();
                     if (e.onHit) e.onHit(e.dmgMultiplier);
                     this.effects.splice(i, 1);
                     // Impact Explosion
@@ -21746,8 +21806,32 @@ drawEffects(dt = 1 / 60) {
                 continue;
             }
 
+            if (e.type === 'beam') {
+                const t = Math.max(0, (performance.now() - e.startMs) / e.duration);
+                if (t >= 1) { this.effects.splice(i, 1); continue; }
+                ctx.save();
+                ctx.globalAlpha *= 1 - t;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(e.sx, e.sy);
+                ctx.lineTo(e.tx, e.ty);
+                ctx.lineWidth = this._isReducedMotion() ? 4 : 10 - 6 * t;
+                ctx.shadowBlur = 12;
+                ctx.shadowColor = ctx.strokeStyle = e.color;
+                ctx.stroke();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#ffffff';
+                ctx.stroke();
+                ctx.restore();
+                continue;
+            }
+
             if (e.type === 'signature') {
-                if (paintSignature(ctx, e, performance.now(), this._isReducedMotion())) this.effects.splice(i, 1);
+                const now = performance.now();
+                const t = signatureTime(e, now), contact = signatureImpact(e.classId);
+                if (t >= contact) e.onContact?.();
+                if (t >= contact + (e.healed ? 345 : 0)) e.onReturn?.();
+                if (paintSignature(ctx, e, now, this._isReducedMotion())) this.effects.splice(i, 1);
             }
         }
     },
@@ -21769,7 +21853,8 @@ drawEffects(dt = 1 / 60) {
       if (this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT && this.currentState !== STATE.BREAKOUT) return;
       DieActions.close(false);
       this._endTurnRunning = true;
-        this._closeEnemyMoveDialog(false);
+      if (Breakout.isStaged()) Breakout.notify('end_turn');
+      this._closeEnemyMoveDialog(false);
       if (this.dicePool.some(die => die.selected)) {
         this.dicePool.forEach(die => { die.selected = false; });
         this.renderDiceUI();
@@ -22125,21 +22210,21 @@ drawEffects(dt = 1 / 60) {
             else if (intent.type === 'consume') {
                 if (this.player.minions.length > 0) {
                     const snack = this.player.minions[0];
-                    // Consume sting — low, wet gulp (chains pitched down).
-                    AudioMgr.playSound('chains', { playbackRate: 0.55, volume: 1.0 });
-                    this.triggerVFX('beam', this.enemy, snack);
-                    await this.sleep(300);
-                    if (!stillLive()) return;
-                    this.player.minions.shift();
-                    
-                    // UPDATED: Restore 30% HP, bypassing modifiers (Constrict/Rot)
-                    const healAmt = Math.floor(this.enemy.maxHp * 0.3);
-                    this.enemy.currentHp = Math.min(this.enemy.maxHp, this.enemy.currentHp + healAmt);
-                    
-                    // Manually trigger visual/audio since we bypassed entity.heal()
-                    ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 80, "+" + healAmt, '#0f0');
-                    ParticleSys.createFloatingText(this.enemy.x, this.enemy.y, "CONSUMED!", "#ff0000");
-                    AudioMgr.playSound('mana');
+                    const boss = this.enemy;
+                    const continued = await this._runCombatAction(() => {
+                        this.player.minions.shift();
+                        const restored = Math.min(boss.maxHp - boss.currentHp, Math.floor(boss.maxHp * 0.3));
+                        boss.currentHp += restored;
+                        if (restored > 0) {
+                            ParticleSys.createFloatingText(boss.x, boss.y - 80, '+' + restored, '#0f0');
+                            AudioMgr.playSound('mana');
+                        }
+                        ParticleSys.createFloatingText(boss.x, boss.y, 'CONSUMED!', '#ff0000');
+                    }, () => {
+                        AudioMgr.playSound('chains', { playbackRate: 0.55, volume: 1.0 });
+                        this.triggerVFX('void_tendril', boss, snack);
+                    });
+                    if (!continued || !stillLive()) return;
                 } else {
                     // Fallback to Attack if no minions
                     intent.type = 'attack';
@@ -22338,19 +22423,14 @@ drawEffects(dt = 1 / 60) {
             else if (intent.type === 'heal_ally') {
                 const t = intent.target;
                 if (t && t.currentHp > 0 && typeof t.heal === 'function') {
-                    t.heal(intent.val);
-                    this.triggerVFX && this.triggerVFX('beam', this.enemy, t);
-                    // Per-target heal flash so the support reads at the
-                    // recipient, not just on the healer. Was previously
-                    // only a beam VFX + floater on the source — players
-                    // had to track which ally was now healthier by
-                    // watching HP bars.
-                    ParticleSys.createShockwave(t.x, t.y, '#7fff00', 26);
-                    ParticleSys.createSparks(t.x, t.y, '#7fff00', 12);
-                    ParticleSys.createFloatingText(t.x, t.y - 80, `+${intent.val}`, '#7fff00');
+                    // A link reaches both endpoints at once. Entity.heal owns
+                    // the single recovery number and sound, including caps.
+                    const continued = await this._runCombatAction(() => {
+                        t.heal(intent.val);
+                        ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 140, 'MEND LINK', '#7fff00');
+                    }, () => this.triggerVFX('beam', this.enemy, t, null, { color: '#7fff00' }));
+                    if (!continued || !stillLive()) return;
                 }
-                ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 140, "MEND LINK", "#7fff00");
-                AudioMgr.playSound('mana');
                 continue;
             }
             else if (intent.type === 'shield_ally') {
@@ -22584,7 +22664,7 @@ drawEffects(dt = 1 / 60) {
                                      this.player.minions = this.player.minions.filter(m => m !== validTarget);
                                      this.deadMinionsThisTurn++;
                                      if (this.player.traits.minionName === "Bomb Bot") {
-                                         counter = this._settleBombBlast(validTarget);
+                                         counter = this._settleBombBlast(validTarget, validTarget.x, validTarget.y, true);
                                      }
                                  }
                             }
@@ -22595,6 +22675,7 @@ drawEffects(dt = 1 / 60) {
                     for (let hit = 0; hit < hits; hit++) {
                         if (chainBroken || attackSource.currentHp <= 0 || this.player.currentHp <= 0
                             || validTarget.currentHp <= 0) break;
+                        if (hit) this._activeCombatPresentation?.impacts?.next();
                         block.absorbed = 0;
                         block.prevented = false;
                         resolveHit();
@@ -22744,15 +22825,13 @@ drawEffects(dt = 1 / 60) {
                         victim.currentHp = 0;
                         this.player.minions = this.player.minions.filter(ally => ally !== victim);
                         boss.currentHp += restored;
-                    }, () => {
-                        this.triggerVFX('void_tendril', min, victim);
                         ParticleSys.createFloatingText(victim.x, victim.y, 'CONSUMED', '#bc13fe');
                         ParticleSys.createShockwave(victim.x, victim.y, '#1a0025', 40);
                         if (restored > 0) {
                             ParticleSys.createFloatingText(boss.x, boss.y - 80, `+${restored}`, '#00ff00');
                             AudioMgr.playSound('mana');
                         }
-                    });
+                    }, () => this.triggerVFX('void_tendril', min, victim));
                     if (!continued || !stillLive()) return;
                 } else {
                     const continued = await this._resolveEnemyMinionStrike(min, this.player, { voidDrain: true });
@@ -25038,6 +25117,7 @@ drawEffects(dt = 1 / 60) {
     // still get a sense of impact without the vestibular punch that
     // a full 28-tile brutal-hit shake would cause.
     shake(amount) {
+        if (deferImpact(() => this.shake(...arguments))) return;
         if (this._isReducedMotion()) amount = Math.round(amount * 0.25);
         this.shakeTime = amount;
     },
@@ -25226,6 +25306,9 @@ drawEffects(dt = 1 / 60) {
     updateMinionPositions() {
         const hero = this.player;
         const foe = this.enemy;
+        // Preserve launch slots until every projectile has landed. Removing
+        // an earlier casualty must not move the next target out of its path.
+        if (this._visibleVitals(foe) !== foe) return;
         // Keep the owner's centre, health and intent row clear. For a
         // full swarm, stagger the outer and inner columns so health text
         // stays clear of the upper toolbar and the marked drone's ring.
@@ -25258,6 +25341,7 @@ drawEffects(dt = 1 / 60) {
 
     drawHealthBar(entity, dt = 1 / 60) {
         if (!entity) return;
+        const visible = this._visibleVitals(entity);
 
         const ctx = this.ctx;
 
@@ -25282,7 +25366,7 @@ drawEffects(dt = 1 / 60) {
         ctx.fillRect(x, y, width, height);
 
         // Calculate & Draw HP Fill
-        const pct = Math.max(0, entity.currentHp / entity.maxHp);
+        const pct = Math.max(0, visible.currentHp / visible.maxHp);
         const isPlayerSide = (entity instanceof Player || (entity instanceof Minion && entity.isPlayerSide));
 
         // Bleed-tear (Hollow-Knight-style HP shadow). Track a lagged copy
@@ -25290,15 +25374,15 @@ drawEffects(dt = 1 / 60) {
         // briefly, exposing a red ribbon between the lagged value and the
         // real value. Catches up at ~80 HP/sec so big hits read as
         // ~250ms of visible loss; tiny hits are barely perceptible.
-        if (typeof entity._displayHp !== 'number') entity._displayHp = entity.currentHp;
-        if (entity._displayHp > entity.currentHp) {
-            const decay = Math.max(40, entity.maxHp * 0.6) * dt; // HP/sec, scaled by maxHp
-            entity._displayHp = Math.max(entity.currentHp, entity._displayHp - decay);
-        } else if (entity._displayHp < entity.currentHp) {
+        if (typeof entity._displayHp !== 'number') entity._displayHp = visible.currentHp;
+        if (entity._displayHp > visible.currentHp) {
+            const decay = Math.max(40, visible.maxHp * 0.6) * dt; // HP/sec, scaled by maxHp
+            entity._displayHp = Math.max(visible.currentHp, entity._displayHp - decay);
+        } else if (entity._displayHp < visible.currentHp) {
             // Heal — snap up so the real value isn't lagged on heal too.
-            entity._displayHp = entity.currentHp;
+            entity._displayHp = visible.currentHp;
         }
-        const lagPct = Math.max(0, entity._displayHp / entity.maxHp);
+        const lagPct = Math.max(0, entity._displayHp / visible.maxHp);
 
         // Draw the bleed ribbon FIRST (behind the live HP fill).
         // Solid fill — was a per-entity-per-frame createLinearGradient,
@@ -25327,7 +25411,7 @@ drawEffects(dt = 1 / 60) {
         ctx.fillStyle = isPlayerSide ? COLORS.NATURE_LIGHT : COLORS.MECH_LIGHT;
 
         // Low-HP warning pulse for player (Phase 4d)
-        const isCritical = entity instanceof Player && pct < 0.15 && entity.currentHp > 0;
+        const isCritical = entity instanceof Player && pct < 0.15 && visible.currentHp > 0;
         if (isCritical) {
             const pulse = 0.6 + 0.4 * Math.sin(Date.now() / 200);
             ctx.fillStyle = `rgba(255, ${Math.floor(40 * pulse)}, ${Math.floor(85 * pulse)}, 1)`;
@@ -25362,7 +25446,7 @@ drawEffects(dt = 1 / 60) {
         // capped at 128 entries which is comfortably above the realistic
         // unique-HP-value churn in a single combat (2 sides × ~60 HP
         // values = ~120 max).
-        const hpString = Math.floor(entity.currentHp).toString();
+        const hpString = Math.floor(visible.currentHp).toString();
         const cacheKey = (isPlayerSide ? 'P|' : 'E|') + hpString;
         if (!Game._hpTextCache) Game._hpTextCache = new Map();
         let hpSprite = Game._hpTextCache.get(cacheKey);
@@ -25401,7 +25485,7 @@ drawEffects(dt = 1 / 60) {
         }
 
         // --- SHIELD DISPLAY ---
-        if (entity.shield > 0) {
+        if (visible.shield > 0) {
             const sx = x + width + 15;
             const sy = y + height/2;
             // Canvas-native shield crest
@@ -25411,7 +25495,7 @@ drawEffects(dt = 1 / 60) {
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
             ctx.fillStyle = '#fff';
-            ctx.fillText(entity.shield, sx + 45, sy);
+            ctx.fillText(visible.shield, sx + 45, sy);
         }
 
         // --- CHARGES DISPLAY (Bomb Bot only) ---
@@ -25440,7 +25524,7 @@ drawEffects(dt = 1 / 60) {
             ctx.textAlign = 'right';
             ctx.textBaseline = 'middle';
             ctx.fillStyle = '#fff';
-            ctx.fillText(entity.mana, mx, my);
+            ctx.fillText(visible.mana, mx, my);
 
             // Canvas-native mana diamond
             ctx.save();
@@ -25666,8 +25750,9 @@ drawEffects(dt = 1 / 60) {
         }
         const out = [];
         // 1. Real on-duration effects (the existing system).
-        if (Array.isArray(entity.effects)) {
-            for (const eff of entity.effects) {
+        const effects = this._visibleVitals(entity).effects;
+        if (Array.isArray(effects)) {
+            for (const eff of effects) {
                 if (eff) out.push(eff);
             }
         }
@@ -27576,13 +27661,14 @@ drawEffects(dt = 1 / 60) {
     },
 
     drawIntentLine(enemy) {
+        const visible = this._visibleVitals(enemy);
         if (!enemy.showIntent || !Breakout.allowsFeature('endTurn')) return;
 
         const ctx = this.ctx;
         const time = Date.now() / 1000;
         
         const drawLine = (target) => {
-            if (!target || target.currentHp <= 0) return;
+            if (!target || this._visibleVitals(target).currentHp <= 0) return;
 
             // Minion focus-fire telegraph — when the attacker has picked a
             // specific player-side minion (not the player itself), draw a
@@ -27681,8 +27767,8 @@ drawEffects(dt = 1 / 60) {
         // Handle Multiple Intents — indexed for-loop (was forEach with a
         // per-frame closure allocation). Boss frames hit this 2-3× per
         // render so the closure churn was real.
-        if (enemy.nextIntents && enemy.nextIntents.length > 0) {
-            const intents = enemy.nextIntents;
+        if (visible.nextIntents && visible.nextIntents.length > 0) {
+            const intents = visible.nextIntents;
             for (let i = 0, n = intents.length; i < n; i++) {
                 const intent = intents[i];
                 if (intent.type === 'attack' || intent.type === 'multi_attack' || intent.type === 'debuff' || intent.type === 'purge_attack') {
@@ -27692,8 +27778,8 @@ drawEffects(dt = 1 / 60) {
             }
         }
         // Fallback for single intent
-        else if (enemy.nextIntent && enemy.nextIntent.target) {
-            drawLine(enemy.nextIntent.target);
+        else if (visible.nextIntent && visible.nextIntent.target) {
+            drawLine(visible.nextIntent.target);
         }
     },
 
@@ -27847,7 +27933,7 @@ drawEffects(dt = 1 / 60) {
                 // a closure per call per frame (×4 — drawEntity + drawHealthBar for
                 // both sides' minions). Adds up on mid-tier mobile.
                 this.drawEntity(this.player, false, visualTicks);
-                const pMinions = this.player.minions;
+                const pMinions = this._visibleVitals(this.player).minions;
                 if (pMinions) {
                     for (let i = 0, n = pMinions.length; i < n; i++) {
                         const m = pMinions[i];
@@ -27856,7 +27942,7 @@ drawEffects(dt = 1 / 60) {
                 }
 
                 this.drawEntity(this.enemy, false, visualTicks);
-                const eMinions = this.enemy.minions;
+                const eMinions = this._visibleVitals(this.enemy).minions;
                 if (eMinions) {
                     for (let i = 0, n = eMinions.length; i < n; i++) {
                         const m = eMinions[i];
@@ -27903,16 +27989,16 @@ drawEffects(dt = 1 / 60) {
                 // division on every frame when nobody's in the danger band.
                 const pMax = this.player.maxHp || 1;
                 const eMax = this.enemy.maxHp  || 1;
-                const pInDanger = this.player.currentHp < pMax * 0.3;
-                const eInDanger = this.enemy.currentHp  < eMax * 0.3;
+                const pInDanger = this._visibleVitals(this.player).currentHp < pMax * 0.3;
+                const eInDanger = this._visibleVitals(this.enemy).currentHp  < eMax * 0.3;
                 if (pInDanger || eInDanger) {
                     let tintKey, tintStrength;
                     if (pInDanger) {
                         tintKey = 'p';
-                        tintStrength = 1 - (this.player.currentHp / pMax) / 0.3;
+                        tintStrength = 1 - (this._visibleVitals(this.player).currentHp / pMax) / 0.3;
                     } else {
                         tintKey = 'e';
-                        tintStrength = 1 - (this.enemy.currentHp / eMax) / 0.3;
+                        tintStrength = 1 - (this._visibleVitals(this.enemy).currentHp / eMax) / 0.3;
                     }
                     const cw = CONFIG.CANVAS_WIDTH, chh = CONFIG.CANVAS_HEIGHT;
                     // Build-once gradient templates (alpha=1 inner stop), reuse forever.
@@ -28377,6 +28463,7 @@ drawEffects(dt = 1 / 60) {
     },
 
     drawEntity(entity, portraitOnly = false, ticks = 1) {
+        const vitals = this._visibleVitals(entity);
         if (!entity) return;
 
         const ctx = this.ctx;
@@ -28533,7 +28620,7 @@ drawEffects(dt = 1 / 60) {
             const color = (this.player && this.player.classColor) ? this.player.classColor : COLORS.NATURE_LIGHT;
             const classId = (this.player && this.player.classId) || 'summoner';
             ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.shadowColor = color; ctx.shadowBlur = 15;
-            const hpRatio = entity.currentHp / Math.max(1, entity.maxHp);
+            const hpRatio = vitals.currentHp / Math.max(1, vitals.maxHp);
 
             // ---- BOMB BOT (Annihilator) ----
             // Volatile armored munition. Armor plating + hazard stripe band +
@@ -29813,7 +29900,7 @@ drawEffects(dt = 1 / 60) {
         // 4. ENEMY MINIONS (Unified Elite Design + Mobile Fix)
         // ============================================================
         else if (entity instanceof Minion && !entity.isPlayerSide) {
-            if (this.enemy?._markedDrone === entity && entity.currentHp > 0 && this.enemy.showIntent !== false) {
+            if (this.enemy?._markedDrone === entity && vitals.currentHp > 0 && this.enemy.showIntent !== false) {
                 ctx.save();
                 ctx.strokeStyle = '#ffd76a';
                 ctx.lineWidth = 4;
@@ -29840,7 +29927,7 @@ drawEffects(dt = 1 / 60) {
 
             // Tether back to owning enemy (drawn before inner scale so coords map cleanly).
             // Outer scale applied upstream is finalScale (≈1.6 for enemies); dividing undoes it.
-            if (this.enemy && this.enemy !== entity && this.enemy.currentHp > 0) {
+            if (this.enemy && this.enemy !== entity && this._visibleVitals(this.enemy).currentHp > 0) {
                 const outerScale = 1.6;
                 const tx = (this.enemy.x - entity.x) / outerScale;
                 const ty = (this.enemy.y - entity.y) / outerScale;
@@ -30438,7 +30525,7 @@ drawEffects(dt = 1 / 60) {
         }
 
         // --- SHIELD VISUAL (MOBILE SAFE) ---
-        if (entity.shield > 0) {
+        if (vitals.shield > 0) {
             // Pick a themed palette + a style variant based on who the shield belongs to.
             // Player / player minions → class color (class aegis).
             // Bosses → boss color with a heavier containment-field look.
@@ -30480,9 +30567,9 @@ drawEffects(dt = 1 / 60) {
 
             ctx.save();
             const r = entity.radius + 15;
-            const intensity = Math.min(1, entity.shield / 20);
+            const intensity = Math.min(1, vitals.shield / 20);
             const pulse = 0.5 + 0.5 * Math.sin(time * 3);
-            const tier = entity.shield >= 30 ? 2 : (entity.shield >= 10 ? 1 : 0);
+            const tier = vitals.shield >= 30 ? 2 : (vitals.shield >= 10 ? 1 : 0);
 
             // Inner bubble — soft radial glow to sell the "barrier" volume.
             const bubble = ctx.createRadialGradient(0, 0, r * 0.55, 0, 0, r);
@@ -30854,11 +30941,11 @@ drawEffects(dt = 1 / 60) {
         // not just via the intent number. Fires for: purge/immolate/reality
         // moves + any attack/multi value meaningfully above the enemy's
         // baseline so the telegraph scales with how bad the move is.
-        if (entity instanceof Enemy && entity.nextIntents && entity.nextIntents.length) {
+        if (entity instanceof Enemy && vitals.nextIntents && vitals.nextIntents.length) {
             const HEAVY_TYPES = new Set(['purge_attack', 'immolate', 'charging_immolate', 'reality_overwrite']);
             const SCALABLE = new Set(['attack', 'multi_attack', 'mirror_attack', 'observer_strike', 'burrow_resurge', 'aoe_sweep']);
             const baseDmg = entity.baseDmg || 0;
-            const isHeavy = entity.nextIntents.some(i => {
+            const isHeavy = vitals.nextIntents.some(i => {
                 if (!i) return false;
                 if (HEAVY_TYPES.has(i.type)) return true;
                 if (!SCALABLE.has(i.type)) return false;
@@ -30887,22 +30974,22 @@ drawEffects(dt = 1 / 60) {
         }
 
         // --- ENEMY INTENT ICON ---
-        if (entity instanceof Enemy && Breakout.allowsFeature('endTurn') && ((entity.nextIntents && entity.nextIntents.length > 0) || entity.nextIntent)) {
+        if (entity instanceof Enemy && Breakout.allowsFeature('endTurn') && ((vitals.nextIntents && vitals.nextIntents.length > 0) || vitals.nextIntent)) {
             ctx.restore(); 
             ctx.save();
             ctx.translate(renderX, renderY);
             
-            if (entity.nextIntents && entity.nextIntents.length > 0) {
-                const count = entity.nextIntents.length;
+            if (vitals.nextIntents && vitals.nextIntents.length > 0) {
+                const count = vitals.nextIntents.length;
                 const defences = this._forecastDefences();
 
                 // Ping envelope: 0..1 in the first ~450ms after refresh,
                 // drives a scale pulse + halo so the player notices the change.
-                const pingAge = entity.intentRefreshedAt ? (time - entity.intentRefreshedAt) : 999;
+                const pingAge = vitals.intentRefreshedAt ? (time - vitals.intentRefreshedAt) : 999;
                 const pingT = Math.max(0, Math.min(1, 1 - pingAge / 0.45));
 
                 for(let i=0; i<count; i++) {
-                    const intent = entity.nextIntents[i];
+                    const intent = vitals.nextIntents[i];
                     const { x: ix, y: centreY } = this._enemyIntentPosition(entity.radius, count, i);
                     const iy = centreY - 25 + Math.cos(time * 5 + i) * 5;
 
@@ -31015,13 +31102,13 @@ drawEffects(dt = 1 / 60) {
                 const centreY = y + Math.cos(time * 5) * 5;
                 ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.shadowBlur = 0;
                 let iconColor = '#ffffff';
-                if (entity.nextIntent.type === 'heal') iconColor = '#00ff99';
-                else if (entity.nextIntent.type === 'summon') iconColor = '#00f3ff';
-                drawIntentIcon(ctx, entity.nextIntent.type, x, centreY, 44, iconColor);
-                const val = this._intentValue(entity.nextIntent);
+                if (vitals.nextIntent.type === 'heal') iconColor = '#00ff99';
+                else if (vitals.nextIntent.type === 'summon') iconColor = '#00f3ff';
+                drawIntentIcon(ctx, vitals.nextIntent.type, x, centreY, 44, iconColor);
+                const val = this._intentValue(vitals.nextIntent);
                 // Custom Run: Dark Visions hides the intent damage number.
                 if(val > 0 && !this._customHideIntentNumbers) {
-                    const split = this._intentShieldSplit(entity.nextIntent, val);
+                    const split = this._intentShieldSplit(vitals.nextIntent, val);
                     // Embossed HP-style: black outline + white fill (green fill if heal).
                     ctx.font = 'bold 30px "Orbitron"';
                     ctx.textBaseline = 'middle';
@@ -31029,7 +31116,7 @@ drawEffects(dt = 1 / 60) {
                     ctx.strokeStyle = '#000';
                     const yTop = centreY + 28;
                     ctx.strokeText(val, 0, yTop);
-                    if (entity.nextIntent.type === 'heal') {
+                    if (vitals.nextIntent.type === 'heal') {
                         ctx.fillStyle = '#0f0';
                     } else if (split && split.bleed === 0) {
                         ctx.fillStyle = '#6fe8ff';
@@ -31037,7 +31124,7 @@ drawEffects(dt = 1 / 60) {
                         ctx.fillStyle = '#fff';
                     }
                     ctx.fillText(val, 0, yTop);
-                    if (entity.nextIntent.type !== 'heal' && split && split.bleed > 0 && split.blocked > 0) {
+                    if (vitals.nextIntent.type !== 'heal' && split && split.bleed > 0 && split.blocked > 0) {
                         ctx.font = 'bold 16px "Orbitron"';
                         ctx.lineWidth = 3;
                         ctx.strokeStyle = '#000';

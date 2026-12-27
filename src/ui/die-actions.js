@@ -2,6 +2,12 @@ import { DICE_TYPES, DICE_UPGRADES, STATE } from '../constants.js';
 import { Breakout } from '../services/breakout.js';
 
 const combatStates = [STATE.COMBAT, STATE.TUTORIAL_COMBAT, STATE.BREAKOUT];
+// Scripted lessons use the core die effects before class bonuses unlock.
+const lessonEffects = {
+    TAC_ATTACK: 'Deal 5 damage.',
+    TAC_DEFEND: 'Gain 5 Shield.',
+    TAC_MANA: 'Gain 1 Mana.'
+};
 
 function available(game, die) {
     return !!die && game.dicePool?.includes(die) && !die.used && !die.archived && !!DICE_TYPES[die.type]
@@ -80,7 +86,8 @@ export const DieActions = {
                 <button class="btn ghost" type="button" data-close>Cancel</button>
             </div>`;
         element.querySelector('h2').textContent = upgraded?.name || data.signatureName || data.name;
-        element.querySelector('p').textContent = canPlay ? upgraded?.desc || data.desc : 'Keep this die for the reroll.';
+        const effect = game._stagedOnboarding && lessonEffects[die.type];
+        element.querySelector('p').textContent = canPlay ? effect || upgraded?.desc || data.desc : 'Keep this die for the reroll.';
         const select = element.querySelector('select');
         options.forEach((target, index) => select.add(new Option(label(game, die, target), index)));
         select.hidden = element.querySelector('label').hidden = !options.length;

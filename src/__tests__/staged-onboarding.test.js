@@ -141,8 +141,10 @@ describe('first-launch combat curriculum', () => {
         const attack = Game.dicePool.find(die => die.type === 'TAC_ATTACK');
         Game.useDie(attack, document.createElement('div'), Game.enemy);
         expect(attack.used).toBe(false);
+        const rerolls = Game.rerolls;
         await use('TAC_DEFEND');
         expect(Game.player.shield).toBe(5);
+        expect(Game.rerolls).toBe(rerolls);
         const oldHand = Game.dicePool;
         const pending = Game.endTurn();
         await settle(10000);
@@ -151,6 +153,18 @@ describe('first-launch combat curriculum', () => {
         expect(Game.dicePool).not.toBe(oldHand);
         expect(Game.startQTE).toBeUndefined();
         expect(lesson.action).toContain('Use ATTACK');
+        await use('TAC_ATTACK');
+        expect(lesson.action).toContain('DEFEND');
+        expect(Breakout._spotlightTarget).toBe('die:defend');
+        await use('TAC_DEFEND');
+        expect(lesson.action).toBe('Press END TURN.');
+        expect(Breakout._spotlightTarget).toBe('end_turn');
+        const next = Game.endTurn();
+        expect(Breakout._spotlightTarget).toBeNull();
+        await settle(10000);
+        await next;
+        expect(lesson.action).toContain('Use ATTACK');
+        expect(Breakout._spotlightTarget).toBe('die:attack');
     });
 
     it('requires a real free keep before rerolling and replaces only the other die', async () => {
@@ -176,6 +190,9 @@ describe('first-launch combat curriculum', () => {
         expect(other.type).toBe('TAC_ATTACK');
         expect(Breakout._beatIdx).toBe(2);
         expect(Game.activeCombos).toEqual([]);
+        await use('TAC_ATTACK');
+        expect(lesson.action).toBe('Drag ATTACK onto the lock.');
+        expect(Breakout._spotlightTarget).toBe('die:attack');
     });
 
     it('requires two actual Mana gains and charges the paid skill once', async () => {
@@ -189,6 +206,7 @@ describe('first-launch combat curriculum', () => {
         expect(Breakout._beatIdx).toBe(1);
         await use('TAC_MANA');
         expect(Game.player.mana).toBe(2);
+        expect(Game.enemy.intelDebuff || 0).toBe(0);
         expect(Breakout._beatIdx).toBe(2);
         await use('EARTHQUAKE');
         expect(Game.player.mana).toBe(0);

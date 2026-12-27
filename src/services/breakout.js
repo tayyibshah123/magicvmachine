@@ -866,7 +866,7 @@ const STAGED_ROOMS = [
         intents: [{ type: 'shield', val: 0, label: 'IDLE' }],
         diceFn: () => ['TAC_ATTACK'],
         sequence: [{
-            story: 'You’re the cyan figure. Aim at the lock above.',
+            story: 'You’re the cyan figure below.',
             action: 'Drag the ATTACK die onto the lock.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack']
         }]
     },
@@ -876,11 +876,11 @@ const STAGED_ROOMS = [
         intents: [{ type: 'attack', val: 4, label: 'STRIKE 4' }],
         diceFn: () => ['TAC_DEFEND', 'TAC_ATTACK'],
         sequence: [
-            { story: 'The red 4 means the drone will hit you for 4.',
-                action: 'Drag DEFEND onto yourself for 5 Shield.', spot: 'die:defend', wait: 'die_used:defend' },
-            { story: 'Shield is ready. The drone acts before you get fresh dice.',
+            { story: '5 Shield blocks a hit for 4.',
+                action: 'Drag DEFEND onto yourself.', spot: 'die:defend', wait: 'die_used:defend' },
+            { story: 'Drone acts › New dice',
                 action: 'Press END TURN.', spot: 'end_turn', wait: 'enemy_turn' },
-            { story: 'Each new turn gives you fresh dice.',
+            { story: 'Each turn gives you fresh dice.',
                 action: 'Use ATTACK on the drone.',
                 spot: 'die:attack', wait: 'enemy_dies', play: ['attack', 'defend'], freeTurn: true }
         ]
@@ -892,15 +892,15 @@ const STAGED_ROOMS = [
         intents: [{ type: 'attack', val: 4, label: 'STRIKE 4' }],
         diceFn: () => ['TAC_ATTACK', 'TAC_DEFEND'],
         sequence: [
-            { story: 'The arrow above this sentry shows its next move.',
-                action: 'It will strike for 4 when you end your turn.', spot: 'enemy', wait: 'tap' },
-            { story: 'The sentry has 10 HP. Your attack will leave it alive.',
+            { story: 'The arrow above shows 4.',
+                action: 'Expect 4 damage.', spot: 'enemy', wait: 'tap' },
+            { story: 'Your hit takes 5 of its 10 HP.',
                 action: 'Drag ATTACK onto the sentry.', spot: 'die:attack', wait: 'die_used:attack' },
-            { story: 'Look above the sentry. It plans to strike for 4 damage.',
+            { story: 'Block the sentry’s 4 damage.',
                 action: 'Drag DEFEND onto yourself.', spot: 'die:defend', wait: 'die_used:defend' },
-            { story: 'Your shield is up. The sentry acts when you finish.',
+            { story: 'Your shield is ready.',
                 action: 'Press END TURN.', spot: 'end_turn', wait: 'enemy_turn' },
-            { story: 'Your dice are ready again. One more hit will do it.',
+            { story: 'One more hit will do it.',
                 action: 'Finish the sentry with ATTACK.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack'] }
         ]
     },
@@ -910,11 +910,11 @@ const STAGED_ROOMS = [
         intents: [{ type: 'shield', val: 0, label: 'IDLE' }],
         diceFn: () => ['TAC_ATTACK', 'TAC_DEFEND'], rerollTypes: ['TAC_ATTACK'],
         sequence: [
-            { story: 'Reroll changes only the unused dice you don’t keep.',
-                action: 'Tap ATTACK to keep it. Don’t drag it yet.', spot: 'die:attack', wait: 'die_selected:attack' },
-            { story: 'ATTACK stays. This time, DEFEND will become ATTACK.',
-                action: 'Press REROLL on the left.', spot: 'reroll', wait: 'reroll' },
-            { story: 'You now have two attacks. Kept dice can still be played.',
+            { story: 'Kept dice stay when you reroll.',
+                action: 'Tap ATTACK to keep it.', spot: 'die:attack', wait: 'die_selected:attack' },
+            { story: 'Only the DEFEND die will change.',
+                action: 'Press REROLL.', spot: 'reroll', wait: 'reroll' },
+            { story: 'Kept dice can still attack.',
                 action: 'Drag both ATTACK dice onto the lock.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack'] }
         ]
     },
@@ -925,11 +925,11 @@ const STAGED_ROOMS = [
         intents: [{ type: 'shield', val: 0, label: 'IDLE' }],
         diceFn: () => ['TAC_MANA', 'TAC_MANA', 'EARTHQUAKE'],
         sequence: [
-            { story: 'Your SKILL costs 2 Mana. You have 0.',
-                action: 'Drag one MANA die onto yourself.', spot: 'die:mana', wait: 'die_used:mana' },
-            { story: 'You gained 1 Mana. The skill needs 2.',
+            { story: 'Your skill costs 2 Mana.',
+                action: 'Drag MANA onto yourself.', spot: 'die:mana', wait: 'die_used:mana' },
+            { story: 'You have 1 of 2 Mana.',
                 action: 'Use the second MANA die on yourself.', spot: 'die:mana', wait: 'die_used:mana' },
-            { story: 'Earthquake spends 2 Mana to hit every enemy.',
+            { story: 'Earthquake hits every foe.',
                 action: 'Drag SKILL onto the terminal.', spot: 'die:skill', wait: 'enemy_dies', play: ['earthquake'] }
         ]
     },
@@ -939,16 +939,14 @@ const STAGED_ROOMS = [
         intents: [{ type: 'attack', val: 3, label: 'STRIKE 3' }],
         diceFn: () => ['TAC_MINION', 'TAC_ATTACK', 'TAC_DEFEND'],
         sequence: [
-            { story: 'Your Pawn attacks at turn end and can take hits for you.',
+            { story: 'Your Pawn fires at turn end.',
                 action: 'Drag MINION beside you.', spot: 'die:minion', wait: 'die_used:minion' },
-            { story: 'Your Pawn is ready. You still control your own attack.',
-                action: 'Use ATTACK on the sentry.', spot: 'die:attack', wait: 'die_used:attack' },
-            { story: 'Prepare for the enemy phase.',
-                action: 'Use DEFEND on yourself.', spot: 'die:defend', wait: 'die_used:defend' },
-            { story: 'Your Pawn attacks first. It acts automatically.',
-                action: 'Press END TURN and watch your ally act.', spot: 'end_turn', wait: 'enemy_turn' },
-            { story: 'Summon another Pawn if yours falls. Defend before ending your turn.',
-                action: 'Finish the sentry.',
+            { story: 'Your Pawn can take hits too.',
+                action: 'Drag ATTACK onto the sentry.', spot: 'die:attack', wait: 'die_used:attack' },
+            { story: 'The sentry will hit for 3.',
+                action: 'Drag DEFEND onto the cyan figure.', spot: 'die:defend', wait: 'die_used:defend' },
+            { action: 'Press END TURN.', spot: 'end_turn', wait: 'enemy_turn', showOrder: true },
+            { showOrder: true,
                 wait: 'enemy_dies', play: ['attack', 'defend', 'minion'], freeTurn: true }
         ]
     }
@@ -998,6 +996,9 @@ export const Breakout = {
         return this._inputBeat()?.wait === 'reroll'
             && this._game.dicePool.some(die => !die.used && die.selected && die.type === 'TAC_ATTACK')
             && this._game.dicePool.some(die => !die.used && !die.selected);
+    },
+    spotlightCorrection(slot) {
+        if (this.isStaged() && slot) this._setSpotlight('die:' + slot.toLowerCase());
     },
     rerollPool() { return this.isStaged() ? this._room.rerollTypes || this.forcedHand() : null; },
 
@@ -1194,15 +1195,17 @@ export const Breakout = {
         if (this._staged && typeof this._game._renderFirstLaunchLesson === 'function') {
             document.getElementById('tutorial-narration')?.classList.add('hidden');
             this._tapAdvanceArmed = false;
-            this._setSpotlight(beat.spot || null);
+            const cue = this._lessonCue(beat);
+            this._setSpotlight(cue.spot || null);
             const room = this._room;
             const gen = this._game._combatGen;
             const continueDelay = beat.wait === 'tap' ? LESSON_CONTINUE_DELAY_MS : 0;
             const continueAt = Date.now() + continueDelay;
             this._game._renderFirstLaunchLesson({
                 title: `LESSON ${this._roomIdx + 1} OF ${STAGED_ROOMS.length} · ${this._room.title}`,
-                story: (beat.story || ''),
-                action: beat.action,
+                story: cue.story || '',
+                action: cue.action,
+                showOrder: beat.showOrder,
                 canContinue: beat.wait === 'tap',
                 continueDelay,
                 onContinue: () => {
@@ -1265,6 +1268,28 @@ export const Breakout = {
         }
     },
 
+    // Keep input rules on the scripted beat. Free play can spend dice in any
+    // order, so derive the instruction and its bracket from the same live hand.
+    _lessonCue(beat) {
+        if (beat.wait !== 'enemy_dies') return beat;
+        const game = this._game;
+        const ready = type => game.dicePool.some(die => die.type === type && !die.used);
+        if (this._room.id === 'keep-and-reroll' && game.dicePool.some(die => die.used)) {
+            return { action: 'Drag ATTACK onto the lock.', story: 'One hit left.', spot: 'die:attack' };
+        }
+        if (!beat.freeTurn) return beat;
+        const pawns = game.player.minions.filter(ally => ally.currentHp > 0).length;
+        const summon = ready('TAC_MINION') && pawns < game.player.maxMinions;
+        if (ready('TAC_ATTACK') && (!summon || pawns)) {
+            return beat.showOrder ? { action: 'Drag ATTACK onto the sentry.', spot: 'die:attack' } : beat;
+        }
+        if (summon) return { action: 'Drag MINION beside you.', spot: 'die:minion' };
+        if (ready('TAC_DEFEND')) return {
+            action: 'Drag DEFEND onto the cyan figure.', spot: 'die:defend', story: 'Block the next hit.'
+        };
+        return { action: 'Press END TURN.', spot: 'end_turn', story: 'Drone acts › New dice' };
+    },
+
     _advanceBeat() {
         if (!this._active || !this._room) return;
         this._tapAdvanceArmed = false;
@@ -1303,9 +1328,31 @@ export const Breakout = {
             return false;
         };
         const beat = seq[this._beatIdx];
+        if (this._staged && (event === 'end_turn' || event === 'die_used')) {
+            this._setSpotlight(null);
+            const card = document.getElementById('first-launch-coach');
+            card?.querySelector('.first-launch-feedback')?.remove();
+            card?.classList.add(event === 'end_turn' ? 'coach-resolving' : 'coach-playing');
+            if (event === 'end_turn') return;
+            // A free action can leave the current beat alive for several hands.
+            // Wait for the new dice and the last frame before pointing again.
+            if (beat?.wait === 'enemy_dies') {
+                const turn = this._game.turnCount;
+                this._afterAction(() => {
+                    if (!this._advancing && this._game.enemy?.currentHp > 0 && this._game.turnCount === turn) {
+                        this._runBeat(this._beatIdx);
+                    }
+                });
+                return;
+            }
+        }
+        if (this._staged && event === 'enemy_turn' && beat?.freeTurn) {
+            this._afterAction(() => this._runBeat(this._beatIdx));
+            return;
+        }
         if (matchesBeat(beat)) {
             if (this._staged && this._lessonActionPending) return;
-            if (event === 'die_used' || event === 'die_selected') {
+            if (event === 'die_used' || event === 'die_selected' || (this._staged && event === 'enemy_turn')) {
                 if (this._staged) this._lessonActionPending = true;
                 this._afterAction(() => this._advanceBeat());
             }
@@ -1353,7 +1400,7 @@ export const Breakout = {
         const ready = () => {
             if (!this._active || this._room !== room || this._beatIdx !== beatIdx
                 || game && game._combatGen !== gen) return;
-            if (game && (game.paused
+            if (game && (game.paused || (this._staged && game._endTurnRunning)
                 || game.inputLocked || game._combatActionDepth > 0)) {
                 schedule();
                 return;
@@ -1397,6 +1444,16 @@ export const Breakout = {
         for (const [property, value] of Object.entries(styles)) {
             if (spotlight.style[property] !== value) spotlight.style[property] = value;
         }
+        if (this._staged && target.startsWith('die:')) {
+            const card = document.getElementById('first-launch-coach');
+            if (card) {
+                const anchor = Math.round(rect.left + rect.width / 2 - card.getBoundingClientRect().left) + 'px';
+                if (card.style.getPropertyValue('--lesson-focus') !== anchor) {
+                    card.classList.add('coach-pointing');
+                    card.style.setProperty('--lesson-focus', anchor);
+                }
+            }
+        }
         spotlight.classList.remove('hidden');
     },
 
@@ -1434,7 +1491,7 @@ export const Breakout = {
         const element = isDie ? this._findDieElement(target.slice(4)) : document.getElementById(controlId[target]);
         if (!element || element.classList.contains('die-entering') || getComputedStyle(element).visibility === 'hidden') return null;
         const bounds = element.getBoundingClientRect();
-        return bounds.width && bounds.height ? this._padRect(bounds, isDie ? 6 : 12) : null;
+        return bounds.width && bounds.height ? this._padRect(bounds, isDie || this._staged ? 6 : 12) : null;
     },
 
     _padRect(r, pad) {
@@ -1594,8 +1651,15 @@ export const Breakout = {
                 }
                 this._roomIdx++;
                 const next = STAGED_ROOMS[this._roomIdx];
-                const coach = document.querySelector('#first-launch-coach .first-launch-action');
-                if (next && coach) coach.textContent = 'Next up · ' + next.title;
+                const coach = document.getElementById('first-launch-coach');
+                if (coach) {
+                    coach.classList.remove('coach-playing', 'coach-resolving');
+                    coach.classList.add('coach-complete');
+                    coach.querySelector('.first-launch-feedback')?.remove();
+                    for (const action of coach.querySelectorAll('.first-launch-action')) {
+                        action.textContent = next ? 'Next up · ' + next.title : 'Training complete.';
+                    }
+                }
                 game.setTimer(() => {
                     if (!current()) return;
                     this._advancing = false;

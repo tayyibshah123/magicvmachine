@@ -148,6 +148,8 @@ session re-discover them.
    Support actions also use this boundary to settle inverted healing
    and deaths. Surviving support actions need not hold input for VFX.
    Finish committed multi-hit visuals even after a lethal first hit.
+   Use `_visibleVitals` when drawing combatants. Reveal each settled
+   hit through `_impactContact` on the animation's contact frame.
    VFX callbacks must not change HP or settle victory/death. Attacks
    never ask for timed input. Preserve the 1200 ms action baseline and
    1500 ms untimed signatures at default speed.

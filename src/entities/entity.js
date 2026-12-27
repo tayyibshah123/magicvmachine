@@ -1,3 +1,4 @@
+import { atImpact, deferImpact } from '../effects/impact.js';
 import { gameplayRandom } from '../services/gauntlet-preset.js';
 import { COLORS, FIREWALL, REFLECT_DAMAGE, STATE } from '../constants.js';
 import { AudioMgr } from '../audio.js';
@@ -246,7 +247,7 @@ class Entity {
                 ParticleSys.createFloatingText(this.x, this.y - 120, "SHIELD DOWN", COLORS.SHIELD);
                 AudioMgr.playSound('guard-break');
                 if (Game && Game.shake) Game.shake(4);
-                if (Player && this instanceof Player) Hints.trigger('first_shield_break');
+                if (Player && this instanceof Player) atImpact(() => Hints.trigger('first_shield_break'));
             }
             // Coolant Loop: shield just broke this hit → heal per stack.
             if (this instanceof Player && shieldWas > 0 && this.shield === 0 && this.hasRelic('coolant_loop')) {
@@ -511,8 +512,8 @@ class Entity {
             else if (actualDmg > 0) this.tryArmSelfDestruct();
         }
 
-        if (this instanceof Player && Game.haptic) {
-            Game.haptic(actualDmg >= 30 ? 'heavy' : 'damage');
+        if (actualDmg <= 0 && this instanceof Player && Game.haptic) {
+            Game.haptic('damage');
         }
 
         this.playAnim('shake');
@@ -551,7 +552,7 @@ class Entity {
         }
         
         if (actualDmg > 0) {
-             this.flashTimer = 0.2;
+             atImpact(() => { this.flashTimer = 0.2; });
              // Enemy-side hit-stop — small but it makes hits feel decisive (skip if player is the target since they get a bigger hit-stop above).
              // Heavy/catastrophic hits get a meaningful freeze for impact.
              if (!(this instanceof Player) && Game.hitStop) {
@@ -575,16 +576,18 @@ class Entity {
                  attribution.counted = true;
                  Game.runStats.criticalHits = (Game.runStats.criticalHits || 0) + 1;
              }
-             const dmgTier = ParticleSys.createDamageText(this.x, this.y, actualDmg, this instanceof Player, sourceKind, _isCrit);
-             // Pitch-shifted + gain-scaled hit sample per tier so chip pings
-             // and catastrophic crunches feel audibly distinct.
-             AudioMgr.playHit(dmgTier);
-             // Heavy hits earn a screen flash even on enemies for the pop.
-             if (dmgTier === 'catastrophic' && Game.triggerScreenFlash) {
-                 Game.triggerScreenFlash('rgba(255,220,80,0.35)', 200);
-                 // Side-chain the music a notch so the impact cuts through.
-                 if (AudioMgr.duck) AudioMgr.duck(0.3, 220);
-             }
+             atImpact(() => {
+                 const dmgTier = ParticleSys.createDamageText(this.x, this.y, actualDmg, this instanceof Player, sourceKind, _isCrit);
+                 // Pitch-shifted + gain-scaled hit sample per tier so chip pings
+                 // and catastrophic crunches feel audibly distinct.
+                 AudioMgr.playHit(dmgTier);
+                 // Heavy hits earn a screen flash even on enemies for the pop.
+                 if (dmgTier === 'catastrophic' && Game.triggerScreenFlash) {
+                     Game.triggerScreenFlash('rgba(255,220,80,0.35)', 200);
+                     // Side-chain the music a notch so the impact cuts through.
+                     if (AudioMgr.duck) AudioMgr.duck(0.3, 220);
+                 }
+             });
              if (Game.logCombatEvent) {
                  Game.logCombatEvent({
                      type: 'damage',
@@ -594,7 +597,7 @@ class Entity {
                          && (source instanceof Player || (source instanceof Minion && source.isPlayerSide)
                              || attribution?.cause === 'bomb_bot'),
                      amount: actualDmg,
-                     tier: dmgTier,
+                     tier: ParticleSys.damageTier(actualDmg),
                      afterHp: this.currentHp,
                      ...(this instanceof Player ? { beforeHp: _hpBeforeHit, shieldAbsorbed } : {}),
                      sourceName: attribution?.sourceName ?? source?.name ?? null,
@@ -682,7 +685,7 @@ class Entity {
                 if (this.currentHp > 0 && pct < 0.2 && !this._criticalHpFired) {
                     this._criticalHpFired = true;
                     if (typeof document !== 'undefined' && document.body) {
-                        document.body.classList.add('player-critical-hp');
+                        atImpact(() => document.body.classList.add('player-critical-hp'));
                     }
                     if (typeof AudioMgr !== 'undefined' && AudioMgr.playSound) {
                         AudioMgr.playSound('heartbeat');
@@ -1125,30 +1128,31 @@ class Entity {
         const healthBeforeHeal = this.currentHp;
         this.currentHp = Math.min(this.maxHp, this.currentHp + actualHeal);
 
-        ParticleSys.createFloatingText(this.x, this.y - 80, "+" + actualHeal, '#0f0');
+        const restored = this.currentHp - healthBeforeHeal;
+        if (restored > 0) ParticleSys.createFloatingText(this.x, this.y - 80, '+' + restored, '#0f0');
         // Heal-moment impact — the bare floater + 'mana' sting was easy
         // to miss in the middle of combat noise, so even a 30-HP relief
         // from a Nano-Repair landed as nearly silent. Now spawns a
         // green shockwave + sparks burst scaled to the heal magnitude
         // (bigger heal = louder visual). Skipped on zero-effective heal
         // so a constrict-blocked attempt doesn't fake a celebration.
-        if (actualHeal > 0) {
+        if (restored > 0) {
             const healSize = Math.min(38, 14 + Math.floor(actualHeal / 2));
             const sparkCount = Math.min(18, 6 + Math.floor(actualHeal / 4));
             ParticleSys.createShockwave(this.x, this.y, '#00ff66', healSize);
             ParticleSys.createSparks(this.x, this.y, '#00ff66', sparkCount);
             // Tier audio — small heals keep the soft mana ping; bigger
             // recoveries get an extra upgrade-style sting layered on top.
-            if (actualHeal >= 10) AudioMgr.playSound('upgrade');
+            if (restored >= 10) AudioMgr.playSound('upgrade');
+            AudioMgr.playSound('mana');
         }
-        AudioMgr.playSound('mana');
         if (Player && this instanceof Player && actualHeal > 0) {
-            if (this.currentHp > healthBeforeHeal) Hints.trigger('first_heal');
+            if (this.currentHp > healthBeforeHeal) atImpact(() => Hints.trigger('first_heal'));
             // Per-turn heal accumulator for the end-of-turn summary so
             // healing-build runs see their recovery beat called out
             // alongside damage. Was tracked-but-never-written — dead
             // field on turnStats until now.
-            if (Game.turnStats) Game.turnStats.healed += actualHeal;
+            if (Game.turnStats) Game.turnStats.healed += restored;
             // v1.9.36 — clear the CRITICAL HP state once HP recovers
             // above 25% (small hysteresis above the 20% trigger so a
             // single tick on/off doesn't strobe the vignette). Re-arms
@@ -1158,7 +1162,7 @@ class Entity {
             if (pct >= 0.25 && this._criticalHpFired) {
                 this._criticalHpFired = false;
                 if (typeof document !== 'undefined' && document.body) {
-                    document.body.classList.remove('player-critical-hp');
+                    atImpact(() => document.body.classList.remove('player-critical-hp'));
                 }
             }
         }
@@ -1435,6 +1439,7 @@ class Entity {
     }
 
     playAnim(type) {
+        if (type !== 'lunge' && deferImpact(() => this.playAnim(type))) return;
         // Per-type duration so lunges feel weightier than shakes.
         const durations = { lunge: 22, shake: 12, pulse: 18, windup: 15 };
         const t = durations[type] ?? 15;

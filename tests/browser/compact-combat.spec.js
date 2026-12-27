@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
+import { dragDie, readState } from './game-driver.js';
 import { CAMPAIGN_SCHEMA_VERSION } from '../../src/services/save-sync.js';
 
 const compactPhone = { width: 320, height: 568 };
@@ -117,10 +118,15 @@ test('all six lessons show the action without scrolling on a compact enlarged-te
         range.selectNodeContents(action);
         const lineBoxes = Array.from(range.getClientRects(), line => line.toJSON());
         const shell = document.getElementById('game-container');
+        const canvas = rect(Game.canvas);
+        const shipBottom = canvas.top + (Game.player.y + Game.player.radius) * canvas.height / 1920;
         return { shell: rect(shell), card: rect(coach), action: rect(action), header: rect(header), detail: rect(detail),
+          hand: rect(document.getElementById('dice-container')), shipBottom,
           detailHeight: detail.scrollHeight, lineBoxes, initialScroll: detail.scrollTop };
       });
       expect(bounds.card.bottom).toBeLessThanOrEqual(bounds.shell.bottom);
+      expect(bounds.hand.top - bounds.shipBottom).toBeGreaterThanOrEqual(8);
+      expect(bounds.card.top - bounds.hand.bottom).toBeGreaterThanOrEqual(12);
       expect(bounds.initialScroll).toBe(0);
       expect(bounds.header.bottom).toBeLessThan(bounds.action.top);
       expect(bounds.detail.height).toBeGreaterThan(0);
@@ -150,6 +156,113 @@ test('all six lessons show the action without scrolling on a compact enlarged-te
     }
   }
 });
+
+for (const width of [360, 390]) {
+  test('lesson 6 keeps its cue on the live hand and clears wrong drops at ' + width + 'px', async ({ page }, info) => {
+    test.setTimeout(90000);
+    const selectAndApply = width === 390;
+    await page.setViewportSize({ width, height: width === 360 ? 800 : 844 });
+    await page.addInitScript(({ prefix, selectAndApply }) => {
+      localStorage.setItem(prefix + 'mvm_first_launch_v1', JSON.stringify({ v: 1, roomIndex: 5, roomId: 'ally-and-apply' }));
+      localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({
+        selectAndApply, handedness: selectAndApply ? 'left' : 'right'
+      }));
+    }, { prefix: storagePrefix, selectAndApply });
+    await page.goto('/');
+    const coach = page.locator('#first-launch-coach');
+    const cue = coach.locator('.first-launch-action:visible');
+    const target = slot => page.locator('#dice-container .die[data-slot="' + slot + '"]:not(.used)');
+    const check = async (slot, name) => {
+      const end = slot === 'end';
+      await expect(cue).toContainText(end ? 'END TURN' : slot.toUpperCase());
+      await expect(coach).toHaveCSS('opacity', '1');
+      await expect(page.locator('.die-entering')).toHaveCount(0);
+      await expect(page.locator('#tutorial-spotlight')).toBeVisible();
+      const button = end ? page.locator('#btn-end-turn') : target(slot);
+      const measure = () => button.evaluate(button => {
+        const rect = element => element.getBoundingClientRect().toJSON();
+        const focus = rect(button);
+        const x = focus.left + focus.width / 2, y = focus.top + focus.height / 2;
+        const ring = rect(document.getElementById('tutorial-spotlight'));
+        const canvas = rect(Game.canvas);
+        const ship = unit => canvas.top + (unit.y + unit.radius) * canvas.height / 1920;
+        return { focus, ring, shell: rect(document.getElementById('game-container')),
+          hand: rect(document.getElementById('dice-container')), card: rect(document.getElementById('first-launch-coach')),
+          fleetBottom: Math.max(...[Game.player, Game.enemy, ...Game.player.minions].map(ship)),
+          reachable: button.contains(document.elementFromPoint(x, y)),
+          alignment: Math.max(Math.abs(x - ring.x - ring.width / 2), Math.abs(y - ring.y - ring.height / 2)) };
+      });
+      await expect.poll(async () => (await measure()).alignment).toBeLessThanOrEqual(3);
+      const bounds = await measure();
+      expect(bounds.reachable).toBe(true);
+      expect(bounds.alignment).toBeLessThanOrEqual(3);
+      expect(Math.min(bounds.focus.width, bounds.focus.height)).toBeGreaterThanOrEqual(44);
+      expect(bounds.card.top - bounds.hand.bottom).toBeGreaterThanOrEqual(12);
+      expect(bounds.card.top - bounds.ring.bottom).toBeGreaterThanOrEqual(4);
+      expect(bounds.card.bottom).toBeLessThanOrEqual(bounds.shell.bottom);
+      expect(bounds.hand.top - bounds.fleetBottom).toBeGreaterThanOrEqual(8);
+      if (name) {
+        const id = 'lesson-6-' + name + '-' + width;
+        const path = info.outputPath(id + '.png');
+        await page.screenshot({ path });
+        await info.attach(id, { path, contentType: 'image/png' });
+        await info.attach(id + '-bounds', { body: JSON.stringify(bounds), contentType: 'application/json' });
+      }
+    };
+    const play = async slot => {
+      await check(slot);
+      if (selectAndApply) {
+        await target(slot).tap();
+        await expect(page.locator('#die-action-description')).not.toContainText(/reroll/i);
+        await page.locator('#die-action-dialog [data-apply]').tap();
+      } else {
+        const die = (await readState(page)).dice.find(die => die.slot === slot);
+        await dragDie(page, die.id, slot === 'minion' ? { x: 540, y: 950 } : slot === 'attack' ? 'enemy' : 'player');
+      }
+    };
+    await play('minion');
+    await play('attack');
+    await play('defend');
+    await check('end');
+    await page.locator('#btn-end-turn').tap();
+    await expect(page.locator('#phase-banner')).toHaveClass(/active/);
+    await expect(cue).toHaveCount(0);
+    await expect(page.locator('#tutorial-spotlight')).toBeHidden();
+    await expect(target('minion')).toBeVisible({ timeout: 20000 });
+    await expect(coach).not.toHaveClass(/coach-resolving/);
+    await expect(page.locator('.die-entering')).toHaveCount(0);
+    // Summon before attacking, even though both are legal in this hand.
+    if (selectAndApply) {
+      await target('minion').tap();
+      await page.locator('#die-action-dialog [data-apply]').tap();
+    } else {
+      await dragDie(page, 0, { x: 540, y: 950 });
+    }
+    await expect(coach.locator('.lesson-order')).toContainText('2 Pawns fire');
+    if (!selectAndApply) {
+      await check('attack');
+      await dragDie(page, 1, 'player');
+      await expect(coach.locator('.first-launch-feedback')).toContainText('EXIT SENTRY');
+      await expect(cue).toHaveCount(0);
+      await dragDie(page, 1, 'enemy');
+    } else await play('attack');
+    await check('defend', 'two-pawns');
+    await expect(coach.locator('.first-launch-feedback')).toHaveCount(0);
+    await expect(coach).not.toContainText('ATTACK');
+    if (!selectAndApply) {
+      await page.locator('#btn-settings').tap();
+      await page.locator('.settings-tab[data-tab="display"]').tap();
+      await page.locator('#sld-text-scale').press('End');
+      await expect(page.locator('#sld-text-scale')).toHaveValue('140');
+      await page.locator('#btn-resume').tap();
+      await expect(page.locator('#modal-settings')).toBeHidden();
+    }
+    await page.setViewportSize(compactPhone);
+    await check('defend', 'resized');
+    await play('defend');
+    await check('end', 'hand-spent');
+  });
+}
 
 test('compact combat toolbar preserves Settings and boss intent touch targets', async ({ page, context }, testInfo) => {
   test.setTimeout(75000);

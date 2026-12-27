@@ -186,9 +186,17 @@ because by the time the sleep resolves, combat may have ended.
 Use `Game._runCombatAction(resolveDamage, present)` for health-changing
 actions, including support actions that can invert healing. Present
 the settled result without any timing input. Untimed signatures take 1500 ms
-at default pace. Ordinary attack dice and timed signatures use 1200 ms.
+at default pace. Ordinary attack dice use 1200 ms.
 Committed multi-hit animations finish even if an early hit is lethal;
 remaining visual hits must not apply damage or change the outcome.
+
+Use `Game._visibleVitals(actor)` for the displayed HP, Shield and minion
+list. Rules and checkpoints always read the settled actor. During synchronous
+settlement, start a new impact for each additional logical hit with
+`this._activeCombatPresentation?.impacts?.next()`. Claim it once at launch
+with `this._impactContact()` and call the returned function on the frame the
+shot reaches its target. Keep a volley’s target positions stable through
+the last contact. Cancelled presentations discard their remaining feedback.
 
 Wait for the committed effects and their delayed spawns to complete, not
 just a fixed delay. Presentation time stops during pauses and cancels on

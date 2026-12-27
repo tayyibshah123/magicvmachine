@@ -59,6 +59,14 @@ function text(tag, className, copy) {
     return node;
 }
 
+function instruction(copy, alternate = false) {
+    const node = text('p', 'first-launch-action' + (alternate ? ' first-launch-select-instructions' : ''));
+    for (const part of copy.split(/\b(ATTACK|DEFEND|MANA|SKILL|MINION|REROLL|END TURN)\b/)) {
+        node.append(/^[A-Z ]{3,}$/.test(part) ? text('strong', '', part) : part);
+    }
+    return node;
+}
+
 export const FirstLaunch = {
     active: false,
     _game: null,
@@ -269,7 +277,7 @@ export const FirstLaunch = {
         return game._saveFailure(() => this._startCampaign(game));
     },
 
-    renderCoach({ title, story, action, canContinue, continueDelay = 0, onContinue } = {}) {
+    renderCoach({ title, story, action, showOrder, canContinue, continueDelay = 0, onContinue } = {}) {
         const replacing = this.clearCoach(false);
         const game = this._game;
         const host = document.getElementById('game-container');
@@ -285,24 +293,27 @@ export const FirstLaunch = {
         card.classList.toggle('coach-reading', !!canContinue);
         card.setAttribute('aria-label', 'Current lesson');
         card.append(text('h2', 'first-launch-title', title));
-        const instructions = document.createElement('div');
-        instructions.className = 'first-launch-instructions';
-        instructions.append(text('p', 'first-launch-story', story));
-        card.append(instructions);
-        if (Breakout.canEndTurn() && game.player?.minions?.some(m => m.currentHp > 0)) {
-            card.append(text('p','lesson-order','Pawn attacks  ›  Enemy acts  ›  New dice'));
-        }
         if (action) {
-            card.append(text('p', 'first-launch-action', action));
-            if (/^(Drag|Tap .*keep)/i.test(action)) {
+            card.append(instruction(action));
+            if (/^(Drag|Tap .*keep|Use |Finish )/.test(action)) {
                 const die = action.match(/\b[A-Z]{3,}\b/)?.[0];
                 const alternative = /^Tap/i.test(action) ? 'Tap ATTACK, then Keep for reroll.'
                     : /^Drag both/.test(action) ? 'Tap each ATTACK and choose Apply.'
                     : /^Drag the ATTACK/.test(action) ? 'You can also tap the die, then Apply.'
-                    : 'Tap ' + (die || 'the die') + ', pick a target and tap Apply.';
-                card.append(text('p', 'first-launch-action first-launch-select-instructions', alternative));
+                    : 'Tap ' + (die || 'the die') + ', then Apply.';
+                card.append(instruction(alternative, true));
             }
         }
+        const instructions = document.createElement('div');
+        instructions.className = 'first-launch-instructions';
+        if (showOrder) {
+            const count = game.player.minions.filter(ally => ally.currentHp > 0).length;
+            const lead = count === 1 ? 'Pawn fires  ›  ' : count > 1 ? count + ' Pawns fire  ›  ' : '';
+            instructions.append(text('p', 'lesson-order', lead + 'Sentry acts  ›  New dice'));
+        } else if (story) {
+            instructions.append(text('p', 'first-launch-story', story));
+        }
+        card.append(instructions);
         const controls = document.createElement('div');
         controls.className = 'first-launch-controls';
         if (canContinue) {
@@ -328,7 +339,9 @@ export const FirstLaunch = {
             host.append(exit);
         }
         if (controls.childElementCount) card.append(controls);
-        host.append(card);
+        // In normal flow the dice follow the actual height of the lesson,
+        // including font scaling, control mode changes and viewport resizes.
+        (host.querySelector('.bottom-controls') || host).append(card);
     },
 
     wrongDrop({ target, dieName } = {}) {
@@ -342,8 +355,9 @@ export const FirstLaunch = {
         }
         const destination = target === 'enemy' ? 'the enemy above' : target === 'ally' ? 'your ally'
             : target === 'player' ? 'your operator below' : target || 'the highlighted target';
-        feedback.textContent = `Drag ${dieName || 'this die'} onto ${destination}.`;
-        feedback.parentElement.scrollTop = feedback.parentElement.scrollHeight;
+        const label = dieName === 'EARTHQUAKE' ? 'SKILL' : dieName;
+        feedback.textContent = `Drag ${label || 'this die'} onto ${destination}.`;
+        Breakout.spotlightCorrection(label);
     },
 
     clearCoach(removeClass = true) {
@@ -351,6 +365,7 @@ export const FirstLaunch = {
         const animate = card && !document.body.classList.contains('reduced-motion');
         if (animate) {
             card.style.setProperty('--coach-leaving-opacity', getComputedStyle(card).opacity);
+            card.style.setProperty('--coach-bottom', (card.parentElement.clientHeight - card.offsetTop - card.offsetHeight) + 'px');
             card.parentElement.querySelector('.coach-leaving')?.remove();
             card.removeAttribute('id');
             card.querySelector('#first-launch-continue')?.removeAttribute('id');
