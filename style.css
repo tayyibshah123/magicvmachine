@@ -1643,6 +1643,9 @@ body.reduced-motion .recap-file-icon { animation: none !important; opacity: 1; t
     container-type: size;
     container-name: gc;
     overflow: hidden;
+    /* A focused control must not pan the whole game to reveal a sliding
+       toast. Menus and panels still scroll inside this fixed frame. */
+    overflow: clip;
 }
 
 canvas {
@@ -9194,7 +9197,20 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
 .currency-display { font-family: var(--font-cyber); font-size: 1.5rem; margin-bottom: 20px; text-shadow: 0 0 10px currentColor; }
 
 /* Relic Stack Badge */
-.relic-wrapper { position: relative; display: inline-block; }
+.relic-wrapper {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 3px;
+    color: inherit;
+    border: 1px solid transparent;
+    background: transparent;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.relic-wrapper:is(:hover, :focus-visible) { border-color: var(--neon-blue); }
 .relic-count {
     position: absolute;
     bottom: -2px;
@@ -11233,6 +11249,7 @@ body.breakout-active #tutorial-spotlight { transition: none; }
         margin: 0 auto;
         box-shadow: 0 0 30px rgba(0,0,0,1);
         overflow: hidden; /* FIX: Clips banner on mobile/tablet */
+        overflow: clip;
     }
 
     /* 2. CANVAS FIX: Ensure it fills container without distorting */
@@ -15336,7 +15353,7 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
 #game-container:has(:is(#screen-rest.active, #screen-module-pick.active, #screen-event.active[data-event-risk])) > .hint-toast {
     visibility: hidden;
 }
-#game-container:has(#relic-dropdown.active) > .hint-toast {
+#game-container:has(#relic-dropdown.active) :is(.hint-toast, .achievement-toast, #btn-inspect-enemy-move) {
     opacity: 0;
     visibility: hidden;
 }

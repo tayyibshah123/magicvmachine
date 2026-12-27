@@ -552,17 +552,17 @@ const UPGRADES_POOL = [
 
 const CORRUPTED_RELICS = [
     { id: 'c_blood_pact',    name: "Blood Pact",    desc: "Deal +50% DMG, but take 2 DMG at start of turn.",                                       icon: ICONS.corBlood,    rarity: 'corrupted' },
-    { id: 'c_unstable_core', name: "Unstable Core", desc: "+2 Base Mana, but 25% chance to lose turn when casting skills.",                        icon: ICONS.corUnstable, rarity: 'corrupted' },
-    { id: 'c_void_shell',    name: "Void Shell",    desc: "Start each combat with 40 Shield. Shield plays are disabled.",                          icon: ICONS.corVoid,     rarity: 'corrupted' },
+    { id: 'c_unstable_core', name: "Unstable Core", desc: "+2 Base Mana. Skills have a 25% chance to fail. You still spend the die and its Mana cost.", icon: ICONS.corUnstable, rarity: 'corrupted' },
+    { id: 'c_void_shell',    name: "Void Shell",    desc: "Start each combat with 40 Shield. You cannot gain more Shield from dice or modules.", icon: ICONS.corVoid,     rarity: 'corrupted' },
     { id: 'c_glitch_blade',  name: "Glitch Blade",  desc: "Attacks deal random DMG (1 to 3x Base).",                                               icon: ICONS.corGlitch,   rarity: 'corrupted' },
-    { id: 'c_entropy',       name: "Entropy",       desc: "Enemies start with -20% HP, but deal +50% DMG.",                                        icon: ICONS.corEntropy,  rarity: 'corrupted' },
-    { id: 'c_quantum_core',  name: "Quantum Core",  desc: "Every 3rd Attack is a guaranteed CRIT. -15 Max HP.",                                    icon: ICONS.corQuantum,  rarity: 'corrupted', minAscension: 2 },
+    { id: 'c_entropy',       name: "Entropy",       desc: "The main enemy starts with 20% less HP. Enemy attacks deal 50% more damage to you.", icon: ICONS.corEntropy,  rarity: 'corrupted' },
+    { id: 'c_quantum_core',  name: "Quantum Core",  desc: "Every third Attack die in a turn deals 50% more damage. Lose 15 Max HP.", icon: ICONS.corQuantum,  rarity: 'corrupted', minAscension: 2 },
     { id: 'c_overclock',     name: "Overclock",     desc: "+2 Base Mana. Take 3 DMG at the start of every turn.",                                  icon: ICONS.corOverclock,rarity: 'corrupted', minAscension: 3 },
     { id: 'c_paradox',       name: "Paradox Loop",  desc: "First die each turn costs 0 Mana. All others cost +1.",                                 icon: ICONS.corParadox,  rarity: 'corrupted', minAscension: 4 },
 
     // --- V1.1 corrupted expansion ---
     { id: 'c_fracture',      name: "Fracture",      desc: "Rerolls cost 2 HP instead of a reroll token. Rerolls never deplete.",                  icon: ICONS.corUnstable, rarity: 'corrupted' },
-    { id: 'c_void_siphon',   name: "Void Siphon",   desc: "Killing an enemy grants +1 Max Mana. Max HP -5 on pickup.",                             icon: ICONS.corVoid,     rarity: 'corrupted', minAscension: 1 },
+    { id: 'c_void_siphon',   name: "Void Siphon",   desc: "Gain 1 Base Mana after combat. Each pickup costs 5 Max HP.", icon: ICONS.corVoid,     rarity: 'corrupted', minAscension: 1 },
     { id: 'c_mirror_shard',  name: "Mirror Shard",  desc: "50% of damage taken is also dealt to a random enemy.",                                 icon: ICONS.corGlitch,   rarity: 'corrupted' },
     { id: 'c_pyre',          name: "Pyre",          desc: "Attacks deal +30% DMG but you take +1 DMG per attack made.",                           icon: ICONS.corBlood,    rarity: 'corrupted' },
 

@@ -36,6 +36,8 @@ async function playAttack() {
 
 const receiverCases = [
     { name: 'normal', setup() {}, fire: 12, die: 9 },
+    { name: 'armored', setup() { Game.enemy.kind = 'armored'; }, fire: 6, die: 4 },
+    { name: 'Brittle', setup() { Game.enemy.affixes = ['Brittle']; }, fire: 18, die: 13 },
     { name: 'Frail', setup() { status('frail'); }, fire: 18, die: 13 },
     { name: 'Overcharge', setup() { status('overcharge'); }, fire: 18, die: 13 },
     { name: 'Hypercharge', setup() { status('overcharge', 1); }, fire: 24, die: 18 },

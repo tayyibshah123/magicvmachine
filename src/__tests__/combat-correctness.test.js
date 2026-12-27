@@ -213,6 +213,37 @@ describe('attack previews and lethal attribution', () => {
         await action;
     });
 
+    it.each([
+        ['EARTHQUAKE', 0, ['c_blood_pact'], 36],
+        ['TAC_ATTACK', 2, ['c_pyre', 'c_quantum_core', 'c_blood_pact'], 46],
+        ['TAC_ATTACK', 0, ['dawn_protocol', 'c_pyre'], 41]
+    ])('previews a charged %s with %i prior attacks without spending its bonuses', async (type, prior, ids, expected) => {
+        Game.player.relics = ids.map(id => ({ id }));
+        Game.invalidateStackCache();
+        Game.player.diceUpgrades = [type];
+        Game.player.traits = { ...Game.player.traits, critChance: 0 };
+        Game.player.nextAttackMult = 2;
+        Game.player.mana = 10;
+        Game._momentumApexArmed = false;
+        Game.attacksThisTurn = prior;
+        Game.enemy.maxHp = Game.enemy.currentHp = 500;
+        const die = { type, id: 0, used: false };
+        Game.dicePool = [die];
+        const preview = () => Game._dieCombatDescription(die, DICE_TYPES[type], DICE_UPGRADES[type], Game.enemy);
+        expect(preview()).toContain(`POWER BEFORE TIMING: ${expected}`);
+        expect(preview()).toContain(`POWER BEFORE TIMING: ${expected}`);
+        expect([Game.attacksThisTurn, Game.player.nextAttackMult, Game.firstAttackDealt]).toEqual([prior, 2, false]);
+        let finish;
+        vi.spyOn(Game, 'startQTE').mockImplementation((kind, x, y, callback) => { finish = callback; });
+        Game.useDie(die, document.createElement('div'), Game.enemy);
+        const action = finish(1);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(Game.enemy.currentHp).toBe(500 - expected);
+        expect(Game.player.nextAttackMult).toBe(1);
+        await renderFor(4000);
+        await action;
+    });
+
     it('shows contact reflection on the aimed enemy and reports it as the actual lethal hit', () => {
         CombatLog.clear();
         const screen = document.createElement('div');

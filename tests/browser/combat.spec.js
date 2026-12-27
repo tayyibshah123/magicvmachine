@@ -78,6 +78,63 @@ test('one Meteor launches after touch timing and fully lands before victory', as
     expect(result.terminal.state).toBe(STATE.COMBAT_WIN);
 });
 
+test('Unstable Core can fail before Starfall timing and leave the next die playable', async ({ page }, testInfo) => {
+    await openGame(page, { returning: true });
+    await configureEncounter(page, { dice: ['METEOR', 'TAC_DEFEND'], upgrades: ['METEOR'] });
+    await page.evaluate(async () => {
+        const { CORRUPTED_RELICS } = await import('/src/constants.js');
+        const { startGauntletRolls } = await import('/src/services/gauntlet-preset.js');
+        const core = CORRUPTED_RELICS.find(item => item.id === 'c_unstable_core');
+        Game.player.addRelic({ ...core });
+        Game.player.addRelic({ ...core });
+        Game.player.nextAttackMult = 2;
+        startGauntletRolls({ seed: 0 });
+    });
+    await observePresentation(page);
+    await dragDie(page, 0, 'enemy');
+    await expect.poll(() => page.evaluate(() => Game.dicePool[0].used)).toBe(true);
+    expect(await page.evaluate(() => [Game.player.mana, Game.enemy.currentHp, Game.qte.active,
+        Game.player.nextAttackMult, Game.inputLocked, window.__qaPresentation.meteors])).toEqual([15, 500, false, 2, false, 0]);
+    await dragDie(page, 1, 'player');
+    await expect.poll(() => page.evaluate(() => Game.player.shield)).toBeGreaterThan(0);
+    for (const width of [360, 390]) {
+        await page.setViewportSize({ width, height: width === 360 ? 800 : 844 });
+        const modules = page.locator('#btn-relics');
+        await expect.poll(() => page.evaluate(() => Game.inputCooldown <= 0 && !Game.dragState.active && !Game.inputLocked)).toBe(true);
+        await modules.tap();
+        await expect(modules).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.locator('#relic-dropdown')).toHaveCSS('opacity', '1');
+        const icon = page.locator('#relic-list .relic-wrapper').last();
+        await expect(icon).toBeVisible();
+        const bounds = await icon.boundingBox();
+        expect(Math.min(bounds.width, bounds.height)).toBeGreaterThanOrEqual(44);
+        const client = await page.context().newCDPSession(page);
+        try {
+            await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
+                { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, id: 1 }] });
+            const tip = page.locator('#tooltip');
+            await expect(tip).toContainText('+4 Base Mana. Skills have a 25% chance to fail.');
+            const box = await tip.boundingBox();
+            const panel = await page.locator('#relic-dropdown').boundingBox();
+            expect(box.y - panel.y - panel.height).toBeGreaterThanOrEqual(4);
+            const game = await page.locator('#game-container').boundingBox();
+            expect(await page.locator('#game-container').evaluate(frame => [frame.scrollLeft, frame.scrollTop])).toEqual([0, 0]);
+            expect(Math.min(box.x - game.x, box.y - game.y, game.x + game.width - box.x - box.width,
+                game.y + game.height - box.y - box.height)).toBeGreaterThanOrEqual(4);
+            const path = testInfo.outputPath(`unstable-core-${width}.png`);
+            await page.screenshot({ path });
+            await testInfo.attach(`unstable-core-${width}`, { path, contentType: 'image/png' });
+            await testInfo.attach(`unstable-core-bounds-${width}`, { body: JSON.stringify({ box, bounds, game }), contentType: 'application/json' });
+        } finally {
+            await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            await client.detach();
+        }
+        if (await icon.isVisible()) await modules.tap();
+        await expect(icon).toBeHidden();
+        await expect(page.locator('#tooltip')).toBeHidden();
+    }
+});
+
 test('native touch completes all three early-lethal Starfall waves and meteor presentations', async ({ page }, testInfo) => {
     await openGame(page, { returning: true });
     await configureEncounter(page, { classId: 'arcanist', enemyHp: 1, hp: 100,

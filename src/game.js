@@ -1188,12 +1188,14 @@ const Game = {
 
         const relicBtn = d.getElementById('btn-relics');
         if (relicBtn) {
+            this._bindCombatButtonTouch(relicBtn);
             // passive: true — handler only stopPropagation, no preventDefault.
             // Audit 2026-05 sweep matching attachButtonEvent behaviour.
             relicBtn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
             relicBtn.onclick = (e) => {
                 e.stopPropagation();
                 relicBtn.blur();
+                TooltipMgr.hide();
                 AudioMgr.playSound('click');
                 const el = d.getElementById('relic-dropdown');
                 if (el.classList.contains('hidden')) {
@@ -1210,15 +1212,12 @@ const Game = {
             };
         }
 
+        const dismissModules = e => {
+            if (!e.target.closest?.('#relic-menu-wrapper')) this._closeModuleList();
+        };
+        d.addEventListener('pointerdown', dismissModules, true);
         window.addEventListener('click', (e) => {
-            const el = d.getElementById('relic-dropdown');
-            const btn = d.getElementById('btn-relics');
-            if(el && !el.classList.contains('hidden') && e.target !== btn && !el.contains(e.target) && !(btn && btn.contains(e.target))) {
-                el.classList.add('hidden');
-                el.classList.remove('active');
-                if (btn) btn.classList.remove('open');
-                btn?.setAttribute('aria-expanded', 'false');
-            }
+            dismissModules(e);
             if (this.currentState === STATE.TUTORIAL_COMBAT) {
                 if (this.tutorialStep === 0) {
                     AudioMgr.playSound('click');
@@ -3755,7 +3754,10 @@ startQTE(type, x, y, callback, opts) {
         const FORWARD = new Set([STATE.CHAR_SELECT, STATE.MAP, STATE.COMBAT, STATE.TUTORIAL_COMBAT, STATE.BREAKOUT, STATE.REWARD, STATE.COMBAT_WIN, STATE.SHOP, STATE.EVENT, STATE.HEX, STATE.STORY, STATE.ENDING, STATE.VICTORY]);
         const BACKWARD = new Set([STATE.MENU, STATE.GAMEOVER]);
         const prev = this.currentState;
-        if (newState !== prev) DieActions.close(false);
+        if (newState !== prev) {
+            DieActions.close(false);
+            this._closeModuleList();
+        }
         if (prev === STATE.SHOP && newState !== prev) ModuleExchangePanel.close();
         // Drain combat-scoped tracked timers when leaving combat so a long
         // run doesn't accumulate stuck setTimeouts. Combat-internal flow
@@ -6189,6 +6191,8 @@ startQTE(type, x, y, callback, opts) {
         if (relic.id === 'leyline_cache') return `Multiply combat Fragments by 1.5 per stack (×${Math.pow(1.5, count).toFixed(2)} total).`;
         if (relic.id === 'gamblers_chip') return `Gain ${2 * count} rerolls per turn. Each pickup costs 5 Max HP.`;
         if (relic.id === 'c_void_siphon') return `Gain ${count} Base Mana after combat. Each pickup costs 5 Max HP.`;
+        if (relic.id === 'c_unstable_core') return `+${2 * count} Base Mana. Skills have a 25% chance to fail. You still spend the die and its Mana cost.`;
+        if (relic.id === 'c_overclock') return `+${2 * count} Base Mana. Take 3 DMG at the start of every turn.`;
         if (relic.id === 'bait_drone') return `Start with a decoy with ${10 + 4 * (count - 1)} HP plus 5 HP per sector.`;
         if (relic.id === 'venom_edge') return `Attack dice apply Poison for ${2 * count} damage per turn for 3 turns.`;
         if (relic.id === 'titan_module') return `Multiply damage by 1.25 per stack (×${Math.pow(1.25, count).toFixed(2)} total).`;
@@ -6197,6 +6201,17 @@ startQTE(type, x, y, callback, opts) {
         return (relic.desc || '').replace(/(\d+)/g, (match) => {
             return parseInt(match) * count;
         });
+    },
+
+    _closeModuleList() {
+        const list = document.getElementById('relic-dropdown');
+        if (!list?.classList.contains('active')) return;
+        list.classList.add('hidden');
+        list.classList.remove('active');
+        const button = document.getElementById('btn-relics');
+        button?.classList.remove('open');
+        button?.setAttribute('aria-expanded', 'false');
+        TooltipMgr.hide();
     },
 
     renderRelics() {
@@ -6220,7 +6235,8 @@ startQTE(type, x, y, callback, opts) {
             const r = this.player.relics.find(item => item.id === id);
             const count = counts[id];
 
-            const wrapper = document.createElement('div');
+            const wrapper = document.createElement('button');
+            wrapper.type = 'button';
             wrapper.className = 'relic-wrapper';
 
             const el = document.createElement('div');
@@ -6238,13 +6254,20 @@ startQTE(type, x, y, callback, opts) {
             const dynamicDesc = this.getRelicDescription(r, count);
             const titleText = count > 1 ? `<strong>${r.name} (x${count})</strong>` : `<strong>${r.name}</strong>`;
 
-            wrapper.onmouseenter = (e) => TooltipMgr.show(`${titleText}\n${dynamicDesc}`, e.clientX, e.clientY);
+            wrapper.setAttribute('aria-label', `${r.name} ×${count}. ${dynamicDesc}`);
+            const explain = () => {
+                const panel = container.closest('#relic-dropdown');
+                if (!panel || panel.classList.contains('hidden')) return;
+                const icon = wrapper.getBoundingClientRect();
+                TooltipMgr.show(`${titleText}\n${dynamicDesc}`, icon.x + icon.width / 2, icon.y, panel);
+            };
+            wrapper.onmouseenter = wrapper.onfocus = wrapper.onclick = explain;
             wrapper.onmouseleave = () => TooltipMgr.hide();
+            wrapper.onblur = () => TooltipMgr.hide();
 
             wrapper.addEventListener('touchstart', (e) => {
                 e.stopPropagation();
-                const touch = e.touches[0];
-                TooltipMgr.show(`${titleText}\n${dynamicDesc}`, touch.clientX, touch.clientY - 80);
+                explain();
             }, { passive: true });
 
             wrapper.appendChild(el);
@@ -17254,7 +17277,8 @@ async startTurn() {
             }
         }
         
-        if ((this._dieSlot(type) === 'attack' || type === 'METEOR') && this.player.nextAttackMult > 1) {
+        // Played dice consume their charge separately, after flat bonuses.
+        if (!opts.die && (this._dieSlot(type) === 'attack' || type === 'METEOR') && this.player.nextAttackMult > 1) {
             dmg = Math.floor(dmg * this.player.nextAttackMult);
         }
         
@@ -17336,15 +17360,35 @@ async startTurn() {
             }
         }
 
+        // The die preview uses the held charge without spending it. Widgets
+        // also call calculateCardDamage but do not play an Attack die.
+        if (peek && opts.die) {
+            const charge = this.player.nextAttackMult || 1;
+            if (this._dieSlot(type) === 'attack') {
+                const bonuses = this._attackDieBonuses();
+                if (opts.die._tacticiansEye) dmg += 2 * (this.stackCount('tacticians_eye') || 1);
+                dmg += this.player.nextAttackFlatBonus || 0;
+                dmg = this._scaleAttackDie(dmg, bonuses, charge);
+                if (type === 'BLD_ATTACK' && target?.hasEffect('bleed')
+                    && target.currentHp <= Math.floor(target.maxHp / 2)) dmg = Math.floor(dmg * 1.5);
+                dmg = Math.min(dmg, opts.upgraded ? 100 : 50);
+            } else if (type === 'EARTHQUAKE' || type === 'METEOR') {
+                dmg = Math.floor(dmg * charge);
+            }
+        }
+
         // Live casts carry outgoing power only. Entity.takeDamage owns
         // incoming statuses, so a target-aware widget cannot apply them twice.
         // A read-only preview applies them after outgoing bonuses, in the
         // same order as the receiver, before shield/timing/chance outcomes.
         if (peek && target && (target instanceof Enemy || target instanceof Minion)) {
             if (target === this.enemy && target.minionRoster?.shouldGateBossDamage()) return 0;
+            if (target.kind === 'armored') dmg = Math.floor(dmg * 0.5);
+            if (target.affixes?.includes('Brittle')) dmg = Math.floor(dmg * 1.5);
             const overcharge = target.hasEffect('overcharge');
             if (overcharge) dmg = Math.floor(dmg * (overcharge.val > 0 ? 2 : 1.5));
             if (target.hasEffect('frail')) dmg = Math.floor(dmg * 1.5);
+            if (this.player.hasRelic('c_blood_pact')) dmg = Math.floor(dmg * 1.5);
         }
         return dmg;
     },
@@ -18362,6 +18406,26 @@ async startTurn() {
         }
     },
 
+    // Read these before the attack consumes its one-use bonuses. The preview
+    // and the committed roll share the same factors and rounding order.
+    _attackDieBonuses() {
+        return {
+            dawn: !this.firstAttackDealt && this.player.hasRelic('dawn_protocol') ? 2 : 1,
+            dusk: this.turnCount > 5 && this.player.hasRelic('dusk_protocol')
+                ? 1 + Math.min(1.5, (this.turnCount - 5) * 0.1) : 1,
+            lastStand: this.player._lastStandActive ? 1.3 : 1,
+            lens: this.player._glassLensActive ? 1.5 : 1,
+            apex: this._momentumApexArmed ? 1.5 : 1,
+            quantum: this.player.hasRelic('c_quantum_core') && ((this.attacksThisTurn || 0) + 1) % 3 === 0 ? 1.5 : 1,
+            pyre: this.player.hasRelic('c_pyre') ? 1.3 : 1
+        };
+    },
+
+    _scaleAttackDie(dmg, bonuses, charge, timing = 1, glitch = 1) {
+        return Math.floor(dmg * (timing * bonuses.quantum) * charge * bonuses.dawn * bonuses.dusk
+            * bonuses.pyre * glitch * bonuses.lastStand * bonuses.apex * bonuses.lens);
+    },
+
     _isRelentlessAttack(attackNumber) {
         const relentless = this.stackCount('relentless');
         const tyrant = this.stackCount('fusion_tyrant_engine');
@@ -18393,20 +18457,25 @@ async startTurn() {
         const type = die.type;
         const { effectiveCost } = this._dieCost(data);
         if (effectiveCost !== data.cost) desc += `\nCost this play: ${effectiveCost} Mana.`;
+        if (data.isSkill && this.player.hasRelic('c_unstable_core')) {
+            desc += '\nUnstable Core gives this skill a 25% chance to fail.';
+        }
         if (this._dieSlot(type) === 'attack' || SKILL_DAMAGE[type]) {
             const base = this._attackDieBaseDamage(type, !!upgrade);
-            const power = this.calculateCardDamage(base, type, target, { peek: true });
+            const power = this.calculateCardDamage(base, type, target, { peek: true, die, upgraded: !!upgrade });
+            const glitch = this._dieSlot(type) === 'attack' && this.player.hasRelic('c_glitch_blade');
             const chainHits = upgrade && SKILL_DAMAGE[type]?.hits || 1;
             desc = desc.replace(/Deal (\d+) (damage|DMG)/i, `Deal ${power} $2`);
             if (chainHits > 1) desc = desc.replace(/at \d+ DMG each/, `at ${power} DMG each`);
             const valueLabel = chainHits > 1 ? `${power} per hit · up to ${chainHits} hits` : power;
             desc += `\n\n<strong style="color:#ffd700;">POWER BEFORE TIMING: ${valueLabel}</strong>`;
+            if (glitch) desc += '\nGlitch Blade rolls a random ×1 to ×3 bonus.';
             if (data.slot === 'attack' && !die.used && !die.sealed && !die.archived && this._isRelentlessAttack((this.attacksThisTurn || 0) + 1)) {
                 desc += '\n<strong>Relentless:</strong> Your next Attack deals triple damage.';
             }
             if (target?.minionRoster?.shouldGateBossDamage()) desc += '\nInvulnerable while its fragments live. Target fragments first.';
             else if (target?.shield > 0) {
-                if (chainHits > 1 || target.kind === 'phase_shift' || target.kind === 'armored' || target.armorPlating > 0 || target.blindProtocol) {
+                if (glitch || chainHits > 1 || target.kind === 'phase_shift' || target.kind === 'armored' || target.armorPlating > 0 || target.blindProtocol) {
                     desc += `\nTarget has ${target.shield} Shield. Timing, armor or misses can change HP damage.`;
                 } else {
                     desc += `\nBefore timing or critical bonuses: ${Math.max(0, power - target.shield)} HP damage after ${target.shield} shield.`;
@@ -19066,16 +19135,15 @@ async startTurn() {
         const finalEnemy = (target instanceof Enemy || (target instanceof Minion && !target.isPlayerSide)) ? target : this.enemy;
         const finalSelf = (target instanceof Player || (target instanceof Minion && target.isPlayerSide)) ? target : this.player;
 
+        // Roll once per paid or free cast, before timing or consuming an
+        // attack multiplier. Starfall commits all of its waves together.
+        if (data.isSkill && this.player.hasRelic('c_unstable_core') && gameplayRandom() < 0.25) {
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "SKILL FAILED", "#ff8844");
+            AudioMgr.playSound('defend');
+            return;
+        }
+
         const resolveAction = (qteMultiplier = 1.0) => {
-            // ... (Tutorial Logic Removed for brevity, keep if existing) ...
-
-            // Corrupted: UNSTABLE CORE — 25% chance skill dice fizzle (mana still spent).
-            if (data.isSkill && this.player.hasRelic('c_unstable_core') && gameplayRandom() < 0.25) {
-                ParticleSys.createFloatingText(this.player.x, this.player.y - 140, "FIZZLE!", "#ff4400");
-                AudioMgr.playSound('defend');
-                return;
-            }
-
             this.player.playAnim('lunge');
 
             let chargeMult = 1.0;
@@ -19090,32 +19158,24 @@ async startTurn() {
                 // Combo: DOUBLE STRIKE — first ATTACK of a double-strike roll hits twice.
                 const doubleActive = !!this.comboDoubleStrike;
                 // Relic: DAWN PROTOCOL — first attack of combat deals +100%.
-                const dawnActive = !this.firstAttackDealt && this.player.hasRelic('dawn_protocol');
-                const dawnBonus = dawnActive ? 2.0 : 1.0;
-                if (dawnActive) {
+                const bonuses = this._attackDieBonuses();
+                if (bonuses.dawn > 1) {
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 140, "DAWN 2×", COLORS.GOLD);
                 }
                 this.firstAttackDealt = true;
                 // Relic: DUSK PROTOCOL — after turn 5, +10% damage per turn beyond.
-                const duskActive = this.player.hasRelic('dusk_protocol') && this.turnCount > 5;
-                const duskBonus = duskActive ? 1 + Math.min(1.5, (this.turnCount - 5) * 0.1) : 1.0;
-                if (duskActive && duskBonus > 1 && !this._duskPopThisTurn) {
+                if (bonuses.dusk > 1 && !this._duskPopThisTurn) {
                     this._duskPopThisTurn = true;
-                    const pct = Math.round((duskBonus - 1) * 100);
+                    const pct = Math.round((bonuses.dusk - 1) * 100);
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 140, `DUSK +${pct}%`, COLORS.ORANGE);
                 }
-                // Relic: LAST STAND — +30% damage while below 33% HP. Flag
-                // is set/cleared at startTurn.
-                const lastStandBonus = this.player._lastStandActive ? 1.3 : 1.0;
                 // Module: GLASS LENS — first attack each turn deals +50%.
                 // Consumes the per-turn flag (set in startTurn) and primes
                 // a pending +1 incoming-damage payload on the player so
                 // the next hit lands harder. The +1 is consumed by the
                 // entity.takeDamage block reading `_glassLensIncomingDebt`.
-                let glassLensBonus = 1.0;
-                if (this.player._glassLensActive) {
+                if (bonuses.lens > 1) {
                     this.player._glassLensActive = false;
-                    glassLensBonus = 1.5;
                     this.player._glassLensIncomingDebt = (this.player._glassLensIncomingDebt || 0) + 1;
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 160, "GLASS LENS +50%", '#88aaff');
                 }
@@ -19126,10 +19186,7 @@ async startTurn() {
                 // 1.5× sits between a Good QTE (1.15×) and a Perfect
                 // QTE (1.6×) so APEX feels like a steady reward for
                 // clean play rather than a free kill button.
-                let apexBonus = 1.0;
-                let apexBypassShield = false;
-                if (this._momentumApexArmed) {
-                    apexBonus = 1.5;
+                if (bonuses.apex > 1) {
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 240, "APEX STRIKE x1.5", '#ff3300');
                     if (this.triggerScreenFlash) this.triggerScreenFlash('rgba(255, 90, 30, 0.5)', 220);
                     if (this._tickMomentum) this._tickMomentum('apex_consume', 0);
@@ -19142,10 +19199,9 @@ async startTurn() {
                     }
                     this._updateRelentlessDice();
 
-                    // Quantum Core: every 3rd attack of a turn is a guaranteed crit.
-                    if (this.player.hasRelic('c_quantum_core') && this.attacksThisTurn % 3 === 0) {
-                        qteMultiplier *= 1.5;
-                        ParticleSys.createFloatingText(this.player.x, this.player.y - 150, "QUANTUM CRIT", COLORS.PURPLE);
+                    // Quantum Core applies a damage bonus independently of timing.
+                    if (bonuses.quantum > 1) {
+                        ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "QUANTUM ×1.5", COLORS.PURPLE);
                     }
                 }
 
@@ -19181,9 +19237,7 @@ async startTurn() {
                     this.player.nextAttackFlatBonus = 0;
                 }
                 // Corrupted: PYRE — +30% attack DMG, but +1 self DMG per attack.
-                let pyreMult = 1.0;
-                if (this.player.hasRelic('c_pyre')) {
-                    pyreMult = 1.3;
+                if (bonuses.pyre > 1) {
                     this.player.takeDamage(1);
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "PYRE", "#ff4400");
                 }
@@ -19193,7 +19247,7 @@ async startTurn() {
                     glitchMult = 1 + gameplayRandom() * 2;
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 140, `GLITCH x${glitchMult.toFixed(1)}`, "#ff00ff");
                 }
-                dmg = Math.floor(dmg * qteMultiplier * chargeMult * dawnBonus * duskBonus * pyreMult * glitchMult * lastStandBonus * apexBonus * glassLensBonus);
+                dmg = this._scaleAttackDie(dmg, bonuses, chargeMult, qteMultiplier, glitchMult);
                 // Predator uses the target's condition before the hit lands.
                 if (type === 'BLD_ATTACK' && finalEnemy?.hasEffect('bleed')
                     && finalEnemy.currentHp <= Math.floor(finalEnemy.maxHp / 2)) {
@@ -19276,7 +19330,7 @@ async startTurn() {
                 // independent of damage size; the delta check just gates that
                 // SOMETHING actually landed.
                 const applyLifesteal = (delta) => {
-                    if (!this.player.traits.lifesteal || delta <= 0) return;
+                    if (this.player.currentHp <= 0 || !this.player.traits.lifesteal || delta <= 0) return;
                     const lTier = this.player.bloodTier || 0;
                     const lBonus = (this.player.traits.bloodTierLifestealBonus || 0) * lTier;
                     // Module: CRIMSON TITHE — bloodstalker-locked. Adds
@@ -19318,8 +19372,7 @@ async startTurn() {
                     for (let h = 0; h < hits; h++) {
                         if (!finalEnemy || finalEnemy.currentHp <= 0) break;
                         const beforeHp = finalEnemy.currentHp;
-                        // APEX consumes the player's shield-bypass flag for THIS hit only.
-                        const killed = finalEnemy.takeDamage(dmg, this.player, false, apexBypassShield);
+                        const killed = finalEnemy.takeDamage(dmg, this.player, false, false);
                         applyLifesteal(beforeHp - finalEnemy.currentHp);
                         if (killed) {
                             if (finalEnemy === this.enemy) { this.winCombat(); return; }
@@ -20096,7 +20149,7 @@ async startTurn() {
             // on signature strikes too — the per-class signature heals at
             // the bottom of each branch are class-specific, but the basic
             // lifesteal trait should apply to every actually-landed hit.
-            if (this.player && this.player.traits && this.player.traits.lifesteal && beforeHp > finalEnemy.currentHp) {
+            if (this.player?.currentHp > 0 && this.player.traits?.lifesteal && beforeHp > finalEnemy.currentHp) {
                 const lTier = this.player.bloodTier || 0;
                 const lBonus = (this.player.traits.bloodTierLifestealBonus || 0) * lTier;
                 // Crimson Tithe — see applyLifesteal helper above.
@@ -20144,6 +20197,7 @@ async startTurn() {
         } else if (classId === 'bloodstalker') {
             const base = [8, 12, 18][tier - 1];
             const dead = applyDmg(base);
+            if (this.player.currentHp <= 0) return;
             const heal = [3, 6, 10][tier - 1];
             this.player.heal(heal); // heal is a player benefit; still apply
             if (dead) return;
@@ -25051,11 +25105,11 @@ drawEffects(dt = 1 / 60) {
         // moment of "fragments silently appear in the HUD" with a
         // satisfying counter-up beat the player can SEE earned.
         if (frags > 0) this._showVictoryTally(frags);
-        // Corrupted: VOID SIPHON — killing an enemy grants +1 Max Mana.
+        // Void Siphon pays once at combat victory, including fused stacks.
         if (this.player.hasRelic('c_void_siphon')) {
             const stacks = this.stackCount('c_void_siphon');
             this.player.baseMana = (this.player.baseMana || 3) + stacks;
-            ParticleSys.createFloatingText(this.player.x, this.player.y - 120, `VOID SIPHON +${stacks} MAX MANA`, "#aa00ff");
+            ParticleSys.createFloatingText(this.player.x, this.player.y - 100, `VOID SIPHON +${stacks} BASE MANA`, "#aa00ff");
         }
         // Capture celebration metadata before clearing combat state.
         const wasBoss = !!this.enemy.isBoss;

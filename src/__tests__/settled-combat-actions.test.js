@@ -456,7 +456,11 @@ describe('shared attack skills', () => {
 });
 
 describe('Starfall committed action', () => {
-    it('collects QTE waves before damage, then completes three meteors after a lethal first logical hit', async () => {
+    it.each([false, true])('collects timing before lethal damage and completes all three meteors with Unstable Core = %s', async unstable => {
+        if (unstable) {
+            Game.player.relics.push({ id: 'c_unstable_core' });
+            vi.spyOn(Math, 'random').mockReturnValue(0.25);
+        }
         Game.player.diceUpgrades.push('METEOR');
         Game.enemy.currentHp = 20;
         const enemy = Game.enemy;
@@ -472,6 +476,7 @@ describe('Starfall committed action', () => {
 
         Game.useDie(die, document.createElement('div'), enemy);
         expect(die.used).toBe(true);
+        if (unstable) Math.random.mockReturnValue(0.1);
         for (let wave = 0; wave < 3; wave++) qteOptions.onWave('perfect', wave, 1.3);
         expect(enemy.currentHp).toBe(20);
         expect(visuals).toHaveLength(0);

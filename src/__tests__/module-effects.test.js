@@ -4,7 +4,7 @@ import { Minion } from '../entities/minion.js';
 import { ClassAbility } from '../ui/class-ability.js';
 import { setupCombatFixture, teardownCombatFixture, createCombatPlayer } from './helpers/combat-fixture.js';
 import { renderFor } from './helpers/combat-renderer.js';
-import { UPGRADES_POOL as regular, CORRUPTED_RELICS as corrupted, MODULE_FUSIONS as fusions, STATE } from '../constants.js';
+import { UPGRADES_POOL as regular, CORRUPTED_RELICS as corrupted, MODULE_FUSIONS as fusions, DICE_TYPES, DICE_UPGRADES, STATE } from '../constants.js';
 import { AudioMgr } from '../audio.js';
 import { ClassBriefing } from '../services/class-briefing.js';
 
@@ -76,6 +76,104 @@ const extraEnemy = () => {
     Game.enemy.minions = [m];
     return m;
 };
+
+it('keeps 1 Max HP safe at events but vulnerable after Shield runs out in combat', () => {
+    const p = load('tactician');
+    p.currentHp = p.maxHp = 6;
+    Game.currentState = STATE.EVENT;
+    p.addRelic(byId('c_void_siphon'));
+    p.takeDamage(5);
+    expect([p.maxHp, p.currentHp]).toEqual([1, 1]);
+    Game.currentState = STATE.COMBAT;
+    p.shield = 1;
+    p.takeDamage(1, Game.enemy);
+    expect([p.shield, p.currentHp]).toEqual([0, 1]);
+    expect(p.takeDamage(1, Game.enemy)).toBe(true);
+    expect(p.currentHp).toBe(0);
+});
+
+it('keeps Overclock damage and Unstable Core odds fixed when only the Mana bonus stacks', async () => {
+    const p = load('tactician', 'c_overclock', 'c_overclock', 'c_unstable_core', 'c_unstable_core');
+    const hp = p.currentHp;
+    expect(p.baseMana).toBe(11);
+    expect(Game.getRelicDescription(byId('c_overclock'), 2)).toContain('+4 Base Mana. Take 3 DMG');
+    expect(Game.getRelicDescription(byId('c_unstable_core'), 2)).toContain('+4 Base Mana. Skills have a 25%');
+    await Game.startTurn();
+    expect(p.currentHp).toBe(hp - 3);
+});
+
+it.each(['METEOR','EARTHQUAKE','CONSTRICT','VOODOO','OVERCHARGE','RECKLESS_CHARGE'])(
+    'an upgraded %s can fail once before timing without losing the turn or consuming a held attack', type => {
+        const p = load('tactician', 'c_unstable_core', 'voodoo_doll', 'overcharge_chip', 'reckless_drive');
+        p.mana = 10;
+        p.nextAttackMult = 2;
+        p.diceUpgrades.push(type);
+        const target = DICE_TYPES[type].target === 'self' ? p : Game.enemy;
+        const hp = Game.enemy.currentHp;
+        const skill = die(type);
+        const other = { ...die('TAC_ATTACK'), id: 1 };
+        Game.dicePool = [skill, other];
+        const preview = Game._dieCombatDescription(skill, DICE_TYPES[type], DICE_UPGRADES[type], target);
+        expect(preview).toContain('25% chance to fail');
+        const qte = vi.spyOn(Game, 'startQTE');
+        Math.random.mockReturnValue(0.249);
+        const cast = () => Game.useDie(skill, document.createElement('div'), target);
+        cast();
+        cast();
+        expect(skill.used).toBe(true);
+        expect(p.mana).toBe(10 - DICE_TYPES[type].cost);
+        expect(p.nextAttackMult).toBe(2);
+        expect(Game.enemy.currentHp).toBe(hp);
+        expect(Game.enemy.effects).toHaveLength(0);
+        expect(Game.currentState).toBe(STATE.COMBAT);
+        expect(Game.inputLocked).toBe(false);
+        expect(qte).not.toHaveBeenCalled();
+        Game.useDie(other, document.createElement('div'), Game.enemy);
+        expect(other.used).toBe(true);
+        expect(qte).toHaveBeenCalledOnce();
+    });
+
+it('consumes a free Echo Chamber cast on a failed skill without charging Mana', () => {
+    const p = load('tactician', 'c_unstable_core', 'echo_chamber');
+    Math.random.mockReturnValue(0);
+    p.mana = 0;
+    const skill = die('METEOR');
+    Game.dicePool = [skill];
+    Game.useDie(skill, document.createElement('div'), Game.enemy);
+    expect([skill.used, p.mana, Game._echoChamberUsedThisCombat, Game.qte.active]).toEqual([true, 0, true, false]);
+});
+
+it.each([
+    ['bloodstalker', 'BLD_ATTACK', 'mirror', null],
+    ['bloodstalker', 'SIGNATURE', 'mirror', null],
+    ['bloodstalker', 'BLD_ATTACK', 'basic', 'c_pyre'],
+    ['summoner', 'SUM_ATTACK', 'basic', 'c_pyre'],
+    ['tactician', 'METEOR', 'mirror', 'med_dispenser'],
+    ['tactician', 'METEOR', 'volatile', 'siphon_blade']
+])('resolves lethal damage before ordinary healing for %s %s against %s with %s', async (id, type, foe, module) => {
+    const p = load(id, ...(module ? [module] : []));
+    p.currentHp = 1;
+    p.mana = 10;
+    if (foe === 'volatile') Game.enemy.glitchMod = { id: 'volatile' };
+    else Game.enemy.kind = foe;
+    if (type === 'METEOR') Game.enemy.currentHp = 1;
+    if (type === 'SIGNATURE') Game._syncSignatureDie();
+    await play(type, Game.enemy, type === 'SUM_ATTACK');
+    expect(p.currentHp).toBe(0);
+    expect(Game.currentState).toBe(STATE.GAMEOVER);
+    expect(Game.showCombatWin).not.toHaveBeenCalled();
+});
+
+it('allows a consumed Emergency Kit to save a lethal hit once', () => {
+    const p = load('tactician', 'emergency_kit');
+    p.currentHp = 1;
+    p.takeDamage(2, Game.enemy);
+    expect(p.currentHp).toBe(Math.floor(p.maxHp * 0.3));
+    expect(p.hasRelic('emergency_kit')).toBeFalsy();
+    p.takeDamage(p.maxHp, Game.enemy);
+    p.heal(p.maxHp);
+    expect(p.currentHp).toBe(0);
+});
 
 it('Wounded Beast carries its promised extra reroll through turn setup', async () => {
     const p = load('tactician', 'fusion_wounded_beast');

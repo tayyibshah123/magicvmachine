@@ -356,7 +356,9 @@ class Entity {
         // vector the audit flagged for Bloodstalker. Boss-side damage
         // (Enemy taking damage) is unaffected.
         if (this instanceof Player && this.maxHp > 0 && actualDmg > 0) {
-            const burstCap = Math.floor(this.maxHp * 0.85);
+            // Max HP costs can leave a player at 1. A zero cap would then
+            // grant permanent immunity, even to unshielded combat hits.
+            const burstCap = Math.max(1, Math.floor(this.maxHp * 0.85));
             if (actualDmg > burstCap) {
                 actualDmg = burstCap;
                 ParticleSys.createFloatingText(this.x, this.y - 200, "BURST CAP", "#ffd76a");
@@ -811,8 +813,8 @@ class Entity {
             if (this.currentHp < (this.maxHp * 0.3)) {
                 const kitIndex = this.relics.findIndex(r => r.id === 'emergency_kit');
                 if (kitIndex !== -1) {
-                    const healAmt = Math.floor(this.maxHp * 0.3); // Heal 30%
-                    this.heal(healAmt);
+                    const healAmt = Math.max(1, Math.floor(this.maxHp * 0.3));
+                    this.heal(healAmt, { emergencyKit: true });
                     this.relics.splice(kitIndex, 1); // Consume
                     // v1.8.4 — invalidate Game.stackCount() cache.
                     if (Game && Game.invalidateStackCache) Game.invalidateStackCache();
@@ -897,7 +899,7 @@ class Entity {
         // out the actual HP lost (which can still be the full pre-anchor
         // pool — e.g. 8 → 1 HP losing 7 — but no longer the imaginary
         // "killed" amount). ×2 multiplier when the thrall is level ≥ 2.
-        if (Minion && this instanceof Minion && this.isPlayerSide && Game.player
+        if (Minion && this instanceof Minion && this.isPlayerSide && Game.player?.currentHp > 0
             && Game.player.traits && Game.player.traits.minionName === 'Blood Thrall') {
             const lost = _hpBeforeHit - this.currentHp;
             if (lost > 0) {
@@ -936,7 +938,7 @@ class Entity {
         // has Bleed heals 5 HP and grants +1 reroll per stack. Read
         // BEFORE the effects array gets cleared elsewhere; check here
         // while the corpse still carries its status icons.
-        if (diedByPlayer && killedTargetIsHostile && Game.player && Game.player.hasRelic
+        if (diedByPlayer && killedTargetIsHostile && Game.player?.currentHp > 0 && Game.player.hasRelic
             && Game.player.hasRelic('predators_mark')
             && this.hasEffect && this.hasEffect('bleed')) {
             const stacks = (Game.stackCount && Game.stackCount('predators_mark')) || 1;
@@ -945,7 +947,7 @@ class Entity {
             ParticleSys.createFloatingText(Game.player.x, Game.player.y - 130,
                 `PREDATOR +${5 * stacks} HP +${stacks} REROLL`, '#ff1a3a');
         }
-        if (diedByPlayer && killedTargetIsHostile && Game.player && Game.player.hasRelic('med_dispenser')) {
+        if (diedByPlayer && killedTargetIsHostile && Game.player?.currentHp > 0 && Game.player.hasRelic('med_dispenser')) {
             const stacks = Game.stackCount('med_dispenser');
             Game.player.heal(3 * stacks);
             ParticleSys.createFloatingText(Game.player.x, Game.player.y - 100, "MED +" + (3 * stacks), COLORS.NATURE_LIGHT);
@@ -1001,7 +1003,7 @@ class Entity {
         // Module: SIPHON BLADE — kills heal +4 HP and refund 1 Mana. Stacks
         // multiply the heal but the mana refund stays at 1 (otherwise
         // stacking trivialises the mana economy).
-        if (diedByPlayer && killedTargetIsHostile && Game.player && Game.player.hasRelic('siphon_blade')) {
+        if (diedByPlayer && killedTargetIsHostile && Game.player?.currentHp > 0 && Game.player.hasRelic('siphon_blade')) {
             const stacks = Game.stackCount('siphon_blade');
             Game.player.heal(4 * stacks);
             if (Game.gainMana) Game.gainMana(1, { silent: true });
@@ -1096,7 +1098,11 @@ class Entity {
         return Math.max(0, dmg);
     }
 
-    heal(amount) {
+    heal(amount, { emergencyKit = false } = {}) {
+        // Reflection and death bursts resolve before lifesteal or on-kill
+        // healing. Only a consumed kit can intercept lethal damage here.
+        // Second Life and Phoenix Protocol resolve separately in gameOver.
+        if (Player && this instanceof Player && this.currentHp <= 0 && !emergencyKit) return;
         // --- REALITY SHIFT — incoming heal redirect ---
         // v1.9.0. When the player carries `reality_shift`, every heal
         // they would receive becomes self-damage AND splashes onto
@@ -1204,7 +1210,7 @@ class Entity {
     }
 
     addShield(amount, { force = false, silent = false } = {}) {
-        // Void Shell: once the startup 30 shield is granted (with force=true),
+        // Void Shell: once the startup 40 shield is granted (with force=true),
         // the player cannot gain further shield from cards/relics during the run.
         if (!force && this instanceof Player && this.hasRelic('c_void_shell')) {
             ParticleSys.createFloatingText(this.x, this.y - 80, "SHIELD BLOCKED", "#555");
