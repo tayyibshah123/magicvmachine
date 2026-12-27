@@ -47,6 +47,37 @@ it('staggered labels stop with presentation time, clear between encounters and n
 
 afterEach(teardownCombatFixture);
 
+describe('frame pacing', () => {
+    beforeEach(() => {
+        vi.stubGlobal('requestAnimationFrame', vi.fn());
+        Object.assign(Game, { currentState: STATE.MENU, paused: false, lastTime: 0,
+            _lastRenderTime: 0, _statusFrameId: 0, _targetFrameInterval: 1000 / 30 });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each([30, 60])('keeps %i paints per second with rounded browser timestamps', target => {
+        Game._targetFrameInterval = 1000 / target;
+        for (const hz of [60, 90, 120, 144]) {
+            const start = Game.lastTime;
+            const before = Game._statusFrameId;
+            for (let i = 1; i <= hz * 4; i++) Game.loop(start + Math.round(i * 10000 / hz) / 10);
+            expect(Game._statusFrameId - before, `${hz} Hz`).toBe(target * 4);
+        }
+    });
+
+    it('advances the clock for early frames and skips missed paints after stalls or pauses', () => {
+        for (const now of [33.3, 33.3, 50, 66.7, 216.7, 216.8]) Game.loop(now);
+        expect(Game._statusFrameId).toBe(3);
+        Game.paused = true;
+        Game.loop(10000);
+        Game.paused = false;
+        Game.loop(10016.7);
+        expect(Game._statusFrameId).toBe(3);
+        Game.loop(10033.3);
+        expect(Game._statusFrameId).toBe(4);
+    });
+});
+
 describe('rendered combat presentation completion', () => {
     it.each(['micro_laser', 'nature_dart'])('finishes one %s at 10 FPS without skipping its flight', async type => {
         const target = Game.enemy;

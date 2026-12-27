@@ -24,7 +24,7 @@ const TRANSIENT = new Set(['currentState', '_combatGen', '_timers', '_loops', '_
     '_combatPresentations', '_activeCombatPresentation', '_presentationEffectOwners', '_settledCombatVfx',
     '_turnStartOwner', 'qte', 'dragState', '_endTurnRunning', '_winCombatRunning', '_combatActionDepth',
     '_revivePending', '_menuPulseRaf', '_compactPhaseTimer', 'inputLocked', 'inputCooldown', 'effects',
-    '_targetFrameInterval', '_canvasSizeDirty', '_canvasShadowScale']);
+    'lastTime', '_lastRenderTime', '_statusFrameId', '_targetFrameInterval', '_canvasSizeDirty', '_canvasShadowScale']);
 
 function cloneValue(value) {
     if (value instanceof Set) return new Set([...value].map(cloneValue));

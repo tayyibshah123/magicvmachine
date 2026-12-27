@@ -6972,6 +6972,8 @@ triggerPhaseGlitch() {
                 }
                 AudioMgr.setSceneSuspended(true);
             } else {
+                // A background tab may receive no animation frames to rebase the clock.
+                this._lastRenderTime = this.lastTime = performance.now();
                 resumeAudio();
                 armResumeOnNextGesture();
                 // During COMBAT or TUTORIAL_COMBAT, surface a "TAP TO
@@ -26817,7 +26819,7 @@ drawEffects(dt = 1 / 60) {
         }
     },
 
-    drawHealthBar(entity) {
+    drawHealthBar(entity, dt = 1 / 60) {
         if (!entity) return;
 
         const ctx = this.ctx;
@@ -26851,7 +26853,6 @@ drawEffects(dt = 1 / 60) {
         // real value. Catches up at ~80 HP/sec so big hits read as
         // ~250ms of visible loss; tiny hits are barely perceptible.
         if (typeof entity._displayHp !== 'number') entity._displayHp = entity.currentHp;
-        const dt = 1 / 60;
         if (entity._displayHp > entity.currentHp) {
             const decay = Math.max(40, entity.maxHp * 0.6) * dt; // HP/sec, scaled by maxHp
             entity._displayHp = Math.max(entity.currentHp, entity._displayHp - decay);
@@ -28032,29 +28033,28 @@ drawEffects(dt = 1 / 60) {
             }
 
             // F5. Sacred-geometry hexagonal tiling. Very low alpha,
-            // gold strokes. Static across the canvas, drawn once via
-            // a path-cache pattern.
+            // gold strokes. Batch the grid into a single stroke.
             if (!_isLow) {
                 ctx.save();
                 ctx.strokeStyle = 'rgba(255, 215, 106, 0.05)';
                 ctx.lineWidth = 1;
                 const hexR = 32;
                 const hexH = hexR * Math.sqrt(3);
+                ctx.beginPath();
                 for (let row = -1; row * hexH < horizon + hexH; row++) {
                     const offsetX = (row % 2 === 0) ? 0 : hexR * 1.5;
                     for (let col = -1; col * (hexR * 3) + offsetX < w + hexR * 3; col++) {
                         const cxh = col * hexR * 3 + offsetX;
                         const cyh = row * hexH;
-                        ctx.beginPath();
                         for (let v = 0; v < 7; v++) {
                             const a = v * Math.PI / 3;
                             const px = cxh + Math.cos(a) * hexR;
                             const py = cyh + Math.sin(a) * hexR;
                             if (v === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
                         }
-                        ctx.stroke();
                     }
                 }
+                ctx.stroke();
                 ctx.restore();
             }
 
@@ -29278,25 +29278,25 @@ drawEffects(dt = 1 / 60) {
         // On 'low' tier the cap drops to 30fps so weak devices don't
         // try to paint every native frame.
         if (this._targetFrameInterval) {
-            if (!this._lastRenderTime) this._lastRenderTime = timestamp;
-            const elapsed = timestamp - this._lastRenderTime;
-            // Subtract 1ms slack so we don't miss the frame by rounding
-            // (rAF granularity on some browsers is ~1ms).
-            if (elapsed < this._targetFrameInterval - 1) {
+            if (this._lastRenderTime == null) this._lastRenderTime = timestamp;
+            // Use the same 1ms rounding tolerance for admission and advancement.
+            // Otherwise a 33.3ms frame passes the 30fps gate without consuming a slot.
+            const slots = Math.floor((timestamp - this._lastRenderTime + 1) / this._targetFrameInterval);
+            if (slots < 1) {
                 requestAnimationFrame(this._boundLoop);
                 return;
             }
-            // Carry the remainder so the cap stays phase-locked to real
-            // time (prevents drift when rAF fires slightly off-cadence).
-            this._lastRenderTime = timestamp - (elapsed % this._targetFrameInterval);
+            this._lastRenderTime += slots * this._targetFrameInterval;
         }
 
         // Diagnostic profiler. No-op when Perf.startTrace() has not been
         // called — the active flag is checked first in every PerfTrace call.
         Perf.trace.beginFrame();
 
-        let dt = (timestamp - this.lastTime) / 1000;
-        if (dt > 0.1) dt = 0.1;
+        // Cosmetic timers were authored in 60Hz ticks, independent of hit-stop and slow motion.
+        const visualDt = Math.max(0, Math.min(0.1, (timestamp - this.lastTime) / 1000));
+        const visualTicks = visualDt * 60;
+        let dt = visualDt;
 
         this.lastTime = timestamp;
         // Bump the per-frame memo key so caches like _collectStatusDisplay
@@ -29392,7 +29392,7 @@ drawEffects(dt = 1 / 60) {
             if(this.shakeTime > 0) {
                 shakeX = (Math.random() - 0.5) * 15;
                 shakeY = (Math.random() - 0.5) * 15;
-                this.shakeTime--;
+                this.shakeTime = Math.max(0, this.shakeTime - visualTicks);
             }
 
             this.ctx.save();
@@ -29405,21 +29405,21 @@ drawEffects(dt = 1 / 60) {
                 // Hot-path: plain for-loops instead of forEach to avoid allocating
                 // a closure per call per frame (×4 — drawEntity + drawHealthBar for
                 // both sides' minions). Adds up on mid-tier mobile.
-                this.drawEntity(this.player);
+                this.drawEntity(this.player, false, visualTicks);
                 const pMinions = this.player.minions;
                 if (pMinions) {
                     for (let i = 0, n = pMinions.length; i < n; i++) {
                         const m = pMinions[i];
-                        if (m) this.drawEntity(m);
+                        if (m) this.drawEntity(m, false, visualTicks);
                     }
                 }
 
-                this.drawEntity(this.enemy);
+                this.drawEntity(this.enemy, false, visualTicks);
                 const eMinions = this.enemy.minions;
                 if (eMinions) {
                     for (let i = 0, n = eMinions.length; i < n; i++) {
                         const m = eMinions[i];
-                        if (m) this.drawEntity(m);
+                        if (m) this.drawEntity(m, false, visualTicks);
                     }
                 }
                 Perf.trace.mark('drawEntities');
@@ -29435,18 +29435,18 @@ drawEffects(dt = 1 / 60) {
                 this.drawQTE();
                 Perf.trace.mark('qte');
 
-                this.drawHealthBar(this.player);
+                this.drawHealthBar(this.player, visualDt);
                 if (pMinions) {
                     for (let i = 0, n = pMinions.length; i < n; i++) {
                         const m = pMinions[i];
-                        if (m) this.drawHealthBar(m);
+                        if (m) this.drawHealthBar(m, visualDt);
                     }
                 }
-                this.drawHealthBar(this.enemy);
+                this.drawHealthBar(this.enemy, visualDt);
                 if (eMinions) {
                     for (let i = 0, n = eMinions.length; i < n; i++) {
                         const m = eMinions[i];
-                        if (m) this.drawHealthBar(m);
+                        if (m) this.drawHealthBar(m, visualDt);
                     }
                 }
                 Perf.trace.mark('drawHealthBars');
@@ -30109,7 +30109,7 @@ drawEffects(dt = 1 / 60) {
         ctx.restore();
     },
 
-drawEntity(entity, portraitOnly = false) {
+    drawEntity(entity, portraitOnly = false, ticks = 1) {
         if (!entity) return;
 
         const ctx = this.ctx;
@@ -30118,14 +30118,14 @@ drawEntity(entity, portraitOnly = false) {
         let scale = 1.0; 
         
         if (entity.flashTimer > 0) {
-            entity.flashTimer -= 0.05; 
+            entity.flashTimer = Math.max(0, entity.flashTimer - 0.05 * ticks);
         }
         
         const isSpawning = entity.spawnTimer > 0;
 
         // --- SPAWN ANIMATION (Opacity Only - No Clip) ---
         if (isSpawning) {
-            entity.spawnTimer -= 0.02;
+            entity.spawnTimer = Math.max(0, entity.spawnTimer - 0.02 * ticks);
             ctx.globalAlpha = 1.0 - Math.max(0, entity.spawnTimer);
             // One-shot summon VFX — fires on the minion's first render pass
             // so shockwave + sparks anchor at its real slot position (the
@@ -30149,8 +30149,8 @@ drawEntity(entity, portraitOnly = false) {
         }
 
         // --- ANIMATION HANDLING ---
-        if (entity.anim && entity.anim.timer > 0 || entity.anim.type === 'windup') {
-            if (entity.anim.type !== 'windup') entity.anim.timer--;
+        if (entity.anim && (entity.anim.timer > 0 || entity.anim.type === 'windup')) {
+            if (entity.anim.type !== 'windup') entity.anim.timer = Math.max(0, entity.anim.timer - ticks);
             const t = entity.anim.timer;
             // Normalized progress 0..1 (1 at start, 0 at end). Smoothstep ease for weight.
             const maxT = entity.anim.maxTimer || 15;
@@ -32457,6 +32457,9 @@ drawEntity(entity, portraitOnly = false) {
                 // on high, modest reductions on mid/low).
                 else if (bossSector === 5) {
                     ctx.save();
+                    // Each layer supplies its own glow. Avoid blurring every grid line
+                    // and marker with the generic boss shadow as well.
+                    ctx.shadowBlur = 0;
                     const tier = (typeof Perf !== 'undefined' && Perf.tier) || 'high';
                     const still = this._isReducedMotion();
                     const orbitTime = still ? 0 : time;
@@ -32618,14 +32621,15 @@ drawEntity(entity, portraitOnly = false) {
                             ctx.arc(0, 0, rr, 0, Math.PI * 2);
                             ctx.stroke();
                             ctx.fillStyle = `rgba(255, 215, 106, ${0.35 - ri * 0.06})`;
+                            ctx.beginPath();
                             for (let g = 0; g < 12; g++) {
                                 const ga = g * Math.PI / 6;
                                 const gx = Math.cos(ga) * rr;
                                 const gy = Math.sin(ga) * rr;
-                                ctx.beginPath();
+                                ctx.moveTo(gx + 1.5, gy);
                                 ctx.arc(gx, gy, 1.5, 0, Math.PI * 2);
-                                ctx.fill();
                             }
+                            ctx.fill();
                             ctx.restore();
                         });
                     }
