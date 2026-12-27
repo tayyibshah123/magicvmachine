@@ -22,7 +22,7 @@ export const rewardScore = (text, player = {}) => {
             /\+\d+ max hp|start combat with \d+ wisp|gain \d+ (shield|block) every turn|damage output|static (field|capacitor)/i,
             85
         ],
-        [/max hp|heal|damage|parry/i, 25],
+        [/max hp|heal|damage|shield/i, 25],
         [/fragments|file/i, 7]
     ];
     if (/Second Life|Phoenix Protocol|Starfall|Digital Rot/i.test(text)) return 195;
@@ -86,7 +86,7 @@ export const rewardScore = (text, player = {}) => {
         return 145;
     return (
         Math.max(1, ...choices.filter(([re]) => re.test(text)).map(([, score]) => score)) -
-        (/-\d+ max HP|below 33% HP|Perfect QTEs/i.test(text) ? 60 : 0)
+        (/-\d+ max HP|below 33% HP/i.test(text) ? 60 : 0)
     );
 };
 
@@ -161,7 +161,7 @@ function assess(s) {
     const compilerMechs = s.sector === 3 && s.enemy?.name === 'THE COMPILER' && s.hostiles.length > 0;
     const dangerous = s.incoming >= (s.hp <= 25 ? 7 : 13) || enemyMinionThreat >= 8 || mirrorRisk;
     const oneUnspent = unused.length === 1;
-    const spendableRerolls = unused.some((d) => !d.sealed) ? s.rerolls + s.qteRerolls : 0;
+    const spendableRerolls = unused.some((d) => !d.sealed) ? s.rerolls + s.rerollTokens : 0;
     const emergency = s.hp <= 18 && dangerous;
     const defendReroll =
         (needShield && dangerous && !defend && !atk && oneUnspent && spendableRerolls > 0) ||
@@ -208,33 +208,13 @@ async function activateAbility(s, hand, { page, visible, click, short, log }) {
     const canUseGlyph =
         s.classId === 'arcanist' &&
         !s.widget?.includes('used') &&
-        (await visible(widgetSelector + ' .ca-glyph-wheel'));
+        (await visible(widgetSelector + ' .ca-glyph[data-idx="0"]:enabled'));
     const preferIce =
         canUseGlyph && (s.realityShift || mirrorRisk || (needShield && (s.enemy?.boss || s.incoming > 9)));
-    if (preferIce) {
-        await page
-            .locator(widgetSelector + ' .ca-glyph.active[data-idx="1"]')
-            .waitFor({ timeout: 2300 })
-            .catch(() => null);
-    }
-    const glyph = canUseGlyph
-        ? await page
-              .locator(widgetSelector + ' .ca-glyph.active')
-              .first()
-              .getAttribute('data-idx', { timeout: 500 })
-              .catch(() => null)
-        : null;
-    if (
-        canUseGlyph &&
-        (((needShield || preferIce) && glyph === '1') ||
-            (!s.realityShift &&
-                !mirrorRisk &&
-                !(s.sector === 5 && s.enemy?.boss && s.hostiles.length) &&
-                !preferIce &&
-                glyph === '0') ||
-            (!unused.length && glyph === '2'))
-    ) {
-        await click(widgetSelector + ' .ca-glyph-wheel');
+    if (canUseGlyph) {
+        const glyph = preferIce || mirrorRisk || s.realityShift ? '1'
+            : (!unused.length || (s.sector === 5 && s.enemy?.boss && s.hostiles.length)) ? '2' : '0';
+        await click(widgetSelector + ' .ca-glyph[data-idx="' + glyph + '"]:enabled');
         const usedGlyph = await page.locator(widgetSelector + '.used').isVisible();
         if (usedGlyph) {
             log('used class ability', { classId: s.classId, action: 'glyph', glyph, sector: s.sector, turn: s.turn });
@@ -342,7 +322,7 @@ function chooseDie(s, hand) {
         const saveMana = expensive && s.mana < expensive.cost && mana;
         const extraMana = s.mana < 8 && mana;
         const coreAttack = !s.hostiles.length && s.enemyShield >= 75 && nuke;
-        const possibleRerolls = s.rerolls + s.qteRerolls;
+        const possibleRerolls = s.rerolls + s.rerollTokens;
         die =
             spendOnDefense ||
             coreAttack ||

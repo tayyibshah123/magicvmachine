@@ -137,6 +137,7 @@ const ParticleSys = {
 
     // Release every pool slot — called on combat start / restart
     clear() {
+        this._boxCount = 0;
         this._recentFloatingTexts.length = 0;
         this._textTime = 0;
         const fl = this._freeList;
@@ -209,13 +210,44 @@ const ParticleSys = {
             p.vx *= p.drag;
             p.vy *= p.drag;
             p.x += p.vx;
-            p.y += p.vy;
+            // Label travel is in logical pixels per 60 Hz frame. The rest of
+            // the particle pool keeps its own drag and gravity model.
+            p.y += p.text ? p.vy * dt * 60 : p.vy;
             if (p.spin) p.rotation += p.spin * dt;
             // Cubic ease-out on alpha so particles linger visually then fade fast
             const t = Math.max(0, p.life / p.maxLife);
             p.alpha = t * t * (3 - 2 * t);
             if (p.life <= 0) this._release(p);
         }
+    },
+
+    // Reuse collision boxes for the HP ribbons and visible labels. In a burst
+    // a delayed tag can catch another tag, even if they started far apart.
+    _boxes: [],
+    _boxCount: 0,
+    reserveLabelSpace(x, y, halfWidth, halfHeight) {
+        const i = this._boxCount++;
+        const box = this._boxes[i] || (this._boxes[i] = {});
+        box.x = x;
+        box.y = y;
+        box.w = halfWidth;
+        box.h = halfHeight;
+    },
+    _placeLabel(p, x, fs) {
+        const w = p.textWidth / 2 + 8, h = fs * 0.55 + 5;
+        let y = Math.max(h, p.y);
+        // Keep labels below the ribbon they are travelling towards. Advance
+        // past every occupied row, including one met after an earlier shift.
+        for (let i = 0; i < this._boxCount; i++) {
+            const b = this._boxes[i];
+            if (Math.abs(b.x - x) < b.w + w && Math.abs(b.y - y) < b.h + h) {
+                y = b.y + b.h + h + 1;
+                i = -1;
+            }
+        }
+        p.y = y;
+        this.reserveLabelSpace(x, y, w, h);
+        return y;
     },
 
     draw(ctx) {
@@ -291,6 +323,7 @@ const ParticleSys = {
             if (!p.active || !p.text) continue;
             if (!wroteTextState) {
                 ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
                 ctx.strokeStyle = '#000000';
                 ctx.lineJoin = 'round';
                 wroteTextState = true;
@@ -304,15 +337,17 @@ const ParticleSys = {
             if (!p.textWidth) p.textWidth = Math.min(1032, ctx.measureText(p.text).width);
             const inset = p.textWidth / 2 + 16;
             const textX = Math.max(inset, Math.min(1080 - inset, p.x));
-            ctx.strokeText(p.text, textX, p.y, 1032);
+            const textY = this._placeLabel(p, textX, fs);
+            ctx.strokeText(p.text, textX, textY, 1032);
             const adapted = Palette.adapt(p.color);
             ctx.fillStyle = adapted;
             if (useShadow) {
                 ctx.shadowColor = adapted;
                 ctx.shadowBlur = fs >= 56 ? 18 : fs >= 40 ? 12 : 8;
             }
-            ctx.fillText(p.text, textX, p.y, 1032);
+            ctx.fillText(p.text, textX, textY, 1032);
         }
+        this._boxCount = 0;
         ctx.restore();
     },
 

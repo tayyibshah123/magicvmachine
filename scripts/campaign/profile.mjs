@@ -85,16 +85,15 @@ async function play({
         outcome = 'incomplete',
         initialEmptyProfile = false,
         firstFightWon = false;
-    const attempts = [],
-        timings = { taps: 0, missedWindows: 0, timedOut: 0 };
+    const attempts = [];
     const openingCampaign = { rematches: 0, firstTry: null };
     let openingEntry = null;
     const recorder = evidence({ page, context, base, requestedClass, current: () => ({ attempt, out, lastState }) });
     const { trace, log, screenshot, performanceSamples, errors, events } = recorder;
     const observed = new Set(),
         rerolled = new Map();
-    const controls = await createControls(page, trace, timings);
-    const { click, drag, inspect, short, tapTiming, visible, wait } = controls;
+    const controls = await createControls(page, trace);
+    const { click, drag, inspect, short, visible, wait } = controls;
     const { startRequestedClass, spendEarnedSparks, reward, shop, lesson } = createJourney({
         page,
         requestedClass,
@@ -130,8 +129,6 @@ async function play({
             assist: s.assist,
             rules: s.rules,
             pace: s.pace,
-            wider: s.wider,
-            autoQTE: !!s.qteAuto,
             fastBanners: s.fastBanners,
             reducedMotion: s.reducedMotion,
             firstClassAttempt: attempt === 1
@@ -264,7 +261,7 @@ async function play({
         if (s.state === 'BREAKOUT' && s.room && s.wait && !trainingRooms.has(s.room)) {
             trainingRooms.add(s.room);
             log('tutorial lesson', { room: s.room, lesson: trainingRooms.size });
-            if (!s.qte) {
+            if (!s.unexpectedPrompt) {
                 await wait(
                     (lesson) => {
                         const card = document.querySelector('#first-launch-coach');
@@ -318,14 +315,6 @@ async function play({
                 };
                 log('opening checkpoint', openingEntry);
             }
-            if (s.qte) {
-                if (rematchProbe > openingCampaign.rematches && s.stage === 'first-fight' && !firstFightWon) {
-                    await short(130);
-                    continue;
-                }
-                await tapTiming(s.qte);
-                continue;
-            }
             if (s.state === 'MAP' && !firstMap) {
                 firstMap = true;
                 if (
@@ -344,7 +333,7 @@ async function play({
                     classId: s.classId,
                     rules: s.rules,
                     runs: s.runs,
-                    settings: { autoQTE: !!s.qteAuto, wider: s.wider, pace: s.pace, fastBanners: s.fastBanners }
+                    settings: { pace: s.pace, fastBanners: s.fastBanners }
                 });
                 if (requestedClass === 'tactician') await beginAttempt(s);
             }
@@ -419,7 +408,7 @@ async function play({
                 await short(550);
                 await screenshot('sector-' + s.sector + '-map');
                 await context.storageState({ path: out + '/sector-' + s.sector + '-earned-storage.json' });
-                if (stopAt === 'sector-1' && s.sector === 2) {
+                if ((stopAt === 'sector-1' && s.sector === 2) || (stopAt === 'sector-3' && s.sector === 4)) {
                     outcome = 'checkpoint';
                     break;
                 }
@@ -661,7 +650,6 @@ async function play({
         firstFightWon,
         firstClassAttemptVictory: won && attempt === 1,
         attempts,
-        timings,
         failure,
         final,
         events,
@@ -677,7 +665,6 @@ async function play({
         openingCampaign,
         attempts: attempts.length,
         defeats: attempts.filter((a) => a.status === 'defeat').length,
-        timings,
         failure,
         errors
     };

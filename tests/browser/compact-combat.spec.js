@@ -18,7 +18,7 @@ for (const [name, sector, type] of [['HIVE PROTOCOL', 4, 'boss'], ['Silent Obser
     await page.addInitScript(({ save, prefix }) => {
       localStorage.setItem(prefix + 'mvm_first_run_done', '1');
       localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({
-        textScale: 140, highContrast: true, colorblind: 'deuteranopia', autoQTE: true
+        textScale: 140, highContrast: true, colorblind: 'deuteranopia'
       }));
       localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(save));
     }, { save, prefix: storagePrefix });
@@ -32,7 +32,7 @@ for (const [name, sector, type] of [['HIVE PROTOCOL', 4, 'boss'], ['Silent Obser
     if (type === 'boss') {
       const marks = await page.evaluate(() => Game.enemy.minions.map(m => m.getEffectiveDamage()));
       expect(marks).toEqual([10, 7, 7, 7, 7]);
-      await expect(status).toContainText('10 damage');
+      await expect(status).toContainText('6 damage');
     } else {
       expect(await page.evaluate(() => Game.enemy.nextIntents.map(i => i.type))).toEqual(['observer_wait']);
     }
@@ -165,7 +165,7 @@ test('compact combat toolbar preserves Settings and boss intent touch targets', 
   await page.addInitScript(({ prefix, snapshot }) => {
     localStorage.setItem(prefix + 'mvm_first_run_done', '1');
     localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
-    localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({ textScale: 140, autoQTE: true }));
+    localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({ textScale: 140 }));
     localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(snapshot));
   }, { prefix: storagePrefix, snapshot });
   await page.goto('/', { waitUntil: 'domcontentloaded' });

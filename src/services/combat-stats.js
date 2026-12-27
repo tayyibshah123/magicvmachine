@@ -15,13 +15,13 @@
 //                    targetKind: 'player' | 'minion' | 'enemy' | 'enemyMinion'
 //                    opts.tier:  damage tier from createDamageText (chip/solid/heavy/critical/catastrophic)
 //   recordCombo(name)
-//   recordParry()              — perfect QTE / parry beat
+//   recordBlock()              — enemy attack fully blocked
 //   recordDieUsed()
 //   recordLifesteal(amount)
 //
 // Snapshots:
 //   snapshotTurn()   — { turn, dealt, taken, diceUsed, classMetric }
-//   snapshotCombat() — { dealt, taken, biggestHit, combos, parries, lifesteal, turns }
+//   snapshotCombat() — { dealt, taken, biggestHit, combos, blocks, lifesteal, turns }
 
 const EMPTY_TURN = () => ({
     turn: 0,
@@ -35,7 +35,7 @@ const EMPTY_COMBAT = () => ({
     taken: 0,
     biggestHit: 0,
     combos: [],          // ordered list of combo names
-    parries: 0,
+    blocks: 0,
     lifesteal: 0,
     turns: 0
 });
@@ -94,7 +94,7 @@ export const CombatStats = {
         if (!name) return;
         combat.combos.push(String(name));
     },
-    recordParry() { combat.parries++; },
+    recordBlock() { combat.blocks++; },
     recordDieUsed() { turn.diceUsed++; },
     recordLifesteal(amount) {
         if (!amount || amount <= 0) return;

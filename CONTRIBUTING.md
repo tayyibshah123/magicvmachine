@@ -56,7 +56,7 @@ and verify real advancing music playback and decoded SFX in a new document.
 
 Use `helpers/combat-fixture.js` for reset state, clocks and explicit optional
 cosmetic stubs. Opt into real rendering through `helpers/combat-renderer.js`.
-Do not globally mock QTE, damage, death or victory: a test must choose any
+Do not globally mock damage, death or victory: a test must choose any
 such stub deliberately. Cold recovery uses `helpers/session-fixture.js` to
 load Game, entities and services from the same fresh dependency graph.
 
@@ -129,7 +129,7 @@ You only need to do something extra if:
 If your motion fires INSIDE combat, check `Game._isReducedMotion()` first —
 that returns `true` only when the player is in combat AND has the toggle on.
 Examples in the codebase: `triggerSlowMo`, `triggerBossZoom`, `hitStop`,
-`triggerScreenFlash`, `shake`, `_qteChromaticPulse`.
+`triggerScreenFlash`, `shake`, `_combatChromaticPulse`.
 
 If your motion fires OUTSIDE combat (menu animations, story transitions,
 sanctuary VFX), do NOT gate on `_isReducedMotion()` — non-combat screens
@@ -184,8 +184,9 @@ because by the time the sleep resolves, combat may have ended.
 ## Combat damage and presentation
 
 Use `Game._runCombatAction(resolveDamage, present)` for health-changing
-actions, including support actions that can invert healing. Complete
-timing prompts before applying damage, then present the settled result.
+actions, including support actions that can invert healing. Present
+the settled result without any timing input. Untimed signatures take 1500 ms
+at default pace. Ordinary attack dice and timed signatures use 1200 ms.
 Committed multi-hit animations finish even if an early hit is lethal;
 remaining visual hits must not apply damage or change the outcome.
 

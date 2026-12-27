@@ -118,6 +118,18 @@ export const CombatLog = {
             return;
         }
         // Most-recent first so the player sees what just happened.
-        list.innerHTML = filtered.slice().reverse().map(e => `<div class="combat-log-entry">${formatEntry(e)}</div>`).join('');
+        const groups = new Map();
+        for (const event of filtered.slice().reverse()) {
+            const turn = event.turn || 1;
+            if (!groups.has(turn)) groups.set(turn, []);
+            groups.get(turn).push(event);
+        }
+        list.innerHTML = Array.from(groups, ([turn, entries]) => {
+            const total = type => entries.filter(e => e.type === type).reduce((acc,e) => acc + (Number(e.amount)||0), 0);
+            const summary = [['damage', 'DMG'], ['shield', 'Shield'], ['heal', 'Heal']]
+                .map(([type,label]) => total(type) ? total(type) + ' ' + label : '').filter(Boolean);
+            return '<h3 class="log-turn">Turn ' + turn + ' <span>' + summary.join(' · ') + '</span></h3>' +
+                entries.map(e => `<div class="combat-log-entry">${formatEntry(e)}</div>`).join('');
+        }).join('');
     }
 };

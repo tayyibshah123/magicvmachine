@@ -73,7 +73,11 @@ for (const width of [360, 390]) {
     await settings.tap();
     await page.getByRole('button', { name: 'Close settings' }).tap();
     await tutorial.tap();
-    await expect(page.locator('#first-launch-coach')).toContainText('LESSON 1 OF 6');
+    const picker = page.getByRole('dialog', { name: 'Replay the tutorial' });
+    await expect(picker.locator('button:not(.practice-cancel)')).toHaveCount(6);
+    const lesson = width === 360 ? 1 : 5;
+    await picker.getByRole('button', {name: new RegExp('^' + lesson + '\\s')}).tap();
+    await expect(page.locator('#first-launch-coach')).toContainText('LESSON ' + lesson + ' OF 6');
     const exit = page.locator('.first-launch-exit');
     await expect(exit).toHaveCSS('opacity', '1');
     const boundsExit = await measure(exit);

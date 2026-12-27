@@ -20,7 +20,7 @@ export const MATCHUP_HINTS = {
         2: 'Spawns chain on Lightning. Hold mana for the Crush turn.',
         3: 'Fire eats armour fastest. Save the glyph for shield turns.',
         4: 'Lightning chains the swarm. Mana spent here is mana saved.',
-        5: 'Purge clears glyphs. Cycle them BEFORE the warning lands.',
+        5: 'Choose your glyph before the enemy acts.',
     },
     bloodstalker: {
         1: 'Each hit feeds your blood pool. Tribute when the volley ends.',
@@ -30,10 +30,10 @@ export const MATCHUP_HINTS = {
         5: 'Overwrite ignores armour. Stay above lifesteal break-even.',
     },
     annihilator: {
-        1: 'Multi-attack = QTE crit windows. Each one earns a reroll.',
+        1: 'Play a damaging die to earn a reroll token each turn.',
         2: 'AoE shines on the swarm. Bomb Bot dies clean here.',
         3: '1.5x damage cuts the wall down two turns faster.',
-        4: 'Crits per small hit add up. Hunt the rerolls.',
+        4: 'Use your first damaging die before paying HP to reroll.',
         5: 'Three actions at full damage. Save rerolls for the kill window.',
     },
     sentinel: {

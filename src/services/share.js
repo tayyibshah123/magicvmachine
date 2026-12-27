@@ -1,4 +1,5 @@
 import { APP_EDITION } from '../version.js';
+import { paintOperator } from '../effects/facets.js';
 
 const W = 900;
 const H = 1200;
@@ -49,13 +50,13 @@ function pngFile(dataUrl) {
 
 function drawBackdrop(ctx) {
     const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, '#0a0020');
-    grad.addColorStop(0.5, '#1a0035');
-    grad.addColorStop(1, '#040010');
+    grad.addColorStop(0, '#041124');
+    grad.addColorStop(0.5, '#122a43');
+    grad.addColorStop(1, '#030816');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
     // Neon grid floor
-    ctx.strokeStyle = 'rgba(0, 243, 255, 0.2)';
+    ctx.strokeStyle = 'rgba(99, 218, 253, 0.11)';
     ctx.lineWidth = 1;
     const horizon = H * 0.55;
     for (let x = -200; x < W + 200; x += 60) {
@@ -75,17 +76,17 @@ function drawBackdrop(ctx) {
     ctx.globalAlpha = 1;
 }
 
-function drawText(ctx, text, x, y, size, color, font = 'Orbitron', weight = '900') {
+function drawText(ctx, text, x, y, size, color, font = 'Orbitron', weight = '900', maxWidth = W - 80) {
     ctx.font = `${weight} ${size}px '${font}', monospace`;
     ctx.textAlign = 'center';
     ctx.lineWidth = Math.max(3, size / 10);
     ctx.strokeStyle = '#000';
     ctx.lineJoin = 'round';
-    ctx.strokeText(text, x, y, W - 80);
+    ctx.strokeText(text, x, y, maxWidth);
     ctx.fillStyle = color;
     ctx.shadowColor = color;
-    ctx.shadowBlur = 16;
-    ctx.fillText(text, x, y, W - 80);
+    ctx.shadowBlur = 5;
+    ctx.fillText(text, x, y, maxWidth);
     ctx.shadowBlur = 0;
 }
 
@@ -163,7 +164,7 @@ export const Share = {
     },
 
     // Build a data URL for the share image.
-    buildDataUrl({ win, className, classColor, sector, sectorLabel, turns, fragments, killName, synergies, operator, achievement, firstFight, hp, maxHp, highestHit }) {
+    buildDataUrl({ win, classId, className, classColor, sector, sectorLabel, turns, fragments, killName, synergies, operator, achievement, firstFight, hp, maxHp, highestHit }) {
         const canvas = document.createElement('canvas');
         canvas.width = W; canvas.height = H;
         const ctx = canvas.getContext('2d');
@@ -179,44 +180,46 @@ export const Share = {
             drawText(ctx, outcome, W / 2, 180, 36, win ? '#00ff99' : '#ff5566');
         }
 
-        // Class block
-        drawText(ctx, (className || 'OPERATOR').toUpperCase(), W / 2, 310, 72, classColor || '#ffd700');
-        drawText(ctx, firstFight ? 'FIRST FIGHT' : `SECTOR ${sectorLabel || sector || 1}`, W / 2, 380, 40, '#ffffff');
+        // Use the same resting pose as the class menu. Older results have a
+        // display name only, including the space in Blood Stalker.
+        const id = classId || (className || '').replace(/\s/g, '').toLowerCase();
+        paintOperator(ctx, id, W / 2, 408, 138);
+        drawText(ctx, (className || 'OPERATOR').toUpperCase(), W / 2, 637, 58, classColor || '#ffd700');
+        drawText(ctx, firstFight ? 'FIRST FIGHT' : `SECTOR ${sectorLabel || sector || 1}`, W / 2, 689, 31, '#ffffff');
 
         // Stat grid
-        const statY = 500;
+        const statY = 761;
         const drawStat = (label, value, x) => {
-            drawText(ctx, label, x, statY, 24, '#88eaff');
-            drawText(ctx, String(value), x, statY + 60, 56, '#ffffff');
+            drawText(ctx, label, x, statY, 25, '#addfff', 'Rajdhani', '600', 183);
+            drawText(ctx, String(value), x, statY + 52, 45, '#ffffff', 'Orbitron', '800', firstFight ? 300 : 180);
         };
         if (firstFight) {
             drawStat('TURNS', turns || 0, W * 0.3);
             drawStat('HP LEFT', Number.isFinite(hp) && Number.isFinite(maxHp) ? hp + '/' + maxHp : '', W * 0.7);
         } else {
-            drawStat('TURNS', turns || 0, W * 0.2);
-            drawStat('FRAGMENTS', fragments || 0, W * 0.4);
-            drawStat('TOP HIT', highestHit || 0, W * 0.6);
-            drawStat('SYNERGIES', (synergies || []).length, W * 0.8);
+            drawStat('TURNS', turns || 0, W * 0.14);
+            drawStat('FRAGMENTS', fragments || 0, W * 0.38);
+            drawStat('TOP HIT', highestHit || 0, W * 0.62);
+            drawStat('SYNERGIES', (synergies || []).length, W * 0.86);
         }
 
         // Footer: the killing blow (or victory banner)
         if (killName) {
             const opponent = firstFight ? killName : win ? `BEAT ${killName}` : `OPPONENT ${killName}`;
-            drawText(ctx, opponent, W / 2, 700, 30, '#ff99aa');
+            drawText(ctx, opponent, W / 2, 889, 30, '#ff99aa');
         }
-        if (achievement) drawText(ctx, achievement, W / 2, 750, 26, '#ffd76a');
+        if (achievement) drawText(ctx, achievement, W / 2, 936, 26, '#ffd76a');
 
         if ((synergies || []).length > 0) {
             ctx.font = '500 24px Rajdhani, sans-serif';
             ctx.fillStyle = '#e0b0ff';
             ctx.textAlign = 'center';
             synergies.slice(0, 4).forEach((s, i) => {
-                ctx.fillText(`✦ ${s}`, W / 2, 800 + i * 38);
+                ctx.fillText(`✦ ${s}`, W / 2, 988 + i * 32, W - 80);
             });
         }
 
         // Watermark
-        drawText(ctx, 'MvM', W / 2, H - 100, 64, '#ff5eb9');
         drawText(ctx, 'Cyberpunk Roguelite Dice', W / 2, H - 60, 22, '#ffffff', 'Rajdhani', '500');
 
         return canvas.toDataURL('image/png');

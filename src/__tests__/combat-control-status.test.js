@@ -16,9 +16,6 @@ beforeEach(() => {
         profiles: ['cosmetics'] });
     hidden = false;
     vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
-    for (const method of ['drawQTE', '_qteWindupAudio']) {
-        vi.spyOn(Game, method).mockImplementation(() => {});
-    }
     vi.spyOn(Hints, 'trigger').mockImplementation(() => {});
 });
 
@@ -79,16 +76,17 @@ describe('combat turn input', () => {
         }
     });
 
-    it('uses the resume touch only to dismiss a pause gate while a timing prompt is active', async () => {
+    it('uses the resume touch only to dismiss a pause gate during a settled attack', async () => {
         const cleanup = trackBrowserListeners();
         try {
             Game.canvas = mountGamePage();
             Game.bindEvents();
             Game.bindTabVisibility();
             vi.spyOn(Game, 'saveGame').mockImplementation(() => {});
-            const timing = Game.startQTE('DEFEND', Game.player.x, Game.player.y);
-            Game.qte.phase = 'active';
-            Game.qte.radius = 30;
+            let finish;
+            const action = Game._runCombatAction(() => Game.player.takeDamage(6, Game.enemy),
+                () => new Promise(resolve => { finish = resolve; }));
+            await advance(0);
             Game.inputCooldown = 0;
             hidden = true;
             document.dispatchEvent(new Event('visibilitychange'));
@@ -96,24 +94,26 @@ describe('combat turn input', () => {
             document.dispatchEvent(new Event('visibilitychange'));
             const overlay = document.getElementById('pause-overlay');
             overlay.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-            expect(Game.qte.active).toBe(true);
+            expect(Game.inputLocked).toBe(true);
             expect(Game.paused).toBe(true);
             overlay.dispatchEvent(new Event('touchstart', { bubbles: true }));
             expect(Game.paused).toBe(false);
-            expect(Game.qte.active).toBe(true);
-            await Game.resolveQTE('fail');
-            await timing;
+            expect(Game.inputLocked).toBe(true);
+            finish();
+            await action;
+            expect(Game.player.currentHp).toBe(94);
+            expect(Game.inputLocked).toBe(false);
         } finally {
             hidden = false;
             cleanup();
         }
     });
 
-    it.each(['qte', 'input', 'presentation', 'enemy phase'])('rejects rerolls during %s', block => {
+    it.each(['pause', 'input', 'presentation', 'enemy phase'])('rejects rerolls during %s', block => {
         Game.rerolls = 2;
         const die = { id: 1, type: 'TAC_ATTACK', used: false };
         Game.dicePool = [die];
-        if (block === 'qte') Game.qte.active = true;
+        if (block === 'pause') Game.paused = true;
         if (block === 'input') Game.inputLocked = true;
         if (block === 'presentation') Game._combatActionDepth = 1;
         if (block === 'enemy phase') Game._endTurnRunning = true;
@@ -126,8 +126,8 @@ describe('combat turn input', () => {
         expect(render).not.toHaveBeenCalled();
     });
 
-    it.each(['qte', 'input', 'presentation'])('rejects manual end turn during %s', async block => {
-        if (block === 'qte') Game.qte.active = true;
+    it.each(['pause', 'input', 'presentation'])('rejects manual end turn during %s', async block => {
+        if (block === 'pause') Game.paused = true;
         if (block === 'input') Game.inputLocked = true;
         if (block === 'presentation') Game._combatActionDepth = 1;
         const stop = vi.spyOn(Game, '_stopArchivistTimeControl');
@@ -139,73 +139,17 @@ describe('combat turn input', () => {
         expect(Game.showPhaseBanner).not.toHaveBeenCalled();
     });
 
-    it('settles the QTE promise only after its asynchronous attack callback finishes', async () => {
-        Game.runStats = {};
-        let finishAction;
-        const action = new Promise(resolve => { finishAction = resolve; });
-        const callback = vi.fn(() => action);
-        let settled = false;
-        const qte = Game.startQTE('ATTACK', 540, 550, callback);
-        qte.then(() => { settled = true; });
-
-        const completion = Game.resolveQTE('good');
-        await Promise.resolve();
-        expect(callback).toHaveBeenCalledTimes(1);
-        expect(settled).toBe(false);
-
-        finishAction();
-        await completion;
-        await qte;
-        expect(settled).toBe(true);
-        Game.resolveQTE('good');
-        expect(callback).toHaveBeenCalledTimes(1);
-        expect(Game.runStats.totalQTEs).toBe(1);
+    it('restores the input lock if a presentation fails', async () => {
+        const failure = new Error('visual failed');
+        const action = Game._runCombatAction(() => Game.enemy.takeDamage(10, Game.player),
+            () => Promise.reject(failure));
+        await expect(action).rejects.toBe(failure);
+        expect(Game.enemy.currentHp).toBe(90);
+        expect(Game._combatActionDepth).toBe(0);
+        expect(Game.inputLocked).toBe(false);
     });
 
-    it('observes rejected attack callbacks and still settles the QTE', async () => {
-        const error = new Error('attack failed');
-        const recover = vi.spyOn(Game, '_recoverFromCombatError').mockImplementation(() => {});
-        const qte = Game.startQTE('ATTACK', 540, 550, async () => { throw error; });
-
-        await Game.resolveQTE('good');
-        await qte;
-
-        expect(recover).toHaveBeenCalledWith('QTE action', error, false);
-    });
-
-    it('keeps automatic QTE input locked and delays its callback during pause', async () => {
-        Game.autoQTE = true;
-        const callback = vi.fn();
-        const qte = Game.startQTE('ATTACK', 540, 550, callback);
-        Game.paused = true;
-        await advance(1000);
-        expect(Game.qte.active).toBe(true);
-        expect(callback).not.toHaveBeenCalled();
-
-        Game.paused = false;
-        await advance(200);
-        await qte;
-
-        expect(Game.qte.active).toBe(false);
-        expect(callback).toHaveBeenCalledOnce();
-    });
-
-    it('automatically scores every declared chain wave once at the good tier', async () => {
-        Game.autoQTE = true;
-        const onWave = vi.fn();
-        const qte = Game.startQTE('ATTACK', 540, 550, null,
-            { pattern: 'multi', waves: 3, onWave });
-
-        await advance(300);
-        await qte;
-
-        expect(onWave.mock.calls).toEqual([
-            ['good', 0, 1.15], ['good', 1, 1.15], ['good', 2, 1.15]
-        ]);
-    });
-
-    it('actual automatic Starfall settles damage and presents all three meteors', async () => {
-        Game.autoQTE = true;
+    it('Starfall settles damage synchronously and presents all three meteors', async () => {
         Game.player.mana = 10;
         Game.player.diceUpgrades.push('METEOR');
         Game._customHotHandsDmg = 0;
@@ -224,7 +168,8 @@ describe('combat turn input', () => {
 
         Game.useDie(die, document.createElement('div'), enemy);
         expect(die.used).toBe(true);
-        expect(enemy.currentHp).toBe(100);
+        expect(enemy.currentHp).toBe(0);
+        expect(visuals).not.toHaveBeenCalled();
         await advance(300);
 
         expect(enemy.currentHp).toBe(0);
@@ -236,36 +181,55 @@ describe('combat turn input', () => {
         expect(win).toHaveBeenCalledTimes(1);
     });
 
-    it('discards a QTE callback captured in a previous combat', async () => {
-        const callback = vi.fn();
-        const qte = Game.startQTE('ATTACK', 540, 550, callback);
-        Game._combatGen++;
-
-        await Game.resolveQTE('good');
-        await qte;
-
-        expect(callback).not.toHaveBeenCalled();
-    });
 });
 
 describe('Archivist turn clock', () => {
-    it('defers expiry through a QTE and its presentation, then ends the turn once', async () => {
+    it('keeps a single readable clock next to End Turn while the button icon fades', async () => {
+        document.body.innerHTML = '<div class="control-bar"><button id="btn-end-turn"></button></div>';
+        const button = document.getElementById('btn-end-turn');
+        Game.setButtonLabel(button, 'End');
+        Game._startArchivistTimeControl();
+        await advance(1100);
+        expect(document.querySelectorAll('.control-bar > #turn-timer-overlay')).toHaveLength(1);
+        expect(document.getElementById('turn-timer-overlay').textContent).toBe('29');
+        expect(button.getAttribute('aria-describedby')).toBe('turn-timer-overlay');
+        Game._stopArchivistTimeControl();
+        expect(button.hasAttribute('aria-describedby')).toBe(false);
+        expect(document.getElementById('turn-timer-overlay').classList.contains('hidden')).toBe(true);
+    });
+
+    it('does not charge committed attacks and defers an expired turn until input unlocks', async () => {
         const end = vi.spyOn(Game, 'endTurn').mockResolvedValue();
         Game._startArchivistTimeControl();
-        Game.qte.active = true;
-        await advance(30000);
+        await advance(29000);
+        const action = Game._runCombatAction(() => {}, null, { minimumPresentationMs: 1500 });
+        await advance(1400);
+        expect(Game._archivistTimerRemaining).toBe(1000);
+        expect(end).not.toHaveBeenCalled();
+        await advance(200);
+        await action;
+        Game.inputLocked = true;
+        await advance(1000);
         expect(Game._archivistTurnExpired).toBe(true);
         expect(end).not.toHaveBeenCalled();
-        Game.qte.active = false;
-        Game._combatActionDepth = 1;
-        await advance(1000);
-        expect(end).not.toHaveBeenCalled();
-
-        Game._combatActionDepth = 0;
+        Game.inputLocked = false;
         expect(Game._tryResolveExpiredTurn()).toBe(true);
         Game._tryResolveExpiredTurn();
         await advance(1000);
         expect(end).toHaveBeenCalledTimes(1);
+    });
+
+    it('freezes exactly the action interval between Archivist ticks', async () => {
+        Game._startArchivistTimeControl();
+        await advance(245);
+        let finish;
+        const action = Game._runCombatAction(() => {}, () => new Promise(resolve => { finish = resolve; }));
+        await advance(730);
+        expect(Game._archivistTimerRemaining).toBe(29755);
+        finish();
+        await action;
+        await advance(25);
+        expect(Game._archivistTimerRemaining).toBe(29730);
     });
 
     it('does not charge paused time against the turn budget', async () => {
@@ -300,11 +264,11 @@ describe('Archivist turn clock', () => {
     it('drops a pending timeout when combat is replaced', async () => {
         const end = vi.spyOn(Game, 'endTurn').mockResolvedValue();
         Game._startArchivistTimeControl();
-        Game.qte.active = true;
+        Game.inputLocked = true;
         await advance(30000);
         Game._combatGen++;
         Game.enemy = new Enemy({ name: 'Replacement', hp: 50, dmg: 5 }, 0);
-        Game.qte.active = false;
+        Game.inputLocked = false;
 
         expect(Game._tryResolveExpiredTurn()).toBe(false);
         expect(Game._archivistTurnExpired).toBe(false);
@@ -428,21 +392,14 @@ describe('settled enemy-minion strikes', () => {
         return minion;
     }
 
-    it('asks for timing before damage and presents a laser without a damage callback', async () => {
+    it('settles before a single laser without a damage callback', async () => {
         const minion = attacker();
         Game.enemy.currentHp = 50;
-        let answer;
-        const timing = new Promise(resolve => { answer = resolve; });
-        const prompt = vi.spyOn(Game, 'startQTE').mockReturnValue(timing);
-        vi.spyOn(Game, 'sleep').mockResolvedValue();
         const visual = vi.spyOn(Game, 'triggerVFX').mockImplementation(() => {});
-
         const strike = Game._resolveEnemyMinionStrike(minion, Game.player);
-        expect(Game.player.currentHp).toBe(100);
+        expect(Game.player.currentHp).toBe(94);
         expect(Game._combatActionDepth).toBe(1);
-        expect(prompt).toHaveBeenCalledWith('DEFEND', Game.player.x, Game.player.y, null,
-            expect.objectContaining({ shortTiming: true, incomingDamage: 10 }));
-        answer(0.6);
+        expect(visual).not.toHaveBeenCalled();
         await advance(1300);
         await strike;
 
@@ -457,10 +414,12 @@ describe('settled enemy-minion strikes', () => {
         const minion = attacker();
         Game.enemy.currentHp = 50;
         Game.player.mana = 3;
-        vi.spyOn(Game, 'startQTE').mockResolvedValue(0);
         vi.spyOn(Game, 'sleep').mockResolvedValue();
         vi.spyOn(Game, 'triggerVFX').mockImplementation(() => {});
 
+        Game.player.shield = 12;
+        Game.runStats = {};
+        Game.momentum = 0;
         const blocked = Game._resolveEnemyMinionStrike(minion, Game.player);
         await advance(1300);
         await blocked;
@@ -469,6 +428,8 @@ describe('settled enemy-minion strikes', () => {
         await blockedVoid;
 
         expect(Game.player.currentHp).toBe(100);
+        expect(Game.runStats.perfectBlocks).toBe(2);
+        expect(Game.momentum).toBe(2);
         expect(Game.player.mana).toBe(3);
         expect(Game.enemy.currentHp).toBe(50);
     });
@@ -477,27 +438,25 @@ describe('settled enemy-minion strikes', () => {
         const minion = attacker();
         Game.player.mana = 3;
         Game.enemy.currentHp = 50;
-        vi.spyOn(Game, 'startQTE').mockResolvedValue(1);
         let finish;
         const presentation = new Promise(resolve => { finish = resolve; });
         vi.spyOn(Game, '_presentCombatHits').mockReturnValue(presentation);
 
         const strike = Game._resolveEnemyMinionStrike(minion, Game.player, { voidDrain: true });
         await advance(0);
-        expect(Game.player.currentHp).toBe(90);
+        expect(Game.player.currentHp).toBe(94);
         expect(Game.player.mana).toBe(2);
         expect(Game.enemy.currentHp).toBe(50);
         expect(Game.inputLocked).toBe(true);
         finish();
         await strike;
-        expect(Game.player.currentHp).toBe(90);
+        expect(Game.player.currentHp).toBe(94);
         expect(Game.player.mana).toBe(2);
     });
 
     it('defers a lethal minion hit until its complete presentation', async () => {
         const minion = attacker();
         Game.player.currentHp = 5;
-        vi.spyOn(Game, 'startQTE').mockResolvedValue(1);
         let finish;
         const presentation = new Promise(resolve => { finish = resolve; });
         vi.spyOn(Game, '_presentCombatHits').mockReturnValue(presentation);
@@ -512,10 +471,8 @@ describe('settled enemy-minion strikes', () => {
         expect(death).toHaveBeenCalledTimes(1);
     });
 
-    it('drops a minion strike when combat changes during the timing prompt', async () => {
+    it('drops a stale laser when combat changes immediately after settlement', async () => {
         const minion = attacker();
-        let answer;
-        vi.spyOn(Game, 'startQTE').mockReturnValue(new Promise(resolve => { answer = resolve; }));
         const visual = vi.spyOn(Game, 'triggerVFX').mockImplementation(() => {});
         const strike = Game._resolveEnemyMinionStrike(minion, Game.player);
         const oldPlayer = Game.player;
@@ -524,53 +481,15 @@ describe('settled enemy-minion strikes', () => {
         Game.inputLocked = false;
         Game._combatActionDepth = 0;
 
-        answer(1);
         await strike;
 
-        expect(oldPlayer.currentHp).toBe(100);
+        expect(oldPlayer.currentHp).toBe(94);
         expect(Game.enemy.currentHp).toBe(50);
         expect(visual).not.toHaveBeenCalled();
         expect(Game._combatActionDepth).toBe(0);
         expect(Game.inputLocked).toBe(false);
     });
 
-    it('short defensive timing preserves the old full-parry outcome', async () => {
-        Game.enemy.currentHp = 100;
-        const qte = Game.startQTE('DEFEND', Game.player.x, Game.player.y, null,
-            { shortTiming: true, incomingDamage: 10 });
-        expect(Game.qte.warmupTimer).toBe(0.25);
-
-        await Game.resolveQTE('perfect');
-
-        expect(await qte).toBe(0);
-        expect(Game.enemy.currentHp).toBe(100);
-    });
-
-    it.each([
-        ['perfect', 1.3, 'DART +30%'],
-        ['good', 1.1, 'DART +10%'],
-        ['fail', 1, 'DART READY']
-    ])('keeps dart %s boost and its displayed percentage consistent', async (quality, multiplier, message) => {
-        const qte = Game.startQTE('ATTACK', Game.enemy.x, Game.enemy.y, null,
-            { shortTiming: true, minionBoost: true });
-
-        await Game.resolveQTE(quality);
-
-        expect(await qte).toBe(multiplier);
-        expect(Game._nextDamageIsCrit).toBe(false);
-        expect(ParticleSys.createFloatingText).toHaveBeenCalledWith(
-            Game.enemy.x, Game.enemy.y - 50, message, expect.any(String));
-    });
-
-    it('keeps automatic dart timing at the configured good tier', async () => {
-        Game.autoQTE = true;
-        const qte = Game.startQTE('ATTACK', Game.enemy.x, Game.enemy.y, null,
-            { shortTiming: true, minionBoost: true });
-
-        await advance(300);
-
-        expect(await qte).toBe(1.1);
-    });
 });
 
 describe('settled player-minion darts', () => {
@@ -581,34 +500,30 @@ describe('settled player-minion darts', () => {
         return minion;
     }
 
-    it.each([[1, 90], [1.1, 89], [1.3, 87]])(
-        'settles the chosen %s boost after timing and uses a pure visual', async (multiplier, expectedHp) => {
-            const minion = spirit();
-            let answer;
-            const prompt = vi.spyOn(Game, 'startQTE').mockReturnValue(new Promise(resolve => { answer = resolve; }));
-            vi.spyOn(Game, 'sleep').mockResolvedValue();
-            const visual = vi.spyOn(Game, 'triggerVFX').mockImplementation(() => {});
-
-            const strike = Game._resolvePlayerMinionStrike(minion, Game.enemy);
-            expect(Game.enemy.currentHp).toBe(100);
-            expect(Game._combatActionDepth).toBe(1);
-            expect(prompt).toHaveBeenCalledWith('ATTACK', Game.enemy.x, Game.enemy.y, null,
-                { shortTiming: true, minionBoost: true, pattern: 'steady', waves: 1,
-                    attackerX: minion.x, attackerY: minion.y });
-            answer(multiplier);
-            await advance(1300);
-            await strike;
-
-            expect(Game.enemy.currentHp).toBe(expectedHp);
-            expect(visual).toHaveBeenCalledWith('nature_dart', minion, Game.enemy, null, { settledDamage: true });
-            expect(Game._combatActionDepth).toBe(0);
-        }
-    );
+    it('settles all allies before a staggered presentation with no repeat damage', async () => {
+        const first = spirit();
+        const second = new Minion(100, 1000, 1, true);
+        second.dmg = 2;
+        Game.player.minions.push(second);
+        const visual = vi.spyOn(Game, 'triggerVFX').mockImplementation(() => {});
+        const action = Game._resolveAlliedVolley([first, second]);
+        expect(Game.enemy.currentHp).toBe(86);
+        expect(visual).not.toHaveBeenCalled();
+        await advance(100);
+        expect(visual).toHaveBeenCalledOnce();
+        expect(visual).toHaveBeenCalledWith('nature_dart', first, Game.enemy, null, { settledDamage: true });
+        expect(Game.inputLocked).toBe(true);
+        await advance(200);
+        expect(await action).toBe(true);
+        expect(visual).toHaveBeenCalledTimes(2);
+        expect(visual).toHaveBeenLastCalledWith('nature_dart', second, Game.enemy, null, { settledDamage: true });
+        expect(Game.enemy.currentHp).toBe(86);
+        expect(Game.inputLocked).toBe(false);
+    });
 
     it('keeps a lethal dart on screen until its presentation finishes', async () => {
         const minion = spirit();
         Game.enemy.currentHp = 10;
-        vi.spyOn(Game, 'startQTE').mockResolvedValue(1.3);
         let finish;
         vi.spyOn(Game, '_presentCombatHits').mockReturnValue(new Promise(resolve => { finish = resolve; }));
         const win = vi.spyOn(Game, 'winCombat').mockImplementation(() => { Game.currentState = STATE.COMBAT_WIN; });
@@ -625,38 +540,8 @@ describe('settled player-minion darts', () => {
         expect(Game.currentState).toBe(STATE.COMBAT_WIN);
     });
 
-    it('a summoner dart needs one perfect press and receives the full thirty-percent boost', async () => {
-        Game.player.classId = 'summoner';
+    it('drops a stale dart if the player quits immediately after settlement', async () => {
         const minion = spirit();
-        minion.dmg = 20;
-        vi.spyOn(Math, 'random').mockReturnValue(0);
-        vi.spyOn(Game, 'sleep').mockResolvedValue();
-        vi.spyOn(Game, 'triggerVFX').mockImplementation(() => {});
-        const enemy = Game.enemy;
-
-        const strike = Game._resolvePlayerMinionStrike(minion, enemy);
-        expect(Game.qte.waveTotal).toBe(1);
-        expect(Game.qte.pattern).toBe('steady');
-        expect(Game.qte.minionBoost).toBe(true);
-        expect(Game.qte.attackerX).toBe(minion.x);
-        expect(Game.qte.attackerY).toBe(minion.y);
-        Game.qte.phase = 'active';
-        Game.qte.radius = 30;
-        Game.inputCooldown = 0;
-        Game.checkQTE();
-        await advance(1300);
-        await strike;
-
-        expect(Game.qte.active).toBe(false);
-        expect(enemy.currentHp).toBe(74);
-        expect(ParticleSys.createFloatingText).toHaveBeenCalledWith(
-            enemy.x, enemy.y - 50, 'DART +30%', expect.any(String));
-    });
-
-    it('does not damage the old encounter after quitting during its prompt', async () => {
-        const minion = spirit();
-        let answer;
-        vi.spyOn(Game, 'startQTE').mockReturnValue(new Promise(resolve => { answer = resolve; }));
         const visual = vi.spyOn(Game, 'triggerVFX').mockImplementation(() => {});
         const strike = Game._resolvePlayerMinionStrike(minion, Game.enemy);
         const oldEnemy = Game.enemy;
@@ -665,10 +550,9 @@ describe('settled player-minion darts', () => {
         Game.inputLocked = false;
         Game._combatActionDepth = 0;
 
-        answer(1.3);
         await strike;
 
-        expect(oldEnemy.currentHp).toBe(100);
+        expect(oldEnemy.currentHp).toBe(89);
         expect(visual).not.toHaveBeenCalled();
         expect(Game.currentState).toBe(STATE.MENU);
     });

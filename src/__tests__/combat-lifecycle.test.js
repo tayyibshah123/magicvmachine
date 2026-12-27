@@ -8,6 +8,7 @@ import { ClassAbility } from '../ui/class-ability.js';
 import { Intel } from '../services/intel.js';
 import { CombatRecap } from '../services/combat-recap.js';
 import { ClassBriefing } from '../services/class-briefing.js';
+import { Challenge } from '../services/dailies.js';
 import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { trackBrowserListeners } from './helpers/browser-events.js';
 
@@ -183,6 +184,27 @@ describe('combat lifecycle cancellation', () => {
         expect(Game.rollDice).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['fortified', 10, 0, 2],
+        ['tight_hand', 0, 0, 1],
+        ['siphon_day', 0, 1, 2]
+    ])('keeps the %s twist through turn resets', async (id, shield, mana, rerolls) => {
+        Game.challengeMode = true;
+        Game._challengeTwist = Challenge.twists.find(twist => twist.id === id);
+        Game.turnCount = 0;
+        Game.player.mana = 0;
+        Game.player.shield = 0;
+        await Game.startTurn();
+        expect(Game.player.shield).toBe(shield);
+        expect(Game.player.mana).toBe(mana);
+        expect(Game.rerolls).toBe(rerolls);
+        Game.player.mana = 0;
+        await Game.startTurn();
+        expect(Game.player.shield).toBe(0);
+        expect(Game.player.mana).toBe(0);
+        expect(Game.rerolls).toBe(rerolls);
+    });
+
     it('grants the Cellkey Shard reroll on turn one of every encounter', async () => {
         Game.player.relics = [{ id: 'cellkey_shard' }];
         Game.runStats = { turns: 8 };
@@ -239,10 +261,7 @@ describe('combat lifecycle cancellation', () => {
         expect(Game.rollDice).toHaveBeenCalledTimes(1);
     });
 
-    it.each(['quit', 'replacement'])('settles an old manual QTE on %s without damaging or unlocking the next fight', async route => {
-        for (const method of ['drawQTE', '_qteWindupAudio']) {
-            vi.spyOn(Game, method).mockImplementation(() => {});
-        }
+    it.each(['quit', 'replacement'])('drops an old attack presentation on %s without damaging or unlocking the next fight', async route => {
         for (const method of ['startSectorAmbient', 'setSectorMusic']) {
             vi.spyOn(AudioMgr, method).mockImplementation(() => {});
         }
@@ -251,17 +270,17 @@ describe('combat lifecycle cancellation', () => {
         const oldEnemy = Game.enemy;
         const damage = vi.fn(() => oldEnemy.takeDamage(25, Game.player));
         const settled = vi.fn();
-        const oldTiming = Game.startQTE('ATTACK', oldEnemy.x, oldEnemy.y, damage);
+        const oldTiming = Game._runCombatAction(damage, null, { minimumPresentationMs: 1200 });
         oldTiming.then(settled);
         if (route === 'quit') {
             Game.quitRun();
-            expect(Game.qte.active).toBe(false);
+            expect(Game._combatActionDepth).toBe(0);
         }
         const entry = Game.startCombat('combat');
-        expect(Game.qte.active).toBe(false);
+        expect(Game._combatActionDepth).toBe(0);
         await vi.advanceTimersByTimeAsync(0);
         expect(settled).toHaveBeenCalledTimes(1);
-        expect(damage).not.toHaveBeenCalled();
+        expect(damage).toHaveBeenCalledTimes(1);
         expect(Game.inputLocked).toBe(true);
         briefing.resolve();
         await vi.advanceTimersByTimeAsync(1000);
@@ -270,40 +289,8 @@ describe('combat lifecycle cancellation', () => {
         expect(Game.turnCount).toBe(1);
         expect(Game.rollDice).toHaveBeenCalledTimes(1);
         expect(Game.inputLocked).toBe(false);
-        expect(oldEnemy.currentHp).toBe(100);
-        expect(damage).not.toHaveBeenCalled();
-    });
-
-    it('does not let a cancelled automatic QTE timer dismiss a newer prompt or entry lock', async () => {
-        for (const method of ['drawQTE', '_qteWindupAudio']) {
-            vi.spyOn(Game, method).mockImplementation(() => {});
-        }
-        for (const method of ['startSectorAmbient', 'setSectorMusic']) {
-            vi.spyOn(AudioMgr, method).mockImplementation(() => {});
-        }
-        const briefing = deferred();
-        vi.spyOn(ClassBriefing, 'show').mockReturnValueOnce(briefing.promise);
-        Game.autoQTE = true;
-        const oldDamage = vi.fn();
-        const oldTiming = Game.startQTE('ATTACK', Game.enemy.x, Game.enemy.y, oldDamage);
-        const entry = Game.startCombat('combat');
-        Game.autoQTE = false;
-        const newDamage = vi.fn();
-        const replacement = Game.startQTE('DEFEND', Game.player.x, Game.player.y, newDamage);
-        const replacementId = Game.qte.id;
-
-        await vi.advanceTimersByTimeAsync(350);
-        expect(Game.qte.id).toBe(replacementId);
-        expect(Game.qte.active).toBe(true);
-        expect(Game.inputLocked).toBe(true);
-        expect(oldDamage).not.toHaveBeenCalled();
-        expect(newDamage).not.toHaveBeenCalled();
-        Game.quitRun();
-        briefing.resolve();
-        await entry;
-        await oldTiming;
-        await replacement;
-        expect(newDamage).not.toHaveBeenCalled();
+        expect(oldEnemy.currentHp).toBe(75);
+        expect(damage).toHaveBeenCalledTimes(1);
     });
 
     it('does not prepare a second hand while the same turn banner is pending', async () => {
@@ -318,21 +305,20 @@ describe('combat lifecycle cancellation', () => {
         expect(Game.inputLocked).toBe(false);
     });
 
-    it('does not restore a stale startup lock after an older attack QTE finishes', async () => {
+    it('does not restore a stale startup lock after an older attack finishes', async () => {
         Game.player.mana = 10;
         const die = { id: 1, type: 'EARTHQUAKE', used: false, selected: false };
         Game.dicePool = [die];
-        for (const method of ['triggerVFX', 'drawQTE', '_qteWindupAudio']) {
+        for (const method of ['triggerVFX']) {
             vi.spyOn(Game, method).mockImplementation(() => {});
         }
         Game.rollDice.mockRestore();
         const banner = deferred();
         Game.showPhaseBanner.mockReturnValueOnce(banner.promise);
 
-        Game.useDie(die, document.createElement('div'), Game.enemy);
-        expect(Game.qte.active).toBe(true);
+        const resolution = Game.useDie(die, document.createElement('div'), Game.enemy);
+        expect(Game.inputLocked).toBe(true);
         const turn = Game.startTurn();
-        const resolution = Game.resolveQTE('good');
         expect(Game._combatActionDepth).toBe(1);
         banner.resolve();
         await turn;
@@ -342,7 +328,6 @@ describe('combat lifecycle cancellation', () => {
         expect(Game.currentState).toBe(STATE.COMBAT);
         expect(Game.player.currentHp).toBeGreaterThan(0);
         expect(Game.enemy.currentHp).toBeGreaterThan(0);
-        expect(Game.qte.active).toBe(false);
         expect(Game._combatActionDepth).toBe(0);
         expect(Game._endTurnRunning).toBe(false);
         expect(Game.inputLocked).toBe(false);

@@ -101,7 +101,7 @@ describe('opening encounter recovery', () => {
 });
 
 describe('revive restart ownership', () => {
-    it.each(['paused', 'hidden', 'qte', 'endTurn'])('waits for %s to finish before rolling one revival hand', async blocker => {
+    it.each(['paused', 'hidden', 'presentation', 'endTurn'])('waits for %s to finish before rolling one revival hand', async blocker => {
         const { Game } = active;
         grantRevive(active, 'second_life');
         Game.player.currentHp = 0;
@@ -109,7 +109,7 @@ describe('revive restart ownership', () => {
         Game.gameOver();
         if (blocker === 'paused') Game.paused = true;
         if (blocker === 'hidden') vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-        if (blocker === 'qte') Game.qte.active = true;
+        if (blocker === 'presentation') Game._combatActionDepth = 1;
         if (blocker === 'endTurn') Game._endTurnRunning = true;
         await vi.advanceTimersByTimeAsync(1400);
         expect(roll).not.toHaveBeenCalled();
@@ -117,7 +117,7 @@ describe('revive restart ownership', () => {
         expect(Game._revivePending).toBeTruthy();
         Game.paused = false;
         vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-        Game.qte.active = false;
+        Game._combatActionDepth = 0;
         Game._endTurnRunning = false;
         await vi.advanceTimersByTimeAsync(1200);
         expect(roll).toHaveBeenCalledTimes(1);
@@ -151,7 +151,7 @@ describe('revive restart ownership', () => {
         Game.dicePool = [die];
         Game.useDie(die, document.createElement('div'), Game.enemy);
         expect(die.used).toBe(false);
-        expect(Game.qte.active).toBe(false);
+        expect(Game._combatActionDepth).toBe(0);
         await vi.advanceTimersByTimeAsync(1000);
         expect(roll).toHaveBeenCalledTimes(1);
         expect(Game._revivePending).toBeNull();
@@ -294,6 +294,29 @@ describe('persistent pending deaths', () => {
         expect(fresh.Game.player.relics.map(item => item.id)).toEqual(expectedRelics);
     });
 
+    it.each(['regen', null])('preserves Shielded and the saved glitch roll %s through a cold start', async glitchId => {
+        const { Game } = active;
+        Game.sector = 3;
+        Game.map.nodes[1].type = 'elite';
+        Game.corruptionLevel = 1;
+        Game._campaignCheckpoint = { kind: 'combat', type: 'elite', nodeId: 'fight', enemyName: 'Furnace Knight', eliteAffix: 'Shielded', glitchId };
+        Game._resumeEnemyName = 'Furnace Knight';
+        Game.startCombat('elite');
+        await vi.advanceTimersByTimeAsync(2200);
+        const entry = JSON.parse(Game._readSaveRaw()).checkpoint;
+        expect(entry).toMatchObject({ eliteAffix: 'Shielded', glitchId });
+        abandon(active);
+        const fresh = await runtime({ empty: true });
+        expect(fresh.Game.loadGame()).toBe(true);
+        await vi.advanceTimersByTimeAsync(2200);
+        expect(fresh.Game.enemy.name).toBe('Furnace Knight');
+        expect(fresh.Game.enemy.affixes).toEqual(glitchId ? ['Shielded', glitchId] : ['Shielded']);
+        expect(fresh.Game.enemy.glitchMod?.id ?? null).toBe(glitchId);
+        expect(fresh.Game.describeEffect({ id: 'shielded', _permanent: true }, fresh.Game.enemy)).toContain('Armour still halves');
+        expect(fresh.Game.describeEffect({ id: 'shielded', duration: 2 }, fresh.Game.enemy)).toContain('Invincible');
+        expect(JSON.parse(fresh.Game._readSaveRaw()).checkpoint).toEqual(entry);
+    });
+
     it('retains the Broken Beacon ambush and its warning after reopening a revive', async () => {
         const { Game } = active;
         grantRevive(active, 'second_life');
@@ -302,12 +325,15 @@ describe('persistent pending deaths', () => {
         await vi.advanceTimersByTimeAsync(2200);
         expect(Game.enemy.beaconAmbush).toBe(true);
         const name = Game.enemy.name;
+        const firstAffix = Game.enemy.affixes[0];
+        expect(Game._campaignCheckpoint.eliteAffix).toBe(firstAffix);
         Game.player.currentHp = 0;
         Game.gameOver();
         abandon(active);
         const fresh = await runtime();
         expect(fresh.Game.loadGame()).toBe(true);
         await vi.advanceTimersByTimeAsync(2400);
+        expect(fresh.Game.enemy.affixes[0]).toBe(firstAffix);
         expect(fresh.Game.enemy.name).toBe(name);
         expect(fresh.Game.enemy.beaconAmbush).toBe(true);
         expect(fresh.Game.showPhaseBanner).toHaveBeenCalledWith('ELITE AMBUSH',

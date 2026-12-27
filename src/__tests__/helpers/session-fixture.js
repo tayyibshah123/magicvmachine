@@ -15,9 +15,11 @@ function copy(value) {
 }
 
 async function importSession() {
-    const [{ Game }, { Player }, { Enemy }, constants, { AudioMgr }, { ParticleSys },
+    // Match the entry point. Load the cyclic game graph once before reading its exports.
+    const { Game } = await import('../../game.js');
+    const [{ Player }, { Enemy }, constants, { AudioMgr }, { ParticleSys },
         { ClassAbility }, { ClassBriefing }, { ClassVfx }, { Diag }, { Breakout }, { Challenge }] = await Promise.all([
-        import('../../game.js'), import('../../entities/player.js'), import('../../entities/enemy.js'),
+        import('../../entities/player.js'), import('../../entities/enemy.js'),
         import('../../constants.js'), import('../../audio.js'), import('../../effects/particles.js'),
         import('../../ui/class-ability.js'), import('../../services/class-briefing.js'),
         import('../../services/class-vfx.js'), import('../../services/diag.js'),
@@ -68,8 +70,8 @@ function prepareSession(context, { empty = false } = {}) {
         currentState: empty ? context.STATE.MENU : context.STATE.COMBAT,
         _combatGen: 10, _combatActionDepth: 0, _revivePending: null,
         _combatRecoveryRestart: false, _endTurnRunning: false, _winCombatRunning: false,
-        _resolvingSelfDestruct: false, inputLocked: false, paused: false, autoQTE: true,
-        qte: { active: false }, sector: 1, turnCount: 2, combatPaceMult: 1,
+        _resolvingSelfDestruct: false, inputLocked: false, paused: false, _bankedRerollTokens: 0,
+        sector: 1, turnCount: 2, combatPaceMult: 1,
         metaUpgrades: [], metaToggledOff: new Set(), _disabledMetaThisRun: new Set(),
         challengeMode: false, archiveMode: false, _ascEffects: {}, _activeSectorMech: null,
         customRunModifiers: new Set(), activePacts: new Set(),

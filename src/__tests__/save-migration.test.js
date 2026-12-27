@@ -6,6 +6,26 @@ import { describe, it, expect } from 'vitest';
 import { LEGACY_V1_SAVE, V2_SAVE, saveFixture } from './helpers/save-fixtures.js';
 
 describe('save schema migration', () => {
+    it('upgrades a v12 elite checkpoint and rejects unsupported encounter traits', async () => {
+        const { Game } = await import('../game.js');
+        const { SaveSync } = await import('../services/save-sync.js');
+        const checkpoint = { kind: 'combat', nodeId: 'fight', type: 'elite', enemyName: 'Furnace Knight' };
+        const old = saveFixture(V2_SAVE, { v: 12, checkpoint });
+        const migrated = Game._migrateSave(old);
+        expect(migrated.v).toBe(Game.SAVE_SCHEMA_VERSION);
+        expect(migrated.checkpoint).toEqual({ ...checkpoint, eliteAffix: null });
+        expect(old.checkpoint).not.toHaveProperty('eliteAffix');
+        expect(SaveSync.isValidSave(migrated)).toBe(true);
+        for (const bad of [{ eliteAffix: 'unknown' }, { glitchId: 'unknown' }]) {
+            expect(SaveSync.isValidSave({ ...migrated, checkpoint: { ...checkpoint, ...bad } })).toBe(false);
+        }
+    });
+    it('adds empty reroll banks to pre-v12 runs and their fallback without changing the original', async () => {
+        const { Game } = await import('../game.js');
+        const source = { v: 11, completedNode: { sector: 2 } };
+        expect(Game._migrateSave(source)).toMatchObject({ bankedRerollTokens: 0, completedNode: { sector: 2, bankedRerollTokens: 0 } });
+        expect(source.completedNode).toEqual({ sector: 2 });
+    });
     it('migrates schema5 saves to a map checkpoint without inventing an encounter start', async () => {
         const { Game } = await import('../game.js');
         const old = saveFixture(V2_SAVE, { v: 5, pendingReward: null, runRules: null });
@@ -27,7 +47,7 @@ describe('save schema migration', () => {
     it('adds an empty reward receipt to v3 checkpoints without inventing a free reward', async () => {
         const { Game } = await import('../game.js');
         const source = { v: 3, sector: 2, player: { classId: 'tactician', hp: 17, maxHp: 30, relics: [] } };
-        expect(Game._migrateSave(source)).toEqual({ ...source, v: Game.SAVE_SCHEMA_VERSION, pendingReward: null, runRules: null, checkpoint: null, finale: null, completedNode: null });
+        expect(Game._migrateSave(source)).toEqual({ ...source, v: Game.SAVE_SCHEMA_VERSION, pendingReward: null, runRules: null, checkpoint: null, finale: null, completedNode: null, bankedRerollTokens: 0 });
         expect(source).not.toHaveProperty('pendingReward');
     });
 

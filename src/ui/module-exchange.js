@@ -73,7 +73,8 @@ export const ModuleExchangePanel = {
 
         const checkedSources = () => [...sourceList.querySelectorAll('input:checked')];
         const updateSelection = () => {
-            const count = checkedSources().length;
+            const selected = checkedSources();
+            const count = selected.length;
             const target = targetList.querySelector('input:checked');
             for (const input of sourceList.querySelectorAll('input')) {
                 input.disabled = count >= EXCHANGE_COUNT && !input.checked;
@@ -81,7 +82,7 @@ export const ModuleExchangePanel = {
             submit.disabled = count !== EXCHANGE_COUNT || !target;
             const module = getExchangeModule(target?.value);
             feedback.textContent = submit.disabled ? `${count} of ${EXCHANGE_COUNT} selected`
-                : `Remove ${count} modules and install ${module.name}.`;
+                : `Give up ${selected.map(input => input.getAttribute('aria-label')).join(', ')}. Install ${module.name}.`;
         };
         form.onchange = updateSelection;
         form.onsubmit = event => {

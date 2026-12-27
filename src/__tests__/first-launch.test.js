@@ -338,16 +338,16 @@ describe('course completion and replay isolation', () => {
 });
 
 describe('one explicit coaching action', () => {
-    it('uses explicit Continue without consuming unrelated taps or live timing input', () => {
+    it('uses explicit Continue without consuming unrelated taps or interrupting an action', () => {
         Game.startFirstLaunchTutorial();
         const next = vi.fn();
         Game._renderFirstLaunchLesson({ title: 'One step', story: 'Keep your attack.', action: 'Tap CONTINUE when ready.', canContinue: true, onContinue: next });
         document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
         expect(next).not.toHaveBeenCalled();
-        Game.qte.active = true;
+        Game._combatActionDepth = 1;
         document.getElementById('first-launch-continue').click();
         expect(next).not.toHaveBeenCalled();
-        Game.qte.active = false;
+        Game._combatActionDepth = 0;
         document.getElementById('first-launch-continue').click();
         document.getElementById('first-launch-continue').click();
         expect(next).toHaveBeenCalledTimes(1);
@@ -356,16 +356,16 @@ describe('one explicit coaching action', () => {
     });
 
     it('suppresses queued hints and menu unlock announcements without acknowledging them', () => {
-        localStorage.setItem('mvm_hints_pending_v1', '["first_qte"]');
+        localStorage.setItem('mvm_hints_pending_v1', '["first_shield"]');
         localStorage.setItem('mvm_unlock_announcements_v1', '["daily"]');
         Game.startFirstLaunchTutorial();
-        Hints.trigger('first_qte');
+        Hints.trigger('first_shield');
         Unlocks.applyMenuVisibility();
         expect(document.querySelector('.hint-toast.open')).toBeNull();
         expect(document.querySelector('.just-unlocked')).toBeNull();
         Game._exitFirstLaunchTutorial();
         expect(localStorage.getItem('mvm_hints_seen')).toBeNull();
-        expect(Hints._queue).toEqual(['first_qte']);
+        expect(Hints._queue).toEqual(['first_shield']);
         expect(Hints._activeId).toBeNull();
         expect(Unlocks._pending).toEqual(['daily']);
         expect(Hints._suspended).toBe(false);

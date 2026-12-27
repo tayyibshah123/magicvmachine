@@ -10,8 +10,7 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
             await click('#btn-map-settings');
             await click('#btn-quit');
             await click('#btn-start');
-            await page.getByText('TAP AGAIN TO CONFIRM', { exact: true }).waitFor();
-            await click('#btn-start');
+            await click('#btn-replace-run');
         } else await click('#btn-start');
         await page.locator('#sb-btn-next').waitFor();
         for (let scene = 0; scene < 10 && (await visible('#sb-btn-next')); scene++) {
@@ -64,6 +63,12 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
             if (s.meta.includes(id)) continue;
             const card = cards.find((c) => c.id === id);
             if (!card || s.sparks < card.cost) break;
+            if (id === 'cls_' + requestedClass) {
+                const portrait = page.locator(`#upgrade-list .specialisation-pick[data-operator="${requestedClass}"]`);
+                await portrait.tap({ timeout: 8000 });
+                if (await portrait.getAttribute('aria-pressed') !== 'true')
+                    throw new Error('Sanctuary did not select ' + requestedClass);
+            }
             const target = page
                 .locator('#upgrade-list .upgrade-card:not(.unlocked)')
                 .filter({ has: page.getByText(card.name, { exact: true }) });

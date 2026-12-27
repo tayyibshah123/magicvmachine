@@ -16,9 +16,6 @@ beforeEach(() => {
     setupCombatFixture({ classId: 'tactician',
         enemyTemplate: { name: 'Presentation target', hp: 100, dmg: 10 },
         game: { turnCount: 1 }, profiles: ['cosmetics', 'renderer', 'terminal-observers'] });
-    for (const method of ['drawQTE', '_qteWindupAudio']) {
-        vi.spyOn(Game, method).mockImplementation(() => {});
-    }
     vi.spyOn(Hints, 'trigger').mockImplementation(() => {});
     Perf.tier = 'low';
 });
@@ -40,6 +37,31 @@ it('staggered labels stop with presentation time, clear between encounters and n
         ParticleSys.clear();
         for (let frame = 0; frame < 60; frame++) ParticleSys.update(1 / 60);
         expect(visible()).toEqual([]);
+    } finally {
+        ParticleSys.clear();
+    }
+});
+
+it.each([15, 30, 60, 120])('keeps overlapping labels off health and each other at %i fps', fps => {
+    for (const key of ['createFloatingText', 'clear', '_acquire']) ParticleSys[key].mockRestore();
+    ParticleSys.clear();
+    try {
+        const labels = [];
+        Game.ctx.measureText = () => ({ width: 240 });
+        Game.ctx.fillText = (text, x, y) => labels.push({text, x, y});
+        ParticleSys.createFloatingText(540, 490, 'BLOCKED', '#fff');
+        ParticleSys.createFloatingText(540, 450, 'VOLLEY', '#fff');
+        ParticleSys.createFloatingText(540, 490, '-15', '#fff', { immediate: true });
+        for (let frame = 0; frame < fps; frame++) {
+            labels.length = 0;
+            ParticleSys.update(1 / fps);
+            ParticleSys.reserveLabelSpace(540, 395, 190, 42);
+            ParticleSys.draw(Game.ctx);
+            expect(labels).toHaveLength((frame + 1) / fps >= 0.42 ? 3 : 2);
+            const rows = labels.map(l => l.y).sort((a,b) => a-b);
+            expect(rows[0]).toBeGreaterThan(467);
+            for (let i = 1; i < rows.length; i++) expect(rows[i] - rows[i-1]).toBeGreaterThan(62);
+        }
     } finally {
         ParticleSys.clear();
     }
@@ -119,6 +141,28 @@ describe('rendered combat presentation completion', () => {
         expect(Game.effects.some(effect => effect.type === 'nature_dart')).toBe(false);
         expect(Game.winCombat).toHaveBeenCalledTimes(1);
         expect(damage).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([false, true])('keeps the final shield wall after laser contact with reduced motion %s', async reduced => {
+        vi.spyOn(Game, '_isReducedMotion').mockReturnValue(reduced);
+        const laser = new Minion(260, 550, 1, false);
+        laser.dmg = 10;
+        Game.player.shield = 5;
+        const wall = vi.spyOn(Game, '_presentShieldWall');
+        const action = Game._resolveEnemyMinionStrike(laser, Game.player);
+        expect(Game.player.currentHp).toBe(99);
+        await renderFor(500, 30);
+        expect(wall).not.toHaveBeenCalled();
+        for (let i = 0; i < 80 && !wall.mock.calls.length; i++) await renderFor(34, 30);
+        expect(wall).toHaveBeenCalledOnce();
+        expect(Game.effects.some(effect => effect.type === 'micro_laser')).toBe(false);
+        expect(Game.effects.some(effect => effect.type === 'shield_wall')).toBe(true);
+        expect(Game.inputLocked).toBe(true);
+        await renderFor(500, 30);
+        await action;
+        expect(Game.effects.some(effect => effect.type === 'shield_wall')).toBe(false);
+        expect(Game.inputLocked).toBe(false);
+        expect(Game.player.currentHp).toBe(99);
     });
 
     it('holds a lethal enemy laser until it reaches the player at 30 FPS', async () => {
@@ -319,12 +363,11 @@ describe('rendered combat presentation completion', () => {
         expect(damage).toHaveBeenCalledTimes(1);
     });
 
-    it('finishes an earlier real defence barrier before a following automatic lethal attack exits combat', async () => {
+    it('finishes an earlier real defence barrier before a following lethal attack exits combat', async () => {
         stubCombatUI();
         stubTerminalServices();
         stubClassEvents();
         Game.winCombat.mockRestore();
-        Game.autoQTE = true;
         Game.enemy.currentHp = 1;
         const defence = { id: 1, type: 'TAC_DEFEND', used: false };
         const attack = { id: 2, type: 'TAC_ATTACK', used: false };
@@ -382,10 +425,8 @@ describe('rendered combat presentation completion', () => {
     });
 });
 
-describe('short mobile timing prompts', () => {
-    it('draws the allied timing ring before launching one settled dart', async () => {
-        Game.drawQTE.mockRestore();
-        Game.ctx.arc = vi.fn();
+describe('single mobile attack presentations', () => {
+    it('launches one settled dart before the victory screen', async () => {
         const minion = new Minion(0, 0, 1, true);
         minion.x = 280;
         minion.y = 1070;
@@ -394,21 +435,8 @@ describe('short mobile timing prompts', () => {
         enemy.currentHp = 1;
 
         const action = Game._resolvePlayerMinionStrike(minion, enemy);
-        Game.updateQTE(0.3);
-        expect(Game.qte.phase).toBe('active');
-        Game.qte.radius = (Game.qte.maxRadius + 30) / 2;
-        Game.ctx.arc.mockClear();
-        Game.drawQTE();
-
-        const drawsAt = (x, y) => Game.ctx.arc.mock.calls.some(([cx, cy]) => cx === x && cy === y);
-        expect(drawsAt(enemy.x, enemy.y)).toBe(true);
-        expect(drawsAt((minion.x + enemy.x) / 2, (minion.y + enemy.y) / 2)).toBe(false);
+        expect(enemy.currentHp).toBe(0);
         expect(Game.effects.filter(effect => effect.type === 'nature_dart')).toHaveLength(0);
-        expect(enemy.currentHp).toBe(1);
-
-        Game.qte.radius = 30;
-        Game.inputCooldown = 0;
-        Game.checkQTE();
         await vi.advanceTimersByTimeAsync(0);
         expect(Game.effects.filter(effect => effect.type === 'nature_dart')).toHaveLength(1);
         expect(enemy.currentHp).toBe(0);
@@ -418,7 +446,7 @@ describe('short mobile timing prompts', () => {
         expect(Game.winCombat).toHaveBeenCalledTimes(1);
     });
 
-    it('launches one Meteor after manual timing resolves and damage settles', async () => {
+    it('launches one Meteor after damage settles', async () => {
         stubCombatUI();
         stubTerminalServices();
         stubClassEvents();
@@ -434,14 +462,8 @@ describe('short mobile timing prompts', () => {
 
         Game.useDie(die, document.createElement('div'), enemy);
         expect(die.used).toBe(true);
-        Game.updateQTE(1);
-        expect(Game.qte.phase).toBe('active');
         expect(flights()).toHaveLength(0);
-        expect(damage).not.toHaveBeenCalled();
-
-        Game.qte.radius = 30;
-        Game.inputCooldown = 0;
-        Game.checkQTE();
+        expect(damage).toHaveBeenCalledOnce();
         await vi.advanceTimersByTimeAsync(0);
         const [flight] = flights();
         expect(flights()).toHaveLength(1);
@@ -456,18 +478,28 @@ describe('short mobile timing prompts', () => {
         expect(ClassAbility.endCombat).toHaveBeenCalledTimes(1);
     });
 
-    it('accepts the low-tier wider-window good tap at the first valid rendered frame', async () => {
-        Game.qteWiderWindow = true;
-        const qte = Game.startQTE('DEFEND', Game.player.x, Game.player.y, null,
-            { shortTiming: true, pattern: 'steady' });
-        for (let frame = 0; frame < 17; frame++) {
-            Game.inputCooldown -= 1 / 30;
-            Game.updateQTE(1 / 30);
-        }
-        expect(Game.qte.phase).toBe('active');
-        expect(Math.abs(Game.qte.radius - 30)).toBeLessThanOrEqual(40.5);
-        Game.checkQTE();
-
-        expect(await qte).toBe(0.6);
+    it.each([15, 30, 60])('waits for every staggered ally before a lethal result at %i FPS', async fps => {
+        const allies = [900, 540, 180].map(x => {
+            const ally = new Minion(x, 1050, 1, true);
+            ally.dmg = 5;
+            return ally;
+        });
+        Game.player.minions = allies;
+        Game.enemy.currentHp = 17;
+        const launches = vi.spyOn(Game, 'triggerVFX');
+        const damage = vi.spyOn(Game.enemy, 'takeDamage');
+        const action = Game._resolveAlliedVolley(allies);
+        expect(damage).toHaveBeenCalledTimes(3);
+        expect(Game.enemy.currentHp).toBe(0);
+        expect(launches).not.toHaveBeenCalled();
+        await renderFor(100, fps);
+        expect(launches).toHaveBeenCalledTimes(1);
+        expect(Game.winCombat).not.toHaveBeenCalled();
+        await renderFor(3000, fps);
+        await action;
+        expect(launches.mock.calls.filter(call => call[0] === 'nature_dart').map(call => call[1])).toEqual(allies);
+        expect(Game.effects.filter(effect => effect.type === 'nature_dart')).toHaveLength(0);
+        expect(Game.winCombat).toHaveBeenCalledTimes(1);
+        expect(damage).toHaveBeenCalledTimes(3);
     });
 });

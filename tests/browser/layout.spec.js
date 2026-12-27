@@ -305,7 +305,7 @@ for (const viewport of profiles) {
       await expect(page.locator('.modal-glossary')).toHaveCSS('opacity', '1');
       const glossary = await capture(page, testInfo, `quick-rules-large-text-${width}`,
         ['#game-container', '.modal-glossary', '#btn-glossary-close', '#glossary-body',
-          ...['status', 'combos', 'sectors', 'dice', 'qte', 'classes'].map(tab => `.glossary-tab[data-tab="${tab}"]`)]);
+          ...['status', 'combos', 'sectors', 'dice', 'classes'].map(tab => `.glossary-tab[data-tab="${tab}"]`)]);
       expectInside(glossary['.modal-glossary'], glossary['#game-container'], 8);
       for (const [selector, bounds] of Object.entries(glossary)) {
         if (selector === '#btn-glossary-close' || selector.startsWith('.glossary-tab')) {
@@ -420,7 +420,7 @@ for (const width of [360, 390]) {
     await page.addInitScript(({ snapshot, prefix }) => {
       localStorage.setItem(prefix + 'mvm_first_run_done', '1');
       localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
-      localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({ textScale: 140, autoQTE: true }));
+      localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({ textScale: 140 }));
       localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(snapshot));
     }, { snapshot, prefix: storagePrefix });
     await page.goto('/');
@@ -453,7 +453,7 @@ for (const width of [360, 390]) {
     await expect(end).toBeEnabled();
     await expect.poll(() => page.evaluate(() => Game.turnCount === 1 && !Game.inputLocked)).toBe(true);
     // Keep this layout fixture independent of randomly rolled enemy attacks
-    // and minion timing. A shield-only phase leaves the player's shield in
+    // and minion attacks. A shield-only phase leaves the player's shield in
     // place so the following turn produces the real Shield Decays hint.
     await page.evaluate(() => {
       Game.player.minions = [];

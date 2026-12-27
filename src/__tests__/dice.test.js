@@ -187,13 +187,13 @@ describe('production once-per-hand selection and rerolls', () => {
     });
 
     it.each([
-        { name: 'QTE reward', tokens: 1, hp: 100, after: 100, tokensAfter: 0 },
+        { name: 'Reroll token', tokens: 1, hp: 100, after: 100, tokensAfter: 0 },
         { name: 'blood cost', tokens: 0, hp: 100, after: 80, tokensAfter: 0 },
         { name: 'suicide prevention', tokens: 0, hp: 20, after: 20, tokensAfter: 0 }
     ])('Annihilator rerolls use $name before changing the real hand', async ({ tokens, hp, after, tokensAfter }) => {
         createCombatPlayer('annihilator', { hp });
         Game.player.shield = 999;
-        Game.player.qteRerolls = tokens;
+        Game.player.rerollTokens = tokens;
         Game.rerolls = 0;
         Game.dicePool = [die(0, 'ANH_ATTACK')];
         const pick = vi.spyOn(Game, '_pickDiceType');
@@ -201,7 +201,7 @@ describe('production once-per-hand selection and rerolls', () => {
         await vi.advanceTimersByTimeAsync(520);
         expect(Game.player.currentHp).toBe(after);
         expect(Game.player.shield).toBe(999);
-        expect(Game.player.qteRerolls).toBe(tokensAfter);
+        expect(Game.player.rerollTokens).toBe(tokensAfter);
         expect(pick).toHaveBeenCalledTimes(hp <= 20 ? 0 : 1);
         expect(Game.rerolls).toBe(0);
     });
@@ -217,7 +217,7 @@ describe('production once-per-hand selection and rerolls', () => {
         createCombatPlayer(id, { hp: 30 });
         Game.player.maxHp = 30;
         Game.player.shield = 5;
-        Game.player.qteRerolls = tokens;
+        Game.player.rerollTokens = tokens;
         if (silence) Game.activePacts.add('silence');
         if (fracture) Game.player.relics.push({ id: 'c_fracture' });
         Game.invalidateStackCache();
@@ -229,7 +229,7 @@ describe('production once-per-hand selection and rerolls', () => {
         expect(pick).toHaveBeenCalledTimes(1);
         expect(Game.player.currentHp).toBe(hp);
         expect(Game.player.shield).toBe(5);
-        expect(Game.player.qteRerolls).toBe(tokens);
+        expect(Game.player.rerollTokens).toBe(tokens);
         expect(Game.rerolls).toBe(0);
     });
 

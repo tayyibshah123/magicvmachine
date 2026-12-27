@@ -13,6 +13,36 @@ beforeEach(() => setupCombatFixture({
 afterEach(teardownCombatFixture);
 
 describe('production boss intent selection', () => {
+    it('keeps the first three Furnace Knight shields intact and winds down prolonged refills', () => {
+        const enemy = Game.enemy;
+        Object.assign(enemy, { kind: 'armored', name: 'Furnace Knight', isBoss: false, maxHp: 473, baseDmg: 14 });
+        const turns = Array.from({length: 20}, () => enemy.generateSingleIntent());
+        const attacks = turns.filter((_, index) => index % 2 === 0);
+        expect(attacks.every(move => move.type === 'attack' && move.val === 16)).toBe(true);
+        const shields = turns.filter((_, index) => index % 2 === 1);
+        expect(shields.map(move => move.val)).toEqual([47,47,47,23,11,5,2,1,0,0]);
+        expect(inspectEnemyMove(shields[3], enemy).detail).toContain('23 Shield');
+        expect(inspectEnemyMove(shields[9], enemy).detail).toContain('no longer restores');
+    });
+    it('tapers passive Shielded on an armoured elite without changing other carriers', () => {
+        const enemy = Game.enemy;
+        Object.assign(enemy, { kind: 'armored', isBoss: false, affixes: ['Shielded'], maxHp: 473, shield: 0 });
+        const values = [];
+        for (let turn = 1; turn <= 20; turn++) {
+            values.push(enemy.shieldedRefill(3));
+            enemy.decideTurn();
+        }
+        expect(values).toEqual([94,94,94,94,94,94,94,94,47,47,23,23,11,11,5,5,2,2,1,1]);
+        expect(enemy.shieldedRefill(3)).toBe(0);
+        enemy.kind = 'drone';
+        expect(enemy.shieldedRefill(3)).toBe(94);
+        expect(enemy.shieldedRefill(1)).toBe(47);
+        enemy.shield = 1;
+        expect(enemy.shieldedRefill(3)).toBe(0);
+        enemy.shield = 0;
+        enemy.affixes = [];
+        expect(enemy.shieldedRefill(3)).toBe(0);
+    });
     it('explains every Quick Rules entry and the risk of healing during Reality Shift', () => {
         const sections = Game._glossaryContent();
         for (const item of Object.values(sections).flat()) {
@@ -39,8 +69,9 @@ describe('production boss intent selection', () => {
         expect(strike.effectiveVal).toBe(38);
         enemy.effects.push({ id: 'weak', duration: 1, val: 0.5 });
         const amount = enemy.getEffectiveDamage(strike.repeated);
-        expect(inspectEnemyMove(strike, enemy, { player }).detail).toContain(String(amount));
-        expect(inspectEnemyMove(strike, enemy, { player, hideValues: true }).detail).not.toContain(String(amount));
+        const shown = Math.floor(amount * 0.6);
+        expect(inspectEnemyMove(strike, enemy, { player }).detail).toContain(String(shown));
+        expect(inspectEnemyMove(strike, enemy, { player, hideValues: true }).detail).not.toContain(String(shown));
         enemy.observePlay('ATTACK');
         enemy.observePlay('ATTACK');
         expect(strike.effectiveVal).toBe(amount);
@@ -63,14 +94,12 @@ describe('production boss intent selection', () => {
         status.id = 'boss-combat-status';
         document.body.append(status);
         Game._updateBossCombatStatus();
-        expect(status.textContent).toContain('15 damage');
+        expect(status.textContent).toContain('9 damage');
         expect(status.textContent).toContain('heals 5 HP');
-        const prompt = vi.spyOn(Game, 'startQTE').mockResolvedValue(1);
         const effects = vi.spyOn(Game, '_presentCombatHits').mockImplementation(async () => {
-            expect(player.currentHp).toBe(85);
+            expect(player.currentHp).toBe(91);
         });
         await Game._resolveEnemyMinionStrike(enemy._markedDrone, player);
-        expect(prompt).toHaveBeenCalledOnce();
         expect(effects).toHaveBeenCalledOnce();
         expect(effects.mock.calls[0][3]).toBe(1);
         expect(enemy.currentHp).toBe(52);
@@ -102,17 +131,17 @@ describe('production boss intent selection', () => {
         Object.assign(Game, { sector: 4, turnCount: 1, _activeSectorMech: { minionDmgMult: 1.2 }, _endlessActive: false });
         Object.assign(enemy, { name: 'HIVE PROTOCOL', maxHp: 100, currentHp: 70, minions: [],
             _hiveRepairLeft: 0, nextIntents: types.map(type => ({ type, val: 0 })) });
-        const shots = vi.spyOn(Game, 'startQTE').mockResolvedValue(1);
+        const shots = vi.spyOn(player, 'takeDamage');
         const turn = Game.endTurn();
         await renderFor(12000);
         await turn;
         const count = types.includes('summon_hive') ? 5 : 1;
         expect(enemy.minions.map(drone => drone.name)).toEqual(Array(count).fill('Hive Drone'));
-        expect(shots.mock.calls.map(call => call[4]?.incomingDamage)).toEqual(Array(count).fill(7));
-        expect([enemy.currentHp, player.currentHp]).toEqual([70, 100 - 7 * count]);
+        expect(shots.mock.calls.map(call => call[0])).toEqual(Array(count).fill(4));
+        expect([enemy.currentHp, player.currentHp]).toEqual([70, 100 - 4 * count]);
     });
 
-    it.each([['frost_aoe', 7], ['immolate', 9]])('shows the same %s damage to allies as the actual hit', async (type, amount) => {
+    it.each([['frost_aoe', 7, 4], ['immolate', 12, 9]])('shows the same %s damage to allies as the actual hit', async (type, direct, amount) => {
         installCanvasContext();
         stubCombatUI();
         const { enemy, player } = Game;
@@ -121,16 +150,15 @@ describe('production boss intent selection', () => {
         player.minions = [ally];
         const intent = { type, val: 25, effectiveVal: 12 };
         vi.spyOn(Game, 'sleep').mockResolvedValue();
-        vi.spyOn(Game, 'startQTE').mockResolvedValue(1);
         vi.spyOn(Game, 'winCombat').mockImplementation(() => {});
-        const expected = '12 damage to you and ' + amount + ' to each living ally';
+        const expected = direct + ' damage to you and ' + amount + ' to each living ally';
         expect(inspectEnemyMove(intent, enemy, { player }).detail).toContain(expected);
         expect(inspectEnemyMove(intent, enemy, { player, hideValues: true }).detail).not.toMatch(/\d/);
         expect(Game.describeIntent(intent, enemy, 1, 1)).toContain(expected);
         const strike = Game._resolveEnemyAreaStrike(intent);
         await renderFor(3500);
         await strike;
-        expect([player.currentHp, ally.currentHp]).toEqual([88, 30 - amount]);
+        expect([player.currentHp, ally.currentHp]).toEqual([100 - direct, 30 - amount]);
     });
 
     it.each([{ name: 'null', moves: null }, { name: 'empty', moves: [] }])('returns null for $name move pool', ({ moves }) => {
@@ -303,7 +331,7 @@ describe('enemy intent positioning', () => {
         Game.mouseX = enemy.x;
         Game.mouseY = bounds.top + bounds.height / 2;
         Game.handleCanvasHover(0, 0);
-        expect(tooltip.mock.lastCall[0]).toContain('Strikes for <strong>10 damage');
+        expect(tooltip.mock.lastCall[0]).toContain('Strikes for <strong>6 damage');
 
         const minion = new Minion(enemy.x + 150, enemy.y + 100, 0, false);
         enemy.minions.push(minion);

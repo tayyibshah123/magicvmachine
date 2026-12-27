@@ -90,7 +90,7 @@ test('fresh profile learns the first three campaign fights through touch control
     const third = await playUntil(page, openingHand, options);
     await expect(labeledDice).toHaveCount(third.dice.length);
     const commandShield = page.locator('#class-ability-widget [data-action="tact-shield"]');
-    await playUntil(page, s => s.state === s.states.COMBAT && !s.locked && !s.qte
+    await playUntil(page, s => s.state === s.states.COMBAT && !s.locked && !s.unexpectedPrompt
       && !s.running && !s.depth && !s.paused
       && commandShield.isEnabled(), options);
     await expect(hint).toHaveText('COMMAND TRACK READY');
@@ -155,7 +155,7 @@ for (const width of [360, 390]) {
     await expect.poll(() => page.locator('#modal-glossary .modal-glossary').evaluate(panel => Number(getComputedStyle(panel).opacity))).toBe(1);
     await captureActions(page, testInfo, 'lesson-quick-rules-' + width,
       ['#btn-glossary-close', '.glossary-tab[data-tab="status"]', '.glossary-tab[data-tab="combos"]',
-        '.glossary-tab[data-tab="sectors"]', '.glossary-tab[data-tab="dice"]', '.glossary-tab[data-tab="qte"]',
+        '.glossary-tab[data-tab="sectors"]', '.glossary-tab[data-tab="dice"]',
         '.glossary-tab[data-tab="classes"]'], { minGap: 4 });
     await tap(page, '.glossary-tab[data-tab="dice"]');
     await expect(page.locator('.glossary-tab[data-tab="dice"]')).toHaveClass(/active/);
@@ -164,13 +164,13 @@ for (const width of [360, 390]) {
     await expect(page.locator('#btn-glossary')).toBeFocused();
     if (width === 390) {
       await tap(page, '.settings-tab[data-tab="display"]');
-      const autoTiming = page.locator('#chk-auto-qte');
-      await expect(autoTiming).not.toBeChecked();
-      await autoTiming.check();
+      const reducedMotion = page.locator('#chk-reduced-motion');
+      await expect(reducedMotion).not.toBeChecked();
+      await reducedMotion.check();
       await expect(page.locator('#btn-abandon-run')).toBeHidden();
       await tap(page, '#btn-quit');
       await expect(page.locator('#btn-start-label')).toHaveText('RESUME LESSON');
-      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_settings_v1'))?.autoQTE)).toBe(true);
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_settings_v1'))?.reducedMotion)).toBe(true);
       await tap(page, '#btn-start');
       await expect(page.locator('#first-launch-coach')).toContainText('DEFEND');
       expect((await readState(page)).room).toBe(1);
@@ -185,7 +185,7 @@ for (const width of [360, 390]) {
     await expect(coach).toContainText('Press END TURN');
     await expect.poll(async () => {
       const turn = await readState(page);
-      return turn.canEndTurn && !turn.locked && !turn.paused && !turn.running && !turn.depth && !turn.qte;
+      return turn.canEndTurn && !turn.locked && !turn.paused && !turn.running && !turn.depth && !turn.unexpectedPrompt;
     }).toBe(true);
     const endTurn = page.getByRole('button', { name: 'End turn', exact: true });
     await page.evaluate(suppressCompatibilityClick => {
@@ -292,12 +292,10 @@ test('a lethal Lesson 4 attack survives an immediate native reload into the Mana
   await expect(page.locator(attack)).toHaveCount(2);
   await expect(page.locator('#first-launch-coach')).toContainText('Drag both ATTACK');
 
-  // Leave both real timing prompts unanswered so the normal base attacks
-  // reduce the lock from ten to five, then deliver the lethal second hit.
   const first = (await readState(page)).dice.find(die => !die.used);
   await dragDie(page, first.id, 'enemy');
   await expect.poll(() => page.evaluate(() => ({
-    hp: Game.enemy.currentHp, locked: Game.inputLocked, timing: Game.qte.active
+    hp: Game.enemy.currentHp, locked: Game.inputLocked, timing: !!Game.qte?.active
   })), { timeout: 18000 }).toEqual({ hp: 5, locked: false, timing: false });
   const observed = [];
   await page.exposeFunction('__reportLethalLesson', value => observed.push(value));
@@ -348,7 +346,7 @@ test('a lethal Lesson 4 attack survives an immediate native reload into the Mana
     contentType: 'application/json' });
 });
 
-test('timing lesson keeps Continue reachable with large text on a short phone', async ({ page }, testInfo) => {
+test('turn planning lesson keeps Continue reachable with large text on a short phone', async ({ page }, testInfo) => {
   test.setTimeout(75000);
   await page.setViewportSize({ width: 320, height: 568 });
   await page.addInitScript(() => {
@@ -357,7 +355,7 @@ test('timing lesson keeps Continue reachable with large text on a short phone', 
   });
   await page.goto('/');
   await expect(page.locator('#intro-overlay')).toHaveCount(0);
-  await expect(page.locator('#first-launch-coach h2')).toContainText(/timing/i);
+  await expect(page.locator('#first-launch-coach h2')).toContainText(/plan your turn/i);
   const timing = await readState(page);
   const enemy = { x: timing.rect.x + timing.enemy.x * timing.rect.width / 1080,
     y: timing.rect.y + timing.enemy.y * timing.rect.height / 1920 };
@@ -365,7 +363,7 @@ test('timing lesson keeps Continue reachable with large text on a short phone', 
     if (ring.classList.contains('hidden')) return Infinity;
     const r = ring.getBoundingClientRect();
     return Math.hypot(enemy.x - r.x - r.width / 2, enemy.y - r.y - r.height / 2);
-  }, enemy), { message: 'The timing lesson ring centres on the sentry' }).toBeLessThanOrEqual(3);
+  }, enemy), { message: 'The turn planning highlight centres on the sentry' }).toBeLessThanOrEqual(3);
   const geometry = await page.locator('#first-launch-continue').evaluate(button => {
     const coach = button.closest('#first-launch-coach');
     const story = coach.querySelector('.first-launch-story');
@@ -384,7 +382,7 @@ test('timing lesson keeps Continue reachable with large text on a short phone', 
   for (let index = 0; index < 5; index++) await page.touchscreen.tap(enemy.x + index, enemy.y);
   await page.keyboard.press('r');
   await page.keyboard.press('Space');
-  await expect(page.locator('#first-launch-coach')).toContainText('Perfect timing adds');
+  await expect(page.locator('#first-launch-coach')).toContainText('The arrow above');
   expect((await readState(page)).dice.every(die => !die.used && !die.selected)).toBe(true);
   const settings = await page.locator('#btn-settings').evaluate(button => {
     const box = button.getBoundingClientRect().toJSON();
@@ -397,10 +395,10 @@ test('timing lesson keeps Continue reachable with large text on a short phone', 
   expect(settings.box.left).toBeGreaterThanOrEqual(settings.host.left);
   expect(settings.box.right).toBeLessThanOrEqual(settings.host.right);
   expect(settings.reachable).toBe(true);
-  const path = testInfo.outputPath('timing-lesson-large-text-320.png');
+  const path = testInfo.outputPath('turn-planning-large-text-320.png');
   await page.screenshot({ path });
-  await testInfo.attach('timing-lesson-large-text-320', { path, contentType: 'image/png' });
-  await testInfo.attach('timing-lesson-large-text-320-bounds', { body: JSON.stringify({ ...geometry, settings }), contentType: 'application/json' });
+  await testInfo.attach('turn-planning-large-text-320', { path, contentType: 'image/png' });
+  await testInfo.attach('turn-planning-large-text-320-bounds', { body: JSON.stringify({ ...geometry, settings }), contentType: 'application/json' });
   const oldCoach = await page.locator('#first-launch-coach').elementHandle();
   const next = page.locator('#first-launch-continue');
   await expect(next).toBeEnabled();
@@ -427,7 +425,7 @@ test('timing lesson keeps Continue reachable with large text on a short phone', 
   await expect(page.locator('#first-launch-coach')).toContainText('Drag ATTACK');
   const afterContinue = await readState(page);
   expect({ wait: afterContinue.wait, turn: afterContinue.turn, hp: afterContinue.enemyHp })
-    .toEqual({ wait: 'die_used:attack', turn: 0, hp: 16 });
+    .toEqual({ wait: 'die_used:attack', turn: 0, hp: 10 });
   expect(await oldCoach.evaluate(old => old.isConnected ? old.matches('[inert][aria-hidden="true"]:not([id])') : true)).toBe(true);
   await expect(page.locator('.first-launch-coach.coach-leaving')).toHaveCount(0);
   expect(await page.evaluate(() => window.__qaCoachFadeOverlap)).toBe(false);
@@ -504,7 +502,7 @@ test('returning player resumes, uses a fresh hand, refreshes and resumes again',
       && !s.locked && !s.depth, { timeout: 35000, events });
     const opponent = await page.evaluate(() => Game.enemy.name);
     await playUntil(page, s => s.state === s.states.COMBAT && s.dice.some(d => d.used)
-      && !s.qte && !s.depth, { timeout: 45000, events });
+      && !s.unexpectedPrompt && !s.depth, { timeout: 45000, events });
     await page.reload();
     await page.waitForFunction(() => window.Game?.currentState === 3 && Game.dicePool.length > 0 && !Game.inputLocked);
     await expect(page.locator('#intro-overlay')).toHaveCount(0);
@@ -662,7 +660,7 @@ test.describe('save recovery', () => {
     for (let i = 0; i < 10; i++) {
       await page.waitForFunction(() => document.querySelector('#opening-rematch[open]')
         || (Game.turnCount > 0 && !Game.inputLocked && !Game._endTurnRunning && !Game._combatActionDepth
-          && !Game.qte.active && Date.now() - Game._combatStartedAt >= 500));
+          && !Game.qte?.active && Date.now() - Game._combatStartedAt >= 500));
       if (await prompt.isVisible()) break;
       const before = (await readState(page)).turn;
       await tap(page, '#btn-end-turn');

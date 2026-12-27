@@ -16,7 +16,7 @@ beforeEach(() => {
     Game.bindEvents();
     Game.bindKeyboardShortcuts();
     Game.rerolls = 0;
-    Game.player.qteRerolls = 0;
+    Game.player.rerollTokens = 0;
     Game.dicePool = [
         { id: 0, type: 'ANH_DEFEND', used: false, selected: false },
         { id: 1, type: 'ANH_ATTACK', used: false, selected: false }
@@ -63,17 +63,17 @@ describe('free die locks before paid rerolls', () => {
     });
 
     it.each([
-        { name: 'QTE token', tokens: 1, free: 0, tokensAfter: 0, freeAfter: 0 },
+        { name: 'Reroll token', tokens: 1, free: 0, tokensAfter: 0, freeAfter: 0 },
         { name: 'free reroll', tokens: 0, free: 2, tokensAfter: 0, freeAfter: 1 }
     ])('keeps a real selected die and spends exactly one $name without HP loss', async row => {
-        Game.player.qteRerolls = row.tokens;
+        Game.player.rerollTokens = row.tokens;
         Game.rerolls = row.free;
         select('touch');
         const picker = vi.spyOn(Game, '_pickDiceType');
         document.getElementById('btn-reroll').click();
         await vi.advanceTimersByTimeAsync(1520);
         expect(Game.player.currentHp).toBe(100);
-        expect(Game.player.qteRerolls).toBe(row.tokensAfter);
+        expect(Game.player.rerollTokens).toBe(row.tokensAfter);
         expect(Game.rerolls).toBe(row.freeAfter);
         expect(picker).toHaveBeenCalledTimes(1);
         expect(Game.dicePool[0]).toMatchObject({ type: 'ANH_DEFEND', selected: true });

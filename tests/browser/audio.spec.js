@@ -94,7 +94,8 @@ async function inspectActualAudio(page, extension) {
         return [...AudioMgr.SFX_IDS].map(id => ({ id, src: AudioMgr._resolveTrackSrc('./sfx/' + id + '.ogg'),
             status: AudioMgr._sfxStatus[id], duration: AudioMgr._sfxBuffers[id].duration }));
     });
-    expect(sfx).toHaveLength(31);
+    expect(sfx).toHaveLength(30);
+    expect(sfx.map(clip => clip.id)).not.toContain('timing-success');
     expect(sfx.every(sample => sample.src.endsWith(extension))).toBe(true);
     expect(await page.evaluate(() => window.__qaMediaErrors)).toEqual([]);
     return { tracks, sfx };

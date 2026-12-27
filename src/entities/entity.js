@@ -65,6 +65,28 @@ class Entity {
             || (Minion && this instanceof Minion && !this.isPlayerSide && Game.enemy?.kind === 'mirror');
     }
 
+    // Deterministic part of a hit before expendable armour and Shield.
+    // Both combat and enemy intent inspection use this order of rounding.
+    _incomingPower(amount, source, appliesFrail = false) {
+        const player = this instanceof Player;
+        if (player && amount > 0 && !Game.assistDisabled && Game.currentState !== STATE.BREAKOUT
+            && Game._isNewcomer?.()) amount = Math.max(1, Math.floor(amount * 0.85));
+        if (player && this.incomingDamageMult > 1) amount = Math.floor(amount * this.incomingDamageMult);
+        if (player && source && Game._customDmgInMult) amount = Math.floor(amount * Game._customDmgInMult);
+        if (this instanceof Enemy && this.kind === 'armored') amount = Math.floor(amount * 0.5);
+        if (this instanceof Enemy && this.affixes?.includes('Brittle')) amount = Math.floor(amount * 1.5);
+        if (player && source === Game.enemy && Game.enemy?.eyeLockTurns > 0
+            && !this.minions?.some(m => m && m.currentHp > 0)) amount = Math.floor(amount * 2);
+        if (player && amount > 0 && Game._ascEffects?.incomingFlat > 0) amount += Game._ascEffects.incomingFlat;
+        const overcharge = this.hasEffect('overcharge');
+        if (overcharge) amount = Math.floor(amount * (overcharge.val > 0 ? 2 : 1.5));
+        if (appliesFrail || this.hasEffect('frail')) amount = Math.floor(amount * 1.5);
+        if (source instanceof Player && source.hasRelic('c_blood_pact')) amount = Math.floor(amount * 1.5);
+        if (player && source && !(source instanceof Player) && !(source instanceof Minion && source.isPlayerSide)
+            && this.hasRelic('c_entropy')) amount = Math.floor(amount * 1.5);
+        return amount;
+    }
+
     takeDamage(amount, source = null, suppressBlockText = false, bypassShield = false, attribution = null) {
         // A settled death cannot take more damage or pay out another kill.
         if (this.currentHp <= 0) return true;
@@ -105,19 +127,6 @@ class Entity {
             ParticleSys.createSparks(this.x, this.y, '#bc13fe', 12);
             AudioMgr.playSound && AudioMgr.playSound('mana');
             return false;
-        }
-
-        // --- NEWCOMER ASSIST ---
-        // First three runs of a new install reduce incoming player
-        // damage by ~15%. Cushions the early curve so players don't
-        // bounce after an unlucky boss hit on run 1. Doesn't apply to
-        // enemies, doesn't apply after run 3, doesn't apply during
-        // the Sector 0 prologue (already takedamage-clamped to 1 HP),
-        // doesn't apply if the player has manually disabled assist.
-        if (amount > 0 && this instanceof Player && Game._isNewcomer && Game._isNewcomer()
-            && !Game.assistDisabled
-            && Game.currentState !== STATE.BREAKOUT) {
-            amount = Math.max(1, Math.floor(amount * 0.85));
         }
 
         // Bloodstalker — Blood Thrall siphon. Damage that lands on the
@@ -175,39 +184,6 @@ class Entity {
             return false;
         }
 
-        if (this instanceof Player && this.incomingDamageMult > 1) {
-            actualDmg = Math.floor(actualDmg * this.incomingDamageMult);
-        }
-
-        // Custom Run: Glass Cannon-style incoming-damage modifier. Applied
-        // to the player on any external source so self-costs (blood tribute,
-        // blood reroll) aren't double-punished.
-        if (this instanceof Player && Game && Game._customDmgInMult && Game._customDmgInMult !== 1 && source) {
-            actualDmg = Math.floor(actualDmg * Game._customDmgInMult);
-        }
-
-        // Expansion (5.2.1) — Foundry Golem armored plating halves incoming damage.
-        if (Enemy && this instanceof Enemy && this.kind === 'armored') {
-            actualDmg = Math.floor(actualDmg * 0.5);
-        }
-
-        // Elite affix: Brittle — enemy takes +50% incoming damage (paired
-        // with a +25% outgoing in enemy.js getEffectiveDamage). Net: a
-        // glass-cannon elite that rewards focused burst.
-        if (Enemy && this instanceof Enemy && this.affixes && this.affixes.includes('Brittle')) {
-            actualDmg = Math.floor(actualDmg * 1.5);
-        }
-
-        // PANOPTICON eye-lock (phase 2): player takes 2x damage unless a
-        // minion is alive to break line-of-sight.
-        if (this instanceof Player && Game.enemy && Game.enemy.eyeLockTurns > 0 && source === Game.enemy) {
-            const hasMinion = this.minions && this.minions.some(m => m && m.currentHp > 0);
-            if (!hasMinion) {
-                actualDmg = Math.floor(actualDmg * 2);
-                ParticleSys.createFloatingText(this.x, this.y - 170, "EYE LOCK x2", "#00ffff");
-            }
-        }
-
         // PANOPTICON blind protocol (phase 3): miss chance on both sides
         // when the boss is in blind mode. Default 20% with a `blindRate`
         // override picked up from the phase-3 mechanic block (currently 35%).
@@ -219,38 +195,16 @@ class Entity {
             }
         }
 
-        // Ascension flat-damage twist: brittle hull
-        if (this instanceof Player && Game._ascEffects && Game._ascEffects.incomingFlat > 0 && actualDmg > 0) {
-            actualDmg += Game._ascEffects.incomingFlat;
-        }
-
-        const overcharge = this.hasEffect('overcharge');
-        if (overcharge) {
-            const modifier = overcharge.val > 0 ? 2.0 : 1.5;
-            actualDmg = Math.floor(actualDmg * modifier);
-        }
-        
-        if (this.hasEffect('frail')) {
-            // Standardise frail multiplier at +50% to match every description
-            // that references it ("+50% Dmg Taken" — see SIG_BLOOD_3, SIG_ARC_3,
-            // BLD_MANA upgrade, etc). Code previously used 1.3, so debuff
-            // values silently underperformed their advertised power.
-            actualDmg = Math.floor(actualDmg * 1.5);
-        }
-
-        // Blood Pact: player's outgoing attacks deal +50%.
-        if (source instanceof Player && source.hasRelic('c_blood_pact')) {
-            actualDmg = Math.floor(actualDmg * 1.5);
-        }
-        // Entropy: enemy attacks on the player deal +50% (paired with -20% enemy HP at combat start).
-        const isEnemyAttack = source && !(source instanceof Player) && !(source instanceof Minion && source.isPlayerSide);
-        if (this instanceof Player && this.hasRelic('c_entropy') && isEnemyAttack) {
-            actualDmg = Math.floor(actualDmg * 1.5);
+        actualDmg = this._incomingPower(actualDmg, source);
+        if (this instanceof Player && source === Game.enemy && Game.enemy?.eyeLockTurns > 0
+            && !this.minions?.some(m => m && m.currentHp > 0)) {
+            ParticleSys.createFloatingText(this.x, this.y - 170, "EYE LOCK x2", "#00ffff");
         }
 
         // --- NEW: ARMOR PLATING (90% Reduction) ---
         if (this.armorPlating > 0) {
              actualDmg = Math.floor(actualDmg * 0.1); // Take 10%, mitigate 90%
+             if (attribution?.block && amount > 0 && !actualDmg) attribution.block.prevented = true;
              this.armorPlating--;
              ParticleSys.createFloatingText(this.x, this.y - 80, `ARMOR (${this.armorPlating})`, "#ffaa00");
              // Play metallic sound? Re-using 'defend' for now
@@ -258,6 +212,7 @@ class Entity {
         }
         // ------------------------------------------
 
+        let shieldAbsorbed = 0;
         if (this.shield > 0 && !bypassShield) {
             const shieldWas = this.shield;
             // Compiler phase 3 — armor-projectile mode: attacks from the
@@ -272,12 +227,15 @@ class Entity {
                 if (pierced > 0) ParticleSys.createFloatingText(this.x, this.y - 140, "SHELL PIERCED", '#ff4500');
             }
             if (effShield >= actualDmg) {
+                if (attribution?.block && actualDmg > 0) attribution.block.prevented = true;
                 this.shield = pierced + (effShield - actualDmg);
                 actualDmg = 0;
             } else {
                 actualDmg -= effShield;
                 this.shield = pierced;
             }
+            shieldAbsorbed = shieldWas - this.shield;
+            if (attribution?.block) attribution.block.absorbed = (attribution.block.absorbed || 0) + shieldAbsorbed;
             // Shield just broke this hit — pop a glass-shatter VFX/SFX
             // so the collapse reads, and shake for impact.
             if (shieldWas > 0 && this.shield === 0) {
@@ -329,6 +287,7 @@ class Entity {
             if (triggersUsed < stacks) {
                 const block = FIREWALL.baseReduction + (stacks - 1) * FIREWALL.reductionPerExtraStack;
                 actualDmg = Math.max(0, actualDmg - block);
+                if (attribution?.block && actualDmg === 0) attribution.block.prevented = true;
                 this.addShield && this.addShield(block, { silent: true });
                 this._firewallTriggersUsed = triggersUsed + 1;
                 ParticleSys.createFloatingText(this.x, this.y - 140, `FIREWALL -${block}`, COLORS.SHIELD);
@@ -379,6 +338,9 @@ class Entity {
             actualDmg = Math.min(actualDmg, Math.max(0, this.currentHp - 1));
         }
 
+        // Track penetration before dodges or healing. One leaking hit
+        // disqualifies the whole attack even if later hits are blocked.
+        if (attribution?.block && actualDmg > 0) attribution.block.penetrated = true;
         // Hologram: 15% Dodge — routed through Game._luckyChance so
         // Ascension 17 (Aurelia's Curse) halves it as advertised.
         if (this instanceof Player && this.hasRelic('hologram')
@@ -606,13 +568,13 @@ class Entity {
              if (source instanceof Player) sourceKind = 'player';
              else if (Minion && source instanceof Minion && source.isPlayerSide) sourceKind = 'minion';
              else if ((Enemy && source instanceof Enemy) || (Minion && source instanceof Minion && !source.isPlayerSide)) sourceKind = 'enemy';
-             // v1.9.38 — consume the one-shot crit flag set by random-
-             // crit paths or by QTE perfect resolves. The flag bumps the
-             // damage text size + speed + gold colour so any crit reads
-             // visually distinct from a non-crit even when the damage
-             // amount itself doesn't cross a tier threshold.
-             const _isCrit = !!(Game && Game._nextDamageIsCrit);
-             if (Game) Game._nextDamageIsCrit = false;
+             // A single die may hit several times or roll several critical
+             // bonuses. Only count a critical that actually dealt damage.
+             const _isCrit = !!attribution?.critical;
+             if (_isCrit && !attribution.counted && Game.runStats && Game.currentState === STATE.COMBAT) {
+                 attribution.counted = true;
+                 Game.runStats.criticalHits = (Game.runStats.criticalHits || 0) + 1;
+             }
              const dmgTier = ParticleSys.createDamageText(this.x, this.y, actualDmg, this instanceof Player, sourceKind, _isCrit);
              // Pitch-shifted + gain-scaled hit sample per tier so chip pings
              // and catastrophic crunches feel audibly distinct.
@@ -634,6 +596,7 @@ class Entity {
                      amount: actualDmg,
                      tier: dmgTier,
                      afterHp: this.currentHp,
+                     ...(this instanceof Player ? { beforeHp: _hpBeforeHit, shieldAbsorbed } : {}),
                      sourceName: attribution?.sourceName ?? source?.name ?? null,
                      cause: attribution?.cause
                  });
@@ -1159,6 +1122,7 @@ class Entity {
             overheal = Math.max(0, (this.currentHp + actualHeal) - this.maxHp);
         }
 
+        const healthBeforeHeal = this.currentHp;
         this.currentHp = Math.min(this.maxHp, this.currentHp + actualHeal);
 
         ParticleSys.createFloatingText(this.x, this.y - 80, "+" + actualHeal, '#0f0');
@@ -1179,7 +1143,7 @@ class Entity {
         }
         AudioMgr.playSound('mana');
         if (Player && this instanceof Player && actualHeal > 0) {
-            Hints.trigger('first_heal');
+            if (this.currentHp > healthBeforeHeal) Hints.trigger('first_heal');
             // Per-turn heal accumulator for the end-of-turn summary so
             // healing-build runs see their recovery beat called out
             // alongside damage. Was tracked-but-never-written — dead

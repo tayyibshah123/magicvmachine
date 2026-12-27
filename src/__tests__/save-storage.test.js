@@ -739,7 +739,7 @@ describe('current save round trip', () => {
         Game.customRunModifiers = new Set(['extra_reroll', 'no_rest']);
         Game.activePacts = new Set(['test_pact']);
         Game.runStats = { turns: 9, totalDamage: 34, highestHit: 21, kills: 3, rerollsUsed: 2,
-            perfectQTEs: 1, totalQTEs: 2, damageTaken: 13, synergies: ['test'], deaths: 0, bossFightMinionLosses: 0 };
+            criticalHits: 1, perfectBlocks: 2, damageTaken: 13, synergies: ['test'], deaths: 0, bossFightMinionLosses: 0 };
         Game.player.currentHp = 17;
         Game.player.baseMana = 5;
         Game.player.diceUpgrades = ['ATTACK'];

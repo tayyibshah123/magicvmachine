@@ -21,7 +21,7 @@ beforeEach(() => {
     Object.assign(Hints, { _seen: null, _queue: [], _active: false, _activeId: null,
         _closing: false, _root: null, _dismissTimer: null });
     Object.assign(Unlocks, { _state: null, _pending: [], _announcing: null });
-    Object.assign(Breakout, { _active: false, _room: null, _lastDefenceOutcome: 'none' });
+    Object.assign(Breakout, { _active: false, _room: null });
     vi.spyOn(Analytics, 'emit').mockImplementation(() => {});
     vi.stubGlobal('requestAnimationFrame', fn => setTimeout(fn, 0));
 });
@@ -64,21 +64,62 @@ describe('deliberate optional callsign entry', () => {
 });
 
 describe('learning eligibility and queued reading', () => {
+    it('keeps rest healing off the next fight and only teaches healing after a real gain', async () => {
+        Game.currentState = STATE.MAP;
+        Game.player.currentHp = Game.player.maxHp - 5;
+        Game.player.heal(5);
+        Game.currentState = STATE.COMBAT;
+        Hints.resume();
+        Game.player.heal(5);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(document.querySelector('.hint-toast.open')).toBeNull();
+        expect(Hints._queue).not.toContain('first_heal');
+        Game.player.currentHp -= 2;
+        Game.player.heal(3);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(document.querySelector('.hint-toast.open .hint-toast-title').textContent).toBe('HEAL');
+    });
+
+    it('hands the opening Intel strip over to the move inspector without overlapping the trigger', async () => {
+        Game.currentState = STATE.COMBAT;
+        Game.turnCount = 0;
+        Game.enemy.name = 'Echo Phantom';
+        Game.enemy.nextIntents = [{ type: 'attack', val: 4 }];
+        Game._showCombatBriefing(Game.enemy);
+        Game._updateBossCombatStatus();
+        await vi.advanceTimersByTimeAsync(10);
+        const trigger = document.getElementById('btn-inspect-enemy-move');
+        expect(trigger.classList.contains('hidden')).toBe(true);
+        const intel = document.querySelector('#combat-briefing.active .intel-crawl-line').textContent;
+        Game.turnCount = 1;
+        Game._updateBossCombatStatus();
+        expect(trigger.classList.contains('hidden')).toBe(false);
+        expect(document.getElementById('combat-briefing')).toBeNull();
+        Game._renderEnemyMoveDialog();
+        expect(document.getElementById('enemy-move-summary').textContent).toContain(intel);
+    });
+
+    it('drops retired timing hints from old saves and keeps relevant hints', () => {
+        localStorage.setItem('mvm_hints_pending_v1', '["first_qte","first_chain","first_crit"]');
+        Hints.init();
+        expect(Hints._queue).toEqual(['first_crit']);
+    });
+
     it('leaves suppressed and disabled hints eligible for the next relevant action', () => {
         Game.currentState = STATE.COMBAT;
         document.body.classList.add('breakout-active');
-        Hints.trigger('first_qte');
-        expect(Hints._seen.has('first_qte')).toBe(false);
+        Hints.trigger('first_shield');
+        expect(Hints._seen.has('first_shield')).toBe(false);
         expect(document.querySelector('.hint-toast')).toBeNull();
         document.body.classList.remove('breakout-active');
         Game.tutorialHintsEnabled = false;
-        Hints.trigger('first_qte');
-        expect(Hints._seen.has('first_qte')).toBe(false);
+        Hints.trigger('first_shield');
+        expect(Hints._seen.has('first_shield')).toBe(false);
         Game.tutorialHintsEnabled = true;
-        Hints.trigger('first_qte');
-        expect(document.querySelector('.hint-toast-body').textContent).toContain('Tap anywhere');
+        Hints.trigger('first_shield');
+        expect(document.querySelector('.hint-toast-body').textContent).toContain('Absorbs damage');
         document.querySelector('.hint-toast-dismiss').click();
-        expect(Hints._seen.has('first_qte')).toBe(true);
+        expect(Hints._seen.has('first_shield')).toBe(true);
     });
 
     it('persists an unread active hint and later queued hints across a cold service import', async () => {
@@ -124,7 +165,7 @@ describe('learning eligibility and queued reading', () => {
     });
 
     it('preserves an unread combat hint across boot and the temporary checkpoint map', async () => {
-        localStorage.setItem('mvm_hints_pending_v1', '["first_qte"]');
+        localStorage.setItem('mvm_hints_pending_v1', '["first_shield"]');
         Hints.init();
         Game.currentState = STATE.BOOT;
         Hints.resume();
@@ -134,13 +175,13 @@ describe('learning eligibility and queued reading', () => {
             Game._campaignCheckpoint = { kind: 'combat', nodeId: 'fight' };
             Game._mapAlreadySaved = true;
             Hints.resume();
-            expect(Hints._queue).toEqual(['first_qte']);
+            expect(Hints._queue).toEqual(['first_shield']);
             expect(Hints._activeId).toBeNull();
         } finally { Object.assign(Game, state); }
         Game.currentState = STATE.COMBAT;
         Hints.resume();
         await vi.advanceTimersByTimeAsync(10);
-        expect(document.querySelector('.hint-toast.open .hint-toast-body').textContent).toContain('Tap anywhere');
+        expect(document.querySelector('.hint-toast.open .hint-toast-body').textContent).toContain('Absorbs damage');
     });
 
     it('removes a closing combat hint before a pending animation frame can reopen it on rewards', async () => {
@@ -221,7 +262,7 @@ describe('learning eligibility and queued reading', () => {
         expect(Hints._seen.has('first_crit')).toBe(false);
         hidden = false;
         document.dispatchEvent(new Event('visibilitychange'));
-        expect(document.querySelector('.hint-toast-body').textContent).toContain('60%');
+        expect(document.querySelector('.hint-toast-body').textContent).toContain('extra damage automatically');
         await vi.advanceTimersByTimeAsync(4000);
         expect(Hints._seen.has('first_crit')).toBe(true);
     });
@@ -258,26 +299,23 @@ describe('outcome-aware Breakout instructions', () => {
         expect(document.getElementById('reward-title').textContent).toBe(title);
     });
 
-    it.each(['miss', 'good', 'perfect', 'none'])('uses resolved %s feedback without inventing a successful parry', outcome => {
+    it('advances the replay when the enemy turn finishes without a follow-up tap', () => {
         openDrill();
         Breakout._runBeat(5);
-        Breakout.notify('enemy_turn', { defenceOutcome: outcome });
-        const story = document.getElementById('tutorial-narration-story').textContent;
-        expect(story).not.toContain('You parried');
-        expect(story).toContain({ miss: 'timing missed', good: 'Good defensive', perfect: 'Perfect defensive', none: 'phase is complete' }[outcome]);
+        Breakout.notify('enemy_turn');
         expect(Breakout._beatIdx).toBe(6);
+        expect(document.getElementById('tutorial-narration-story').textContent).not.toMatch(/timing|parr(y|ied)/i);
     });
 
-    it('keeps the attack instruction until its QTE and presentation have settled', async () => {
+    it('keeps the attack instruction until its presentation has settled', async () => {
         openDrill();
         Breakout._runBeat(2);
-        Game.qte.active = true;
         Game.inputLocked = true;
         Game._combatActionDepth = 1;
         Breakout.notify('die_used', { slot: 'attack' });
         await vi.advanceTimersByTimeAsync(3000);
         expect(Breakout._beatIdx).toBe(2);
-        Game.qte.active = false;
+        Game.inputLocked = false;
         await vi.advanceTimersByTimeAsync(500);
         expect(Breakout._beatIdx).toBe(2);
         Game._combatActionDepth = 0;
@@ -299,7 +337,9 @@ describe('outcome-aware Breakout instructions', () => {
         await vi.advanceTimersByTimeAsync(30);
         expect(Breakout._room.sequence[Breakout._beatIdx].wait).toBe('enemy_turn');
         expect(document.getElementById('tutorial-narration-story').textContent).not.toContain('Good defensive');
-        Breakout.notify('enemy_turn', { defenceOutcome: 'miss' });
-        expect(document.getElementById('tutorial-narration-story').textContent).toContain('timing missed');
+        const previous = Breakout._beatIdx;
+        Breakout.notify('enemy_turn');
+        expect(Breakout._beatIdx).toBeGreaterThan(previous);
+        expect(document.getElementById('tutorial-narration-story').textContent).not.toMatch(/timing|parry/i);
     });
 });

@@ -113,7 +113,7 @@ test('spending Command deals seven reachable dice after a real turn transition',
   test.setTimeout(90000);
   await page.setViewportSize({ width: 360, height: 800 });
   await openGame(page, { returning: true });
-  await configureEncounter(page, { classId: 'tactician', autoQTE: true,
+  await configureEncounter(page, { classId: 'tactician',
     dice: ['TAC_DEFEND', 'TAC_DEFEND', 'TAC_DEFEND', 'TAC_ATTACK', 'TAC_MANA', 'TAC_ATTACK'] });
   for (let id = 0; id < 3; id++) {
     await page.waitForFunction(() => !Game.inputLocked && Game.inputCooldown <= 0
@@ -182,7 +182,7 @@ test('all six class controls leave every die reachable at narrow phone widths', 
       }
     });
     for (const classId of ['tactician', 'sentinel', 'arcanist', 'summoner', 'bloodstalker', 'annihilator']) {
-      await configureEncounter(page, { classId, autoQTE: true });
+      await configureEncounter(page, { classId });
       for (const hand of (accessible ? [6, 7, 8, 9, 10] : [3, 4, 5, 6, 7, 8, 9, 10])) {
         await page.evaluate(hand => {
           Game.dicePool = Array.from({ length: hand }, (_, id) => ({ id,
@@ -230,7 +230,7 @@ test('all six class controls leave every die reachable at narrow phone widths', 
               // Verify the same edge dice through their actual drag action.
               await dragDie(page, id, id % 2 === 0 ? 'enemy' : 'player');
               await expect.poll(() => page.evaluate(id => Game.dicePool.find(d => d.id === id).used, id)).toBe(true);
-              await expect.poll(() => page.evaluate(() => !Game.qte?.active && !Game.inputLocked
+              await expect.poll(() => page.evaluate(() => !Game.inputLocked
                 && !(Game._combatActionDepth || 0) && Game.inputCooldown <= 0)).toBe(true);
             } else {
               const die = result.dice[id];
@@ -401,14 +401,61 @@ test('native save and return preserves a combat checkpoint and abandon requires 
   expect(await page.evaluate(() => ({ hp: Game.player.currentHp, fragments: Game.techFragments })))
     .toEqual({ hp: 57, fragments: 23 });
   await tap(page, '#btn-map-settings');
-  page.once('dialog', dialog => dialog.dismiss());
   await tap(page, '#btn-abandon-run');
+  await expect(page.locator('#operator-sheet')).toContainText('You keep');
+  await tap(page, '#btn-abandon-cancel');
   expect(await page.evaluate(() => !!Game._readSaveRaw())).toBe(true);
   await expect(page.locator('#modal-settings')).toBeVisible();
-  page.once('dialog', dialog => dialog.accept());
   await tap(page, '#btn-abandon-run');
+  await tap(page, '#btn-abandon-confirm');
   await expect(page.locator('#screen-start')).toBeVisible();
   expect(await page.evaluate(() => Game._readSaveRaw())).toBeNull();
+});
+
+test('Self-destruct stays clear of the hand and turn controls after resizing', async ({page}, info) => {
+  await page.addInitScript(prefix => localStorage.setItem(prefix + 'mvm_settings_v1',
+    JSON.stringify({textScale: 140, highContrast: true})), storagePrefix);
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { enemyName: 'Maintenance Spike', enemyKind: 'detonator' });
+  await page.evaluate(() => {
+    Game.enemy.currentHp = 1;
+    Game.enemy.tryArmSelfDestruct();
+    Game._updateBossCombatStatus();
+  });
+  const warning = page.locator('#boss-combat-status[data-hazard="detonate"]');
+  await expect(warning).toContainText('Self-destruct');
+  const results = [];
+  for (const hand of [6, 7, 8, 9, 10]) {
+    await page.evaluate(n => {
+      Game.dicePool = Array.from({ length: n }, (_, id) => ({ id, type: id % 2 ? 'TAC_ATTACK' : 'TAC_DEFEND', used: false, selected: false }));
+      Game.renderDiceUI();
+    }, hand);
+    await page.waitForFunction(() => !document.querySelector('.die-entering'));
+    for (const [width, height] of [[320,568], [360,640], [360,800], [390,844], [430,932]]) {
+      await page.setViewportSize({ width, height });
+      const result = await warning.evaluate(async label => {
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const box = label.getBoundingClientRect();
+        const controls = [...document.querySelectorAll('#dice-container .die, #btn-end-turn, #btn-reroll')];
+        return { bounds: box.toJSON(), controls: controls.map(control => {
+          const r = control.getBoundingClientRect();
+          const gap = Math.max(r.left-box.right, box.left-r.right, r.top-box.bottom, box.top-r.bottom);
+          const hit = document.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
+          return {gap, reachable: control.contains(hit)};
+        }) };
+      });
+      results.push({ hand, width, height, ...result });
+      expect(result.controls).toHaveLength(hand + 2);
+      expect(result.controls.every(c => c.gap >= 3 && c.reachable), JSON.stringify(results.at(-1))).toBe(true);
+      if (height >= 800 && width <= 390 && [6, 7, 9].includes(hand)) {
+        const name = 'detonator-' + width + '-' + hand;
+        const path = info.outputPath(name + '.png');
+        await page.screenshot({ path });
+        await info.attach(name, { path, contentType: 'image/png' });
+      }
+    }
+  }
+  await info.attach('detonator-bounds', { body: JSON.stringify(results), contentType: 'application/json' });
 });
 
 test('first campaign dice and shop prices remain readable and actionable on narrow phones', async ({ page }, testInfo) => {
@@ -450,8 +497,12 @@ test('first campaign dice and shop prices remain readable and actionable on narr
     ];
     Game.renderShop();
   }, STATE.SHOP);
-  const core = page.getByRole('button', { name: /Minion Core/i });
-  const elite = page.getByRole('button', { name: /Elite Pawn/i });
+  const stock = page.locator('#shop-grid');
+  const core = stock.getByRole('button', { name: /Minion Core/i });
+  const elite = stock.getByRole('button', { name: /Elite Pawn/i });
+  await expect(page.locator('#btn-hack-shop')).toContainText('Minion Core');
+  await expect(page.locator('#btn-hack-shop')).toContainText('45');
+  await expect(page.locator('#btn-hack-shop')).toContainText('120');
   await expect(core).toBeEnabled();
   await expect(elite).toBeDisabled();
   await expect(elite).toContainText('Need 77 more');
@@ -479,6 +530,56 @@ test('first campaign dice and shop prices remain readable and actionable on narr
   await expect(page.getByText('Minion Core acquired')).toBeVisible();
   await expect(elite).toContainText('Need 137 more');
   await expect(page.locator('#btn-leave-shop')).toBeFocused();
+});
+
+test('Fabricator keeps six item prices inside their cards at 140% text', async ({ page }, testInfo) => {
+  await page.addInitScript(prefix => {
+    localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({ textScale: 140 }));
+    localStorage.setItem(prefix + 'mvm_hints_seen', JSON.stringify(['first_shop']));
+  }, storagePrefix);
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'tactician', hp: 82 });
+  await page.evaluate(state => {
+    Game.enemy = null;
+    Game.techFragments = 145;
+    Game._campaignCheckpoint = { type: 'shop', nodeId: Game.map.currentIdx };
+    Game.generateShop({ stock: [
+      { type: 'item', id: 'repair', cost: 15 },
+      { type: 'item', id: 'minion_core', cost: 60 },
+      { type: 'item', id: 'hp_up', cost: 30 },
+      { type: 'upgrade', key: 'TAC_ATTACK', cost: 114, isDiscount: true },
+      { type: 'upgrade', key: 'TAC_MANA', cost: 200 },
+      { type: 'upgrade', key: 'METEOR', cost: 350 }
+    ] });
+    Game.changeState(state);
+    Game.renderShop();
+  }, STATE.SHOP);
+  const grid = page.locator('#shop-grid');
+  const cards = grid.locator('button.shop-item:visible');
+  await expect(cards).toHaveCount(6);
+  await expect(cards.first()).toContainText('82 → 100 / 100 HP');
+  await expect(cards.first()).toContainText('130 Fragments left');
+  for (const [width, height] of [[320, 588], [360, 640], [390, 730]]) {
+    await page.setViewportSize({ width, height });
+    const rows = await cards.evaluateAll(elements => elements.map(card => {
+      const price = card.querySelector('.shop-price').getBoundingClientRect();
+      const bounds = card.getBoundingClientRect();
+      return { height: card.clientHeight, content: card.scrollHeight,
+        priceInset: bounds.bottom - price.bottom, overflow: card.scrollWidth - card.clientWidth };
+    }));
+    expect(rows.every(row => row.content <= row.height + 1 && row.priceInset >= 0 && row.overflow <= 1)).toBe(true);
+    await testInfo.attach(`fabricator-six-prices-${width}`, { body: JSON.stringify(rows), contentType: 'application/json' });
+  }
+  await page.locator('#shop-sections [data-stock="upgrade"]').tap();
+  await expect(cards).toHaveCount(3);
+  await expect(cards.first()).toContainText('+3 base damage');
+  await page.locator('#shop-sections [data-stock="item"]').tap();
+  await expect(cards).toHaveCount(3);
+  await expect(cards.first()).toContainText('Nano-Repair');
+  await page.locator('#shop-sections [data-stock="all"]').tap();
+  await expect(cards).toHaveCount(6);
+  await expect(page.locator('#shop-frag-count')).toHaveText('145');
+  await expect(page.locator('#btn-leave-shop')).toBeInViewport();
 });
 
 test('screen hints leave reward, Fabricator and Rest actions unobstructed', async ({ page }, testInfo) => {
@@ -770,13 +871,9 @@ test('a pending reward cold-resumes with the same offer and can only be collecte
 test('a lethal native class-widget attack settles HP before its full visual and victory', async ({ page }) => {
   await openGame(page, { returning: true });
   await configureEncounter(page, { classId: 'arcanist', enemyHp: 5 });
-  const fire = '#class-ability-widget .ca-glyph[data-idx="0"].active';
-  const wheel = await page.locator('#class-ability-widget [data-action="arc-tap"]').boundingBox();
-  expect(wheel).not.toBeNull();
-  // Wait for the start of a full Fire window before sending a native touch.
-  await page.waitForFunction(selector => !document.querySelector(selector), fire);
-  await page.waitForFunction(selector => !!document.querySelector(selector), fire);
-  await page.touchscreen.tap(wheel.x + wheel.width / 2, wheel.y + wheel.height / 2);
+  const fire = page.locator('#class-ability-widget .ca-glyph[data-idx="0"]');
+  await expect(fire).toBeEnabled();
+  await fire.tap();
   await expect.poll(() => page.evaluate(() => Game.enemy.currentHp)).toBe(0);
   expect(await page.evaluate(() => ({ state: Game.currentState,
     lightning: Game.effects.some(e => e.type === 'lightning') }))).toEqual({ state: STATE.COMBAT, lightning: true });
@@ -829,10 +926,9 @@ test('all class widgets accept one native touch action even without a compatibil
   await expect(ability('tact-shield')).toBeDisabled();
 
   await setup('arcanist');
-  // The active glyph moves under a single native button as the wheel cycles.
-  const rotatingGlyph = ability('arc-tap').locator('.ca-glyph[data-idx="1"]');
-  await expect(rotatingGlyph).toHaveClass(/active/);
-  await rotatingGlyph.tap();
+  const ice = page.locator('#class-ability-widget .ca-glyph[data-idx="1"]');
+  await expect(ice).toBeEnabled();
+  await ice.tap();
   expect(await actions()).toEqual(['arc-tap']);
   await expect(widget.locator('.ca-used-label')).toHaveText('USED');
 

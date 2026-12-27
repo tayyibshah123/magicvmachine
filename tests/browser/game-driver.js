@@ -51,10 +51,7 @@ export async function readState(page) {
       wait: Breakout._room?.sequence?.[Breakout._beatIdx]?.wait, tapArmed: Breakout._tapAdvanceArmed,
       canEndTurn: Breakout.canEndTurn(), canReroll: Breakout.canReroll(),
       storyboard: document.getElementById('breakout-storyboard')?.style.display === 'flex',
-      qte: g.qte?.active ? {
-        type: g.qte.type, phase: g.qte.phase, radius: g.qte.radius,
-        cooldown: g.inputCooldown, x: g.qte.targetX, y: g.qte.targetY
-      } : null,
+      unexpectedPrompt: !!g.qte?.active || typeof g.startQTE === 'function',
       rect: { x: r.x, y: r.y, width: r.width, height: r.height },
       player: g.player ? { x: g.player.x, y: g.player.y } : null,
       enemy: g.enemy ? { x: g.enemy.x, y: g.enemy.y } : null,
@@ -93,65 +90,6 @@ export async function dragDie(page, dieId, target = 'enemy') {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
-export async function tapQTE(page, { quality = 'perfect', holdQualifiedFrame = false } = {}) {
-  const cdp = await touchSession(page);
-  const point = await page.evaluate(() => {
-    const q = Game.qte;
-    const r = Game.canvas.getBoundingClientRect();
-    return { id: q.id, x: r.x + q.targetX / 1080 * r.width, y: r.y + q.targetY / 1920 * r.height };
-  });
-  let handle;
-  try {
-    handle = await page.waitForFunction(({ quality, id, holdQualifiedFrame }) => {
-      const q = Game.qte;
-      if (!q.active || q.id !== id) {
-        window.__qaQualifiedTouch = null;
-        return true;
-      }
-      if (q.phase !== 'active' || Game.inputCooldown > 0
-        || q.radius > (quality === 'good' ? (Game.qteWiderWindow ? 62 : 50) : 35)
-        || q.radius < (quality === 'perfect' ? 22 : 15)) return false;
-      if (holdQualifiedFrame) {
-        // Keep only this naturally reached frame while native input crosses CDP.
-        // The real pointerdown still scores the untouched ring with game logic.
-        const wave = q.waveIdx;
-        const updateQTE = Game.updateQTE;
-        const release = () => {
-          Game.updateQTE = updateQTE;
-          window.removeEventListener('pointerdown', onNativeTouch, true);
-          delete window.__qaReleaseQteFrame;
-        };
-        const onNativeTouch = event => {
-          if (event.isTrusted && event.pointerType === 'touch') release();
-        };
-        Game.updateQTE = function (dt) {
-          if (this.qte === q && q.active && q.phase === 'active' && q.waveIdx === wave) return;
-          updateQTE.call(this, dt);
-        };
-        window.__qaReleaseQteFrame = release;
-        window.addEventListener('pointerdown', onNativeTouch, true);
-      }
-      window.__qaQualifiedTouch = { radius: q.radius, type: q.type, phase: q.phase,
-        wave: q.waveIdx, id: q.id, observedAt: performance.now() };
-      return true;
-    }, { quality, id: point.id, holdQualifiedFrame }, { polling: 'raf', timeout: 8000 });
-    const qualified = await page.evaluate(() => window.__qaQualifiedTouch);
-    if (!qualified) {
-      const error = new Error('QTE_WINDOW_ENDED');
-      error.name = 'TimeoutError';
-      throw error;
-    }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x, y: point.y, id: 1 }] });
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    return { ...point, ...qualified };
-  } finally {
-    if (holdQualifiedFrame && !page.isClosed()) {
-      await page.evaluate(() => window.__qaReleaseQteFrame?.());
-    }
-    await handle?.dispose();
-  }
-}
-
 export async function playUntil(page, predicate, { timeout = 360000, events = [] } = {}) {
   const deadline = Date.now() + timeout;
   let previous = '';
@@ -161,8 +99,9 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
   let unchangedDrags = 0;
   while (Date.now() < deadline) {
     const s = await readState(page);
+    if (s.unexpectedPrompt) throw new Error("Unexpected timing prompt");
     const signature = JSON.stringify([s.state, s.room, s.mapCurrentIdx, s.wait, s.turn, s.hp, s.enemyHp, s.depth,
-      s.qte?.phase, s.dice.map(d => [d.id, d.used, d.selected])]);
+      s.dice.map(d => [d.id, d.used, d.selected])]);
     if (signature !== previous) {
       events.push({ time: Date.now(), ...s }); previous = signature; lastProgress = Date.now();
     } else if (Date.now() - lastProgress > 30000) {
@@ -175,21 +114,6 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       previousStage = stage;
     }
     if (await predicate(s)) return s;
-    // The timing window is shorter than several independent UI visibility
-    // queries. Handle a live ring immediately after sampling the combat state.
-    if (s.qte) {
-      if (s.qte.phase !== 'auto' && (s.qte.phase !== 'active' || s.qte.radius >= 15)) {
-        try { await tapQTE(page, { quality: 'good' }); }
-        catch (error) {
-          const current = await readState(page);
-          const ended = error.name === 'TimeoutError'
-            && (!current.qte || error.message.includes('QTE_WINDOW_ENDED'));
-          if (!ended) throw error;
-          events.push({ time: Date.now(), action: 'timing-window-missed', ...current });
-        }
-      } else await page.waitForTimeout(16);
-      continue;
-    }
     const ui = await page.evaluate(() => {
       const visible = selector => {
         const element = document.querySelector(selector);
@@ -338,7 +262,7 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       await dragDie(page, die.id, target);
       const after = await readState(page);
       if (after.state === s.state && after.turn === s.turn && after.room === s.room
-        && !after.qte && !after.depth && !after.dice.find(d => d.id === die.id)?.used) {
+        && !after.unexpectedPrompt && !after.depth && !after.dice.find(d => d.id === die.id)?.used) {
         const key = JSON.stringify([s.state, s.room, s.turn, s.wait, die.id, die.type]);
         unchangedDrags = key === repeatedDrag ? unchangedDrags + 1 : 1;
         repeatedDrag = key;
@@ -391,7 +315,7 @@ export async function configureEncounter(page, options = {}) {
       _guidedRun: null, _practiceSession: false,
       currentState: STATE.COMBAT, _combatActionDepth: 0, _revivePending: null, _endTurnRunning: false,
       _winCombatRunning: false, _combatStartedAt: 0, inputLocked: false, paused: false,
-      autoQTE: !!o.autoQTE, qteWiderWindow: !!o.widerWindow, assistDisabled: true,
+      assistDisabled: true,
       combatPaceMult: 1, turnCount: 3, sector: 1, godMode: false, effects: [],
       _activeSectorMech: null, _ascEffects: {}, activePacts: new Set(), challengeMode: false, archiveMode: false,
       map: { currentIdx: 'fight', nodes: [{ id: 'fight', type: 'combat', status: 'current', x: 50, y: 70, connections: [] }] }

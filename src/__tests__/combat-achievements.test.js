@@ -6,7 +6,7 @@ import { Achievements } from '../services/achievements.js';
 import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 
 beforeEach(() => {
-    setupCombatFixture({ profiles: ['cosmetics', 'ui'], game: {
+    setupCombatFixture({ profiles: ['ui'], game: {
         turnCount: 1, sector: 1, challengeMode: false, archiveMode: false, _endlessActive: false,
         _sharedGauntletStarted: false, _practiceSession: null, _firstLaunchSession: null,
         runStats: { damageTaken: 0, rerollsUsed: 0, synergies: [] }
@@ -19,21 +19,62 @@ beforeEach(() => {
 afterEach(teardownCombatFixture);
 const awards = () => Achievements.unlock.mock.calls.map(([id]) => id);
 
-it('keeps offensive crits out of the parry recap and counts each resolved prompt once', () => {
-    const resolve = (type, quality) => {
-        Game.qte = { type, active: true, targetX: 500, targetY: 500, callback: vi.fn() };
-        Game.resolveQTE(quality);
-        Game.resolveQTE(quality);
-    };
-    for (let i = 0; i < 10; i++) resolve('ATTACK', 'perfect');
-    expect(CombatStats.snapshotCombat().parries).toBe(0);
-    for (let i = 0; i < 5; i++) resolve('DEFEND', 'perfect');
-    resolve('DEFEND', 'good');
-    expect(Game.runStats).toMatchObject({ perfectBlocks: 5, criticalHits: 10, perfectQTEs: 15, totalQTEs: 16 });
-    expect(CombatStats.snapshotCombat().parries).toBe(5);
+it('awards critical hits and full blocks independently at their own thresholds', () => {
+    Game.runStats.criticalHits = 9;
+    Game.runStats.perfectBlocks = 4;
+    Game._awardCombatFeats(false);
     expect(awards()).toEqual([]);
+    Game.runStats.criticalHits++;
+    Game._awardCombatFeats(false);
+    expect(awards()).toEqual(['CRIT_10']);
+    expect(CombatStats.snapshotCombat().blocks).toBe(0);
+    Achievements.unlock.mockClear();
+    Game.runStats.perfectBlocks++;
+    CombatStats.recordBlock();
+    expect(CombatStats.snapshotCombat().blocks).toBe(1);
     Game._awardCombatFeats(false);
     expect(awards().sort()).toEqual(['CRIT_10', 'PERFECT_BLOCK_5']);
+});
+
+it('requires a campaign victory with five full blocks for file 36 and cascades to file 38 once', () => {
+    vi.spyOn(Game, '_showLoreUnlockPopup').mockImplementation(() => {});
+    Game.unlockedLore = Array.from({ length: 33 }, (_, i) => i);
+    Game.unlockedHiddenLore = [34, 35, 37, 39, 40];
+    Game.runStats.perfectBlocks = 4;
+    Game._checkHiddenLoreTriggers('run_win');
+    expect(Game.unlockedHiddenLore).not.toContain(36);
+    Game.runStats.perfectBlocks = 5;
+    Game.challengeMode = true;
+    Game._checkHiddenLoreTriggers('run_win');
+    expect(Game.unlockedHiddenLore).not.toContain(36);
+    Game.challengeMode = false;
+    Game._checkHiddenLoreTriggers('run_win');
+    Game._checkHiddenLoreTriggers('run_win');
+    expect(Game.unlockedHiddenLore).toContain(36);
+    expect(Game.unlockedHiddenLore).toContain(38);
+    expect(JSON.parse(localStorage.getItem('mvm_hidden_lore'))).toEqual([34, 35, 37, 39, 40, 36, 38]);
+    expect(Game._showLoreUnlockPopup).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+    ['D', 39, 45, 2700, 400, 0, 0], ['C', 40, 45, 1800, 400, 10, 20],
+    ['C', 59, 30, 3000, 350, 0, 0], ['B', 60, 30, 3000, 400, 10, 20],
+    ['B', 74, 30, 4500, 350, 18, 0], ['A', 75, 30, 4500, 200, 0, 20],
+    ['A', 89, 30, 4500, 200, 25, 50], ['S', 91, 30, 4500, 100, 18, 20],
+    ['S', 100, 30, 4500, 100, 25, 100]
+])('renders grade %s at %i points without needing timing data', (grade, score, turns, totalDamage, damageTaken, relics, sparks) => {
+    document.body.innerHTML = '<section><div id="victory-grade-ring"><span id="victory-grade"></span></div><div id="victory-stats"></div></section>';
+    Game.player.relics = Array(relics).fill('test');
+    Game.runStats = { turns, totalDamage, damageTaken, criticalHits: 4, perfectBlocks: 2 };
+    Game.sparks = sparks;
+    Game._campaignFinale = null;
+    Game._resultShareSummary = null;
+    Game._renderVictoryCard();
+    expect(document.getElementById('victory-grade').textContent).toBe(grade);
+    expect(document.querySelector('.vg-score').textContent).toContain(score + '/100');
+    expect(document.getElementById('victory-stats').textContent).toContain('FULL BLOCKS');
+    expect(document.body.textContent).not.toMatch(/qte|perfect|reflex/i);
+    expect(Game._resultShareSummary.achievement).toBe('Rank ' + grade + ' clear');
 });
 
 it('settles one-turn and flawless awards on a genuine win, including after a rematch', () => {

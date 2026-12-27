@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.js';
-import { openGame, configureEncounter, tap, dragDie, tapQTE } from './game-driver.js';
+import { openGame, configureEncounter, tap, dragDie } from './game-driver.js';
 import { STATE } from '../../src/constants.js';
 
 test.setTimeout(45000);
@@ -10,9 +10,7 @@ async function observePresentation(page) {
         const result = window.__qaPresentation = { meteors: 0, flights: [],
             firstDeathMeteors: null, terminal: null, touches: [] };
         window.addEventListener('pointerdown', () => {
-            const qte = window.Game.qte;
-            result.touches.push({ at: performance.now(), active: qte?.active, phase: qte?.phase,
-                radius: qte?.radius, cooldown: Game.inputCooldown, wave: qte?.waveIdx });
+            result.touches.push({ at: performance.now(), locked: Game.inputLocked });
         }, { capture: true, passive: true });
         const frame = () => {
             const game = window.Game;
@@ -20,7 +18,7 @@ async function observePresentation(page) {
             for (const effect of game.effects || []) {
                 if (effect.type === 'orbital_strike' && !tracked.has(effect)) {
                     const flight = { firstY: effect.y, lastY: effect.y, targetY: effect.targetY,
-                        timingActive: !!game.qte?.active, enemyHpAtLaunch: game.enemy?.currentHp,
+                        locked: game.inputLocked, enemyHpAtLaunch: game.enemy?.currentHp,
                         retired: false, reachedTarget: false };
                     tracked.set(effect, flight);
                     result.flights.push(flight);
@@ -54,31 +52,27 @@ async function combatState(page) {
     return page.evaluate(() => ({ state: Game.currentState, hp: Game.player?.currentHp,
         enemyHp: Game.enemy?.currentHp, turn: Game.turnCount, rerolls: Game.rerolls,
         locked: Game.inputLocked, depth: Game._combatActionDepth, paused: Game.paused,
-        qte: { active: Game.qte?.active, id: Game.qte?.id, wave: Game.qte?.waveIdx,
-            total: Game.qte?.waveTotal, pattern: Game.qte?.pattern, boost: Game.qte?.minionBoost,
-            attackerX: Game.qte?.attackerX, attackerY: Game.qte?.attackerY },
         effects: Game.effects.map(effect => effect.type) }));
 }
 
-test('one Meteor launches after touch timing and fully lands before victory', async ({ page }) => {
+test('one Meteor launches after a single drag and fully lands before victory', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await openGame(page, { returning: true });
     await configureEncounter(page, { classId: 'arcanist', enemyHp: 1, dice: ['METEOR'],
-        autoQTE: false, performance: 'high' });
+        performance: 'high' });
     await observePresentation(page);
     await dragDie(page, 0, 'enemy');
-    await tapQTE(page);
 
     await expect.poll(() => page.evaluate(() => window.__qaPresentation.terminal)).not.toBeNull();
     const result = await page.evaluate(() => window.__qaPresentation);
     expect(result.meteors).toBe(1);
     expect(result.flights).toHaveLength(1);
-    expect(result.flights[0]).toMatchObject({ timingActive: false, enemyHpAtLaunch: 0,
+    expect(result.flights[0]).toMatchObject({ locked: true, enemyHpAtLaunch: 0,
         retired: true, reachedTarget: true });
     expect(result.terminal.state).toBe(STATE.COMBAT_WIN);
 });
 
-test('Unstable Core can fail before Starfall timing and leave the next die playable', async ({ page }, testInfo) => {
+test('Unstable Core can fail before Starfall launches and leave the next die playable', async ({ page }, testInfo) => {
     await openGame(page, { returning: true });
     await configureEncounter(page, { dice: ['METEOR', 'TAC_DEFEND'], upgrades: ['METEOR'] });
     await page.evaluate(async () => {
@@ -93,8 +87,8 @@ test('Unstable Core can fail before Starfall timing and leave the next die playa
     await observePresentation(page);
     await dragDie(page, 0, 'enemy');
     await expect.poll(() => page.evaluate(() => Game.dicePool[0].used)).toBe(true);
-    expect(await page.evaluate(() => [Game.player.mana, Game.enemy.currentHp, Game.qte.active,
-        Game.player.nextAttackMult, Game.inputLocked, window.__qaPresentation.meteors])).toEqual([15, 500, false, 2, false, 0]);
+    expect(await page.evaluate(() => [Game.player.mana, Game.enemy.currentHp, Game._combatActionDepth,
+        Game.player.nextAttackMult, Game.inputLocked, window.__qaPresentation.meteors])).toEqual([15, 500, 0, 2, false, 0]);
     await dragDie(page, 1, 'player');
     await expect.poll(() => page.evaluate(() => Game.player.shield)).toBeGreaterThan(0);
     for (const width of [360, 390]) {
@@ -135,28 +129,22 @@ test('Unstable Core can fail before Starfall timing and leave the next die playa
     }
 });
 
-test('native touch completes all three early-lethal Starfall waves and meteor presentations', async ({ page }, testInfo) => {
+test('native touch completes all three early-lethal Starfall impacts from one drag', async ({ page }, testInfo) => {
     await openGame(page, { returning: true });
     await configureEncounter(page, { classId: 'arcanist', enemyHp: 1, hp: 100,
-        dice: ['METEOR'], upgrades: ['METEOR'], autoQTE: false, performance: 'high' });
+        dice: ['METEOR'], upgrades: ['METEOR'], performance: 'high' });
     await observePresentation(page);
     const die = await page.evaluate(() => Game.dicePool.find(die => die.type === 'METEOR').id);
     await dragDie(page, die, 'enemy');
-    const points = [];
-    try {
-        for (let wave = 0; wave < 3; wave++) points.push(await tapQTE(page, { holdQualifiedFrame: true }));
-    } finally {
-        await testInfo.attach('chain-touch-observations', { body: JSON.stringify({ points,
-            actual: await page.evaluate(() => window.__qaPresentation.touches) }), contentType: 'application/json' });
-    }
     await expect.poll(() => page.evaluate(() => window.__qaPresentation.terminal)).not.toBeNull();
     const result = await page.evaluate(() => window.__qaPresentation);
-    const touches = result.touches.filter(touch => touch.active);
-    expect(touches.map(touch => touch.wave)).toEqual([0, 1, 2]);
-    expect(touches.map(touch => touch.radius)).toEqual(points.map(point => point.radius));
+    await testInfo.attach('chain-touch-observations', { body: JSON.stringify(result), contentType: 'application/json' });
+    expect(result.touches).toHaveLength(1);
     expect(result.meteors).toBe(3);
     expect(result.flights).toHaveLength(3);
     for (const flight of result.flights) {
+        expect(flight.enemyHpAtLaunch).toBe(0);
+        expect(flight.locked).toBe(true);
         expect(flight.firstY).toBeLessThan(flight.targetY);
         expect(flight.lastY).toBeGreaterThanOrEqual(flight.targetY);
         expect(flight.retired).toBe(true);
@@ -168,26 +156,30 @@ test('native touch completes all three early-lethal Starfall waves and meteor pr
     expect(result.terminal.groups).toBe(0);
 });
 
-test('low-tier wider minion prompt targets its source and blocks extra turn controls', async ({ page }) => {
+test('a single low-tier ally shot settles before launch and blocks extra turn controls', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await openGame(page, { returning: true });
     await configureEncounter(page, { classId: 'summoner', enemyHp: 100, hp: 100,
-        dice: ['SUM_DEFEND'], autoQTE: false, performance: 'low', widerWindow: true,
+        dice: ['SUM_DEFEND'], performance: 'low',
         minions: [{ playerSide: true, hp: 10, dmg: 20 }] });
     const controls = await page.evaluate(() => {
         window.__qaControlInputs = [];
-        window.__qaMinionPrompt = null;
-        const capturePrompt = () => {
-            if (Game.qte?.active && Game.qte.minionBoost) {
-                window.__qaMinionPrompt = { hp: Game.enemy.currentHp, total: Game.qte.waveTotal,
-                    pattern: Game.qte.pattern, attackerX: Game.qte.attackerX, attackerY: Game.qte.attackerY,
-                    sourceX: Game.player.minions[0].x, sourceY: Game.player.minions[0].y };
-            } else requestAnimationFrame(capturePrompt);
+        window.__qaLaunches = [];
+        const seen = new WeakSet();
+        const watch = () => {
+            for (const effect of Game.effects) {
+                if (effect.type !== 'nature_dart' || seen.has(effect)) continue;
+                seen.add(effect);
+                window.__qaLaunches.push({ hp: Game.enemy.currentHp, sx: effect.sx, sy: effect.sy,
+                    sourceX: Game.player.minions[0].x, sourceY: Game.player.minions[0].y,
+                    settled: effect.settledDamage, locked: Game.inputLocked });
+            }
+            if (Game.turnCount === 3) requestAnimationFrame(watch);
         };
-        requestAnimationFrame(capturePrompt);
+        requestAnimationFrame(watch);
         window.addEventListener('pointerdown', event => {
             const button = event.target.closest?.('#btn-reroll, #btn-end-turn');
-            if (button) window.__qaControlInputs.push({ id: button.id, qte: !!Game.qte.active,
+            if (button) window.__qaControlInputs.push({ id: button.id,
                 locked: Game.inputLocked, dart: Game.effects.some(effect => effect.type === 'nature_dart') });
         }, { capture: true, passive: true });
         return ['btn-reroll', 'btn-end-turn'].map(id => {
@@ -196,35 +188,30 @@ test('low-tier wider minion prompt targets its source and blocks extra turn cont
         });
     });
     await tap(page, '#btn-end-turn');
-    await page.waitForFunction(() => window.__qaMinionPrompt !== null);
-    const point = await tapQTE(page, { holdQualifiedFrame: true });
-    const touch = await page.evaluate(() => window.__qaTouches.at(-1));
-    expect(touch).toMatchObject({ id: point.id, wave: point.wave, radius: point.radius });
-    await expect.poll(async () => (await combatState(page)).enemyHp).toBe(74);
-    await expect.poll(async () => (await combatState(page)).effects.includes('nature_dart')).toBe(true);
+    await page.waitForFunction(() => window.__qaLaunches.length > 0);
     const presenting = await combatState(page);
-    expect(presenting.qte.active).toBe(false);
+    expect(presenting.enemyHp).toBe(78);
     expect(presenting.locked).toBe(true);
     await expect(page.locator('#btn-end-turn')).toBeDisabled();
     for (const point of controls) await page.touchscreen.tap(point.x, point.y);
     const blocked = await combatState(page);
     expect(blocked.rerolls).toBe(presenting.rerolls);
     expect(blocked.turn).toBe(presenting.turn);
-    expect(blocked.enemyHp).toBe(74);
+    expect(blocked.enemyHp).toBe(78);
     expect(await page.evaluate(() => window.__qaControlInputs.filter(input => input.id === 'btn-reroll').at(-1)))
-        .toEqual({ id: 'btn-reroll', qte: false, locked: true, dart: true });
-    const prompt = await page.evaluate(() => window.__qaMinionPrompt);
-    expect(prompt.hp).toBe(100);
-    expect(prompt.total).toBe(1);
-    expect(prompt.pattern).toBe('steady');
-    expect(prompt.attackerX).toBe(prompt.sourceX);
-    expect(prompt.attackerY).toBe(prompt.sourceY);
+        .toEqual({ id: 'btn-reroll', locked: true, dart: true });
+    await page.waitForFunction(() => Game.turnCount === 4 && !Game.inputLocked);
+    const shots = await page.evaluate(() => window.__qaLaunches);
+    expect(shots).toHaveLength(1);
+    expect(shots[0]).toMatchObject({ hp: 78, settled: true, locked: true });
+    expect(shots[0].sx).toBe(shots[0].sourceX);
+    expect(shots[0].sy).toBe(shots[0].sourceY);
 });
 
 test('a simulated lifecycle pause holds a lethal dart until a native resume touch', async ({ page }) => {
     await openGame(page, { returning: true });
     await configureEncounter(page, { classId: 'summoner', enemyHp: 1, hp: 100,
-        dice: ['SUM_DEFEND'], autoQTE: true, performance: 'low',
+        dice: ['SUM_DEFEND'], performance: 'low',
         minions: [{ playerSide: true, hp: 10, dmg: 20 }] });
     await tap(page, '#btn-end-turn');
     await expect.poll(async () => (await combatState(page)).effects.includes('nature_dart')).toBe(true);
@@ -241,10 +228,93 @@ test('a simulated lifecycle pause holds a lethal dart until a native resume touc
     expect((await combatState(page)).effects).not.toContain('nature_dart');
 });
 
+test('each class settles its signature before the first frame and unlocks after the last', async ({ page }, testInfo) => {
+    test.setTimeout(90000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openGame(page, { returning: true });
+    const observations = [];
+    for (const classId of ['tactician', 'sentinel', 'arcanist', 'bloodstalker', 'annihilator', 'summoner']) {
+        await configureEncounter(page, { classId, enemyHp: 500, dice: ['SIGNATURE', 'TAC_DEFEND'] });
+        await page.evaluate(() => {
+            window.__signatureTrace = null;
+            const observe = () => {
+                const effect = Game.effects.find(item => item.type === 'signature');
+                const trace = window.__signatureTrace;
+                if (!trace && effect) {
+                    window.__signatureTrace = { classId: effect.classId, duration: effect.duration,
+                        start: effect.startMs, hpAtLaunch: Game.enemy.currentHp, locked: Game.inputLocked };
+                } else if (trace && !Game.inputLocked) {
+                    Object.assign(trace, { elapsed: performance.now() - trace.start,
+                        stillDrawing: !!effect, hpAfter: Game.enemy.currentHp });
+                    return;
+                }
+                requestAnimationFrame(observe);
+            };
+            requestAnimationFrame(observe);
+        });
+        await dragDie(page, 0, 'enemy');
+        await page.waitForFunction(() => window.__signatureTrace?.elapsed > 0);
+        const trace = await page.evaluate(() => window.__signatureTrace);
+        observations.push(trace);
+        expect(trace).toMatchObject({ classId, locked: true, duration: 1500, stillDrawing: false });
+        expect(trace.elapsed).toBeGreaterThanOrEqual(1499);
+        expect(trace.hpAtLaunch).toBeLessThan(500);
+        expect(trace.hpAfter).toBe(trace.hpAtLaunch);
+    }
+    await testInfo.attach('signature-results', { body: JSON.stringify(observations), contentType: 'application/json' });
+});
+
+test('inspect predicts the same HP lost as a single blade and a shielded enemy hit', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await openGame(page, { returning: true });
+    await configureEncounter(page, { dice: ['TAC_ATTACK', 'TAC_DEFEND'] });
+    await page.evaluate(() => {
+        const intent = { type: 'attack', val: 10, effectiveVal: 10, target: Game.player };
+        Game.enemy.nextIntents = [intent];
+        Game.enemy.showIntent = true;
+        Game.player.traits = { ...Game.player.traits, critChance: 0 };
+        Game.player.shield = 5;
+        Game.updateHUD();
+        const seen = new WeakSet();
+        window.__guardEffects = [];
+        const sample = () => {
+            for (const effect of Game.effects) {
+                if (!['attack_blade', 'shield_wall'].includes(effect.type) || seen.has(effect)) continue;
+                seen.add(effect);
+                window.__guardEffects.push({ type: effect.type, locked: Game.inputLocked,
+                    hp: Game.player.currentHp, enemy: Game.enemy.currentHp, shield: Game.player.shield });
+            }
+            if (Game.turnCount === 3) requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+    });
+    await page.getByRole('button', { name: 'Inspect move' }).tap();
+    const dialog = page.getByRole('dialog', { name: 'Enemy intent' });
+    await expect(dialog.getByRole('heading', { name: '1 HP at risk · 5 Shield used' })).toBeVisible();
+    await expect(dialog).toContainText('Deals 6 damage.');
+    await expect(dialog).toHaveCSS('opacity', '1');
+    const path = testInfo.outputPath('defence-forecast-360.png');
+    await page.screenshot({ path });
+    await testInfo.attach('defence-forecast-360', { path, contentType: 'image/png' });
+    await dialog.getByRole('button', { name: 'Close enemy intent' }).tap();
+    await expect(dialog).toBeHidden();
+    await page.waitForFunction(() => Game.inputCooldown <= 0 && !Game.inputLocked);
+    await dragDie(page, 0, 'enemy');
+    await page.waitForFunction(() => window.__guardEffects.length && !Game.inputLocked);
+    const afterAttack = await combatState(page);
+    expect(afterAttack.enemyHp).toBeLessThan(500);
+    await tap(page, '#btn-end-turn');
+    await page.waitForFunction(() => Game.turnCount === 4 && !Game.inputLocked);
+    expect(await page.evaluate(() => window.__guardEffects)).toEqual([
+        { type: 'attack_blade', locked: true, hp: 100, enemy: afterAttack.enemyHp, shield: 5 },
+        { type: 'shield_wall', locked: true, hp: 99, enemy: afterAttack.enemyHp, shield: 0 }
+    ]);
+});
+
 test('native touch cancellation abandons a dragged die instead of playing it', async ({ page, context }) => {
     await openGame(page, { returning: true });
     await configureEncounter(page, { classId: 'tactician', enemyHp: 100, hp: 100,
-        dice: ['TAC_DEFEND'], autoQTE: false, performance: 'high' });
+        dice: ['TAC_DEFEND'], performance: 'high' });
     const dieId = await page.evaluate(() => Game.dicePool[0].id);
     const tile = await page.locator(`.die[data-die-id="${dieId}"]`).boundingBox();
     expect(tile).not.toBeNull();

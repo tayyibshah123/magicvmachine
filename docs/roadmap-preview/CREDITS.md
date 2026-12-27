@@ -7,6 +7,10 @@ Artist credits are included here and should accompany the assets when used.
 
 ## Audio files
 
+The game now uses four of the five preview cues. The timing success cue
+remains here as a sample from the original preview. The playable build
+has no timed combat prompts and omits both versions of that cue.
+
 | Preview | Original | Edit | Duration |
 | --- | --- | --- | --- |
 | `ui-confirm` | `confirmation_003.ogg`, Kenney Interface Sounds | Trim to the opening, add a 20ms fade and lower by 13 dB | 0.11 to 0.12s |
@@ -43,3 +47,12 @@ white RGBA masks, with source brightness converted to alpha so the shapes
 can be tinted without a black background. The files total about 15 KiB.
 Use the existing particle pool, cap decorative bursts at the current
 effects tier and pair all actionable indicators with text. [Kenney Particle Pack](https://kenney.nl/assets/particle-pack) and [Kenney's original archive listing](https://opengameart.org/content/particle-pack-80-sprites).
+
+## Campaign artwork in v1.13.0
+
+The six landscapes in `src/assets/sectors.png` are original images generated
+for the Magic v Machine design preview with OpenAI image generation. The game
+uses the same 1536 by 1024 image for the Prison and five sectors. It selects
+one panel at a time and crops the view to fit the map or battlefield. The
+operator portraits, boss shapes and signature effects are original drawing
+code in `src/effects/facets.js`. These visuals use no third-party art packs.

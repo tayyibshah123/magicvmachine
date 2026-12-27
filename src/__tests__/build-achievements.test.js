@@ -19,7 +19,7 @@ beforeEach(() => {
         game: { runStartedAt: 101, runStats: { synergies: [] }, synergiesTriggered: new Set(),
             firstSynergyAwardedRun: false, _sharedGauntletStarted: false, _firstLaunchSession: false,
             _stagedOnboarding: false, _practiceSession: false, _endlessActive: false,
-            _runRules: null, _pendingWallet: [], autoQTE: true }
+            _runRules: null, _pendingWallet: [] }
     });
     vi.stubGlobal('Game', Game);
 });

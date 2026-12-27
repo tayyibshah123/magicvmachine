@@ -22,7 +22,7 @@ source and www bundle from that passing comprehensive check.
   --classes LIST   Comma-separated IDs, default all six
                    ${roster.join(', ')}
   --until STAGE    opening (first reward), handoff (requested class),
-                   sector-1 (reach Sector 2) or victory (default)
+                   sector-1, sector-3 (reach Sector 4) or victory (default)
   --rematches N    Intentionally lose the opening N times via End Turn,
                    then win. Only for --classes tactician --until opening
   --browser NAME   brave (default) or chrome
@@ -36,7 +36,7 @@ source and www bundle from that passing comprehensive check.
 
 The automated player completes all lessons and earns the Tactician opening
 reward before using the normal menu to switch classes. It tries again after
-defeat using only earned Sparks. It taps timing rings at normal speed.
+defeat using only earned Sparks. It fails on any timing prompt.
 These runs emulate phone input using installed desktop browsers. They do
 not establish phone frame rates or how a new player learns the game.
 
@@ -112,7 +112,7 @@ function options() {
     const brand = values.browser ?? 'brave';
     assert(['brave', 'chrome'].includes(brand), 'Expected --browser brave or chrome');
     const stopAt = values.until ?? 'victory';
-    assert(['opening', 'handoff', 'sector-1', 'victory'].includes(stopAt), 'Unknown --until checkpoint');
+    assert(['opening', 'handoff', 'sector-1', 'sector-3', 'victory'].includes(stopAt), 'Unknown --until checkpoint');
     const rematchProbe = number('rematches', 0, 0, 3);
     assert(
         !rematchProbe || (stopAt === 'opening' && classes.join() === 'tactician'),

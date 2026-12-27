@@ -1,7 +1,6 @@
 // In-page reads observe the current hand and the live canvas only. Every
-// action, including QTEs, uses real touch input on this profile. Don't freeze
-// the timing ring or route input through the game's own combat methods.
-export async function createControls(page, trace, timings) {
+// action uses real touch input. Timing prompts are forbidden.
+export async function createControls(page, trace) {
     const touch = await page.context().newCDPSession(page);
     await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
     const touchPoint = (type, x, y) =>
@@ -68,44 +67,7 @@ export async function createControls(page, trace, timings) {
         await touchPoint('touchEnd');
         return true;
     }
-    async function tapTiming(qte) {
-        try {
-            const handle = await page.waitForFunction(
-                ({ id, waveIdx }) => {
-                    const q = Game.qte;
-                    if (!q?.active || q.id !== id || q.waveIdx !== waveIdx) return { missed: true };
-                    if (
-                        q.phase !== 'active' ||
-                        Game.inputCooldown > 0 ||
-                        q.radius > 39 * (q.qteScale || 1) ||
-                        q.radius < 16 * (q.qteScale || 1)
-                    )
-                        return false;
-                    const r = Game.canvas.getBoundingClientRect();
-                    return {
-                        x: r.x + (q.targetX / 1080) * r.width,
-                        y: r.y + (q.targetY / 1920) * r.height,
-                        radius: q.radius,
-                        pattern: q.pattern
-                    };
-                },
-                qte,
-                { polling: 'raf', timeout: 4000 }
-            );
-            const point = await handle.jsonValue();
-            if (!point.missed && Number.isFinite(point.x) && Number.isFinite(point.y)) {
-                await nativeTap(point.x, point.y);
-                timings.taps++;
-            } else timings.missedWindows++;
-            trace('qte', { id: qte.id, wave: qte.waveIdx, type: qte.type, ...point });
-            await handle.dispose();
-        } catch (error) {
-            if (error.name !== 'TimeoutError') throw error;
-            timings.timedOut++;
-            trace('qte-timeout', { id: qte.id, wave: qte.waveIdx, type: qte.type });
-        }
-    }
-    return { click, drag, inspect: () => inspect(page), short, tapTiming, visible, wait };
+    return { click, drag, inspect: () => inspect(page), short, visible, wait };
 }
 
 const inspect = (page) =>
@@ -137,7 +99,6 @@ const inspect = (page) =>
             stage: g._firstCampaignStage(),
             rewardReceipt: g.pendingReward,
             pace: g.combatPaceMult || 1,
-            wider: !!g.qteWiderWindow,
             rematch: show('#opening-rematch[open] #retry-opening'),
             opening: g._opening,
             openingResult: JSON.parse(localStorage.getItem('mvm_opening_result_v1') || 'null'),
@@ -146,7 +107,6 @@ const inspect = (page) =>
             fastBanners: !!g.fastPhaseBanners,
             reducedMotion: !!g._userReducedMotion,
             rules: g._runRules,
-            qteAuto: g.autoQTE,
             maxAllies: player?.maxMinions || 3,
             turn: g.turnCount,
             hp: player?.currentHp,
@@ -161,17 +121,7 @@ const inspect = (page) =>
             pause: show('#pause-overlay.active'),
             recap: show('.combat-recap.active [data-action="skip"]'),
             consent: show('[data-consent="denied"]'),
-            qte: g.qte?.active
-                ? {
-                      id: g.qte.id,
-                      phase: g.qte.phase,
-                      waveIdx: g.qte.waveIdx,
-                      type: g.qte.type,
-                      radius: g.qte.radius,
-                      cooldown: g.inputCooldown,
-                      ...rel({ x: g.qte.targetX, y: g.qte.targetY })
-                  }
-                : null,
+            unexpectedPrompt: !!g.qte?.active || typeof g.startQTE === 'function',
             damageLocked:
                 g.inputLocked ||
                 g._combatActionDepth > 0 ||
@@ -233,7 +183,7 @@ const inspect = (page) =>
             realityShift: !!player?.hasEffect('reality_shift'),
             constrict: enemy?.hasEffect('constrict')?.duration || 0,
             ricochet: player?.ricochetStacks || 0,
-            qteRerolls: player?.qteRerolls || 0,
+            rerollTokens: player?.rerollTokens || 0,
             widget: document.getElementById('class-ability-widget')?.className,
             heat: Number.parseInt(document.querySelector('.ca-heat-fill')?.style.width || '0', 10),
             incoming: (enemy?.showIntent === false ? [] : enemy?.nextIntents || [])
@@ -267,8 +217,8 @@ const inspect = (page) =>
                 turns: g.runStats.turns,
                 kills: g.runStats.kills,
                 damage: g.runStats.totalDamage,
-                perfect: g.runStats.perfectQTEs,
-                prompts: g.runStats.totalQTEs,
+                criticalHits: g.runStats.criticalHits,
+                fullBlocks: g.runStats.perfectBlocks,
                 rerolls: g.runStats.rerollsUsed,
                 damageTaken: g.runStats.damageTaken
             }
@@ -276,7 +226,7 @@ const inspect = (page) =>
     });
 
 export function auditDefaults(s) {
-    if (s.qteAuto || s.qte?.phase === 'auto' || s.pace !== 1 || s.wider || s.fastBanners || s.reducedMotion)
+    if (s.unexpectedPrompt || s.pace !== 1 || s.fastBanners || s.reducedMotion)
         throw new Error('Unexpected non-default timing or presentation setting ' + JSON.stringify(s));
     if (s.state === 'MAP' && (s.rules?.difficulty !== 'operator' || s.rules?.ascension !== 0 || s.endlessMode))
         throw new Error('Not an Operator campaign ' + JSON.stringify(s));

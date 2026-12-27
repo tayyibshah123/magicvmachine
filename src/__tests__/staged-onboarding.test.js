@@ -26,7 +26,6 @@ beforeEach(() => {
     ClassAbility.endCombat();
     Object.assign(Breakout, { _active: false, _staged: false, _room: null, _advancing: false });
     window.Game = Game;
-    vi.spyOn(Game, 'drawQTE').mockImplementation(() => {});
     vi.spyOn(Game, '_startMenuPulse').mockImplementation(() => {});
     vi.stubGlobal('requestAnimationFrame', fn => setTimeout(fn, 0));
 });
@@ -46,9 +45,8 @@ afterEach(() => {
     teardownCombatFixture();
 });
 
-async function settle(ms, quality = 'fail') {
+async function settle(ms) {
     for (let elapsed = 0; elapsed < ms; elapsed += 50) {
-        if (Game.qte.active) Game.resolveQTE(quality);
         await renderFrames([Math.min(50, ms - elapsed)]);
     }
 }
@@ -57,12 +55,12 @@ function select(index) {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: String(index + 1), bubbles: true }));
 }
 
-async function use(type, quality) {
+async function use(type) {
     const die = Game.dicePool.find(item => item.type === type && !item.used);
     expect(die, 'usable ' + type).toBeTruthy();
     Game.useDie(die, document.createElement('div'), Game._isAttackSlot(type) ? Game.enemy
         : Game._dieSlot(type) === 'minion' ? null : Game.player);
-    await settle(2200, quality);
+    await settle(2200);
     expect(die.used, type + ' consumed').toBe(true);
 }
 
@@ -121,7 +119,6 @@ describe('first-launch combat curriculum', () => {
 
     it('opens with exactly one attack and no timing, reroll selection, or enemy phase', async () => {
         const progress = vi.fn();
-        const timing = vi.spyOn(Game, 'startQTE');
         Breakout.start(Game, { staged: true, onProgress: progress });
         expect(progress).toHaveBeenCalledWith({ v: 1, roomIndex: 0, roomId: 'first-attack' });
         expect(Game.dicePool.map(die => die.type)).toEqual(['TAC_ATTACK']);
@@ -135,12 +132,11 @@ describe('first-launch combat curriculum', () => {
         expect(Game.enemy).toBe(target);
         await use('TAC_ATTACK');
         expect(target.currentHp).toBe(0);
-        expect(timing.mock.results.every(result => result.type === 'return')).toBe(true);
-        expect(Game.qte.active).toBe(false);
+        expect(Game.startQTE).toBeUndefined();
         expect(Breakout.currentRoomIdx()).toBe(1);
     });
 
-    it('teaches real shield absorption and a new hand before introducing timing', async () => {
+    it('teaches real shield absorption and a new hand before combining actions', async () => {
         resume(1, 'shield-and-turn');
         const attack = Game.dicePool.find(die => die.type === 'TAC_ATTACK');
         Game.useDie(attack, document.createElement('div'), Game.enemy);
@@ -153,7 +149,7 @@ describe('first-launch combat curriculum', () => {
         await pending;
         expect(Game.player.currentHp).toBe(30);
         expect(Game.dicePool).not.toBe(oldHand);
-        expect(Game.qte.active).toBe(false);
+        expect(Game.startQTE).toBeUndefined();
         expect(lesson.action).toContain('Use ATTACK');
     });
 
@@ -280,7 +276,7 @@ describe('first-launch combat curriculum', () => {
         expect(Game.dicePool.every(die => Breakout.canUseDie(die))).toBe(true);
     });
 
-    it('cancels a live timing action and clears its coach before restoring another flow', async () => {
+    it('cancels an in-flight attack after settlement and clears its coach before restoring another flow', async () => {
         resume(2, 'optional-timing');
         const before = Breakout._beatIdx;
         document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
@@ -292,12 +288,12 @@ describe('first-launch combat curriculum', () => {
         oldContinue();
         expect(Breakout._beatIdx).toBe(1);
         Game.useDie(Game.dicePool[0], document.createElement('div'), Game.enemy);
-        expect(Game.qte.active).toBe(true);
+        expect(Game.inputLocked).toBe(true);
         const target = Game.enemy;
         Breakout.cancelStaged();
         await settle(4000);
-        expect(target.currentHp).toBe(16);
-        expect(Game.qte.active).toBe(false);
+        expect(target.currentHp).toBe(5);
+        expect(Game.startQTE).toBeUndefined();
         expect(Game._stagedOnboarding).toBe(false);
         expect(Game._clearFirstLaunchLesson).toHaveBeenCalledTimes(1);
         expect(Breakout.isActive()).toBe(false);
@@ -320,7 +316,7 @@ describe('first-launch combat curriculum', () => {
         expect(die.used).toBe(false);
         expect(Game.player.currentHp).toBe(hp);
         expect(Game.player.mana).toBe(mana);
-        expect(Game.qte.active).toBe(false);
+        expect(Game.startQTE).toBeUndefined();
         delete Game._firstLaunchWrongDrop;
     });
 
@@ -339,27 +335,28 @@ describe('first-launch combat curriculum', () => {
         expect(lesson.action).toContain('Drag MINION');
     });
 
-    it.each(['fail', 'good', 'perfect'])('completes every real lesson with %s timing and no synthetic kills', async quality => {
+    it.each([1, 1.5, 2])('completes every real lesson at %sx pace without prompts or synthetic kills', async pace => {
+        Game.combatPaceMult = pace;
         const progress = [];
         const complete = vi.fn();
         const render = Game._renderFirstLaunchLesson;
         Breakout.start(Game, { staged: true, onProgress: value => progress.push(value), onComplete: complete });
         for (let step = 0; step < 80 && Breakout.isActive(); step++) {
             const beat = Breakout._room.sequence[Breakout._beatIdx];
-            if (beat.wait === 'tap') { await settle(lesson.continueDelay, quality); lesson.onContinue(); }
-            else if (beat.wait === 'die_selected:attack') { select(0); await settle(50, quality); }
-            else if (beat.wait === 'reroll') { Game.rerollDice(); await settle(600, quality); }
+            if (beat.wait === 'tap') { await settle(lesson.continueDelay); lesson.onContinue(); }
+            else if (beat.wait === 'die_selected:attack') { select(0); await settle(50); }
+            else if (beat.wait === 'reroll') { Game.rerollDice(); await settle(600); }
             else if (beat.wait === 'enemy_turn') {
                 const pending = Game.endTurn();
-                await settle(10000, quality);
+                await settle(10000);
                 await pending;
             } else {
                 const required = beat.wait.startsWith('die_used:') ? beat.wait.slice('die_used:'.length) : null;
                 const die = Game.dicePool.find(item => !item.used && (!required || Game._dieSlot(item.type) === required));
-                if (die) await use(die.type, quality);
+                if (die) await use(die.type);
                 else {
                     const pending = Game.endTurn();
-                    await settle(10000, quality);
+                    await settle(10000);
                     await pending;
                 }
             }
@@ -371,7 +368,7 @@ describe('first-launch combat curriculum', () => {
         expect(Game._stagedOnboarding).toBe(false);
         expect(Game._breakoutForcedDice).toBeNull();
         expect(Game._clearFirstLaunchLesson).toHaveBeenCalledTimes(1);
-        expect(render.mock.calls.some(([value]) => value.story.includes('timing missed'))).toBe(quality === 'fail');
+        expect(render.mock.calls.some(([value]) => value.story.includes('timing missed'))).toBe(false);
         expect(Game.player.hasRelic('cellkey_shard')).toBeFalsy();
     }, 20000);
 });

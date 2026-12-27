@@ -21,7 +21,9 @@ const SCREEN_HINTS = new Map([
     ['first_event', STATE.EVENT], ['first_sanctuary_spend', STATE.META], ['first_death', STATE.GAMEOVER]
 ]);
 const COMBAT_HINTS = new Set([
-    'first_qte', 'first_chain', 'first_crit', 'first_shield', 'first_shield_break', 'first_shield_decay',
+    // Rest and shop already describe their healing. Only teach HEAL in
+    // response to healing in battle, never on the next map or encounter.
+    'first_heal', 'first_crit', 'first_shield', 'first_shield_break', 'first_shield_decay',
     'first_mana_spent', 'first_reroll', 'combo_double', 'first_momentum', 'first_minion',
     'first_blood_pool', 'first_overheat_red', 'first_overheat_yellow', 'first_shield_wall',
     'first_grove_bloom', 'first_arcanist_glyph', 'first_nullified_die', 'low_refresh'
@@ -44,12 +46,11 @@ const HINTS = {
     first_boss:       { title: "BOSS AHEAD",  body: "Check their intents. Prepare shields." },
     first_death:      { title: "DEFEAT",      body: "Fragments reset. Sparks and permanent upgrades stay banked." },
     first_ascension:  { title: "ASCENSION",   body: "Harder runs. Better rewards." },
-    first_qte:        { title: "CRITICAL",    body: "Tap anywhere as the ring reaches the inner timing band." },
     first_synergy:    { title: "SYNERGY",     body: "Combining modules unlocks bonuses." },
     combo_double:     { title: "COMBO",       body: "Two of a kind grants a bonus." },
     first_heal:       { title: "HEAL",        body: "Restores HP up to your maximum." },
     first_shield_break:{ title: "SHIELD DOWN",body: "Barrier collapsed. Raw damage next." },
-    first_crit:       { title: "CRITICAL",    body: "Perfect attack timing adds 60% damage." },
+    first_crit:       { title: "CRITICAL",    body: "A critical hit deals extra damage automatically." },
     // Sector signature rules — fires once per install on first entry to each
     // affected sector so the player isn't surprised by a silent mechanic.
     sector_rule_2:    { title: "FROST FIELD",      body: "Cryo hostiles carry +6 Shield." },
@@ -86,8 +87,7 @@ const HINTS = {
     first_sparks:           { title: "✦ SPARKS",         body: "Permanent currency. Spend in Sanctuary." },
     first_sanctuary_spend:  { title: "SANCTUARY",        body: "Tap a node to install. Costs Sparks." },
     // Combat depth onboarding — fires once for each new mechanic.
-    first_chain:            { title: "CHAIN HIT",        body: "Each wave matters. Worst tap caps the chain." },
-    first_momentum:         { title: "MOMENTUM",         body: "Combos and parries fill it. Apex gives your next attack x1.5." },
+    first_momentum:         { title: "MOMENTUM",         body: "Combos and full blocks fill it. Apex gives your next attack x1.5." },
     // Module Fusions (Hades-style Duos). Fires on the FIRST reward
     // screen that surfaces a fusion offer — owning both source
     // modules unlocks a prismatic-bordered combined relic. Audit

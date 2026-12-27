@@ -15,21 +15,16 @@ import { renderFor } from './helpers/combat-renderer.js';
 
 beforeEach(() => {
     setupCombatFixture({ maxHp: 100, profiles: ['cosmetics', 'ui', 'class-events', 'renderer'] });
-    vi.spyOn(Game, 'drawQTE').mockImplementation(() => {});
-    vi.spyOn(Game, '_qteWindupAudio').mockImplementation(() => {});
 });
 afterEach(teardownCombatFixture);
 
 describe('meaningful integer minion boosts', () => {
     it.each([
-        [1, 1, 1], [1, 1.1, 2], [1, 1.3, 2],
-        [2, 1, 2], [2, 1.1, 3], [2, 1.3, 3],
-        [3, 1, 3], [3, 1.1, 4], [3, 1.3, 4], [90, 1.1, 99]
-    ])('base %i and timing %s settle %i before the full dart', async (base, multiplier, expected) => {
+        [1, 2], [2, 3], [3, 4], [9, 10], [10, 11], [11, 13], [20, 22], [90, 99]
+    ])('base %i settles %i before the full dart', async (base, expected) => {
         const spirit = new Minion(260, 1080, 1, true);
         spirit.dmg = base;
         Game.player.minions = [spirit];
-        vi.spyOn(Game, 'startQTE').mockResolvedValue(multiplier);
         const damage = vi.spyOn(Game.enemy, 'takeDamage');
         const strike = Game._resolvePlayerMinionStrike(spirit, Game.enemy);
         await vi.advanceTimersByTimeAsync(0);
@@ -43,14 +38,12 @@ describe('meaningful integer minion boosts', () => {
         expect(Game.inputLocked).toBe(false);
     });
 
-    it('does not ask a disabled zero-damage ally for an empty boost', async () => {
+    it('does not launch a disabled zero-damage ally attack', async () => {
         const spirit = new Minion(260, 1080, 1, true);
         spirit.dmg = 0;
         Game.player.minions = [spirit];
-        const prompt = vi.spyOn(Game, 'startQTE');
         const visual = vi.spyOn(Game, 'triggerVFX');
         await Game._resolvePlayerMinionStrike(spirit, Game.enemy);
-        expect(prompt).not.toHaveBeenCalled();
         expect(visual).not.toHaveBeenCalled();
         expect(Game.enemy.currentHp).toBe(100);
     });
@@ -75,14 +68,12 @@ describe('meaningful integer minion boosts', () => {
 });
 
 describe('passive enemy minion resolution', () => {
-    it.each(['pacifist', 'zero damage'])('does not prompt or shoot for %s', async kind => {
+    it.each(['pacifist', 'zero damage'])('does not shoot for %s', async kind => {
         const minion = new Minion(260, 550, 1, false);
         minion._pacifist = kind === 'pacifist';
         minion.dmg = kind === 'pacifist' ? 8 : 0;
-        const prompt = vi.spyOn(Game, 'startQTE');
         const visual = vi.spyOn(Game, 'triggerVFX');
         await Game._resolveEnemyMinionStrike(minion, Game.player);
-        expect(prompt).not.toHaveBeenCalled();
         expect(visual).not.toHaveBeenCalled();
         expect(Game.player.currentHp).toBe(100);
     });
@@ -95,8 +86,7 @@ describe('passive enemy minion resolution', () => {
         const heart = boss.minions.find(minion => minion._tessRole === 'heart');
         expect(boss.minions).toHaveLength(4);
         expect(Game.describeIntent({ type: 'attack', val: 100 }, boss)).toContain('Destroy the fragments to expose the boss and break its Shield.');
-        expect({ max: boss.maxHp, hp: boss.currentHp, owner: !!Game._turnStartOwner, depth: Game._combatActionDepth,
-            qte: Game.qte.active }).toEqual({ max: 1000, hp: 900, owner: false, depth: 0, qte: false });
+        expect({ max: boss.maxHp, hp: boss.currentHp, owner: !!Game._turnStartOwner, depth: Game._combatActionDepth }).toEqual({ max: 1000, hp: 900, owner: false, depth: 0 });
         await Game.startTurn();
         expect(boss.minionRoster.living().map(minion => [minion._tessRole, minion.currentHp, minion.maxHp]))
             .toEqual([['heart', 56, 60], ['aegis', 30, 40], ['hex', 25, 35], ['mender', 40, 50]]);
@@ -104,12 +94,10 @@ describe('passive enemy minion resolution', () => {
         expect(boss.shield).toBeGreaterThanOrEqual(20);
         boss.nextIntents = [];
         Game._combatStartedAt = 0;
-        const prompt = vi.spyOn(Game, 'startQTE');
         const visual = vi.spyOn(Game, 'triggerVFX');
         const attack = vi.spyOn(heart, 'playAnim');
         await Game.endTurn();
         await vi.advanceTimersByTimeAsync(0);
-        expect(prompt).not.toHaveBeenCalled();
         expect(visual.mock.calls.some(([type]) => type === 'micro_laser')).toBe(false);
         expect(attack).not.toHaveBeenCalled();
         expect(Game.player.currentHp).toBe(100);
@@ -144,10 +132,10 @@ function addBossStatus() {
 
 describe('attack previews and lethal attribution', () => {
     it.each([
-        [false, 0, 3, 7],
+        [false, 0, 3, 8],
         [false, 1, 3, 6],
-        [true, 1, 3, 10],
-        [true, 1, 7, 16]
+        [true, 1, 3, 11],
+        [true, 1, 7, 18]
     ])('uses remaining Mana for Arcanist previews (upgrade %s, prior dice %i, Mana %i)', async (upgraded, prior, mana, power) => {
         const player = createCombatPlayer('arcanist');
         player.relics = [{ id: 'c_paradox' }];
@@ -159,14 +147,11 @@ describe('attack previews and lethal attribution', () => {
         const die = { type: 'ARC_ATTACK', id: 0, used: false };
         Game.dicePool = [die];
         const desc = Game._dieCombatDescription(die, DICE_TYPES.ARC_ATTACK, upgraded ? DICE_UPGRADES.ARC_ATTACK : null, Game.enemy);
-        expect(desc).toContain(upgraded ? '6 base DMG + 2 per Mana' : '4 base DMG + 1 per Mana');
-        expect(desc).toContain(`POWER BEFORE TIMING: ${power}`);
+        expect(desc).toContain(upgraded ? '6 base damage + 2 per Mana' : '4 base damage + 1 per Mana');
+        expect(desc).toContain(`POWER · ${power}`);
         expect(desc.includes('per Mana left after cost')).toBe(prior > 0);
         expect(player.mana).toBe(mana);
-        let finish;
-        vi.spyOn(Game, 'startQTE').mockImplementation((kind, x, y, callback) => { finish = callback; });
-        Game.useDie(die, document.createElement('div'), Game.enemy);
-        const action = finish(1);
+        const action = Game.useDie(die, document.createElement('div'), Game.enemy);
         await vi.advanceTimersByTimeAsync(0);
         expect(player.mana).toBe(mana - prior);
         expect(Game.enemy.currentHp).toBe(100 - power);
@@ -175,22 +160,22 @@ describe('attack previews and lethal attribution', () => {
     });
 
     it.each([
-        ['sentinel', 'SEN_ATTACK', '3 base DMG + 30% of current Shield', 6],
-        ['summoner', 'SUM_ATTACK', '4 base DMG + 2 per alive minion', 8]
+        ['sentinel', 'SEN_ATTACK', '3 base damage + 30% of current Shield', 6],
+        ['summoner', 'SUM_ATTACK', '4 base damage + 2 per alive minion', 9]
     ])('keeps %s base and scaled power separate', (classId, type, formula, power) => {
         const player = createCombatPlayer(classId);
         player.shield = 10;
         Game._momentumApexArmed = false;
         const desc = Game._dieCombatDescription({ type }, DICE_TYPES[type], null, Game.enemy);
         expect(desc).toContain(formula);
-        expect(desc).toContain(`POWER BEFORE TIMING: ${power}`);
+        expect(desc).toContain(`POWER · ${power}`);
     });
 
     it.each([
         [false, false, 0],
         [true, false, 4],
-        [false, true, 9],
-        [true, true, 24]
+        [false, true, 11],
+        [true, true, 28]
     ])('previews a shielded Attack without a false one-hit total (Double Strike %s, Relentless %s)', async (double, triple, damage) => {
         Game.player.relics = triple ? [{ id: 'relentless' }] : [];
         Game.invalidateStackCache();
@@ -202,15 +187,12 @@ describe('attack previews and lethal attribution', () => {
         const die = { type: 'TAC_ATTACK', id: 0, used: false };
         Game.dicePool = [die];
         const desc = Game._dieCombatDescription(die, DICE_TYPES.TAC_ATTACK, null, Game.enemy);
-        expect(desc).toContain('POWER BEFORE TIMING: 5');
-        expect(desc.includes('5 per hit · up to 2 hits')).toBe(double);
+        expect(desc).toContain('POWER · ' + (triple ? 17 : 5));
+        expect(desc.includes('per hit · up to 2 hits')).toBe(double);
         expect(desc.includes('Your next Attack deals triple damage.')).toBe(triple);
         expect(desc.includes('HP damage after')).toBe(!double && !triple);
         expect(Game.comboDoubleStrike).toBe(double);
-        let finish;
-        vi.spyOn(Game, 'startQTE').mockImplementation((kind, x, y, callback) => { finish = callback; });
-        Game.useDie(die, document.createElement('div'), Game.enemy);
-        const action = finish(1);
+        const action = Game.useDie(die, document.createElement('div'), Game.enemy);
         await vi.advanceTimersByTimeAsync(0);
         expect(Game.enemy.currentHp).toBe(100 - damage);
         await renderFor(4000);
@@ -229,7 +211,7 @@ describe('attack previews and lethal attribution', () => {
             expect(attack).toContain('Target has 6 Shield.');
             expect(attack).not.toContain('HP damage after');
             if (mode === 'glitch') expect(attack).toContain('Glitch Blade rolls a random');
-            expect(describeDie('METEOR')).toContain('44 HP damage after 6 shield');
+            expect(describeDie('METEOR')).toContain('51 HP damage after 6 Shield');
         } finally {
             Game._customCritVariance = original;
         }
@@ -255,11 +237,6 @@ describe('attack previews and lethal attribution', () => {
         const attacks = [0, 1, 2].map(id => ({ type: 'TAC_ATTACK', id, used: false }));
         Game.dicePool = [...attacks, { type: 'TAC_ATTACK', id: 3, sealed: true }, { type: 'TAC_DEFEND', id: 4 }];
         Game.renderDiceUI();
-        let finish;
-        vi.spyOn(Game, 'startQTE').mockImplementation((kind, x, y, callback) => {
-            finish = callback;
-            return Promise.resolve();
-        });
         for (const [index, die] of attacks.entries()) {
             const element = document.querySelector(`[data-die-id="${die.id}"]`);
             expect(element.classList.contains('die-relentless')).toBe(tripleRounds[index]);
@@ -267,11 +244,10 @@ describe('attack previews and lethal attribution', () => {
             expect(tooltip.includes('Your next Attack deals triple damage.')).toBe(tripleRounds[index]);
             expect(document.querySelector('.die-relentless.die-sealed, .die-relentless.used, .die-relentless[data-slot="defend"]')).toBeNull();
             const hp = Game.enemy.currentHp;
-            Game.useDie(die, element, Game.enemy);
-            const action = finish(1);
+            const action = Game.useDie(die, element, Game.enemy);
             await vi.advanceTimersByTimeAsync(0);
-            const power = Number(tooltip.match(/POWER BEFORE TIMING: (\d+)/)[1]);
-            expect(hp - Game.enemy.currentHp).toBe(power * (tripleRounds[index] ? 3 : 1));
+            const power = Number(tooltip.match(/POWER · (\d+)/)[1]);
+            expect(hp - Game.enemy.currentHp).toBe(power);
             await renderFor(1500);
             await action;
         }
@@ -279,7 +255,7 @@ describe('attack previews and lethal attribution', () => {
     });
 
     it.each([
-        ['METEOR', false, 50, 50], ['EARTHQUAKE', true, 12, 12], ['METEOR', true, 30, 90]
+        ['METEOR', false, 57, 57], ['EARTHQUAKE', true, 13, 13], ['METEOR', true, 34, 102]
     ])('matches the settled power of %s (upgrade %s)', async (type, upgraded, power, total) => {
         Game.enemy.currentHp = Game.enemy.maxHp = 150;
         Game.player.mana = 10;
@@ -287,18 +263,9 @@ describe('attack previews and lethal attribution', () => {
         const die = { type, id: 0, used: false };
         Game.dicePool = [die];
         const desc = Game._dieCombatDescription(die, DICE_TYPES[type], upgraded ? DICE_UPGRADES[type] : null, Game.enemy);
-        expect(desc).toContain(`POWER BEFORE TIMING: ${power}`);
-        if (total > power) expect(desc).toContain('30 per hit · up to 3 hits');
-        let finish;
-        vi.spyOn(Game, 'startQTE').mockImplementation((kind, x, y, callback, opts) => {
-            finish = () => {
-                for (let wave = 0; wave < (opts.waves || 0); wave++) opts.onWave('base', wave, 1);
-                return callback(1);
-            };
-            return Promise.resolve();
-        });
-        Game.useDie(die, document.createElement('div'), Game.enemy);
-        const action = finish();
+        expect(desc).toContain(`POWER · ${power}`);
+        if (total > power) expect(desc).toContain('34 per hit · up to 3 hits');
+        const action = Game.useDie(die, document.createElement('div'), Game.enemy);
         await vi.advanceTimersByTimeAsync(0);
         expect(Game.enemy.currentHp).toBe(150 - total);
         await renderFor(4000);
@@ -306,9 +273,9 @@ describe('attack previews and lethal attribution', () => {
     });
 
     it.each([
-        ['EARTHQUAKE', 0, ['c_blood_pact'], 36],
-        ['TAC_ATTACK', 2, ['c_pyre', 'c_quantum_core', 'c_blood_pact'], 46],
-        ['TAC_ATTACK', 0, ['dawn_protocol', 'c_pyre'], 41]
+        ['EARTHQUAKE', 0, ['c_blood_pact'], 40],
+        ['TAC_ATTACK', 2, ['c_pyre', 'c_quantum_core', 'c_blood_pact'], 52],
+        ['TAC_ATTACK', 0, ['dawn_protocol', 'c_pyre'], 47]
     ])('previews a charged %s with %i prior attacks without spending its bonuses', async (type, prior, ids, expected) => {
         Game.player.relics = ids.map(id => ({ id }));
         Game.invalidateStackCache();
@@ -322,13 +289,10 @@ describe('attack previews and lethal attribution', () => {
         const die = { type, id: 0, used: false };
         Game.dicePool = [die];
         const preview = () => Game._dieCombatDescription(die, DICE_TYPES[type], DICE_UPGRADES[type], Game.enemy);
-        expect(preview()).toContain(`POWER BEFORE TIMING: ${expected}`);
-        expect(preview()).toContain(`POWER BEFORE TIMING: ${expected}`);
+        expect(preview()).toContain(`POWER · ${expected}`);
+        expect(preview()).toContain(`POWER · ${expected}`);
         expect([Game.attacksThisTurn, Game.player.nextAttackMult, Game.firstAttackDealt]).toEqual([prior, 2, false]);
-        let finish;
-        vi.spyOn(Game, 'startQTE').mockImplementation((kind, x, y, callback) => { finish = callback; });
-        Game.useDie(die, document.createElement('div'), Game.enemy);
-        const action = finish(1);
+        const action = Game.useDie(die, document.createElement('div'), Game.enemy);
         await vi.advanceTimersByTimeAsync(0);
         expect(Game.enemy.currentHp).toBe(500 - expected);
         expect(Game.player.nextAttackMult).toBe(1);
@@ -382,8 +346,7 @@ describe('Tesseract shield and exposure cadence', () => {
         const resolveTurn = Game.endTurn();
         await vi.advanceTimersByTimeAsync(0);
         expect(status.textContent).toContain('Reality Shift');
-        expect(Game.qte.active).toBe(true);
-        await Game.resolveQTE('perfect');
+        expect(Game.inputLocked).toBe(true);
         await renderFor(2300);
         await resolveTurn;
         await vi.advanceTimersByTimeAsync(0);
@@ -492,7 +455,7 @@ describe('Tesseract shield and exposure cadence', () => {
         await Game.endTurn();
         await vi.advanceTimersByTimeAsync(0);
         expect(strike).toHaveBeenCalledTimes(1);
-        expect(strike).toHaveBeenCalledWith(ally, mender);
+        expect(strike).toHaveBeenCalledWith(ally, mender, expect.any(Array));
 
         for (const fragment of boss.minionRoster.living()) fragment.takeDamage(999, Game.player);
         Game.player.addEffect('reality_shift', 1, 1, '', 'Reality Shift');
@@ -516,7 +479,6 @@ describe('matched Compiler support cycles', () => {
             expect(boss.shield).toBe(20);
             expect(status.firstChild.textContent).toBe('Bolster in 2 · Recompile in 2');
             expect(status.lastElementChild.textContent).toBe('Target the Mechs');
-            vi.spyOn(Game, 'startQTE').mockResolvedValue(1);
             vi.spyOn(boss, '_pickBossMove').mockReturnValue('shield');
             boss.decideTurn();
             const enemyTurn = Game.endTurn();
@@ -614,32 +576,25 @@ describe('Hive round cadence', () => {
 });
 
 describe('resolved tutorial defence outcomes', () => {
-    it.each([['fail', 'miss', 8], ['good', 'good', 4], ['perfect', 'perfect', 4], ['auto', 'good', 4]])(
-        'reports %s only after the enemy action settles', async (quality, outcome, damageTaken) => {
+    it.each([[0, 4], [5, 0]])(
+        'applies the fixed tutorial threat against %i shield before notifying the lesson', async (shield, damageTaken) => {
             Game.currentState = STATE.BREAKOUT;
+            Game.player.shield = shield;
             Game.runStats = { damageTaken: 0 };
             Game._breakoutScript = null;
-            Game.enemy.nextIntents = [{ type: 'attack', val: 8, effectiveVal: 8, target: Game.player }];
-            Game.autoQTE = quality === 'auto';
+            Game.enemy.nextIntents = [{ type: 'attack', val: 4, effectiveVal: 4, target: Game.player }];
             vi.spyOn(Breakout, 'isActive').mockReturnValue(true);
             const notify = vi.spyOn(Breakout, 'notify').mockImplementation(() => {});
             vi.spyOn(Game, 'rollDice').mockImplementation(() => {});
             vi.spyOn(Game, 'sleep').mockResolvedValue();
             const turn = Game.endTurn();
             await vi.advanceTimersByTimeAsync(0);
-            if (quality !== 'auto') {
-                expect(Game.qte.active).toBe(true);
-                Game.resolveQTE(quality);
-                await vi.advanceTimersByTimeAsync(0);
-            }
+            expect(Game.player.currentHp).toBe(100 - damageTaken);
             expect(notify).not.toHaveBeenCalled();
             await renderFor(2300);
             await turn;
             await vi.advanceTimersByTimeAsync(0);
-            expect(notify).toHaveBeenCalledWith('enemy_turn', expect.objectContaining({
-                defenceOutcome: outcome, damageTaken,
-                defences: [{ quality: quality === 'auto' ? 'good' : quality, shortTiming: false }]
-            }));
+            expect(notify).toHaveBeenCalledWith('enemy_turn');
             expect(notify).toHaveBeenCalledTimes(1);
         }
     );

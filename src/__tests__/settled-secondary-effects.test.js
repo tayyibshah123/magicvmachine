@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { installCanvasContext, setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
+import { createCombatPlayer, installCanvasContext, setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { renderFor } from './helpers/combat-renderer.js';
 import { Game } from '../game.js';
 import { Enemy } from '../entities/enemy.js';
@@ -30,6 +30,71 @@ describe('Bomb Bot settled damage', () => {
         installCanvasContext();
         await renderFor(1200, 30);
     }
+
+    it.each(['drone', 'direct attack'])('finishes a %s and the Bomb Bot counter before rolling the next hand', async source => {
+        installCanvasContext();
+        vi.spyOn(Math, 'random').mockReturnValue(0.75);
+        const player = createCombatPlayer('annihilator');
+        const bot = new Minion(320, 800, 1, true);
+        bot.upgrade();
+        expect(bot.charges).toBe(2);
+        player.minions = [bot];
+        const drone = new Minion(320, 580, 1, false);
+        drone.dmg = 8;
+        drone.currentHp = drone.maxHp = 40;
+        Game.enemy.minions = source === 'drone' ? [drone] : [];
+        Game.enemy.nextIntents = source === 'drone' ? [] : [{ type: 'attack', target: bot, val: 10 }];
+        const launches = [];
+        const realVfx = Game.triggerVFX.bind(Game);
+        vi.spyOn(Game, 'triggerVFX').mockImplementation((type, ...args) => {
+            launches.push([type, Game.enemy.currentHp]);
+            return realVfx(type, ...args);
+        });
+        const turn = Game.endTurn();
+        await renderFor(2000, 60);
+        const strike = source === 'drone' ? 'micro_laser' : 'glitch_spike';
+        // The bot fires once normally. Losing the remaining charge on
+        // defence settles its lethal-hit bonus before the strike appears.
+        expect(launches.slice(0, 2)).toEqual([['bomb_missile', 30], [strike, 15]]);
+        expect(Game.rollDice).not.toHaveBeenCalled();
+        expect(Game.inputLocked).toBe(true);
+        await renderFor(3000, 60);
+        await turn;
+        expect(launches).toEqual([['bomb_missile', 30], [strike, 15], ['bomb_missile', 15]]);
+        expect(Game.enemy.currentHp).toBe(15);
+        expect(player.minions).toHaveLength(0);
+        expect(Game._combatActionDepth).toBe(0);
+        expect(Game.inputLocked).toBe(false);
+        expect(Game.rollDice).toHaveBeenCalledOnce();
+        expect(Game.turnCount).toBe(3);
+    });
+
+    it('settles a lethal counter immediately but waits for the laser and missile through a pause', async () => {
+        installCanvasContext();
+        const player = createCombatPlayer('annihilator');
+        const bot = new Minion(320, 800, 1, true);
+        const drone = new Minion(320, 580, 1, false);
+        player.minions = [bot];
+        Game.enemy.currentHp = 8;
+        Game.enemy.minions = [drone];
+        const action = Game._resolveEnemyMinionStrike(drone, bot);
+        expect([bot.currentHp, Game.enemy.currentHp, drone.currentHp]).toEqual([0, 0, 0]);
+        await renderFor(100, 60);
+        expect(Game.effects.map(effect => effect.type)).toContain('micro_laser');
+        expect(Game.effects.some(effect => effect.type === 'bomb_missile')).toBe(false);
+        Game.paused = true;
+        await renderFor(3000, 60);
+        expect(Game.inputLocked).toBe(true);
+        expect(Game.winCombat).not.toHaveBeenCalled();
+        Game.paused = false;
+        await renderFor(300, 60);
+        expect(Game.effects.map(effect => effect.type)).toContain('bomb_missile');
+        expect(Game.winCombat).not.toHaveBeenCalled();
+        await renderFor(1400, 60);
+        expect(await action).toBe(false);
+        expect(Game.winCombat).toHaveBeenCalledOnce();
+        expect(Game.rollDice).not.toHaveBeenCalled();
+    });
 
     it('damages the enemy and its minions immediately, then presents a missile without a damage callback', async () => {
         const minion = new Minion(0, 0, 1, false, 1);

@@ -38,8 +38,6 @@ beforeEach(() => {
     ClassAbility.init(Game);
     ClassAbility.startCombat();
     vi.spyOn(Math, 'random').mockReturnValue(0.75);
-    vi.spyOn(Game, 'drawQTE').mockImplementation(() => {});
-    vi.spyOn(Game, '_qteWindupAudio').mockImplementation(() => {});
     vi.spyOn(AudioMgr, 'startSectorAmbient').mockImplementation(() => {});
     vi.spyOn(AudioMgr, 'setSectorMusic').mockImplementation(() => {});
     vi.spyOn(ClassBriefing, 'show').mockResolvedValue();
@@ -64,7 +62,6 @@ async function play(type, target = Game.enemy, upgraded = false) {
     if (upgraded) Game.player.diceUpgrades.push(type);
     Game.useDie(d, document.createElement('div'), target);
     expect(d.used, 'die should be consumed').toBe(true);
-    if (Game.qte.active) Game.resolveQTE('fail');
     // Sentinel's signature includes a 54-frame Shield. At 15 fps it lasts 3.6s.
     await renderFor(4200, 15);
     expect(Game._combatActionDepth, 'no action pending').toBe(0);
@@ -103,7 +100,7 @@ it('keeps Overclock damage and Unstable Core odds fixed when only the Mana bonus
 });
 
 it.each(['METEOR','EARTHQUAKE','CONSTRICT','VOODOO','OVERCHARGE','RECKLESS_CHARGE'])(
-    'an upgraded %s can fail once before timing without losing the turn or consuming a held attack', type => {
+    'an upgraded %s can fail once before settlement without losing the turn or consuming a held attack', type => {
         const p = load('tactician', 'c_unstable_core', 'voodoo_doll', 'overcharge_chip', 'reckless_drive');
         p.mana = 10;
         p.nextAttackMult = 2;
@@ -115,7 +112,7 @@ it.each(['METEOR','EARTHQUAKE','CONSTRICT','VOODOO','OVERCHARGE','RECKLESS_CHARG
         Game.dicePool = [skill, other];
         const preview = Game._dieCombatDescription(skill, DICE_TYPES[type], DICE_UPGRADES[type], target);
         expect(preview).toContain('25% chance to fail');
-        const qte = vi.spyOn(Game, 'startQTE');
+        const resolve = vi.spyOn(Game, '_runCombatAction');
         Math.random.mockReturnValue(0.249);
         const cast = () => Game.useDie(skill, document.createElement('div'), target);
         cast();
@@ -127,10 +124,10 @@ it.each(['METEOR','EARTHQUAKE','CONSTRICT','VOODOO','OVERCHARGE','RECKLESS_CHARG
         expect(Game.enemy.effects).toHaveLength(0);
         expect(Game.currentState).toBe(STATE.COMBAT);
         expect(Game.inputLocked).toBe(false);
-        expect(qte).not.toHaveBeenCalled();
+        expect(resolve).not.toHaveBeenCalled();
         Game.useDie(other, document.createElement('div'), Game.enemy);
         expect(other.used).toBe(true);
-        expect(qte).toHaveBeenCalledOnce();
+        expect(resolve).toHaveBeenCalledOnce();
     });
 
 it('consumes a free Echo Chamber cast on a failed skill without charging Mana', () => {
@@ -140,7 +137,7 @@ it('consumes a free Echo Chamber cast on a failed skill without charging Mana', 
     const skill = die('METEOR');
     Game.dicePool = [skill];
     Game.useDie(skill, document.createElement('div'), Game.enemy);
-    expect([skill.used, p.mana, Game._echoChamberUsedThisCombat, Game.qte.active]).toEqual([true, 0, true, false]);
+    expect([skill.used, p.mana, Game._echoChamberUsedThisCombat, Game.inputLocked]).toEqual([true, 0, true, false]);
 });
 
 it.each([
@@ -313,13 +310,60 @@ it('Summoner Minion Core and Nano Forge respect 4 ally cap at combat start', asy
     expect(p.minions.reduce((sum, ally) => sum + ally.shield, 0)).toBe(10);
 });
 
+it('Annihilator consumes the bank once and earns a reroll with its first damaging die each turn', async () => {
+    const p = load('annihilator', 'celestial_sync', 'celestial_sync');
+    Game._bankedRerollTokens = 2;
+    await Game.startCombat('combat');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(Game.inputLocked).toBe(false);
+    Game.enemy.currentHp = Game.enemy.maxHp = 500;
+    p.currentHp = 50;
+    p.mana = 10;
+    expect([p.rerollTokens, Game._bankedRerollTokens]).toEqual([3, 0]);
+    await play('ANH_DEFEND', p);
+    expect([p.rerollTokens, p.currentHp]).toEqual([3, 50]);
+    await play('METEOR', Game.enemy, true);
+    expect([p.rerollTokens, p.currentHp]).toEqual([4, 56]);
+    await play('ANH_ATTACK');
+    expect([p.rerollTokens, p.currentHp]).toEqual([4, 56]);
+    await Game.startTurn();
+    await play('ANH_ATTACK');
+    expect([p.rerollTokens, p.currentHp]).toEqual([5, 62]);
+});
+
+it('does not spend the first-damage reward on a failed skill or give it twice to a double strike', async () => {
+    const player = load('annihilator', 'c_unstable_core', 'celestial_sync');
+    player.currentHp = 50;
+    player.mana = 10;
+    player.rerollTokens = 0;
+    Math.random.mockReturnValue(0.2);
+    await play('METEOR', Game.enemy, true);
+    expect([player.rerollTokens, player.currentHp]).toEqual([0, 50]);
+    Game.comboDoubleStrike = true;
+    await play('ANH_ATTACK');
+    expect([player.rerollTokens, player.currentHp]).toEqual([1, 53]);
+});
+
+it.each([[0, 1], [1000, 0]])('counts an actual critical once per die against %i Shield', async (shield, hits) => {
+    const p = load('tactician');
+    p.traits = { ...p.traits, critChance: 1 };
+    Game.runStats = {};
+    Game.enemy.shield = shield;
+    Game.comboDoubleStrike = true;
+    const damage = vi.spyOn(Game.enemy, 'takeDamage');
+    await play('TAC_ATTACK');
+    expect(damage).toHaveBeenCalledTimes(2);
+    expect(Game.runStats.criticalHits || 0).toBe(hits);
+    expect(Game.enemy.currentHp).toBe(shield ? 100 : 86);
+});
+
 it('Tactician Inferno attack adds +5 and starts turn burning for 5', async () => {
     const p = load('tactician', 'c_inferno');
     await Game.startTurn();
     Game.comboFlurry = Game.comboDoubleStrike = false;
     Game.enemy.maxHp = Game.enemy.currentHp = 100;
     await play('TAC_ATTACK');
-    expect([p.currentHp, 100 - Game.enemy.currentHp]).toEqual([95, 10]);
+    expect([p.currentHp, 100 - Game.enemy.currentHp]).toEqual([95, 11]);
 });
 
 it('Tactician Amputation loses a die and gains 50% damage', async () => {
@@ -329,7 +373,7 @@ it('Tactician Amputation loses a die and gains 50% damage', async () => {
     Game.comboFlurry = Game.comboDoubleStrike = false;
     Game.enemy.maxHp = Game.enemy.currentHp = 100;
     await play('TAC_ATTACK');
-    expect([len, 100 - Game.enemy.currentHp]).toEqual([5, 7]);
+    expect([len, 100 - Game.enemy.currentHp]).toEqual([5, 8]);
 });
 
 it('Thanatos grants 20 fragments and 2 Mana for a minion kill', async () => {
@@ -403,18 +447,47 @@ it('Tactician Attack consumes a primed Command bonus exactly once and previews i
     ClassAbility._activate('tact-dmg');
     expect(Game.calculateCardDamage(5, 'TAC_ATTACK', Game.enemy, { peek: true })).toBe(10);
     await play('TAC_ATTACK');
-    expect(Game.enemy.currentHp).toBe(90);
+    expect(Game.enemy.currentHp).toBe(89);
     await play('TAC_ATTACK');
-    expect(Game.enemy.currentHp).toBe(85);
+    expect(Game.enemy.currentHp).toBe(84);
 });
 
 it('Pulse Hammer doubles the first signature now and cannot prime a second crit', async () => {
     load('tactician', 'fusion_pulse_hammer');
+    Game.runStats = {};
     expect(Game.calculateCardDamage(7, 'ATTACK', Game.enemy, { peek: true })).toBe(38);
     await play('SIGNATURE');
-    expect(Game.enemy.currentHp).toBe(62);
-    await play('TAC_ATTACK');
     expect(Game.enemy.currentHp).toBe(57);
+    expect(Game.runStats.criticalHits).toBe(1);
+    await play('TAC_ATTACK');
+    expect(Game.enemy.currentHp).toBe(52);
+    expect(Game.runStats.criticalHits).toBe(1);
+});
+
+it.each([[1, 25], [2, 37], [3, 59]])('Munitions Belt boosts tier %i signature preview and piercing damage', async (tier, expected) => {
+    const player = load('annihilator', 'munitions_belt');
+    player.signatureTier = tier;
+    Game._syncSignatureDie();
+    Game.enemy.shield = 20;
+    const preview = Game._dieCombatDescription(die('SIGNATURE'), DICE_TYPES.SIGNATURE, null, Game.enemy);
+    expect(preview).toContain('POWER · ' + expected);
+    await play('SIGNATURE');
+    expect([100 - Game.enemy.currentHp, Game.enemy.shield]).toEqual([expected, 20]);
+});
+
+it('previews a charged signature without spending Overclock, then uses both bonuses once', async () => {
+    const player = load('annihilator', 'munitions_belt');
+    player.nextAttackMult = 2;
+    ClassAbility.onEvent('heat_add', { amount: 50 });
+    ClassAbility._activate('heat-vent');
+    const preview = () => Game._dieCombatDescription(die('SIGNATURE'), DICE_TYPES.SIGNATURE, null, Game.enemy);
+    expect(preview()).toContain('POWER · 69');
+    expect(preview()).toContain('POWER · 69');
+    await play('SIGNATURE');
+    expect(Game.enemy.currentHp).toBe(31);
+    expect(preview()).toContain('POWER · 25');
+    await play('ANH_ATTACK');
+    expect(Game.enemy.currentHp).toBe(18);
 });
 
 it.each(['observer_strike', 'shield_strip_attack'])('Precision Strike pays its bonus against a direct %s attack', async type => {
@@ -422,10 +495,10 @@ it.each(['observer_strike', 'shield_strip_attack'])('Precision Strike pays its b
     Game.enemy.nextIntents = [{ type, val: 15, target: p }];
     Game.rerolls = 0;
     await play('TAC_ATTACK', Game.enemy, true);
-    expect([Game.enemy.currentHp, p.shield, Game.rerolls]).toEqual([92, 3, 1]);
+    expect([Game.enemy.currentHp, p.shield, Game.rerolls]).toEqual([91, 3, 1]);
 });
 
-it.each([[2, 15, 8, 0], [3, 22, 14, 3]])('Sentinel signature tier %i redirects only direct attacks and clears Thorns next turn', async (tier, shield, damage, thorns) => {
+it.each([[2, 15, 9, 0], [3, 22, 16, 3]])('Sentinel signature tier %i redirects only direct attacks and clears Thorns next turn', async (tier, shield, damage, thorns) => {
     const p = load('sentinel');
     const ally = new Minion(300, 700, 1, true);
     p.minions = [ally];
@@ -504,7 +577,7 @@ it('Annihilator Attack consumes yellow vent and Plasma Cannon splashes only its 
     ClassAbility._activate('heat-vent');
     expect(Game.calculateCardDamage(12, 'ANH_ATTACK', Game.enemy, { peek: true })).toBe(25);
     await play('ANH_ATTACK', Game.enemy, true);
-    expect(Game.enemy.currentHp).toBe(75);
+    expect(Game.enemy.currentHp).toBe(72);
     expect(other.currentHp).toBe(95);
     expect(ClassAbility.getHeat()).toBe(15);
     expect(Game.calculateCardDamage(12, 'ANH_ATTACK', Game.enemy, { peek: true })).toBe(18);
@@ -523,7 +596,7 @@ it('Arcane Barrage caps Mana scaling and weakens the target for this enemy turn'
     const p = load('arcanist');
     p.mana = 9;
     await play('ARC_ATTACK', Game.enemy, true);
-    expect(Game.enemy.currentHp).toBe(84);
+    expect(Game.enemy.currentHp).toBe(82);
     expect(Game.enemy.getEffectiveDamage(20)).toBe(10);
     await Game.startTurn();
     expect(Game.enemy.getEffectiveDamage(20)).toBe(20);
@@ -534,7 +607,7 @@ it('Wrath of the Wild heals once per living ally', async () => {
     p.currentHp = 50;
     p.minions[0].currentHp = 0;
     await play('SUM_ATTACK', Game.enemy, true);
-    expect([p.currentHp, Game.enemy.currentHp]).toEqual([51, 91]);
+    expect([p.currentHp, Game.enemy.currentHp]).toEqual([51, 90]);
 });
 
 it('Living Fortress counters an attack on an ally once per intent, then expires', async () => {
@@ -545,7 +618,6 @@ it('Living Fortress counters an attack on an ally once per intent, then expires'
         ally.dmg = 0;
     });
     Game.enemy.nextIntents = [{ type: 'multi_attack', hits: 2, val: 1, effectiveVal: 1, target: p.minions[0] }];
-    vi.spyOn(Game, 'startQTE').mockResolvedValue(1);
     const damage = vi.spyOn(Game.enemy, 'takeDamage');
     const turn = Game.endTurn();
     await renderFor(7e3);

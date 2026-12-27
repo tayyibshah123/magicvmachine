@@ -148,8 +148,9 @@ session re-discover them.
    Support actions also use this boundary to settle inverted healing
    and deaths. Surviving support actions need not hold input for VFX.
    Finish committed multi-hit visuals even after a lethal first hit.
-   VFX callbacks must not change HP or settle victory/death. Collect
-   timing input first, then resolve damage and play cosmetic effects.
+   VFX callbacks must not change HP or settle victory/death. Attacks
+   never ask for timed input. Preserve the 1200 ms action baseline and
+   1500 ms untimed signatures at default speed.
    Wait for actual presentation completion, including delayed effects;
    a fixed wall-clock delay cannot cover low frame rates or pauses.
    After awaits, verify combat generation, state and entity identity.

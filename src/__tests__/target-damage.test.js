@@ -14,8 +14,6 @@ beforeEach(() => {
     ClassAbility.startCombat();
     Game.player.mana = 5;
     Game.player.traits = { ...Game.player.traits, critChance: 0 };
-    vi.spyOn(Game, 'drawQTE').mockImplementation(() => {});
-    vi.spyOn(Game, '_qteWindupAudio').mockImplementation(() => {});
 });
 afterEach(() => { ClassAbility.endCombat(); teardownCombatFixture(); });
 
@@ -28,22 +26,21 @@ async function playAttack() {
     Game.dicePool = [die];
     Game.useDie(die, document.createElement('div'), Game.enemy);
     expect(die.used).toBe(true);
-    expect(Game.qte.active).toBe(true);
-    Game.resolveQTE('fail'); // A missed optional attack bonus retains base power.
+    expect(Game.inputLocked).toBe(true);
     await renderFor(3000);
     expect(Game._combatActionDepth).toBe(0);
 }
 
 const receiverCases = [
-    { name: 'normal', setup() {}, fire: 12, die: 9 },
-    { name: 'armored', setup() { Game.enemy.kind = 'armored'; }, fire: 6, die: 4 },
-    { name: 'Brittle', setup() { Game.enemy.affixes = ['Brittle']; }, fire: 18, die: 13 },
-    { name: 'Frail', setup() { status('frail'); }, fire: 18, die: 13 },
-    { name: 'Overcharge', setup() { status('overcharge'); }, fire: 18, die: 13 },
-    { name: 'Hypercharge', setup() { status('overcharge', 1); }, fire: 24, die: 18 },
-    { name: 'Overcharge plus Frail', setup() { status('overcharge'); status('frail'); }, fire: 27, die: 19 },
-    { name: 'shield', setup() { Game.enemy.shield = 5; }, fire: 12, die: 9, shield: 5 },
-    { name: 'Frail behind shield', setup() { status('frail'); Game.enemy.shield = 5; }, fire: 18, die: 13, shield: 5 }
+    { name: 'normal', setup() {}, fire: 12, die: 10 },
+    { name: 'armored', setup() { Game.enemy.kind = 'armored'; }, fire: 6, die: 5 },
+    { name: 'Brittle', setup() { Game.enemy.affixes = ['Brittle']; }, fire: 18, die: 15 },
+    { name: 'Frail', setup() { status('frail'); }, fire: 18, die: 15 },
+    { name: 'Overcharge', setup() { status('overcharge'); }, fire: 18, die: 15 },
+    { name: 'Hypercharge', setup() { status('overcharge', 1); }, fire: 24, die: 20 },
+    { name: 'Overcharge plus Frail', setup() { status('overcharge'); status('frail'); }, fire: 27, die: 22 },
+    { name: 'shield', setup() { Game.enemy.shield = 5; }, fire: 12, die: 10, shield: 5 },
+    { name: 'Frail behind shield', setup() { status('frail'); Game.enemy.shield = 5; }, fire: 18, die: 15, shield: 5 }
 ];
 
 describe('target damage has one authoritative receiving step', () => {
@@ -64,10 +61,10 @@ describe('target damage has one authoritative receiving step', () => {
 
     it.each(receiverCases)('real die preview and actual attack agree for $name', async row => {
         row.setup();
-        expect(Game.calculateCardDamage(9, 'ARC_ATTACK', Game.enemy, { peek: true })).toBe(row.die);
+        expect(Game.calculateCardDamage(10, 'ARC_ATTACK', Game.enemy, { peek: true })).toBe(row.die);
         const receive = vi.spyOn(Game.enemy, 'takeDamage');
         await playAttack();
-        expect(receive).toHaveBeenCalledWith(9, Game.player, false, false);
+        expect(receive).toHaveBeenCalledWith(10, Game.player, false, false, expect.any(Object));
         expect(Game.enemy.currentHp).toBe(100 - row.die + (row.shield || 0));
         expect(Game.enemy.shield).toBe(0);
         expect(receive).toHaveBeenCalledTimes(1);
@@ -131,7 +128,7 @@ describe('preview uncertainty and immunity', () => {
             await renderFor(3000);
             await action;
         } else await playAttack();
-        expect(Game.enemy.currentHp).toBe(source === 'widget' ? 88 : 91);
+        expect(Game.enemy.currentHp).toBe(source === 'widget' ? 88 : 90);
     });
 
     it.each(['widget', 'die'])('%s respects the real living-fragment boss gate', async source => {
@@ -153,7 +150,7 @@ describe('preview uncertainty and immunity', () => {
         expect(Game.calculateCardDamage(base, 'ARC_ATTACK', Game.enemy, { peek: true })).toBe(base);
     });
 
-    it('renders pre-timing shield damage and states the real chance/gate limitations', () => {
+    it('renders settled shield damage and states the real chance/gate limitations', () => {
         Game.renderDiceUI.mockRestore();
         const show = vi.spyOn(TooltipMgr, 'show').mockImplementation(() => {});
         Game.dicePool = [{ id: 0, type: 'ARC_ATTACK', used: false, selected: false }];
@@ -164,11 +161,11 @@ describe('preview uncertainty and immunity', () => {
             document.querySelector('.die').onmouseenter({ clientX: 0, clientY: 0 });
             return show.mock.calls.at(-1)[0];
         };
-        expect(hover()).toContain('POWER BEFORE TIMING: 13');
-        expect(hover()).toContain('8 HP damage after 5 shield');
+        expect(hover()).toContain('POWER · 15');
+        expect(hover()).toContain('10 HP damage after 5 Shield');
         Game.enemy.kind = 'phase_shift';
         expect(hover()).toContain('35% chance this attack misses entirely');
-        expect(hover()).not.toContain('8 HP damage after 5 shield');
+        expect(hover()).not.toContain('10 HP damage after 5 Shield');
     });
 });
 
@@ -179,7 +176,7 @@ describe('widget descriptions use the committed rule values', () => {
             fire: expect.stringContaining('12 base damage'),
             ice: expect.stringContaining('13 shield (8 + 1 per held mana)'),
             lightning: expect.stringContaining('+1 reroll'),
-            cycle: expect.stringContaining('0.7 seconds')
+            cycle: expect.stringContaining('once per turn')
         });
         vi.spyOn((Game.player), 'addShield');
         ClassAbility._ice();

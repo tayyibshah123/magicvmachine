@@ -18,7 +18,7 @@ function stubMethods(object, methods) {
     for (const method of methods) vi.spyOn(object, method).mockImplementation(() => {});
 }
 
-// Each profile is explicit. Core damage, turn, QTE and terminal methods remain
+// Each profile is explicit. Core damage, turn and terminal methods remain
 // real unless the test specifically opts into a boundary observer.
 export function stubCosmetics() {
     stubMethods(ParticleSys, ['createDamageText', 'createExplosion', 'createFloatingText',
@@ -56,10 +56,6 @@ export function observeTerminalTransitions() {
     return { win, death };
 }
 
-export function stubQTE(result = 1) {
-    return vi.spyOn(Game, 'startQTE').mockResolvedValue(result);
-}
-
 export function stubClassEvents() {
     stubMethods(ClassAbility, ['endCombat', 'onTurnStart', 'onTurnEnd', 'onEvent']);
     vi.spyOn(ClassAbility, 'consumeAttackBlock').mockReturnValue(false);
@@ -83,7 +79,6 @@ const profiles = {
     ui: stubCombatUI,
     'terminal-services': stubTerminalServices,
     'terminal-observers': observeTerminalTransitions,
-    qte: stubQTE,
     'class-events': stubClassEvents,
     renderer: installCanvasContext
 };
@@ -137,8 +132,9 @@ export function setupCombatFixture({ classId = 'tactician', maxHp = 100, hp = ma
         _settledCombatVfx: undefined, _activeCombatPresentation: null,
         _combatPresentations: new Set(), _presentationEffectOwners: new WeakMap(),
         _combatActionInputWasLocked: false, inputLocked: false, paused: false,
-        inputCooldown: 0, godMode: false, assistDisabled: true, autoQTE: false,
-        challengeMode: false, archiveMode: false, qte: { active: false },
+        inputCooldown: 0, godMode: false, assistDisabled: true, _firstDamageDiePlayed: false,
+        challengeMode: false, archiveMode: false, _bankedRerollTokens: 0,
+        _customHideIntentNumbers: false, momentum: 0, _momentumApexArmed: false, _momentumTriggeredThisTurn: false,
         dragState: { active: false, die: null, dieElement: null, ghostElement: null,
             hoverTarget: null, startX: 0, startY: 0 },
         _audioResumeArmed: false,
@@ -153,7 +149,7 @@ export function setupCombatFixture({ classId = 'tactician', maxHp = 100, hp = ma
         dicePool: [], rerolls: 2, bonusRerollsNextTurn: 0, freeRerollUsedThisTurn: false,
         comboSets: {}, comboFlurry: false, comboDoubleStrike: false, comboOverflow: false,
         comboBulwark: false, comboSiblingBond: false, activeCombos: [],
-        attacksThisTurn: 0, diceUsedThisTurn: 0, firstAttackDealt: false, _nextDamageIsCrit: false,
+        attacksThisTurn: 0, diceUsedThisTurn: 0, firstAttackDealt: false,
         _rerollIntervals: [], _rerollTimeout: null, _emergencyKitCharges: 0,
         player: null, enemy: null, canvas: document.getElementById('gameCanvas'), ctx: null,
         ...game

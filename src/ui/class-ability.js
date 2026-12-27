@@ -29,7 +29,6 @@ const CFG = {
         attackBonus: 5,         // passes through calculateCardDamage → multiplies with relics
     },
     arcanist: {
-        cycleMs: 700,            // time one glyph stays active before the next
         fireDmg: 12,             // via calculateCardDamage
         iceShield: 8,            // base — scales by current mana so high-mana
                                  // players are rewarded for hoarding when they
@@ -77,7 +76,6 @@ let Game = null;
 let widgetEl = null;
 let state = null;
 let classId = null;
-let arcanistTimer = null;
 // Cached widget node refs — populated in _build, cleared on combat end.
 // Renderers read from here instead of querySelectorAll-ing every event.
 let _nodeCache = null;
@@ -157,7 +155,6 @@ export const ClassAbility = {
         state = null;
         _nodeCache = null;
         _renderSig = null;
-        if (arcanistTimer) { clearInterval(arcanistTimer); arcanistTimer = null; }
         hide();
     },
 
@@ -477,8 +474,13 @@ export const ClassAbility = {
     _activate(action, el) {
         const player = Game && Game.player;
         if (!state || !player || player.currentHp <= 0 || !Game.enemy || Game.enemy.currentHp <= 0
-            || Game.inputLocked || Game.qte?.active || Game._endTurnRunning || Game.paused || document.hidden
+            || Game.inputLocked || Game._endTurnRunning || Game.paused || document.hidden
             || Game._rerollTimeout != null || Game._combatActionDepth > 0 || Game._isCombatHelpOpen?.()) return;
+        if (classId === 'arcanist' && action === 'arc-tap') {
+            const choice = Number(el?.dataset?.idx ?? state.activeGlyph);
+            if (!Number.isInteger(choice) || choice < 0 || choice > 2 || state.usedThisTurn) return;
+            state.activeGlyph = choice;
+        }
         const glyphAttack = classId === 'arcanist' && action === 'arc-tap'
             && !state.usedThisTurn && state.activeGlyph === 0;
         const tributeCost = this._tributeCost(action);
@@ -931,29 +933,11 @@ export const ClassAbility = {
         };
         _renderSig = null; // force a fresh render after rebuild
 
-        // Arcanist needs a tick to cycle the active glyph
-        if (arcanistTimer) { clearInterval(arcanistTimer); arcanistTimer = null; }
-        if (classId === 'arcanist') {
-            arcanistTimer = setInterval(() => {
-                if (!state) return;
-                // Skip ticks while the page is hidden, the game is paused,
-                // or a QTE is active — the wheel keeping spinning under
-                // those would silently rotate the active glyph between
-                // when the player chose and when control resumed. Also
-                // skip if the widget is hidden via the `hidden` class
-                // (e.g. between combats) so we don't burn DOM updates.
-                if (typeof document !== 'undefined' && document.hidden) return;
-                if (Game && (Game.paused || (Game.qte && Game.qte.active))) return;
-                if (state.usedThisTurn) return;
-                state.activeGlyph = (state.activeGlyph + 1) % 3;
-                this._renderArcanist();
-            }, CFG.arcanist.cycleMs);
-        }
     },
 
     getArcanistAbilitySummary() {
         const cfg = CFG.arcanist;
-        return `Tap the lit glyph once per turn. The glyph changes every ${cfg.cycleMs / 1000}s. Fire deals ${cfg.fireDmg} base damage. Ice grants ${cfg.iceShield} shield plus ${cfg.iceShieldPerMana} per mana held and applies Weak for ${cfg.iceWeakTurns} turn. Lightning grants +${cfg.lightningRerolls} reroll.`;
+        return `Choose one glyph per turn. Fire deals ${cfg.fireDmg} base damage. Ice grants ${cfg.iceShield} shield plus ${cfg.iceShieldPerMana} per mana held and applies Weak for ${cfg.iceWeakTurns} turn. Lightning grants +${cfg.lightningRerolls} reroll.`;
     },
 
     _glyphDescriptions() {
@@ -961,7 +945,7 @@ export const ClassAbility = {
         const mana = Game?.player?.mana || 0;
         const shield = cfg.iceShield + Math.floor(mana * cfg.iceShieldPerMana);
         return {
-            cycle: `Glyph Wheel cycles every ${cfg.cycleMs / 1000} seconds. Tap the lit glyph, once per turn.`,
+            cycle: `Choose Fire, Ice or Lightning once per turn.`,
             fire: `Fire: ${cfg.fireDmg} base damage before bonuses and enemy defenses.`,
             ice: `Ice: ${shield} shield (${cfg.iceShield} + ${cfg.iceShieldPerMana} per held mana), plus Weak: ${Math.round((1 - cfg.iceWeakVal) * 100)}% less enemy damage for ${cfg.iceWeakTurns} turn.`,
             lightning: `Lightning: +${cfg.lightningRerolls} reroll.`
@@ -996,23 +980,19 @@ export const ClassAbility = {
                         <span class="ca-pip" data-idx="2" title="Command pip 3 of 3"><span class="ca-pip-dot"></span></span>
                     </div>
                     <div class="ca-actions">
-                        <button class="ca-act" data-action="tact-reroll" title="Spend 3 pips for +1 reroll">${ICONS.reroll}</button>
-                        <button class="ca-act" data-action="tact-shield" title="Spend 3 pips for +${CFG.tactician.shieldGain} shield">${ICONS.defend}</button>
-                        <button class="ca-act" data-action="tact-dmg" title="Spend 3 pips. Next ATTACK +${CFG.tactician.attackBonus}">${ICONS.attack}</button>
+                        <button class="ca-act" data-action="tact-reroll" title="Spend 3 pips for +1 reroll">${ICONS.reroll}<small>+1</small></button>
+                        <button class="ca-act" data-action="tact-shield" title="Spend 3 pips for +${CFG.tactician.shieldGain} shield">${ICONS.defend}<small>+${CFG.tactician.shieldGain}</small></button>
+                        <button class="ca-act" data-action="tact-dmg" title="Spend 3 pips. Next ATTACK +${CFG.tactician.attackBonus}">${ICONS.attack}<small>+${CFG.tactician.attackBonus}</small></button>
                     </div>`;
             case 'arcanist':
                 // Title tucked top-right so the conduit trail + vortex own the left/center.
                 return `
-                    <div class="ca-title ca-title-right" title="${glyph.cycle}">GLYPHS</div>
-                    <button class="ca-glyph-wheel" data-action="arc-tap" title="${glyph.fire} ${glyph.ice} ${glyph.lightning}">
-                        <span class="ca-vortex-seal" aria-hidden="true">${ICONS.arcanistSeal}</span>
-                        <span class="ca-glyph-orbit">
-                            <span class="ca-glyph" data-idx="0" title="${glyph.fire}">${ICONS.glyphFire}</span>
-                            <span class="ca-glyph" data-idx="1" title="${glyph.ice}">${ICONS.glyphIce}</span>
-                            <span class="ca-glyph" data-idx="2" title="${glyph.lightning}">${ICONS.glyphLightning}</span>
-                        </span>
-                    </button>
-                    <div class="ca-used-label" title="Cycles back to READY at start of your next turn">READY</div>`;
+                    <div class="ca-used-label" title="${glyph.cycle}">READY</div>
+                    <div class="ca-options">
+                       <button class="ca-glyph" data-idx="0" data-action="arc-tap">${ICONS.glyphFire}<span>Fire · ${CFG.arcanist.fireDmg} DMG</span></button>
+                       <button class="ca-glyph" data-idx="1" data-action="arc-tap">${ICONS.glyphIce}<span></span></button>
+                       <button class="ca-glyph" data-idx="2" data-action="arc-tap">${ICONS.glyphLightning}<span>+1 reroll</span></button>
+                    </div>`;
             case 'bloodstalker': {
                 // Compact blood droplet glyph — used as the "tier pip" inside each tribute button.
                 const drop = `<svg viewBox="0 0 10 14" class="ca-drop-glyph" aria-hidden="true"><path d="M5 0.8 C 5 4, 9 7, 9 10 C 9 12.5, 7.2 13.4, 5 13.4 C 2.8 13.4, 1 12.5, 1 10 C 1 7, 5 4, 5 0.8 Z" fill="currentColor"/></svg>`;
@@ -1250,7 +1230,6 @@ export const ClassAbility = {
 
     _renderArcanist() {
         const el = $w(); if (!el) return;
-        // Glyph wheel ticks every 700ms; the active glyph index changes
         // most renders. Dirty-check still cheap because the comparison is
         // a single-string equality.
         const sig = `a:${state.activeGlyph}|${state.usedThisTurn ? 1 : 0}|${Game?.player?.mana || 0}`;
@@ -1260,11 +1239,12 @@ export const ClassAbility = {
         const descriptions = this._glyphDescriptions();
         glyphs.forEach(g => {
             const idx = parseInt(g.dataset.idx, 10);
-            g.classList.toggle('active', idx === state.activeGlyph);
+            g.disabled = !!state.usedThisTurn;
+            g.classList.toggle('active', !!state.usedThisTurn && idx === state.activeGlyph);
+            if (idx === 1) g.querySelector('span:last-child').textContent = 'Ice · ' + (CFG.arcanist.iceShield + Math.floor((Game.player?.mana || 0)*CFG.arcanist.iceShieldPerMana)) + ' shield + Weak';
             g.title = [descriptions.fire, descriptions.ice, descriptions.lightning][idx];
+            g.setAttribute('aria-label', g.title);
         });
-        const wheel = el.querySelector('.ca-glyph-wheel');
-        if (wheel) wheel.title = `${descriptions.fire} ${descriptions.ice} ${descriptions.lightning}`;
         el.classList.toggle('used', !!state.usedThisTurn);
         const readyLabel = (_nodeCache && _nodeCache.usedLabel) || el.querySelector('.ca-used-label');
         if (readyLabel) readyLabel.textContent = state.usedThisTurn ? 'USED' : 'READY';
@@ -1300,7 +1280,10 @@ export const ClassAbility = {
             btn.disabled = !state.ready || !affordable;
             // Resolved-HP cost label so players don't have to math their
             // own max HP against a percentage. Format: "5% (4 HP)".
+            const costLabel = btn.querySelector('.ca-tribute-cost');
+            if (costLabel) costLabel.textContent = affordable ? (p.currentHp - cost) + ' HP left' : 'Too low';
             btn.title = this._tributeDescription(btn.dataset.action);
+            btn.setAttribute('aria-label', btn.title + ' ' + costLabel?.textContent);
         });
     },
 
@@ -1316,6 +1299,11 @@ export const ClassAbility = {
                    : 'cool';
         el.classList.remove('zone-cool', 'zone-yellow', 'zone-red');
         el.classList.add('zone-' + zone);
+        const caption = el.querySelector('.ca-heat-label');
+        const cfg = CFG.annihilator;
+        if (caption) caption.textContent = state.heat + '%  ·  ' + (zone === 'red'
+            ? 'Vent ' + cfg.redAoeDmg + ' DMG / lose ' + cfg.redSelfDmg + ' HP'
+            : '50% ×' + cfg.yellowMult + '   80% costs ' + cfg.redSelfDmg + ' HP');
     },
 
     _renderSentinel() {
@@ -1346,7 +1334,7 @@ export const ClassAbility = {
         // references don't break mid-deploy, but it tracks apex now.
         el.classList.toggle('amplify-ready', isApexReady);
         el.classList.toggle('apex-ready', isApexReady);
-        const apexTip  = 'GROVE APEX READY. Bloom a plot to x2 every minion (consumes the canopy).';
+        const apexTip  = 'Use Apex to double every minion and consume all blooms.';
         const fullTip  = `MINIONS AT MAX. Complete the canopy (${bloomCount}/${totalPlots} blooms) to unleash APEX x2.`;
         const spawnTip = 'Bloom a plot to free-summon a Spirit.';
         // Grove growth = count of bloomed plots (0..3). Drives the tree
@@ -1365,10 +1353,9 @@ export const ClassAbility = {
                                      : ICONS.grovePlotBloom;
             // Apex now empowers ×2 (down from ×3 in earlier balancing). Badge
             // text must match `mult` in the apex-tap branch.
-            const badge = (stage === 2 && isApexReady)
-                ? `<span class="ca-plot-amp-badge">×2</span>`
-                : '';
-            btn.innerHTML = icon + badge;
+            btn.innerHTML = isApexReady && idx === 0 ? 'APEX ×2' : icon;
+            btn.hidden = isApexReady && idx !== 0;
+            btn.setAttribute('aria-label', btn.title);
         });
     },
 };

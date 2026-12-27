@@ -10,15 +10,11 @@ export const test = base.extend({
     const origin = new URL(testInfo.project.use.baseURL).origin;
     const { errors, collectUnhandled } = await captureBrowserErrors(context, origin);
     await page.addInitScript(() => {
-      window.__qaTouches = [];
       window.__qaPointers = [];
       document.addEventListener('pointerdown', event => {
         window.__qaPointers.push({ time: performance.now(), x: event.clientX, y: event.clientY,
           tag: event.target.tagName, id: event.target.id, className: String(event.target.className?.baseVal || event.target.className || '') });
         if (window.__qaPointers.length > 40) window.__qaPointers.shift();
-        const q = window.Game?.qte;
-        if (q?.active) window.__qaTouches.push({ time: performance.now(), x: event.clientX, y: event.clientY,
-          phase: q.phase, wave: q.waveIdx, radius: q.radius, cooldown: Game.inputCooldown, id: q.id });
       }, true);
     });
     await use(errors);
@@ -30,7 +26,6 @@ export const test = base.extend({
           inputLocked: window.Game?.inputLocked, actionDepth: window.Game?._combatActionDepth,
           activeScreens: [...document.querySelectorAll('.screen.active')].map(screen => screen.id),
           dice: window.Game?.dicePool?.map(d => ({ type: d.type, used: d.used })),
-          touches: window.__qaTouches || [],
           pointers: window.__qaPointers || [],
           unhandled: window.__qaUnhandled || []
         }));

@@ -103,9 +103,9 @@
          until they finish. -->
     <div id="sw-update-banner" class="sw-update-banner hidden" role="status">
         <span class="sw-update-icon" aria-hidden="true">↻</span>
-        <span class="sw-update-text">New build available</span>
-        <button id="btn-sw-refresh" class="btn-inline">REFRESH</button>
-        <button id="btn-sw-dismiss" class="sw-update-close" aria-label="Dismiss update">×</button>
+        <span class="sw-update-text">Update available</span>
+        <button id="btn-sw-dismiss" class="sw-update-close" aria-label="Dismiss update">Later</button>
+        <button id="btn-sw-refresh" class="btn-inline">Update</button>
     </div>
 
     <!-- Portrait-only blocker. CSS media query at the body level
@@ -115,16 +115,11 @@
          be permanently silenced. -->
     <div id="landscape-hint" aria-live="polite" role="alertdialog" aria-modal="true">
         <div class="landscape-hint-card">
-            <svg class="landscape-hint-icon" viewBox="0 0 64 64" aria-hidden="true">
-                <rect x="22" y="6" width="20" height="36" rx="3"
-                    fill="none" stroke="currentColor" stroke-width="3"/>
-                <circle cx="32" cy="38" r="1.5" fill="currentColor"/>
-                <path d="M 6 28 Q 6 18 16 18 L 22 18"
-                    fill="none" stroke="currentColor" stroke-width="2.5"
-                    stroke-linecap="round"/>
-                <path d="M 22 18 L 18 14 M 22 18 L 18 22"
-                    fill="none" stroke="currentColor" stroke-width="2.5"
-                    stroke-linecap="round"/>
+            <svg class="landscape-hint-icon" viewBox="0 0 160 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5">
+                <rect x="4" y="19" width="55" height="30" rx="5" opacity=".65"/>
+                <path d="M11 29v10M70 37Q85 12 102 27M90 30L103 28L100 16" stroke-linecap="round"/>
+                <rect x="120" y="4" width="31" height="56" rx="5"/>
+                <path d="M130 54h11M129 30l5 5 10-12"/>
             </svg>
             <div class="landscape-hint-title">ROTATE DEVICE</div>
             <div class="landscape-hint-sub">Magic v Machine plays in portrait.</div>
@@ -163,19 +158,14 @@
                 <div class="introv2-center">
                     <div class="introv2-pulse" aria-hidden="true"></div>
                     <div class="introv2-brand">
-                        <span class="introv2-sub-top">// SYSTEM BOOT</span>
                         <h1 class="introv2-title">
                             <span class="introv2-word">MAGIC</span>
                             <span class="introv2-vs" aria-hidden="true">v</span>
                             <span class="introv2-word">MACHINE</span>
                         </h1>
-                        <div class="introv2-divider" aria-hidden="true">
-                            <span class="introv2-divider-line"></span>
-                            <span class="introv2-divider-node"></span>
-                            <span class="introv2-divider-line"></span>
                         </div>
-                        <div class="introv2-tagline">A CYBER ROGUELITE</div>
-                    </div>
+                    <canvas class="op-portrait" id="launch-portrait" width="640" height="500" aria-hidden="true"></canvas>
+                    <div class="launch-info"><strong id="launch-title">Escape the prison</strong><span id="launch-sub">Six short lessons to learn the dice.</span></div>
                     <button id="btn-intro-continue" class="btn primary" type="button">Learn to play</button>
                 </div>
 
@@ -190,8 +180,12 @@
             <template id="gauntlet-intro-template">
                 <section class="onb-card gauntlet-intro">
                     <h1 class="onb-title">Tactician Gauntlet</h1>
-                    <p>Five bosses, with rest stops between fights. Play as the Tactician on Operator difficulty with the Fortified twist.</p>
-                    <p>Each attempt starts with the same setup. Your campaign save stays separate.</p>
+                    <canvas class="op-portrait" id="gauntlet-portrait" width="640" height="500" aria-hidden="true"></canvas>
+                    <div class="route-rules">
+                        <p>Difficulty <b>Operator</b></p><p>Twist <b>Fortified</b></p><p>Bosses <b>5</b></p>
+                        <span>Choose a pact. Rest twice before each boss. Every attempt starts with the same setup.</span>
+                    </div>
+                    <p>Your campaign save stays separate.</p>
                     <button id="btn-start-gauntlet-preset" class="btn primary">START GAUNTLET</button>
                     <button id="btn-copy-gauntlet-preset" class="btn secondary">COPY PRESET LINK</button>
                     <input id="gauntlet-preset-link" class="onb-input" aria-label="Gauntlet link" readonly hidden>
@@ -327,30 +321,7 @@
                          bursts + centre core + class label). -->
                     <div class="db-orb-stage">
                         <div class="db-orb" aria-hidden="true">
-                            <div class="db-orb-halo"></div>
-                            <div class="db-orb-ring-outer"></div>
-                            <div class="db-orb-ring-mid"></div>
-                            <div class="db-orb-ring-inner"></div>
-                            <div class="db-orb-crosshair">
-                                <span class="cl"></span><span class="cr"></span>
-                                <span class="ct"></span><span class="cb"></span>
-                            </div>
-                            <span class="db-orb-corner tl"></span>
-                            <span class="db-orb-corner tr"></span>
-                            <span class="db-orb-corner bl"></span>
-                            <span class="db-orb-corner br"></span>
-                            <div class="db-orb-orbit">
-                                <i></i><i></i><i></i><i></i><i></i><i></i>
-                            </div>
-                            <div class="db-orb-sparks">
-                                <i></i><i></i><i></i><i></i>
-                                <i></i><i></i><i></i><i></i>
-                            </div>
-                    <div class="db-orb-core"></div>
-                            <!-- Orb class emblem — animated SVG keyed
-                                 to the most-recently played class.
-                                 JS injects via getClassEmblemSvg. -->
-                            <div id="menu-orb-emblem" class="db-orb-emblem" data-class-id="" aria-hidden="true"></div>
+                            <canvas class="op-portrait" id="menu-portrait" width="640" height="500" aria-hidden="true"></canvas>
                         </div>
                     </div>
 
@@ -380,6 +351,7 @@
 
                     <!-- CONSOLE — RESUME (with Ascension + Sector + class
                          subtext) above INITIATE. -->
+                    <div class="return-summary"><span id="menu-operator"></span><strong id="menu-location"></strong></div>
                     <div class="db-console">
                         <button id="btn-load-save" class="db-resume hidden">
                             <div class="db-resume-meta-block">
@@ -397,8 +369,8 @@
                             <span class="eyebrow">// READY TO DROP</span>
                             <span id="btn-start-label" class="label">INITIATE RUN</span>
                             <span id="btn-start-warn" class="btn-start-warn hidden">DISCARDS CURRENT RUN</span>
-                            <span class="arrow" aria-hidden="true">▶</span>
-                        </button>
+                            </button>
+                        <button type="button" class="db-route" id="btn-modes">Modes</button>
                     </div>
 
                     <!-- ENERGY BAR — class-color pulse sweep above the
@@ -464,7 +436,15 @@
 
             <!-- Character Select -->
             <div id="screen-char-select" class="screen hidden">
-                <h2 class="neon-text-blue">SELECT OPERATOR</h2>
+                <h2 class="neon-text-blue">Choose an operator</h2>
+                <div class="op-carousel">
+                    <button type="button" id="operator-prev" aria-label="Previous operator">‹</button>
+                    <canvas class="op-portrait" id="select-portrait" width="640" height="500" aria-hidden="true"></canvas>
+                    <button type="button" id="operator-next" aria-label="Next operator">›</button>
+                </div>
+                <div id="operator-info" aria-live="polite"><strong id="operator-name"></strong><span id="operator-ability"></span></div>
+                <div id="char-grid" class="char-grid"></div>
+                <div class="difficulty-title">Difficulty</div>
                 <!-- Difficulty frame selector. Three lore-framed tiers
                      so new players have a visible easy-mode option
                      without the "EASY / NORMAL / HARD" stigma:
@@ -478,17 +458,17 @@
                     <button class="diff-frame" data-tier="initiate" role="radio" aria-checked="false">
                         <div class="diff-frame-tier">// TIER 1</div>
                         <div class="diff-frame-name">INITIATE</div>
-                        <div class="diff-frame-desc">Assist on. Damage taken reduced. Recommended.</div>
+                        <div class="diff-frame-desc">Assist on. Take less damage.</div>
                     </button>
                     <button class="diff-frame is-active" data-tier="operator" role="radio" aria-checked="true">
                         <div class="diff-frame-tier">// TIER 2</div>
                         <div class="diff-frame-name">OPERATOR</div>
-                        <div class="diff-frame-desc">Standard run. Calibrated baseline.</div>
+                        <div class="diff-frame-desc">Standard campaign difficulty.</div>
                     </button>
                     <button class="diff-frame" data-tier="ascendant" role="radio" aria-checked="false">
                         <div class="diff-frame-tier">// TIER 3</div>
                         <div class="diff-frame-name">ASCENDANT</div>
-                        <div class="diff-frame-desc">Layered modifiers. Expert run.</div>
+                        <div class="diff-frame-desc">Choose an Ascension tier.</div>
                     </button>
                 </div>
                 <!-- Custom Run panel (Roadmap Part 29). Hidden until the
@@ -500,17 +480,17 @@
                     </div>
                     <button id="btn-custom-run" class="btn secondary">CONFIGURE</button>
                 </div>
-                <div id="char-grid" class="char-grid">
-                    <!-- Populated by JS -->
+                <div class="op-actions">
+                    <button id="btn-back-char" class="btn secondary">Back</button>
+                    <button id="btn-view-operator" class="btn primary">Choose operator</button>
                 </div>
-                <button id="btn-back-char" class="btn secondary">ABORT</button>
 
                 <!-- Custom Run configuration modal -->
                 <div id="custom-run-modal" class="custom-run-modal hidden" role="dialog" aria-modal="true" aria-labelledby="custom-run-title-h">
                     <div class="custom-run-panel glass-panel glass-panel--premium">
                         <div class="custom-run-scroll">
                             <h3 id="custom-run-title-h" class="custom-run-title neon-text-pink">CUSTOM RUN</h3>
-                            <p class="custom-run-sub">Stack modifiers to sharpen the run. Payout scales with the difficulty you accept.</p>
+                            <div id="modifier-summary" class="route-rules" aria-live="polite"></div>
                             <div id="custom-run-presets" class="custom-run-presets">
                                 <button class="custom-run-preset" data-preset="hardcore">HARDCORE</button>
                                 <button class="custom-run-preset" data-preset="random">ROULETTE</button>
@@ -651,9 +631,6 @@
             <div id="screen-intel" class="screen hidden">
                 <h2 class="neon-text-blue">INTEL ARCHIVE</h2>
 
-                <!-- Operator profile banner removed — was a stale strip
-                     above every tab that read as visual noise. The
-                     tabs below carry the live data the player needs. -->
 
                 <div id="intel-tabs" class="intel-tabs" role="tablist">
                     <button class="intel-tab active" data-intel-tab="cipher" role="tab">CIPHER</button>
@@ -662,6 +639,12 @@
                 </div>
 
                 <div class="intel-scroll" tabindex="0" aria-label="Intel archive content">
+                <div class="intel-summary" aria-label="Operator record">
+                    <strong id="intel-prof-name"></strong>
+                    <span><b id="intel-prof-runs"></b> runs · <b id="intel-prof-kills"></b> kills</span>
+                    <span id="intel-prof-runrate"></span>
+                    <span id="intel-prof-asc"></span>
+                </div>
                 <!-- CIPHER pane — chapter-grouped lore (default tab) -->
                 <div class="intel-pane active" data-intel-pane="cipher">
                     <div class="intel-cipher-header">
@@ -674,6 +657,7 @@
 
                 <!-- DOSSIER pane — progressive enemy unlocks -->
                 <div class="intel-pane" data-intel-pane="dossier">
+                    <button id="btn-view-codex" type="button" class="btn secondary">ENEMY CODEX</button>
                     <div id="intel-dossier" class="intel-dossier"></div>
                     <div id="intel-dossier-empty" class="intel-empty" style="display: none;">
                         No targets logged yet. First kills will appear here.
@@ -825,6 +809,12 @@
                             <span class="hack-sub">MINIGAME · WIN = −25% PRICES · LOSE = PRICES ×2 · MIN 100 FRAGS</span>
                         </button>
                     </div>
+                </div>
+                <div id="shop-sections" role="group" aria-label="Show stock">
+                    <button type="button" data-stock="all" aria-pressed="true">All</button>
+                    <button type="button" data-stock="item" aria-pressed="false">Items</button>
+                    <button type="button" data-stock="upgrade" aria-pressed="false">Dice</button>
+                    <button type="button" data-stock="trade" aria-pressed="false">Trade</button>
                 </div>
                 <div id="shop-exchange-actions" class="shop-exchange-actions" hidden>
                     <button id="btn-shop-exchange-common" type="button" class="btn primary" aria-haspopup="dialog">Trade 3 Common for 1 Epic</button>
@@ -1047,12 +1037,16 @@
                 <div class="info-card">
                     <div class="info-tag">// PERMANENT UPGRADE HUB</div>
                     <h2 class="info-title">SANCTUARY</h2>
-                    <p class="info-lede">Everything you install here survives death. The Sanctuary is the one place the Panopticon cannot reach.</p>
+                    <p class="info-lede">Spend Sparks here for permanent upgrades. You keep them when a run ends.</p>
+                    <div class="sanctuary-example">
+                        <small>Example purchase</small>
+                        <strong>Gaia's Heart</strong>
+                        <span>Start every run with 20 more max HP.</span>
+                        <b>7 Sparks · Spend 5 · Keep 2</b>
+                    </div>
                     <div class="info-bullets">
-                        <div class="info-bullet"><span class="info-icon">◆</span><span><strong>Fragments</strong> drop in combat and buy upgrades for this run. <strong>Sparks</strong> buy permanent Sanctuary upgrades.</span></div>
-                        <div class="info-bullet"><span class="info-icon" style="color:#ffd76a">✦</span><span><strong>Sparks</strong> drop from boss kills. Spend them on new options, modes, and quality-of-life unlocks.</span></div>
-                        <div class="info-bullet"><span class="info-icon">▣</span><span>Tap a node to install. <strong>Locked</strong> nodes are dim. <strong>Installed</strong> nodes glow green.</span></div>
-                        <div class="info-bullet"><span class="info-icon">↻</span><span>Upgrades stay unlocked. Class specialisations only apply to the named class.</span></div>
+                        <div class="info-bullet"><span class="info-icon">◆</span><span><strong>Fragments</strong> buy items for this run only.</span></div>
+                        <div class="info-bullet"><span class="info-icon">✦</span><span>Defeat bosses to earn <strong>Sparks</strong>. Tap an upgrade to buy it. Switch it on or off for free.</span></div>
                     </div>
                     <button id="btn-sanctuary-intro-dismiss" class="btn primary">GOT IT</button>
                 </div>
@@ -1205,11 +1199,23 @@
 
                         <!-- DISPLAY TAB -->
                         <div id="settings-pane-display" class="settings-pane" data-pane="display" role="tabpanel" aria-labelledby="settings-tab-display">
-                            <div class="settings-section-label">Accessibility</div>
+                            <div class="setting-sample route-rules">
+                                <p>Preview <b>24 HP</b></p><strong>Aegis Plate</strong>
+                                <span>Gain 6 Shield and 2 Thorns this turn.</span>
+                            </div>
                             <div class="setting-row setting-slider">
                                 <label for="sld-text-scale">Text size</label>
                                 <input type="range" id="sld-text-scale" min="80" max="140" step="5" value="100">
                                 <span class="setting-value" data-for="sld-text-scale">100%</span>
+                            </div>
+                            <div class="settings-section-label">Motion and graphics</div>
+                            <div class="route-rules impact-sample">
+                                <svg viewBox="0 0 260 62" aria-hidden="true">
+                                    <g stroke="#99f4ff" fill="none"><circle cx="214" cy="31" r="16"/><circle cx="214" cy="31" r="24" opacity=".35"/></g>
+                                    <path class="sample-bolt" fill="#8bf2ff" d="M85 29L214 27L220 31L214 35Z"/>
+                                    <path class="sample-burst" fill="#e3ffff" d="M214 0L219 25L252 31L219 36L214 62L209 36L182 31L209 25Z"/>
+                                </svg>
+                                <button type="button" class="btn secondary" id="preview-impact">Replay attack</button>
                             </div>
                             <div class="setting-row">
                                 <label for="chk-reduced-motion">Reduced motion in combat <span class="setting-hint">(combat-only — menus and other screens always run at full motion)</span></label>
@@ -1227,6 +1233,11 @@
                                 <label for="chk-reduced-glow">Reduced glow (perf + readability)</label>
                                 <input type="checkbox" id="chk-reduced-glow">
                             </div>
+                            <div class="settings-section-label">Touch controls</div>
+                            <div class="route-rules touch-sample">
+                                <div class="touch-die" aria-hidden="true">◇<small>Defend</small></div>
+                                <span id="touch-method"></span>
+                            </div>
                             <div class="setting-row">
                                 <label for="chk-large-touch">Larger touch targets</label>
                                 <input type="checkbox" id="chk-large-touch">
@@ -1239,16 +1250,8 @@
                                 </select>
                             </div>
                             <div class="setting-row">
-                                <label for="chk-auto-qte">Auto-QTE (accessibility)</label>
-                                <input type="checkbox" id="chk-auto-qte">
-                            </div>
-                            <div class="setting-row">
                                 <label for="chk-select-apply">Tap dice to choose an action</label>
                                 <input type="checkbox" id="chk-select-apply">
-                            </div>
-                            <div class="setting-row">
-                                <label for="chk-qte-wider">Wider QTE window (+50% tolerance)</label>
-                                <input type="checkbox" id="chk-qte-wider">
                             </div>
                             <div class="setting-row setting-select">
                                 <label for="sel-perf-tier">Graphics quality <span class="setting-hint">(Auto adjusts on the fly; lock to keep visuals stable)</span></label>
@@ -1309,7 +1312,9 @@
                                 <label for="chk-assist">Adaptive difficulty assist</label>
                                 <input type="checkbox" id="chk-assist" checked>
                             </div>
-                            <div class="setting-row setting-action">
+                            <section class="settings-pod">
+                                <h4>Saved progress</h4>
+                                <div class="setting-row setting-action">
                                 <label>Export save (for backup)</label>
                                 <button id="btn-export-save" class="btn-inline btn-dev">EXPORT</button>
                             </div>
@@ -1318,7 +1323,21 @@
                                 <button id="btn-import-save" class="btn-inline btn-dev">IMPORT</button>
                                 <input type="file" id="file-import-save" accept="application/json" style="display:none;">
                             </div>
-                            <div class="setting-row setting-action">
+                            <div id="reset-progress-row" class="setting-row setting-action">
+                                <label>Reset all progress</label>
+                                <button id="btn-reset-progress" class="btn-inline btn-reset">RESET</button>
+                            </div>
+                            <div id="reset-progress-confirm" class="setting-confirm hidden">
+                                <strong>Reset all progress?</strong><div id="reset-losses" class="route-rules"></div><p>This removes all game progress from this browser. You cannot undo it.</p><button type="button" id="backup-before-reset" class="btn secondary">Export a backup</button>
+                                <div class="setting-confirm-actions">
+                                    <button id="btn-reset-cancel" class="btn-inline btn-ghost">Cancel</button>
+                                    <button id="btn-reset-confirm" class="btn-inline btn-danger-solid">Erase everything</button>
+                                </div>
+                            </div>
+                            </section>
+                            <section class="settings-pod">
+                                <h4>Local diagnostics</h4>
+                                <div class="setting-row setting-action">
                                 <label>Export local diagnostics (JSON)</label>
                                 <button id="btn-export-analytics" class="btn-inline btn-dev">EXPORT</button>
                             </div>
@@ -1326,21 +1345,18 @@
                                 <label for="chk-local-diagnostics">Local diagnostics <span class="setting-hint">(stored on this device)</span></label>
                                 <input type="checkbox" id="chk-local-diagnostics">
                             </div>
-                            <div id="reset-progress-row" class="setting-row setting-action">
-                                <label>Reset all progress</label>
-                                <button id="btn-reset-progress" class="btn-inline btn-reset">RESET</button>
-                            </div>
-                            <div id="reset-progress-confirm" class="setting-confirm hidden">
-                                <p>Erase your campaign, tutorial progress, upgrades and settings from this browser.</p>
-                                <div class="setting-confirm-actions">
-                                    <button id="btn-reset-cancel" class="btn-inline btn-ghost">Cancel</button>
-                                    <button id="btn-reset-confirm" class="btn-inline btn-danger-solid">Erase everything</button>
-                                </div>
-                            </div>
+                            </section>
                         </div>
 
                         <!-- CREDITS TAB -->
                         <div id="settings-pane-credits" class="settings-pane" data-pane="credits" role="tabpanel" aria-labelledby="settings-tab-credits">
+                            <div class="credits-section">
+                                <div class="credits-heading">GAME</div>
+                                <div class="credits-entry">
+                                    <span class="credits-name">Magic v Machine <span id="settings-build-version"></span></span>
+                                    <span class="credits-role">Design, art and code by Taz</span>
+                                </div>
+                            </div>
                             <div class="credits-section">
                                 <div class="credits-heading">AUDIO</div>
                                 <div class="credits-entry">
@@ -1362,14 +1378,6 @@
                                 <div class="credits-entry">
                                     <span class="credits-name">Sonniss &middot; GDC Game Audio Bundle</span>
                                     <span class="credits-role">Sound effects (sonniss.com)</span>
-                                </div>
-                            </div>
-
-                            <div class="credits-section">
-                                <div class="credits-heading">GAME</div>
-                                <div class="credits-entry">
-                                    <span class="credits-name">Magic v Machine <span id="settings-build-version"></span></span>
-                                    <span class="credits-role">Design, art, code &mdash; Taz</span>
                                 </div>
                             </div>
 
@@ -1412,7 +1420,9 @@
                                 <button id="btn-dev-kill-enemy" class="btn-inline btn-dev">KILL</button>
                             </div>
                         </div>
-                        <div id="settings-save-actions" class="settings-run-actions" hidden>
+                        <section class="settings-pod" id="session-actions">
+                            <h4 id="session-heading">Leave this run?</h4>
+                            <div id="settings-save-actions" class="settings-run-actions" hidden>
                             <button id="btn-quit" class="btn secondary">SAVE AND RETURN</button>
                             <p class="run-exit-help">Return to the menu. When you resume, an unfinished fight starts from the beginning.</p>
                         </div>
@@ -1420,6 +1430,8 @@
                             <button id="btn-abandon-run" class="btn danger">ABANDON RUN</button>
                             <p class="run-exit-help">Delete this campaign. You keep your Sparks and permanent upgrades.</p>
                         </div>
+                            <button type="button" id="btn-stay" class="btn primary">Back to game</button>
+                        </section>
                     </div>
                     <button id="btn-glossary" class="btn secondary">QUICK RULES</button>
                 </div>
@@ -1435,7 +1447,6 @@
                         <button class="glossary-tab" data-tab="combos">COMBOS</button>
                         <button class="glossary-tab" data-tab="sectors">SECTORS</button>
                         <button class="glossary-tab" data-tab="dice">DICE</button>
-                        <button class="glossary-tab" data-tab="qte">QTE</button>
                         <button class="glossary-tab" data-tab="classes">CLASSES</button>
                     </div>
                     <div id="glossary-body" class="glossary-body"></div>

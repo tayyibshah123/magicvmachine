@@ -1076,7 +1076,7 @@ export const INTEL_ENTRIES = [
         ],
         flavorTags: ['corporate', 'rare', 'reveal'],
         unlockCondition: 'rare',
-        rareUnlock: { type: 'qte_perfect_run' }
+        rareUnlock: { type: 'five_full_blocks_win' }
     },
     {
         id: 37, chapter: 'HIDDEN', format: 'cipher_fragment',
