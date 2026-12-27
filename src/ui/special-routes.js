@@ -112,7 +112,8 @@ export const SpecialRoutes = {
     // Anchor brief labels to HP, in canvas coordinates. Reserve the right
     // side of the main bar for Shield and the lower edge for effect icons.
     health(game, entity, x, y, width) {
-        if (entity.currentHp <= 0) return;
+        const visible = game._visibleVitals(entity);
+        if (visible.currentHp <= 0) return;
         const main = entity === game.enemy;
         let label;
         let colour = '#ffd78c';
@@ -126,8 +127,9 @@ export const SpecialRoutes = {
             centre = x + width / 2;
             y -= 38;
             colour = '#93faff';
-        } else if (main && game._activeSectorMech?.spireReinforcement && !entity.shield
-            && entity.minions?.length === 1 && entity.minions[0]?.name === 'Spire Drone' && entity.minions[0].currentHp > 0) {
+        } else if (main && game._activeSectorMech?.spireReinforcement && !visible.shield
+            && visible.minions?.length === 1 && visible.minions[0]?.name === 'Spire Drone'
+            && game._visibleVitals(visible.minions[0]).currentHp > 0) {
             label = 'MAIN';
             centre = x + width + 102;
             colour = '#dfb5ff';

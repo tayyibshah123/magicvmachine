@@ -327,6 +327,10 @@ export function signatureLaunch(id) {
     return release[ids.indexOf(id)]/1500;
 }
 
+export function signatureImpact(id) {
+    return impact[ids.indexOf(id)] ?? 1500;
+}
+
 // Six original backdrops, packed as a single 3 x 2 image. Crop inside the gutters.
 // Use the procedural environment if a frame arrives before decode or offline loading fails.
 let atlas;

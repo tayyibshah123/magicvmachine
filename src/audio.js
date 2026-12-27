@@ -1,3 +1,4 @@
+import { deferImpact } from './effects/impact.js';
 /* =========================================
    2. AUDIO MANAGER
    ========================================= */
@@ -756,6 +757,7 @@ const AudioMgr = {
     },
 
     playSound(type, opts = {}) {
+        if (deferImpact(() => this.playSound(...arguments))) return;
         // Check SFX flag specifically (Phase 6: sfxVolume of 0 acts as mute)
         if (!this.ctx || !this._sfxMayPlay()) return;
         if (this.sfxVolume === 0) return;
