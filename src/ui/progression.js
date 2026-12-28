@@ -1,4 +1,4 @@
-import { paintOperator } from '../effects/facets.js';
+import { bindPortrait } from './operator-motion.js';
 import { getIntelEntry } from '../data/intel-codex.js';
 
 function el(tag, className, text) {
@@ -14,8 +14,7 @@ export function operatorPortrait(id, width = 180, height = 112) {
     canvas.setAttribute('aria-hidden', 'true');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (ctx) paintOperator(ctx, id, width / 2, height / 2, Math.min(width * 0.31, height * 0.41));
+    bindPortrait(canvas, id, Math.min(width * 0.31, height * 0.41));
     return canvas;
 }
 

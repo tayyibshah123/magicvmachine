@@ -18,6 +18,109 @@ function prepare(classId) {
     ClassAbility.startCombat();
 }
 
+describe('class controls and operator poses', () => {
+    let bar;
+    beforeEach(() => {
+        bar = document.createElement('div');
+        bar.id = 'class-ability-widget';
+        document.body.append(bar);
+    });
+
+    it('keeps Ice in sync with mana, including the available glyph and used state', () => {
+        Game.player.mana = 3;
+        Game.player.maxMana = 10;
+        prepare('arcanist');
+        const ice = bar.querySelector('[data-idx="1"]');
+        expect(ice.textContent).toContain('11 shield + Weak');
+        Game.gainMana(7);
+        expect(ice.textContent).toContain('18 shield + Weak');
+        expect(ice.getAttribute('aria-label')).toContain('18 shield');
+        expect(ClassAbility.getPose().mana).toBe(10);
+        Game.player.mana = 1;
+        ClassAbility.refreshMana();
+        expect(ice.textContent).toContain('9 shield + Weak');
+        ClassAbility._activate('arc-tap', ice);
+        expect(Game.player.shield).toBe(9);
+        expect([...bar.querySelectorAll('button:enabled')]).toHaveLength(0);
+        expect(bar.querySelector('.active')).toBe(ice);
+        expect(ClassAbility.getPose().action).toBe('ice');
+        ClassAbility.onTurnStart();
+        expect(bar.querySelectorAll('button:enabled')).toHaveLength(3);
+        ClassAbility.endCombat();
+        expect(ClassAbility.getPose()).toBeNull();
+    });
+
+    it('presents Command charges separately from the queued attack and next hand', () => {
+        Game.player.traits = { ...Game.player.traits, pipPerAttack: 2, drawOnPipSpend: 1 };
+        prepare('tactician');
+        ClassAbility.onEvent('dice_used', { type: 'TAC_ATTACK' });
+        const p = ClassAbility.getPose();
+        expect(Object.isFrozen(p)).toBe(true);
+        expect(p.pips).toBe(2);
+        ClassAbility.onEvent('dice_used', { type: 'TAC_DEFEND' });
+        expect(bar.querySelectorAll('.ca-pip.lit')).toHaveLength(3);
+        ClassAbility._activate('tact-dmg');
+        expect(p.pips).toBe(2);
+        expect(ClassAbility.getPose()).toMatchObject({ pips: 0, action: 'tact-dmg' });
+        const header = bar.querySelector('.ca-title');
+        expect(header.textContent).toContain('+1 die next turn');
+        expect(header.textContent).toContain('+5 attack');
+        ClassAbility.onTurnStart();
+        expect(header.textContent).not.toContain('die next turn');
+        expect(ClassAbility.consumePreDamageBonus('TAC_ATTACK')).toBe(5);
+        expect(header.textContent).not.toContain('+5 attack');
+    });
+
+    it('shows partial Aegis progress and spends an automatic block without a tap', () => {
+        prepare('sentinel');
+        ClassAbility.onEvent('shield_gained', { amount: 13 });
+        expect(bar.textContent).toContain('5 more shield');
+        ClassAbility.onEvent('shield_gained', { amount: 2 });
+        expect(bar.textContent).toContain('3 more shield');
+        expect(ClassAbility.getPose().plates).toBe(2);
+        ClassAbility.onEvent('shield_gained', { amount: 3 });
+        expect(bar.textContent).toContain('Perfect Block');
+        expect(ClassAbility.consumeAttackBlock()).toBe(true);
+        expect(ClassAbility.getPose()).toMatchObject({ plates: 0, action: 'block' });
+        expect(bar.textContent).toContain('6 more shield');
+    });
+
+    it('clears reactor confirmation safely and removes a consumed Overclock preview', async () => {
+        prepare('annihilator');
+        ClassAbility.onEvent('heat_add', { amount: 50 });
+        ClassAbility._activate('heat-vent');
+        const header = bar.querySelector('.ca-title');
+        expect(header.textContent).toContain('×1.4');
+        expect(ClassAbility.consumeDamageMultiplier('ANH_ATTACK')).toBe(1.4);
+        expect(header.textContent).not.toContain('×1.4');
+        Game.player.currentHp = 4;
+        ClassAbility.onEvent('heat_add', { amount: 80 });
+        ClassAbility._activate('heat-vent');
+        expect(bar.textContent).toContain('Confirm vent');
+        await vi.advanceTimersByTimeAsync(3001);
+        expect(bar.textContent).not.toContain('Confirm vent');
+        expect(Game.player.currentHp).toBe(4);
+        expect(ClassAbility.getPose().heat).toBe(80);
+    });
+
+    it('converts all four plots into Apex only at the ally cap and returns to slots when space opens', () => {
+        Game.player.minions = [];
+        Game.player.maxMinions = 4;
+        prepare('summoner');
+        for (let n = 0; n < 4; n++) ClassAbility.onEvent('minion_summoned', {});
+        expect(bar.querySelectorAll('.ca-plot:enabled')).toHaveLength(4);
+        Game.player.minions = [{}, {}, {}, {}];
+        ClassAbility.refreshGrove();
+        expect(ClassAbility.getPose()).toMatchObject({ blooms: 4, apex: true });
+        expect(bar.querySelectorAll('.ca-plot:not([hidden])')).toHaveLength(1);
+        expect(bar.textContent).toContain('Apex ×2');
+        Game.player.minions.pop();
+        ClassAbility.refreshGrove();
+        expect(bar.querySelectorAll('.ca-plot:enabled')).toHaveLength(4);
+        expect(bar.textContent).not.toContain('Apex ×2');
+    });
+});
+
 describe('settled widget attacks', () => {
     it('refreshes Tribute costs and unlocks a newly affordable attack immediately after healing', () => {
         const widget = document.createElement('div');
@@ -30,6 +133,9 @@ describe('settled widget attacks', () => {
         const grand = widget.querySelector('[data-action="tribute-grand"]');
         expect(grand.disabled).toBe(true);
         expect(grand.textContent).toContain('Too low');
+        expect(grand.textContent).toContain('−9 HP');
+        expect(grand.title).toContain('40 base damage');
+        expect(ClassAbility.getPose().pool).toBe(10);
         Game.player.heal(15);
         expect(grand.disabled).toBe(false);
         expect(grand.textContent).toContain('15 HP left');
@@ -67,7 +173,7 @@ describe('settled widget attacks', () => {
         expect(Game.player.currentHp).toBe(25);
     });
 
-    it.each([100, 5])('settles fire damage first and finishes its real lightning with enemy HP %i', async hp => {
+    it.each([[100, 30], [5, 30], [100, 8], [5, 8]])('settles Fire first and waits for its flame with enemy HP %i at %i fps', async (hp, fps) => {
         prepare('arcanist');
         Game.enemy.currentHp = hp;
         const damage = vi.spyOn(Game.enemy, 'takeDamage');
@@ -77,11 +183,24 @@ describe('settled widget attacks', () => {
         expect(Game.inputLocked).toBe(true);
         expect(Game.currentState).toBe(STATE.COMBAT);
         await vi.advanceTimersByTimeAsync(0);
-        expect(Game.effects.some(effect => effect.type === 'lightning')).toBe(true);
-        await renderFor(1200);
+        expect(Game.effects.filter(effect => effect.type === 'lightning')).toMatchObject([{ flame: true, life: 72 }]);
+        // At 30fps the contact animation spans 1.2s. At 8fps the capped
+        // frame steps must keep the action locked until the flame ends.
+        await renderFor(1100, fps);
+        expect(Game.effects.some(effect => effect.flame)).toBe(true);
         expect(cleanup).not.toHaveBeenCalled();
         expect(Game.inputLocked).toBe(true);
-        await renderFor(1100);
+        if (fps === 8) {
+            await renderFor(1000, fps);
+            expect(Game.effects.some(effect => effect.flame)).toBe(true);
+            expect(cleanup).not.toHaveBeenCalled();
+            expect(Game.inputLocked).toBe(true);
+        } else {
+            await renderFor(100, fps);
+            expect(cleanup).not.toHaveBeenCalled();
+            expect(Game.inputLocked).toBe(true);
+        }
+        await renderFor(fps === 8 ? 800 : 350, fps);
         await attack;
         expect(damage).toHaveBeenCalledTimes(1);
         expect(Game.effects.some(effect => effect.type === 'lightning')).toBe(false);

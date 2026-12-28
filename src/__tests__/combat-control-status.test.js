@@ -6,7 +6,9 @@ import { STATE } from '../constants.js';
 import { ParticleSys } from '../effects/particles.js';
 import { Hints } from '../services/hints.js';
 import { DieActions } from '../ui/die-actions.js';
-import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
+import { bindPortrait, outcomePortrait, tickPortraits } from '../ui/operator-motion.js';
+import { mountSectorLight, paintBackdrop, tickSectorLights } from '../effects/facets.js';
+import { installCanvasContext, setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { mountGamePage, trackBrowserListeners } from './helpers/browser-events.js';
 
 let hidden;
@@ -21,6 +23,113 @@ beforeEach(() => {
 
 afterEach(teardownCombatFixture);
 
+describe('sector atmosphere', () => {
+    it('animates the selected class once, suspends obscured portraits and retires the defeat overlay', () => {
+        const ctx = installCanvasContext();
+        ctx.clearRect = vi.fn();
+        ctx.globalAlpha = 1;
+        const host = document.createElement('div');
+        const canvas = document.createElement('canvas');
+        canvas.id = 'select-portrait';
+        host.append(canvas);
+        document.body.append(host);
+        try {
+            Object.defineProperty(canvas, 'checkVisibility', { value: () => true });
+            bindPortrait(canvas, 'tactician', 90);
+            bindPortrait(canvas, 'arcanist', 90);
+            ctx.clearRect.mockClear();
+            tickPortraits(100, false, true);
+            hidden = true;
+            tickPortraits(100, false, false);
+            hidden = false;
+            expect(ctx.clearRect).not.toHaveBeenCalled();
+            tickPortraits(100, false, false);
+            expect(ctx.clearRect).toHaveBeenCalledOnce();
+            canvas.remove();
+            outcomePortrait(host, 'arcanist', 'defeat');
+            const overlay = host.querySelector('canvas.defeat');
+            Object.defineProperty(overlay, 'checkVisibility', { value: () => true });
+            for (let i = 0; i < 7; i++) tickPortraits(100, true, false);
+            expect(overlay.isConnected).toBe(true);
+            tickPortraits(150, true, false);
+            expect(overlay.isConnected).toBe(false);
+        } finally {
+            host.remove();
+            tickPortraits(0, false, false);
+        }
+    });
+
+    it('keeps moving lights registered to the same tile, including static and low-cost frames', () => {
+        const ctx = installCanvasContext();
+        for (const op of ['drawImage','translate','rotate','save','restore']) ctx[op] = vi.fn();
+        const loaded = vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(0);
+        expect(paintBackdrop(ctx, 1, 360, 640, 100)).toBe(false);
+        loaded.mockReturnValue(1536);
+        for (let sector = 0; sector <= 5; sector++) {
+            ctx.translate.mockClear();
+            expect(paintBackdrop(ctx,sector,360,640,0,{hit:1,boss:true})).toBe(true);
+            expect(ctx.translate).not.toHaveBeenCalled();
+            const [, x, y, width, height] = ctx.drawImage.mock.calls.at(-1);
+            const left = sector%3 * 512, top = Math.floor(sector/3) * 512;
+            expect(x).toBeGreaterThan(left);
+            expect(x + width).toBeLessThan(left + 512);
+            expect(y).toBeGreaterThan(top);
+            expect(y + height).toBeLessThan(top + 512);
+            for (const low of [false,true]) {
+                ctx.translate.mockClear();
+                ctx.rotate.mockClear();
+                paintBackdrop(ctx,sector,360,640,1830,{low,boss:true,phase:2});
+                expect(ctx.translate.mock.calls[0]).toEqual([left-x,top-y]);
+                expect(ctx.translate.mock.calls.length).toBeGreaterThan(1);
+                const first = [ctx.translate.mock.calls.slice(),ctx.rotate.mock.calls.slice()];
+                ctx.translate.mockClear();
+                ctx.rotate.mockClear();
+                paintBackdrop(ctx,sector,360,640,4370,{low,boss:true,phase:2});
+                expect([ctx.translate.mock.calls,ctx.rotate.mock.calls]).not.toEqual(first);
+                expect(ctx.save.mock.calls.length).toBe(ctx.restore.mock.calls.length);
+            }
+        }
+    });
+
+    it('starts map lights only when visible and stops on removal or handoff', () => {
+        const ctx = installCanvasContext();
+        ctx.clearRect = vi.fn();
+        const screen = document.createElement('div');
+        const host = document.createElement('div');
+        screen.append(host);
+        document.body.append(screen);
+        vi.stubGlobal('CanvasRenderingContext2D', class {});
+        try {
+            mountSectorLight(host, 6);
+            expect(host.childElementCount).toBe(0);
+            mountSectorLight(host, 2);
+            mountSectorLight(host, 2);
+            expect(host.childElementCount).toBe(1);
+            for (let i=0; i<8; i++) tickSectorLights(50, false);
+            expect(ctx.clearRect).not.toHaveBeenCalled();
+            screen.classList.add('active');
+            tickSectorLights(50, false);
+            expect(ctx.clearRect).toHaveBeenCalledOnce();
+            hidden = true;
+            tickSectorLights(100, false);
+            hidden = false;
+            screen.classList.remove('active');
+            tickSectorLights(100, false);
+            expect(ctx.clearRect).toHaveBeenCalledOnce();
+            screen.classList.add('active');
+            host.remove();
+            tickSectorLights(100, false);
+            screen.append(host);
+            tickSectorLights(100, false);
+            expect(ctx.clearRect).toHaveBeenCalledOnce();
+        } finally {
+            screen.remove();
+            tickSectorLights(0, false);
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
 async function advance(ms) {
     await vi.advanceTimersByTimeAsync(ms);
 }
@@ -34,6 +143,36 @@ function stubTurnPresentation() {
 }
 
 describe('combat turn input', () => {
+    it('opens a panel on touch release once, ignores a swipe and still accepts a keyboard click', () => {
+        const button = document.createElement('button');
+        button.onclick = vi.fn();
+        Game._bindCombatButtonTouch(button);
+        const point = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+        document.elementFromPoint = () => button;
+        const send = (type, x = 12) => {
+            const event = new MouseEvent(type, { clientX: x, clientY: 12, cancelable: true, detail: 1 });
+            Object.assign(event, { pointerType: 'touch', pointerId: 1, isPrimary: true });
+            return button.dispatchEvent(event);
+        };
+        try {
+            send('pointerdown');
+            send('pointerup');
+            expect(button.onclick).toHaveBeenCalledOnce();
+            expect(send('touchend')).toBe(false);
+            expect(send('click')).toBe(false);
+            send('pointerdown');
+            send('pointermove', 45);
+            send('pointerup');
+            expect(send('touchend')).toBe(true);
+            expect(button.onclick).toHaveBeenCalledOnce();
+            button.click();
+            expect(button.onclick).toHaveBeenCalledTimes(2);
+        } finally {
+            if (point) Object.defineProperty(document, 'elementFromPoint', point);
+            else delete document.elementFromPoint;
+        }
+    });
+
     it.each(['pointercancel', 'hidden pointerup'])('does not play a die after %s interrupts its drag', async interruption => {
         const presentationVisibilityWasBound = Game._presentationVisibilityBound;
         const cleanup = trackBrowserListeners();

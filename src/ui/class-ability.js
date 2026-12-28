@@ -67,7 +67,7 @@ const CFG = {
         plateMax: 3,
     },
     summoner: {
-        plotCount: 3,
+        plotCount: 4,
         growTurns: 3,            // Seed(0) → Sprout(1) → Bloom(2) → picked; ticks 1 per end-turn if any minion alive
     },
 };
@@ -76,6 +76,33 @@ let Game = null;
 let widgetEl = null;
 let state = null;
 let classId = null;
+// Refresh the immutable pose on game events. Rendering a frame must never
+// advance class resources or allocate a different class state every frame.
+let pose = null;
+function recordAction(action) {
+    state.action = action;
+    state.actionAt = performance.now();
+}
+
+function atAllyCap() {
+    const p = Game?.player;
+    return (p?.minions?.length || 0) >= (p?.maxMinions || 4);
+}
+
+function updatePose() {
+    const blooms = state.plots?.filter(stage => stage === 2).length || 0;
+    const full = classId === 'summoner' && atAllyCap();
+    pose = Object.freeze({
+        classId, mana: Game.player?.mana || 0, pips: state.pips || 0,
+        heat: state.heat || 0, pool: state.bar || 0, plates: state.plates || 0, platesAt: state.platesAt || 0,
+        blooms, full, apex: full && blooms === state.plots.length,
+        action: state.action || null, actionAt: state.actionAt || 0
+    });
+}
+
+function iceShield() {
+    return CFG.arcanist.iceShield + Math.floor((Game?.player?.mana || 0) * CFG.arcanist.iceShieldPerMana);
+}
 // Cached widget node refs — populated in _build, cleared on combat end.
 // Renderers read from here instead of querySelectorAll-ing every event.
 let _nodeCache = null;
@@ -121,7 +148,7 @@ function _defaultState(cls) {
         case 'bloodstalker': return { bar: 0, ready: false };
         case 'annihilator':  return { heat: 0, pendingDmgMult: 0 };
         case 'sentinel':     return { plates: 0, blockReady: false, shieldBuffer: 0 };
-        case 'summoner':     return { plots: [0, 0, 0, 0] };
+        case 'summoner':     return { plots: Array(CFG.summoner.plotCount).fill(0) };
         default:             return null;
     }
 }
@@ -139,7 +166,7 @@ export const ClassAbility = {
         if (Game._stagedOnboarding) { this.endCombat(); return; }
         classId = Game.player.classId || null;
         state = _defaultState(classId);
-        if (!state) { hide(); return; } // unknown class — no widget
+        if (!state) { this.endCombat(); return; }
         this._build();
         this.render();
         show();
@@ -151,6 +178,7 @@ export const ClassAbility = {
     },
 
     endCombat() {
+        pose = null;
         classId = null;
         state = null;
         _nodeCache = null;
@@ -168,12 +196,14 @@ export const ClassAbility = {
         }
         if (!state) return;
         if (classId === 'arcanist') state.usedThisTurn = false;
+        if (classId === 'tactician') state.queuedDice = 0;
         // Sentinel: plates + buffer persist across turns (slow-build combat tool).
         this.render();
     },
 
     onTurnEnd() {
         if (!state) return;
+        if (classId === 'annihilator') state._redVentArmed = false;
         // Annihilator: passive penalty if player lets the core hit 100%
         if (classId === 'annihilator' && state.heat >= 100) {
             if (Game.player) {
@@ -346,6 +376,7 @@ export const ClassAbility = {
             // Per-plate "click" — small white spark burst so the player sees
             // the plate snap into place rather than just slide on.
             if (Game.player && state.plates > platesBefore) {
+                state.platesAt = performance.now();
                 ParticleSys.createSparks(Game.player.x, Game.player.y - 40, '#ffffff', 6);
                 AudioMgr.playSound('sentinel_clank');
             }
@@ -436,10 +467,18 @@ export const ClassAbility = {
     getHeat()       { return (classId === 'annihilator' && state) ? state.heat : 0; },
     getPlates()     { return (classId === 'sentinel'    && state) ? state.plates : 0; },
     isBloodReady()  { return (classId === 'bloodstalker' && state) ? !!state.ready : false; },
+    getPose()       { return pose; },
+    refreshMana() {
+        if (state && classId === 'arcanist' && pose?.mana !== Game.player?.mana) this.render();
+    },
+    refreshGrove() {
+        if (state && classId === 'summoner' && pose?.full !== atAllyCap()) this.render();
+    },
 
     consumeAttackBlock() {
         if (!state) return false;
         if (classId === 'sentinel' && state.blockReady) {
+            recordAction('block');
             state.blockReady = false;
             state.plates = 0;
             state.shieldBuffer = 0;
@@ -526,6 +565,7 @@ export const ClassAbility = {
                     state.pendingAttackBonus = CFG.tactician.attackBonus;
                     ParticleSys.createFloatingText(p.x, p.y - 80, "ATTACK PRIMED", "#00f3ff");
                 } else return;
+                recordAction(action);
                 state.pips = 0;
                 Hints.acknowledge('first_tactic_ready');
                 // Class rework: drawOnPipSpend — every 3-pip spend adds an
@@ -537,6 +577,7 @@ export const ClassAbility = {
                     const next = Math.min(3, cur + p.traits.drawOnPipSpend);
                     const delta = next - cur;
                     p.bonusDrawNextTurn = next;
+                    state.queuedDice = next;
                     if (delta > 0) {
                         ParticleSys.createFloatingText(p.x, p.y - 120, `+${delta} DIE NEXT TURN`, "#00f3ff");
                     }
@@ -552,6 +593,7 @@ export const ClassAbility = {
                 // endCombat → `state = null`. Writing to `state` after that
                 // would throw.
                 const glyph = state.activeGlyph;
+                recordAction(['fire', 'ice', 'lightning'][glyph]);
                 state.usedThisTurn = true;
                 if      (glyph === 0) this._fire();
                 else if (glyph === 1) this._ice();
@@ -579,6 +621,7 @@ export const ClassAbility = {
                 // and the trailing assignments would otherwise throw.
                 state.bar = 0;
                 state.ready = false;
+                recordAction(action);
 
                 let bossKilled = false;
                 // Offensive Tributes use the same "next attack" bonus as
@@ -652,14 +695,21 @@ export const ClassAbility = {
                     // tap within 3 seconds. Once-armed state is local to
                     // this widget so it can't bleed across combats.
                     if (p && p.currentHp <= CFG.annihilator.redSelfDmg && !state._redVentArmed) {
-                        state._redVentArmed = true;
+                        const confirmation = {};
+                        state._redVentArmed = confirmation;
                         ParticleSys.createFloatingText(p.x, p.y - 80, "TAP AGAIN TO VENT", "#ff4400");
                         AudioMgr.playSound('siren');
-                        // Auto-disarm after 3s so the next tap doesn't fire blindly.
-                        setTimeout(() => { if (state) state._redVentArmed = false; }, 3000);
+                        this.render();
+                        // A previous combat or confirmation cannot disarm the new one.
+                        Game.setTimer(() => {
+                            if (state?._redVentArmed !== confirmation) return;
+                            state._redVentArmed = false;
+                            this.render();
+                        }, 3000);
                         return;
                     }
                     if (state._redVentArmed) state._redVentArmed = false;
+                    recordAction('vent');
                     // Red release: AoE + self damage. Drain heat BEFORE the
                     // damage cascade — `p.takeDamage(redSelfDmg)` (and any
                     // reflect from the boss) can be fatal, and gameOver →
@@ -691,6 +741,7 @@ export const ClassAbility = {
                     targets.forEach(m => _resolveKill(m));
                     if (_resolveKill(Game.enemy)) return;
                 } else if (state.heat >= CFG.annihilator.yellowMin) {
+                    recordAction('overclock');
                     state.pendingDmgMult = CFG.annihilator.yellowMult;
                     ParticleSys.createFloatingText(p.x, p.y - 80, "OVERCLOCK", "#ff8800");
                     ParticleSys.createSparks(p.x, p.y - 30, '#ff8800', 12);
@@ -720,10 +771,11 @@ export const ClassAbility = {
                 // every minion at ×2 for the rest of the combat. The grove
                 // and the minion cap both sit at 4, so this requires the
                 // FULL canopy (not a 3-of-4 short cut).
-                const atMax = p.minions && p.minions.length >= (p.maxMinions || 4);
+                const atMax = atAllyCap();
                 const bloomCount = (state.plots || []).filter(v => v === 2).length;
                 const isApex = !!(atMax && bloomCount >= state.plots.length);
                 if (isApex) {
+                    recordAction('apex');
                     const color = '#ffd76a';
                     // Apex stacks. Each successful canopy-full bloom doubles
                     // every live minion again — players can chain Apex into
@@ -777,6 +829,7 @@ export const ClassAbility = {
                 // B, the player would tap plot B, which would auto-
                 // bloom plot C, etc. — effectively a no-cost summon.
                 state.plots[idx] = 0;
+                recordAction('spirit');
                 this._suppressBloomOnTap = true;
                 // The synchronous `Game._spawnSpirit` path resolves the
                 // minion_summoned event inside the try/finally, so the flag
@@ -819,7 +872,7 @@ export const ClassAbility = {
         if (!e || e.currentHp <= 0) return;
         const dmg = Game.calculateCardDamage(CFG.arcanist.fireDmg, 'ATTACK', e);
         e.takeDamage(dmg, p);
-        if (Game.triggerVFX) Game.triggerVFX('lightning', p, e);
+        if (Game.triggerVFX) Game.triggerVFX('lightning', p, e, null, { flame: true });
         // Element-tinted ember burst at the impact + caster's hand. Distinct
         // orange-red so a player learns "fire = damage" through pure colour.
         ParticleSys.createSparks(p.x, p.y - 30, '#ff4400', 14);
@@ -827,7 +880,6 @@ export const ClassAbility = {
         ParticleSys.createShockwave(e.x, e.y, '#ff8800', 30);
         if (Game.shake) Game.shake(6);
         AudioMgr.playSound('arcanist_chime');
-        AudioMgr.playSound('zap');
         ParticleSys.createFloatingText(p.x, p.y - 100, `GLYPH-FIRE ${dmg}`, "#ff4400");
         _resolveKill(e);
     },
@@ -836,8 +888,7 @@ export const ClassAbility = {
         // Mana-scaled shield: previously a flat 5, which was useless vs
         // sector-5 boss damage (50/hit). Now base 8 + 1 per current mana,
         // so a hoarded pool actually pays off when committing to defence.
-        const manaPool = (p && p.mana) || 0;
-        const shieldAmt = (CFG.arcanist.iceShield || 0) + Math.floor(manaPool * (CFG.arcanist.iceShieldPerMana || 0));
+        const shieldAmt = iceShield();
         p.addShield(shieldAmt);
         if (Game.enemy && Game.enemy.currentHp > 0) {
             Game.enemy.addEffect('weak', CFG.arcanist.iceWeakTurns, CFG.arcanist.iceWeakVal, '🌀', 'Weakened', 'WEAK');
@@ -921,6 +972,12 @@ export const ClassAbility = {
         // exactly once per combat (via this._build), nodes captured here
         // remain valid for the whole combat.
         _nodeCache = {
+            title:       el.querySelector('.ca-title'),
+            ice:         el.querySelector('.ca-ice'),
+            glyphPrompt: el.querySelector('.ca-glyph-prompt'),
+            wall:        el.querySelector('.ca-wall'),
+            progress:    el.querySelector('.ca-progress'),
+            heatButton:  el.querySelector('.ca-heat'),
             pips:        el.querySelectorAll('.ca-pip'),
             actions:     el.querySelectorAll('.ca-act'),
             plates:      el.querySelectorAll('.ca-plate'),
@@ -945,13 +1002,12 @@ export const ClassAbility = {
 
     _glyphDescriptions() {
         const cfg = CFG.arcanist;
-        const mana = Game?.player?.mana || 0;
-        const shield = cfg.iceShield + Math.floor(mana * cfg.iceShieldPerMana);
+        const shield = iceShield();
         return {
             cycle: `Choose Fire, Ice or Lightning once per turn.`,
-            fire: `Fire: ${cfg.fireDmg} base damage before bonuses and enemy defenses.`,
-            ice: `Ice: ${shield} shield (${cfg.iceShield} + ${cfg.iceShieldPerMana} per held mana), plus Weak: ${Math.round((1 - cfg.iceWeakVal) * 100)}% less enemy damage for ${cfg.iceWeakTurns} turn.`,
-            lightning: `Lightning: +${cfg.lightningRerolls} reroll.`
+            fire: `Fire deals ${cfg.fireDmg} base damage before bonuses and enemy defences.`,
+            ice: `Ice grants ${shield} shield (${cfg.iceShield} + ${cfg.iceShieldPerMana} per held mana). Weak means ${Math.round((1 - cfg.iceWeakVal) * 100)}% less enemy damage for ${cfg.iceWeakTurns} turn.`,
+            lightning: `Lightning gives you +${cfg.lightningRerolls} reroll.`
         };
     },
 
@@ -969,216 +1025,87 @@ export const ClassAbility = {
     },
 
     _templateFor(cls) {
-        const glyph = this._glyphDescriptions();
+        const label = (text, help = '') =>
+            `<div class="ca-title" role="status" title="${help}">${text}</div>`;
+        const rail = (path) => `<svg class="ca-conduit" viewBox="0 0 370 24" preserveAspectRatio="none" aria-hidden="true">
+            <path d="${path}"/><path d="${path}" class="ca-current"/></svg>`;
+        const mark = icon => `<span class="ca-mark" aria-hidden="true">${icon}</span>`;
+        const cfg = CFG[cls];
         switch (cls) {
+            case 'arcanist': {
+                const flame = `<svg class="game-icon" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M11 0C14 8 6 5 7 13L3 8C-5 28 29 28 20 7L18 11Q18 4 11 0" fill="#ff8843"/>
+                    <path d="M11 7L6 17L12 22L17 17L14 11L13 14Z" fill="#fff3b3"/></svg>`;
+                return `
+                    ${label('<span class="ca-glyph-prompt"></span> <span class="ca-used-label"></span>', this._glyphDescriptions().cycle)}
+                    <div class="ca-options ca-hands">
+                        ${rail('M1 17Q56 -1 120 12T247 12T369 17')}
+                        <button class="ca-glyph" data-idx="0" data-action="arc-tap">
+                            ${mark(flame)}<b>Fire</b><span>${cfg.fireDmg} DMG</span></button>
+                        <button class="ca-glyph" data-idx="1" data-action="arc-tap">
+                            ${mark(ICONS.glyphIce)}<b>Ice</b><span class="ca-ice"></span></button>
+                        <button class="ca-glyph" data-idx="2" data-action="arc-tap">
+                            ${mark(ICONS.glyphLightning)}<b>Lightning</b><span>+${cfg.lightningRerolls} reroll</span></button>
+                    </div>`;
+            }
             case 'tactician':
-                // Short titles everywhere so they never dominate the bar on narrow mobile widths.
                 return `
-                    <div class="ca-reticle-bg" aria-hidden="true">${ICONS.tacticianReticle}</div>
-                    <div class="ca-title" title="Tactician — Command Track. Spend 3 pips on an action below.">COMMAND</div>
-                    <div class="ca-track" title="Earn 1 pip per die used. Reach 3 to unlock an action.">
-                        <span class="ca-track-rail"></span>
-                        <span class="ca-pip" data-idx="0" title="Command pip 1 of 3"><span class="ca-pip-dot"></span></span>
-                        <span class="ca-pip" data-idx="1" title="Command pip 2 of 3"><span class="ca-pip-dot"></span></span>
-                        <span class="ca-pip" data-idx="2" title="Command pip 3 of 3"><span class="ca-pip-dot"></span></span>
+                    ${label('', 'Spend three charges on one command.')}
+                    <div class="ca-track" aria-hidden="true">
+                        ${Array.from({ length: cfg.pipMax }, (_, i) => `<i class="ca-pip" data-idx="${i}"></i>`).join('')}
                     </div>
-                    <div class="ca-actions">
-                        <button class="ca-act" data-action="tact-reroll" title="Spend 3 pips for +1 reroll">${ICONS.reroll}<small>+1</small></button>
-                        <button class="ca-act" data-action="tact-shield" title="Spend 3 pips for +${CFG.tactician.shieldGain} shield">${ICONS.defend}<small>+${CFG.tactician.shieldGain}</small></button>
-                        <button class="ca-act" data-action="tact-dmg" title="Spend 3 pips. Next ATTACK +${CFG.tactician.attackBonus}">${ICONS.attack}<small>+${CFG.tactician.attackBonus}</small></button>
+                    <div class="ca-actions ca-hands">
+                        <button class="ca-act" data-action="tact-reroll">
+                            ${mark(ICONS.reroll)}<b>Reroll</b><span>+${cfg.rerollsGain} reroll</span></button>
+                        <button class="ca-act" data-action="tact-shield">
+                            ${mark(ICONS.defend)}<b>Guard</b><span>+${cfg.shieldGain} shield</span></button>
+                        <button class="ca-act" data-action="tact-dmg">
+                            ${mark(ICONS.attack)}<b>Boost</b><span>+${cfg.attackBonus} next attack</span></button>
                     </div>`;
-            case 'arcanist':
-                // Title tucked top-right so the conduit trail + vortex own the left/center.
+            case 'sentinel':
                 return `
-                    <div class="ca-used-label" title="${glyph.cycle}">READY</div>
-                    <div class="ca-options">
-                       <button class="ca-glyph" data-idx="0" data-action="arc-tap">${ICONS.glyphFire}<span>Fire · ${CFG.arcanist.fireDmg} DMG</span></button>
-                       <button class="ca-glyph" data-idx="1" data-action="arc-tap">${ICONS.glyphIce}<span></span></button>
-                       <button class="ca-glyph" data-idx="2" data-action="arc-tap">${ICONS.glyphLightning}<span>+1 reroll</span></button>
-                    </div>`;
-            case 'bloodstalker': {
-                // Compact blood droplet glyph — used as the "tier pip" inside each tribute button.
-                const drop = `<svg viewBox="0 0 10 14" class="ca-drop-glyph" aria-hidden="true"><path d="M5 0.8 C 5 4, 9 7, 9 10 C 9 12.5, 7.2 13.4, 5 13.4 C 2.8 13.4, 1 12.5, 1 10 C 1 7, 5 4, 5 0.8 Z" fill="currentColor"/></svg>`;
-                return `
-                    <div class="ca-title" title="Bloodstalker — Blood Pool. Fills as you take damage. Spend a tribute below when full.">BLOOD</div>
-                    <div class="ca-blood">
-                        <span class="ca-heart" aria-hidden="true">${ICONS.bloodstalkerHeart}</span>
-                        <span class="ca-blood-bar" title="Blood Pool. Fills as you take damage; tributes activate when ready.">
-                            <span class="ca-blood-fill"></span>
+                    ${label('', `Each ${cfg.shieldPerPlate} shield adds one plate. Three plates automatically block an attack.`)}
+                    <button class="ca-wall" data-action="wall-ready">
+                        <span class="ca-plates" aria-hidden="true">
+                            ${Array.from({ length: cfg.plateMax }, (_, i) => `<i class="ca-plate" data-idx="${i}">${ICONS.defend}</i>`).join('')}
                         </span>
-                        <div class="ca-tributes">
-                            <button class="ca-tribute ca-tribute-minor" data-action="tribute-minor"
-                                title="${this._tributeDescription('tribute-minor')}">
-                                <span class="ca-tribute-pips" aria-hidden="true">${drop}</span>
-                                <span class="ca-tribute-cost">${Math.round(CFG.bloodstalker.minorPct * 100)}%</span>
-                            </button>
-                            <button class="ca-tribute ca-tribute-major" data-action="tribute-major"
-                                title="${this._tributeDescription('tribute-major')}">
-                                <span class="ca-tribute-pips" aria-hidden="true">${drop}${drop}</span>
-                                <span class="ca-tribute-cost">${Math.round(CFG.bloodstalker.majorPct * 100)}%</span>
-                            </button>
-                            <button class="ca-tribute ca-tribute-grand" data-action="tribute-grand"
-                                title="${this._tributeDescription('tribute-grand')}">
-                                <span class="ca-tribute-pips" aria-hidden="true">${drop}${drop}${drop}</span>
-                                <span class="ca-tribute-cost">${Math.round(CFG.bloodstalker.grandPct * 100)}%</span>
-                            </button>
-                        </div>
+                        <span class="ca-progress"></span>
+                    </button>`;
+            case 'bloodstalker': {
+                const drop = '<svg class="ca-drop-glyph" viewBox="0 0 10 14"><path d="M5 0Q4 3 1 8A4.3 4.3 0 1 0 9 8Q6 3 5 0" fill="currentColor"/><path d="M2 10L4 8L3 12Z" fill="#fff"/></svg>';
+                const tiers = ['minor', 'major', 'grand'];
+                const benefits = ['+1 reroll', cfg.majorAttack + ' + Bleed', cfg.grandAttack + ' + Bleed'];
+                return `
+                    ${label('Blood pool <span class="ca-blood-readout"></span>', 'Losing HP fills the pool. Spend HP on a tribute when it fills.')}
+                    <div class="ca-blood-bar" aria-hidden="true"><span class="ca-blood-fill"></span></div>
+                    <div class="ca-tributes ca-hands">
+                        ${tiers.map((tier, i) => `
+                            <button class="ca-tribute ca-tribute-${tier}" data-action="tribute-${tier}">
+                                ${mark((i === 2 ? `<span class="ca-extras">+${cfg.grandManaGain}${ICONS.mana}+${cfg.grandRerolls}${ICONS.reroll}</span>`
+                                    : drop.repeat(i + 1)) + '<span class="ca-price"></span>')}
+                                <b>${benefits[i]}</b><span class="ca-tribute-cost"></span>
+                            </button>`).join('')}
                     </div>`;
             }
             case 'annihilator':
                 return `
-                    <div class="ca-title" title="Overheat Core: +${CFG.annihilator.heatPerDie}% heat per die. Ending a turn at 100% causes ${CFG.annihilator.autoVentDmg} base self-damage.">REACTOR</div>
-                    <button class="ca-heat" data-action="heat-vent" title="Yellow (${CFG.annihilator.yellowMin}% to ${CFG.annihilator.yellowMax}%): next damage die x${CFG.annihilator.yellowMult}. Red (${CFG.annihilator.redMin}%+): ${CFG.annihilator.redAoeDmg} base AoE damage and ${CFG.annihilator.redSelfDmg} base self-damage.">
+                    ${label('', `Each die adds ${cfg.heatPerDie}% heat. At 100%, you take ${cfg.autoVentDmg} damage when your turn ends.`)}
+                    <button class="ca-heat" data-action="heat-vent">
                         <span class="ca-reactor-frame">
-                            <span class="ca-heat-bar">
-                                <span class="ca-heat-fill"></span>
-                                <span class="ca-heat-bubbles">
-                                    <span></span><span></span><span></span><span></span>
-                                </span>
-                                <span class="ca-heat-tick ca-tick-y" style="left:${CFG.annihilator.yellowMin}%" data-zone="yellow">⚠</span>
-                                <span class="ca-heat-tick ca-tick-r" style="left:${CFG.annihilator.redMin}%" data-zone="red">☢</span>
-                                <span class="ca-heat-label">VENT</span>
-                            </span>
+                            <span class="ca-heat-bar" aria-hidden="true"><span class="ca-heat-fill"></span></span>
+                            <span class="ca-heat-label"></span>
                         </span>
-                    </button>`;
-            case 'sentinel':
-                return `
-                    <div class="ca-title" title="Sentinel — Aegis Plates. Each ${CFG.sentinel.shieldPerPlate} shield gained banks 1 plate; 3 plates nullifies the next enemy attack.">AEGIS</div>
-                    <button class="ca-wall" data-action="wall-ready" title="Fill 3 plates (+${CFG.sentinel.shieldPerPlate} shield each) to nullify the next enemy attack">
-                        <span class="ca-aegis-sigil" aria-hidden="true">${ICONS.sentinelSigil}</span>
-                        <span class="ca-plate ca-plate-top"    data-idx="0" title="Aegis plate 1 of 3"></span>
-                        <span class="ca-plate ca-plate-left"   data-idx="1" title="Aegis plate 2 of 3"></span>
-                        <span class="ca-plate ca-plate-right"  data-idx="2" title="Aegis plate 3 of 3"></span>
+                        <span class="ca-heat-vent"><b></b><span></span></span>
                     </button>`;
             case 'summoner':
-                // SACRED GROVE — a thicket of intermingled vines fills the
-                // entire widget. Two main vines weave a horizontal braid;
-                // each of the three plot positions (22 / 50 / 78 % across)
-                // is wrapped in its own circular vine wreath. Side
-                // tendrils, leaves, moss tufts, and floating motes fill
-                // the upper / lower bands so the canvas no longer reads
-                // as "thin string drawn across a black box."
                 return `
-                    <div class="ca-title ca-title-right" title="Summoner — Sacred Grove. Plots tick Seed → Sprout → Bloom while a minion lives; tap Bloom for a free Spirit.">SACRED GROVE</div>
-                    <svg class="ca-vine" viewBox="0 0 620 88" preserveAspectRatio="none" aria-hidden="true">
-                        <defs>
-                            <linearGradient id="vine-glow" x1="0" y1="0" x2="1" y2="0">
-                                <stop offset="0" stop-color="#0d4a22"/>
-                                <stop offset="0.5" stop-color="#00ff99"/>
-                                <stop offset="1" stop-color="#0d4a22"/>
-                            </linearGradient>
-                            <radialGradient id="vine-mossy" cx="0.5" cy="0.5" r="0.5">
-                                <stop offset="0" stop-color="rgba(0, 255, 153, 0.45)"/>
-                                <stop offset="1" stop-color="rgba(0, 80, 30, 0)"/>
-                            </radialGradient>
-                        </defs>
-
-                        <!-- Mossy ground patches sweeping the bottom edge -->
-                        <ellipse class="ca-vine-moss" cx="80"  cy="86" rx="58" ry="6"/>
-                        <ellipse class="ca-vine-moss" cx="310" cy="86" rx="80" ry="7"/>
-                        <ellipse class="ca-vine-moss" cx="540" cy="86" rx="58" ry="6"/>
-
-                        <!-- Trunk rising from the bottom-left, thickens as it climbs -->
-                        <path class="ca-vine-trunk" d="M 14 92 C 8 70 30 60 24 40 Q 22 22 42 16" stroke-width="5"/>
-                        <!-- Mirror trunk on the right for symmetry, slightly thinner -->
-                        <path class="ca-vine-trunk" d="M 606 92 C 614 70 590 60 596 40 Q 598 22 578 16" stroke-width="4"/>
-
-                        <!-- Upper braid — gentle S-curve through the top half -->
-                        <path class="ca-vine-main" d="M 24 30
-                              C 70 8, 130 12, 170 28
-                              S 250 56, 310 30
-                              S 430 6, 490 26
-                              S 580 56, 596 30" stroke-width="2.8" fill="none"/>
-                        <path class="ca-vine-core" d="M 24 30
-                              C 70 8, 130 12, 170 28
-                              S 250 56, 310 30
-                              S 430 6, 490 26
-                              S 580 56, 596 30" stroke-width="1.2" fill="none"/>
-
-                        <!-- Lower braid — wraps under the plots and rises between -->
-                        <path class="ca-vine-main" d="M 24 58
-                              C 70 80, 130 76, 170 60
-                              S 250 32, 310 58
-                              S 430 82, 490 62
-                              S 580 32, 596 58" stroke-width="2.4" fill="none" opacity="0.85"/>
-                        <path class="ca-vine-core" d="M 24 58
-                              C 70 80, 130 76, 170 60
-                              S 250 32, 310 58
-                              S 430 82, 490 62
-                              S 580 32, 596 58" stroke-width="1" fill="none" opacity="0.85"/>
-
-                        <!-- Cradle wreaths now live as CSS ::before rings on the
-                             .ca-plot buttons themselves (see style.css) so the
-                             wreath is GUARANTEED to be drawn at the plot's
-                             position — the previous SVG cradles drifted off the
-                             plot centres on some viewport widths because the
-                             braid crossings between cradles also formed dashed-
-                             looking lens shapes that read as extra "empty
-                             wreaths" in the bar. -->
-
-                        <!-- Curling tendrils branching off the cradles -->
-                        <path class="ca-leaf-shoot" d="M 100 36 q -10 -16 6 -28" stroke-width="1.4"/>
-                        <path class="ca-leaf-shoot" d="M 170 50 q 12 14 -2 30" stroke-width="1.4"/>
-                        <path class="ca-leaf-shoot" d="M 270 36 q -8 -18 8 -30" stroke-width="1.4"/>
-                        <path class="ca-leaf-shoot" d="M 350 50 q 10 18 -4 30" stroke-width="1.4"/>
-                        <path class="ca-leaf-shoot" d="M 448 36 q -10 -16 6 -28" stroke-width="1.4"/>
-                        <path class="ca-leaf-shoot" d="M 520 50 q 14 14 0 30" stroke-width="1.4"/>
-
-                        <!-- Small leaf cluster above each plot to imply canopy -->
-                        <ellipse class="ca-leaf" cx="102" cy="10" rx="6" ry="2.5" transform="rotate(-30 102 10)"/>
-                        <ellipse class="ca-leaf" cx="172" cy="80" rx="6" ry="2.5" transform="rotate(30 172 80)"/>
-                        <ellipse class="ca-leaf" cx="278" cy="8" rx="6" ry="2.5" transform="rotate(-25 278 8)"/>
-                        <ellipse class="ca-leaf" cx="348" cy="82" rx="6" ry="2.5" transform="rotate(25 348 82)"/>
-                        <ellipse class="ca-leaf" cx="454" cy="10" rx="6" ry="2.5" transform="rotate(-30 454 10)"/>
-                        <ellipse class="ca-leaf" cx="522" cy="82" rx="6" ry="2.5" transform="rotate(28 522 82)"/>
-                        <!-- Smaller secondary leaves for density -->
-                        <ellipse class="ca-leaf" cx="56" cy="22" rx="4" ry="1.8" transform="rotate(-40 56 22)"/>
-                        <ellipse class="ca-leaf" cx="220" cy="22" rx="4" ry="1.8" transform="rotate(35 220 22)"/>
-                        <ellipse class="ca-leaf" cx="400" cy="20" rx="4" ry="1.8" transform="rotate(-30 400 20)"/>
-                        <ellipse class="ca-leaf" cx="564" cy="22" rx="4" ry="1.8" transform="rotate(40 564 22)"/>
-
-                        <!-- Buds at the wreath crowns. Each bud holds the leaf body
-                             plus four petals that stay invisible until the grove
-                             reaches full bloom (data-growth="3"), at which point
-                             they unfurl with a gold glow. -->
-                        <g class="ca-bud" transform="translate(136 4) rotate(0)">
-                            <ellipse class="ca-bud-petal" cx="0" cy="-7" rx="2.6" ry="4.6"/>
-                            <ellipse class="ca-bud-petal" cx="7" cy="0"  rx="4.6" ry="2.6"/>
-                            <ellipse class="ca-bud-petal" cx="0" cy="7"  rx="2.6" ry="4.6"/>
-                            <ellipse class="ca-bud-petal" cx="-7" cy="0" rx="4.6" ry="2.6"/>
-                            <ellipse class="ca-leaf" cx="0" cy="0" rx="5" ry="2.5"/>
-                            <circle class="ca-bud-core" cx="0" cy="0" r="1.6"/>
-                        </g>
-                        <g class="ca-bud" transform="translate(310 4) rotate(0)">
-                            <ellipse class="ca-bud-petal" cx="0" cy="-7" rx="2.6" ry="4.6"/>
-                            <ellipse class="ca-bud-petal" cx="7" cy="0"  rx="4.6" ry="2.6"/>
-                            <ellipse class="ca-bud-petal" cx="0" cy="7"  rx="2.6" ry="4.6"/>
-                            <ellipse class="ca-bud-petal" cx="-7" cy="0" rx="4.6" ry="2.6"/>
-                            <ellipse class="ca-leaf" cx="0" cy="0" rx="5" ry="2.5"/>
-                            <circle class="ca-bud-core" cx="0" cy="0" r="1.6"/>
-                        </g>
-                        <g class="ca-bud" transform="translate(484 4) rotate(0)">
-                            <ellipse class="ca-bud-petal" cx="0" cy="-7" rx="2.6" ry="4.6"/>
-                            <ellipse class="ca-bud-petal" cx="7" cy="0"  rx="4.6" ry="2.6"/>
-                            <ellipse class="ca-bud-petal" cx="0" cy="7"  rx="2.6" ry="4.6"/>
-                            <ellipse class="ca-bud-petal" cx="-7" cy="0" rx="4.6" ry="2.6"/>
-                            <ellipse class="ca-leaf" cx="0" cy="0" rx="5" ry="2.5"/>
-                            <circle class="ca-bud-core" cx="0" cy="0" r="1.6"/>
-                        </g>
-
-                        <!-- Ambient firefly motes scattered across the canopy -->
-                        <circle class="ca-vine-mote" cx="60"  cy="14" r="1.3"/>
-                        <circle class="ca-vine-mote" cx="200" cy="74" r="1"/>
-                        <circle class="ca-vine-mote" cx="240" cy="14" r="1.2"/>
-                        <circle class="ca-vine-mote" cx="380" cy="74" r="1"/>
-                        <circle class="ca-vine-mote" cx="430" cy="14" r="1.3"/>
-                        <circle class="ca-vine-mote" cx="560" cy="74" r="1.1"/>
-                    </svg>
-                    <div class="ca-plots">
-                        <button class="ca-plot" data-action="plot-0" data-idx="0" title="Bloom to free-summon a Spirit"></button>
-                        <button class="ca-plot" data-action="plot-1" data-idx="1" title="Bloom to free-summon a Spirit"></button>
-                        <button class="ca-plot" data-action="plot-2" data-idx="2" title="Bloom to free-summon a Spirit"></button>
-                        <button class="ca-plot" data-action="plot-3" data-idx="3" title="Bloom to free-summon a Spirit"></button>
+                    ${label('', 'Each bloom summons a Spirit. Fill all ally slots and bloom every plot for Apex.')}
+                    <div class="ca-plots ca-hands">
+                        ${rail('M0 12Q22 -3 46 12T92 12T138 12T184 12T230 12T276 12T322 12T370 12')}
+                        ${state.plots.map((_, i) => `
+                            <button class="ca-plot" data-action="plot-${i}" data-idx="${i}">
+                                ${mark('')}<b></b><span></span>
+                            </button>`).join('')}
                     </div>`;
             default:
                 return '';
@@ -1190,12 +1117,14 @@ export const ClassAbility = {
         // class — e.g. a state-reset wiped `state` mid-combat, or the DOM was
         // rebuilt without re-running startCombat(). The widget is critical
         // for Bloodstalker's Blood Pool, so it must never be silently blank.
+        if (Game?._stagedOnboarding) return;
         if ((!state || !classId) && Game && Game.player && Game.player.classId && Game.enemy) {
             classId = Game.player.classId;
             state = _defaultState(classId);
             if (state) this._build();
         }
         if (!state || !classId) return;
+        updatePose();
         const el = $w();
         if (!el) return;
         // Defensive: if the `hidden` class snuck on (third-party close, tutorial
@@ -1203,7 +1132,7 @@ export const ClassAbility = {
         if (el.classList.contains('hidden') && Game && Game.enemy) {
             el.classList.remove('hidden');
         }
-        if (!el.innerHTML) this._build();
+        if (!_nodeCache || _nodeCache.title?.parentNode !== el) this._build();
         switch (classId) {
             case 'tactician':    this._renderTactician(); break;
             case 'arcanist':     this._renderArcanist(); break;
@@ -1215,148 +1144,140 @@ export const ClassAbility = {
     },
 
     _renderTactician() {
-        const el = $w(); if (!el) return;
-        // Dirty-check on the visible scalars. Skip when nothing changed.
-        const sig = `t:${state.pips}`;
+        const { pips, pendingAttackBonus: bonus } = state;
+        const draw = state.queuedDice || 0;
+        const sig = `t:${pips}|${bonus}|${draw}`;
         if (_renderSig === sig) return;
         _renderSig = sig;
-        const pips = (_nodeCache && _nodeCache.pips) || el.querySelectorAll('.ca-pip');
-        const acts = (_nodeCache && _nodeCache.actions) || el.querySelectorAll('.ca-act');
-        pips.forEach(p => {
-            const idx = parseInt(p.dataset.idx, 10);
-            p.classList.toggle('lit', idx < state.pips);
-        });
-        const ready = state.pips >= CFG.tactician.pipMax;
-        el.classList.toggle('ready', ready);
-        acts.forEach(b => { b.disabled = !ready; });
+        const ready = pips >= CFG.tactician.pipMax;
+        const count = `${pips}/${CFG.tactician.pipMax}`;
+        const labels = [draw && bonus ? count : 'Command ' + count];
+        if (bonus) labels.push(`+${bonus} attack`);
+        if (draw) labels.push(`+${draw} ${draw === 1 ? 'die' : 'dice'} next turn`);
+        _nodeCache.title.textContent = labels.join(' · ');
+        _nodeCache.pips.forEach((p, i) => p.classList.toggle('lit', i < pips));
+        _nodeCache.actions.forEach(b => { b.disabled = !ready; });
+        $w().classList.toggle('ready', ready);
     },
 
     _renderArcanist() {
-        const el = $w(); if (!el) return;
-        // most renders. Dirty-check still cheap because the comparison is
-        // a single-string equality.
-        const sig = `a:${state.activeGlyph}|${state.usedThisTurn ? 1 : 0}|${Game?.player?.mana || 0}`;
+        const { activeGlyph: glyph, usedThisTurn: used } = state;
+        const sig = `a:${glyph}|${used}|${pose.mana}`;
         if (_renderSig === sig) return;
         _renderSig = sig;
-        const glyphs = (_nodeCache && _nodeCache.glyphs) || el.querySelectorAll('.ca-glyph');
-        const descriptions = this._glyphDescriptions();
-        glyphs.forEach(g => {
-            const idx = parseInt(g.dataset.idx, 10);
-            g.disabled = !!state.usedThisTurn;
-            g.classList.toggle('active', !!state.usedThisTurn && idx === state.activeGlyph);
-            if (idx === 1) g.querySelector('span:last-child').textContent = 'Ice · ' + (CFG.arcanist.iceShield + Math.floor((Game.player?.mana || 0)*CFG.arcanist.iceShieldPerMana)) + ' shield + Weak';
-            g.title = [descriptions.fire, descriptions.ice, descriptions.lightning][idx];
-            g.setAttribute('aria-label', g.title);
+        const { fire, ice, lightning } = this._glyphDescriptions();
+        _nodeCache.ice.textContent = iceShield() + ' shield + Weak';
+        _nodeCache.glyphs.forEach((g, i) => {
+            const selected = used && i === glyph;
+            g.disabled = used;
+            g.classList.toggle('active', selected);
+            g.title = [fire, ice, lightning][i];
+            g.setAttribute('aria-label', g.title + (selected ? ' Used this turn.' : ''));
         });
-        el.classList.toggle('used', !!state.usedThisTurn);
-        const readyLabel = (_nodeCache && _nodeCache.usedLabel) || el.querySelector('.ca-used-label');
-        if (readyLabel) readyLabel.textContent = state.usedThisTurn ? 'USED' : 'READY';
+        $w().classList.toggle('used', used);
+        _nodeCache.glyphPrompt.textContent = used ? ['Fire', 'Ice', 'Lightning'][glyph] : 'One free glyph';
+        _nodeCache.usedLabel.textContent = used ? 'USED' : 'READY';
     },
 
     refreshTributes() {
-        if (classId === 'bloodstalker' && state) this._renderBloodstalker();
+        if (classId === 'bloodstalker' && state && _nodeCache) this._renderBloodstalker();
     },
 
     _renderBloodstalker() {
-        const el = $w(); if (!el) return;
-        const p = Game && Game.player;
-        const sig = `b:${state.bar}|${state.ready ? 1 : 0}|${p ? p.currentHp : 0}|${p ? p.maxHp : 0}`;
+        const p = Game.player;
+        const sig = `b:${state.bar}|${state.ready}|${p.currentHp}|${p.maxHp}`;
         if (_renderSig === sig) return;
         _renderSig = sig;
         const max = CFG.bloodstalker.damageToFill;
-        const pct = Math.max(0, Math.min(100, (state.bar / max) * 100));
-        const fill = (_nodeCache && _nodeCache.bloodFill) || el.querySelector('.ca-blood-fill');
-        if (fill) fill.style.width = pct + '%';
-        const readout = (_nodeCache && _nodeCache.bloodRead) || el.querySelector('.ca-blood-readout');
-        if (readout) readout.textContent = `${state.bar} / ${max}`;
-
-        // Heartbeat speed ramps with how full the pool is (1..3).
-        const tier = state.ready ? 3 : (state.bar >= max * 0.66 ? 2 : (state.bar >= max * 0.33 ? 1 : 0));
-        el.classList.remove('charged-1', 'charged-2', 'charged-3');
-        if (tier > 0) el.classList.add('charged-' + tier);
-        el.classList.toggle('ready', !!state.ready);
-
-        const tributes = (_nodeCache && _nodeCache.tributes) || el.querySelectorAll('.ca-tribute');
-        tributes.forEach(btn => {
+        _nodeCache.bloodFill.style.width = (state.bar / max) * 100 + '%';
+        _nodeCache.bloodRead.textContent = `${state.bar}/${max}` + (state.ready ? ' · Ready' : '');
+        $w().classList.toggle('ready', state.ready);
+        _nodeCache.tributes.forEach(btn => {
             const cost = this._tributeCost(btn.dataset.action);
-            const affordable = p ? p.currentHp > cost : false;
+            const affordable = p.currentHp > cost;
             btn.disabled = !state.ready || !affordable;
+            btn.querySelector('.ca-price').textContent = `−${cost} HP`;
             const costLabel = btn.querySelector('.ca-tribute-cost');
-            if (costLabel) costLabel.textContent = affordable ? (p.currentHp - cost) + ' HP left' : 'Too low';
+            costLabel.textContent = affordable ? (p.currentHp - cost) + ' HP left' : 'Too low';
             btn.title = this._tributeDescription(btn.dataset.action);
-            btn.setAttribute('aria-label', btn.title + ' ' + costLabel?.textContent);
+            btn.setAttribute('aria-label', btn.title + ' ' + costLabel.textContent);
         });
     },
 
     _renderAnnihilator() {
-        const el = $w(); if (!el) return;
-        const sig = `n:${state.heat}`;
+        const { heat, pendingDmgMult: mult, _redVentArmed: confirm } = state;
+        const sig = `n:${heat}|${mult}|${!!confirm}`;
         if (_renderSig === sig) return;
         _renderSig = sig;
-        const fill = (_nodeCache && _nodeCache.heatFill) || el.querySelector('.ca-heat-fill');
-        if (fill) fill.style.width = state.heat + '%';
-        const zone = state.heat >= CFG.annihilator.redMin ? 'red'
-                   : state.heat >= CFG.annihilator.yellowMin ? 'yellow'
-                   : 'cool';
-        el.classList.remove('zone-cool', 'zone-yellow', 'zone-red');
-        el.classList.add('zone-' + zone);
-        const caption = el.querySelector('.ca-heat-label');
         const cfg = CFG.annihilator;
-        if (caption) caption.textContent = state.heat + '%  ·  ' + (zone === 'red'
-            ? 'Vent ' + cfg.redAoeDmg + ' DMG / lose ' + cfg.redSelfDmg + ' HP'
-            : '50% ×' + cfg.yellowMult + '   80% costs ' + cfg.redSelfDmg + ' HP');
+        const red = heat >= cfg.redMin;
+        const warm = !red && heat >= cfg.yellowMin;
+        const zone = red ? 'red' : warm ? 'yellow' : 'cool';
+        const { title, heatFill, heatLabel, heatVent, heatButton } = _nodeCache;
+        $w().classList.remove('zone-cool', 'zone-yellow', 'zone-red');
+        $w().classList.add('zone-' + zone);
+        heatButton.disabled = heat < cfg.yellowMin;
+        heatFill.style.width = heat + '%';
+        title.textContent = heat === 100 ? `100% · ${cfg.autoVentDmg} DMG at turn end`
+            : mult ? `${heat}% heat · Next damage die ×${mult}` : `Reactor · ${heat}% heat`;
+        const cost = `${cfg.redSelfDmg} self damage`;
+        heatLabel.textContent = red ? cost : warm ? 'Next damage die' : `+${cfg.heatPerDie}% per die`;
+        heatVent.querySelector('b').textContent = confirm ? 'Confirm vent'
+            : red ? 'Vent' : warm ? 'Overclock' : `At ${cfg.yellowMin}%`;
+        heatVent.querySelector('span').textContent = red ? `${cfg.redAoeDmg} DMG to all`
+            : warm ? `×${cfg.yellowMult} damage` : `×${cfg.yellowMult} next damage die`;
+        heatButton.title = red
+            ? `Vent for ${cfg.redAoeDmg} base damage to all enemies and ${cost}.`
+            : `At ${cfg.yellowMin}% heat, boost your next damage die by ×${cfg.yellowMult}. At ${cfg.redMin}%, vent for ${cfg.redAoeDmg} damage to all enemies and ${cost}.`;
+        heatButton.setAttribute('aria-label', (confirm ? 'Tap again to confirm. ' : '') + title.textContent + '. ' + heatButton.title);
     },
 
     _renderSentinel() {
-        const el = $w(); if (!el) return;
-        const sig = `s:${state.plates}|${state.blockReady ? 1 : 0}`;
+        const { plates, shieldBuffer, blockReady: ready } = state;
+        const sig = `s:${plates}|${shieldBuffer}|${ready}`;
         if (_renderSig === sig) return;
         _renderSig = sig;
-        const plates = (_nodeCache && _nodeCache.plates) || el.querySelectorAll('.ca-plate');
-        plates.forEach(p => {
-            const idx = parseInt(p.dataset.idx, 10);
-            p.classList.toggle('lit', idx < state.plates);
+        const { plateMax, shieldPerPlate } = CFG.sentinel;
+        const remaining = shieldPerPlate - shieldBuffer;
+        _nodeCache.plates.forEach((p, i) => {
+            p.classList.toggle('lit', i < plates);
+            p.style.setProperty('--charge', (i === plates ? 100 * shieldBuffer / shieldPerPlate : 0) + '%');
         });
-        el.classList.toggle('ready', !!state.blockReady);
+        $w().classList.toggle('ready', ready);
+        _nodeCache.title.textContent = ready ? 'Perfect Block · Auto' : `Aegis · ${plates}/${plateMax}`;
+        _nodeCache.wall.disabled = !ready;
+        _nodeCache.progress.textContent = ready ? 'Automatically blocks the next attack'
+            : `${remaining} more shield for ${plates === plateMax - 1 ? 'Perfect Block' : 'the next plate'}`;
     },
 
     _renderSummoner() {
-        const el = $w(); if (!el) return;
-        // APEX-ready is now the ONLY whole-grove payoff: full grove (4/4
-        // minions out AND every plot bloomed) → tap any bloom to ×2 every
-        // minion. CSS still reads .apex-ready to paint the gold canopy
-        // treatment.
-        const p = Game && Game.player;
-        const atMax = p && p.minions && p.minions.length >= (p.maxMinions || 4);
-        const bloomCount = (state.plots || []).filter(v => v === 2).length;
-        const totalPlots = (state.plots || []).length;
-        const isApexReady = !!(atMax && totalPlots > 0 && bloomCount >= totalPlots);
-        // Keep the amplify-ready class as a harmless alias so older CSS
-        // references don't break mid-deploy, but it tracks apex now.
-        el.classList.toggle('amplify-ready', isApexReady);
-        el.classList.toggle('apex-ready', isApexReady);
-        const apexTip  = 'Use Apex to double every minion and consume all blooms.';
-        const fullTip  = `MINIONS AT MAX. Complete the canopy (${bloomCount}/${totalPlots} blooms) to unleash APEX x2.`;
-        const spawnTip = 'Bloom a plot to free-summon a Spirit.';
-        // Grove growth = count of bloomed plots (0..3). Drives the tree
-        // silhouette's brightness so the center tree visibly "grows" with
-        // the forest behind the scenes.
-        el.setAttribute('data-growth', String(bloomCount));
-
-        el.querySelectorAll('.ca-plot').forEach(btn => {
-            const idx = parseInt(btn.dataset.idx, 10);
-            const stage = state.plots[idx] || 0;
+        const { full, blooms, apex } = pose;
+        const sig = `g:${state.plots.join('')}|${full}`;
+        if (_renderSig === sig) return;
+        _renderSig = sig;
+        const el = $w();
+        el.classList.toggle('apex-ready', apex);
+        el.classList.toggle('amplify-ready', apex);
+        el.dataset.growth = String(blooms);
+        _nodeCache.title.textContent = apex ? 'Full grove · Apex ready' : full
+            ? `Full team · ${blooms}/${state.plots.length} blooms`
+            : blooms ? 'Bloom · Free Spirit' : 'Grove · Grow a bloom';
+        _nodeCache.plots.forEach((btn, i) => {
+            const stage = state.plots[i];
+            const name = ['Seed', 'Sprout', 'Bloom'][stage];
+            const icon = [ICONS.grovePlotSeed, ICONS.grovePlotSprout, ICONS.grovePlotBloom][stage];
+            const benefit = stage === 2 ? full ? 'Team full' : 'Summon' : 'Growing';
+            btn.hidden = apex && i !== 0;
+            btn.disabled = btn.hidden || stage !== 2 || (full && !apex);
             btn.classList.remove('stage-seed', 'stage-sprout', 'stage-bloom');
-            btn.classList.add(stage === 0 ? 'stage-seed' : stage === 1 ? 'stage-sprout' : 'stage-bloom');
-            btn.title = isApexReady ? apexTip : (atMax ? fullTip : spawnTip);
-            const icon = stage === 0 ? ICONS.grovePlotSeed
-                       : stage === 1 ? ICONS.grovePlotSprout
-                                     : ICONS.grovePlotBloom;
-            // Apex now empowers ×2 (down from ×3 in earlier balancing). Badge
-            // text must match `mult` in the apex-tap branch.
-            btn.innerHTML = isApexReady && idx === 0 ? 'APEX ×2' : icon;
-            btn.hidden = isApexReady && idx !== 0;
-            btn.setAttribute('aria-label', btn.title);
+            btn.classList.add('stage-' + name.toLowerCase());
+            btn.querySelector('.ca-mark').innerHTML = apex ? '<svg class="game-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M1 6L8 10L12 3L16 10L23 6L20 18H4ZM5 20H19V22H5Z"/></svg>' : icon;
+            btn.querySelector('b').textContent = apex ? 'Apex ×2' : stage === 2 && !full ? 'Spirit' : name;
+            btn.lastElementChild.textContent = apex ? 'Double ally HP and damage' : benefit;
+            btn.title = apex ? 'Use all blooms to double ally HP and damage.'
+                : full ? 'Bloom every plot for Apex.' : stage === 2
+                    ? 'Summon a Spirit for free.' : 'Keep an ally alive to grow this plot each turn.';
+            btn.setAttribute('aria-label', apex ? btn.title : `Plot ${i + 1}. ${name}. ${btn.title}`);
         });
     },
 };

@@ -4,6 +4,7 @@ import { Minion } from '../entities/minion.js';
 import { ParticleSys } from '../effects/particles.js';
 import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { renderFor, renderFrames } from './helpers/combat-renderer.js';
+import { paintOperator } from '../effects/facets.js';
 
 function battle(classId = 'tactician') {
     return setupCombatFixture({
@@ -19,6 +20,61 @@ function signature() {
 }
 
 afterEach(teardownCombatFixture);
+
+// Keep the real canvas painter under test. Observe part geometry, including
+// fill colours and transforms, without snapshotting individual coordinates.
+function operatorTrace(classId, motion, signature = 0) {
+    const operations = [];
+    let depth = 0;
+    const context = new Proxy(Game.ctx, {
+        get(target, key) {
+            if (typeof target[key] !== 'function') return target[key];
+            return (...args) => {
+                if (key === 'save') depth++;
+                if (key === 'restore') depth--;
+                if (key === 'fill') operations.push(target.fillStyle);
+                operations.push(key, ...args);
+                return target[key](...args);
+            };
+        }
+    });
+    context.globalAlpha = 1;
+    paintOperator(context, classId, 0, 0, 120, signature, 0, Object.freeze(motion));
+    expect(depth).toBe(0);
+    expect(operations.filter(n => typeof n === 'number').every(Number.isFinite)).toBe(true);
+    return operations;
+}
+
+it.each([
+    ['tactician', { pips: 3 }, 'tact-dmg'],
+    ['sentinel', { plates: 3 }, 'block'],
+    ['arcanist', { mana: 10 }, 'ice'],
+    ['bloodstalker', { pool: 10 }, 'tribute-grand'],
+    ['annihilator', { heat: 100 }, 'vent'],
+    ['summoner', { blooms: 4, apex: true }, 'apex']
+])('%s animates its parts independently of the attack clock and holds a still reduced pose', (id, resources, action) => {
+    battle(id);
+    const draw = (extra, pose) => operatorTrace(id, { time: 1000, ...resources, ...extra }, pose);
+    const idle = draw({});
+    expect(draw({ time: 2100 })).not.toEqual(idle);
+    expect(draw({ low: true, time: 2100 })).not.toEqual(draw({ low: true }));
+    expect(draw({}, 425)).not.toEqual(idle);
+    expect(draw({}, 1500)).toEqual(idle);
+    expect(draw({ action, actionAt: 850 })).not.toEqual(idle);
+    expect(draw({ action, actionAt: 100 })).toEqual(idle);
+    expect(draw({ time: 0, action, actionAt: 850, now: 1000 })).toEqual(draw({ time: 0 }));
+    expect(draw({ victory: .7 })).not.toEqual(draw({ defeat: .7 }));
+    expect(operatorTrace(id, { time: 1000, pips: 0 })).not.toEqual(idle);
+});
+
+it('only draws Spirit paths when passed visible allies, with no drift in the still pose', () => {
+    battle('summoner');
+    const links = Object.freeze([{ x: -300, y: 20 }, { x: 250, y: 120 }]);
+    const trace = operatorTrace('summoner', { time: 0, allyLinks: links });
+    expect(trace.filter(k => k === 'quadraticCurveTo')).toHaveLength(2);
+    expect(operatorTrace('summoner', { time: 0 })).not.toContain('quadraticCurveTo');
+    expect(operatorTrace('tactician', { time: 0, allyLinks: links })).not.toContain('quadraticCurveTo');
+});
 
 it.each([
     ['tactician', 1130], ['sentinel', 1040], ['arcanist', 980],

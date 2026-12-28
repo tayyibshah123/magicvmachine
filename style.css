@@ -5340,1284 +5340,6 @@ body[data-hand="left"] .control-bar #btn-end-turn {
     left: 8px;
 }
 
-/* ============================================================
-   CLASS ABILITY WIDGET — lives between reroll & end-phase in the
-   bottom control bar. Populated per player-class at combat start.
-   ============================================================ */
-.class-ability {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    bottom: 12px;
-    /* Widget spans almost the full lower strip. The corner reroll +
-       end-turn buttons sit ON TOP of the translucent widget edge
-       (their z-index is higher), so they stay clickable even though
-       the widget bg passes underneath. */
-    width: clamp(320px, 94cqw, 620px);
-    height: 88px;
-    z-index: 2;
-    pointer-events: auto;
-    /* Soft dark wash — faded edges, no neon border. Elements float
-       against the backdrop instead of sitting inside a bordered panel. */
-    background: radial-gradient(ellipse at 50% 55%,
-        rgba(0, 0, 0, 0.78) 0%,
-        rgba(0, 0, 0, 0.55) 55%,
-        rgba(0, 0, 0, 0.15) 85%,
-        transparent 100%);
-    border: none;
-    border-radius: 14px;
-    box-shadow: none;
-    backdrop-filter: blur(2px);
-    display: block;           /* free-form layout; child positioning does the work */
-    padding: 0;
-    user-select: none;
-    font-family: var(--font-cyber);
-    color: #fff;
-    overflow: visible;
-    transition: background 200ms, transform 160ms;
-}
-.class-ability.hidden { display: none; }
-/* Corner title label — small vertical stamp in the top-left instead of a
-   large centered header. Frees the middle/right for the actual widget. */
-.class-ability .ca-title {
-    position: absolute;
-    top: 8px;
-    left: 12px;
-    font-size: 0.55rem;
-    letter-spacing: 0.32em;
-    font-weight: 900;
-    color: var(--ability-color, var(--neon-blue));
-    text-shadow: 0 0 6px var(--ability-color, var(--neon-blue));
-    text-transform: uppercase;
-    line-height: 1;
-    opacity: 0.85;
-    pointer-events: none;
-    z-index: 5;
-    /* Small tick mark underneath the title — reads as a nameplate */
-}
-.class-ability .ca-title::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    bottom: -4px;
-    width: 18px; height: 1px;
-    background: currentColor;
-    opacity: 0.7;
-    box-shadow: 0 0 4px currentColor;
-}
-.class-ability button {
-    font-family: var(--font-cyber);
-    color: #fff;
-    background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.15);
-    border-radius: 6px;
-    cursor: pointer;
-    transition: background 140ms, transform 100ms, border-color 140ms, box-shadow 160ms;
-    padding: 0;
-    touch-action: manipulation;
-}
-.class-ability button:active:not(:disabled) { transform: scale(0.94); filter: brightness(1.3); }
-.class-ability button:disabled { cursor: not-allowed; opacity: 0.4; }
-
-/* ============================================================
-   CLASS-ABILITY BAR THEMING — each class gets a unique background
-   decoration layered behind its controls. Uses CSS gradients +
-   radial-conic patterns (no per-frame JS, no filters) so the
-   flourish is free on mobile.
-   ============================================================ */
-.class-ability::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    z-index: 0;
-    opacity: 0.7;
-}
-.class-ability > * { position: relative; z-index: 1; }
-
-/* Tactician — holographic grid + scan-line sweep. Cyan-tinted wash that
-   fades at the edges so the widget doesn't read as a bordered panel. */
-.ca-tactician {
-    background:
-        radial-gradient(ellipse at 50% 55%,
-            rgba(5, 25, 35, 0.78) 0%,
-            rgba(5, 25, 35, 0.5) 55%,
-            rgba(0, 15, 25, 0.15) 85%,
-            transparent 100%) !important;
-}
-.ca-tactician::before {
-    background:
-        repeating-linear-gradient(0deg,   rgba(0, 243, 255, 0.06) 0 1px, transparent 1px 12px),
-        repeating-linear-gradient(90deg,  rgba(0, 243, 255, 0.06) 0 1px, transparent 1px 12px);
-}
-.ca-tactician::after {
-    content: '';
-    position: absolute;
-    top: 0; left: -30%;
-    width: 40%;
-    height: 100%;
-    background: linear-gradient(90deg, transparent, rgba(0, 243, 255, 0.12), transparent);
-    animation: ca-tactician-scan 4.2s linear infinite;
-    pointer-events: none;
-    z-index: 0;
-}
-@keyframes ca-tactician-scan { to { left: 130%; } }
-
-/* Arcanist — soft violet fog + rune rings. Fades to transparent edges. */
-.ca-arcanist {
-    background:
-        radial-gradient(ellipse at 50% 55%,
-            rgba(30, 5, 45, 0.82) 0%,
-            rgba(30, 5, 45, 0.45) 55%,
-            rgba(15, 2, 30, 0.1) 85%,
-            transparent 100%) !important;
-}
-.ca-arcanist::before {
-    background:
-        radial-gradient(circle at 50% 50%, transparent 24px, rgba(188, 19, 254, 0.12) 25px, transparent 26px),
-        radial-gradient(circle at 50% 50%, transparent 38px, rgba(188, 19, 254, 0.08) 39px, transparent 40px),
-        radial-gradient(circle at 50% 50%, transparent 56px, rgba(188, 19, 254, 0.05) 57px, transparent 58px);
-    animation: ca-arcanist-rune 24s linear infinite;
-}
-@keyframes ca-arcanist-rune { to { transform: rotate(360deg); } }
-
-/* Bloodstalker — dark crimson wash, fades at edges. */
-.ca-bloodstalker {
-    background:
-        radial-gradient(ellipse at 50% 55%,
-            rgba(35, 0, 8, 0.82) 0%,
-            rgba(30, 0, 6, 0.5) 55%,
-            rgba(20, 0, 4, 0.12) 85%,
-            transparent 100%) !important;
-}
-.ca-bloodstalker::before {
-    background:
-        linear-gradient(180deg, rgba(255, 0, 40, 0.14) 0%, transparent 22%),
-        /* drip streaks: radial wisps sliding downward */
-        radial-gradient(circle at 12% 0%,  rgba(255, 0, 30, 0.15) 0 3px, transparent 4px),
-        radial-gradient(circle at 27% 0%,  rgba(255, 0, 30, 0.12) 0 2px, transparent 3px),
-        radial-gradient(circle at 48% 0%,  rgba(255, 0, 30, 0.18) 0 2.5px, transparent 3.5px),
-        radial-gradient(circle at 72% 0%,  rgba(255, 0, 30, 0.12) 0 2px, transparent 3px),
-        radial-gradient(circle at 88% 0%,  rgba(255, 0, 30, 0.15) 0 3px, transparent 4px);
-    animation: ca-blood-drip 5.5s ease-in-out infinite;
-}
-@keyframes ca-blood-drip {
-    0%, 100% { background-position: 0 0, 12% 0%,  27% 0%,  48% 0%,  72% 0%,  88% 0%; }
-    50%      { background-position: 0 0, 12% 30%, 27% 18%, 48% 24%, 72% 20%, 88% 32%; }
-}
-
-/* Annihilator — orange-amber wash, fades at edges. */
-.ca-annihilator {
-    background:
-        radial-gradient(ellipse at 50% 55%,
-            rgba(40, 22, 0, 0.82) 0%,
-            rgba(35, 16, 0, 0.5) 55%,
-            rgba(25, 10, 0, 0.12) 85%,
-            transparent 100%) !important;
-}
-.ca-annihilator::before {
-    background:
-        repeating-linear-gradient(45deg,
-            rgba(255, 170, 0, 0.10) 0 10px,
-            transparent         10px 20px);
-}
-.ca-annihilator::after {
-    content: '';
-    position: absolute;
-    top: 0; left: 0; right: 0; height: 3px;
-    background: linear-gradient(90deg, transparent, rgba(255, 170, 0, 0.9), transparent);
-    box-shadow: 0 0 8px rgba(255, 140, 0, 0.7);
-    animation: ca-heat-shimmer 2.2s ease-in-out infinite;
-    pointer-events: none;
-    z-index: 0;
-}
-@keyframes ca-heat-shimmer {
-    0%, 100% { opacity: 0.6; transform: translateX(-10%); }
-    50%      { opacity: 1;   transform: translateX(10%); }
-}
-.ca-annihilator.zone-red::before {
-    background:
-        repeating-linear-gradient(45deg,
-            rgba(255, 40, 0, 0.22) 0 10px,
-            transparent         10px 20px);
-}
-
-/* Sentinel — white/silver wash, fades at edges. */
-.ca-sentinel {
-    background:
-        radial-gradient(ellipse at 50% 55%,
-            rgba(30, 35, 50, 0.82) 0%,
-            rgba(25, 28, 42, 0.5) 55%,
-            rgba(10, 12, 22, 0.12) 85%,
-            transparent 100%) !important;
-}
-.ca-sentinel::before {
-    background:
-        /* stacked hex: two offset rows of tiny pentagon-ish hits */
-        repeating-linear-gradient(60deg,
-            rgba(255, 255, 255, 0.05) 0 1px,
-            transparent               1px 16px),
-        repeating-linear-gradient(-60deg,
-            rgba(255, 255, 255, 0.05) 0 1px,
-            transparent               1px 16px);
-}
-
-/* Summoner — deep forest wash, fades at edges. */
-.ca-summoner {
-    background:
-        radial-gradient(ellipse at 50% 55%,
-            rgba(5, 30, 15, 0.82) 0%,
-            rgba(4, 25, 12, 0.5) 55%,
-            rgba(2, 15, 8, 0.12) 85%,
-            transparent 100%) !important;
-}
-/* Summoner's ::before / ::after kept minimal — the full vine SVG in the
-   template provides the primary decoration. */
-.ca-summoner::before {
-    background:
-        radial-gradient(circle at 12% 90%,  rgba(0, 255, 153, 0.08) 0 40px, transparent 45px);
-}
-
-/* ============================================================
-   TACTICIAN — COMMAND UPLINK
-   Full-width asymmetric HUD. Reticle anchors the left, a long
-   data-track runs across the middle feeding into three mission-
-   brief action cards stacked on the right. The title corner-stamp
-   sits top-left, beneath the reticle crown.
-   ============================================================ */
-.ca-tactician .ca-reticle-bg {
-    position: absolute;
-    left: 54px;                     /* anchor left, not centered */
-    top: 50%;
-    transform: translateY(-50%);
-    width: 74px; height: 74px;
-    opacity: 0.4;
-    color: var(--ability-color);
-    pointer-events: none;
-    z-index: 0;
-    animation: ca-reticle-spin 14s linear infinite;
-    filter: drop-shadow(0 0 6px var(--ability-color));
-}
-.ca-tactician .ca-reticle-bg .game-icon { width: 100%; height: 100%; }
-@keyframes ca-reticle-spin {
-    from { transform: translateY(-50%) rotate(0deg); }
-    to   { transform: translateY(-50%) rotate(360deg); }
-}
-
-/* Track spans from just right of the reticle to just left of the action
-   row. Sized so all three pips always fit comfortably. */
-.ca-tactician .ca-track {
-    position: absolute;
-    left: 120px;
-    right: 110px;
-    top: 50%;
-    height: 22px;
-    transform: translateY(-50%);
-    display: flex;
-    align-items: center;
-    justify-content: space-evenly;
-    z-index: 1;
-}
-.ca-tactician .ca-track-rail {
-    position: absolute;
-    top: 50%;
-    left: -8px;
-    right: -12px;
-    height: 2px;
-    background:
-        linear-gradient(90deg,
-            transparent 0%,
-            rgba(0, 243, 255, 0.1) 8%,
-            rgba(0, 243, 255, 0.55) 30%,
-            rgba(0, 243, 255, 0.55) 70%,
-            rgba(0, 243, 255, 0.8) 92%,
-            transparent 100%);
-    transform: translateY(-50%);
-    pointer-events: none;
-    box-shadow: 0 0 6px rgba(0, 243, 255, 0.35);
-}
-.ca-tactician .ca-pip {
-    position: relative;
-    z-index: 1;
-    width: 28px; height: 18px;
-    clip-path: polygon(15% 0, 100% 0, 85% 100%, 0 100%);
-    background: rgba(0, 20, 30, 0.9);
-    border: 1px solid rgba(0, 243, 255, 0.4);
-    display: inline-flex; align-items: center; justify-content: center;
-    transition: background 160ms, box-shadow 200ms, border-color 160ms, transform 160ms;
-}
-.ca-tactician .ca-pip-dot {
-    display: block;
-    width: 6px; height: 6px;
-    border-radius: 50%;
-    background: rgba(0, 243, 255, 0.22);
-    transition: background 160ms, box-shadow 200ms;
-}
-.ca-tactician .ca-pip.lit {
-    background: linear-gradient(135deg, rgba(0, 243, 255, 0.45), rgba(0, 243, 255, 0.18));
-    border-color: var(--ability-color);
-    box-shadow: 0 0 12px var(--ability-color);
-    transform: scale(1.08);
-}
-.ca-tactician .ca-pip.lit .ca-pip-dot {
-    background: #ffffff;
-    box-shadow: 0 0 7px var(--ability-color);
-}
-
-/* Three mission-brief action cards in a horizontal row on the right —
-   compact square-ish shapes so all three fit even on the narrowest
-   mobile widget width. Ignite together when the track fills. */
-.ca-tactician .ca-actions {
-    position: absolute;
-    right: 10px;
-    top: 50%;
-    transform: translateY(-50%);
-    display: flex;
-    flex-direction: row;
-    gap: 4px;
-    z-index: 2;
-}
-.ca-tactician .ca-act {
-    position: relative;
-    width: 26px; height: 26px;
-    clip-path: polygon(12% 0, 100% 0, 88% 100%, 0 100%);
-    font-size: 0.95rem; line-height: 1;
-    border: 1px solid rgba(0, 243, 255, 0.35);
-    background: rgba(0, 15, 25, 0.92);
-    color: rgba(0, 243, 255, 0.55);
-    display: inline-flex; align-items: center; justify-content: center;
-    transition: color 160ms, border-color 160ms, box-shadow 200ms, background 160ms, transform 120ms;
-    padding: 0;
-}
-.ca-tactician .ca-act .game-icon { width: 0.95em; height: 0.95em; }
-.ca-tactician.ready .ca-act {
-    color: var(--ability-color);
-    border-color: var(--ability-color);
-    background: linear-gradient(135deg, rgba(0, 243, 255, 0.28), rgba(0, 243, 255, 0.08));
-    box-shadow: 0 0 10px var(--ability-color), inset 0 0 6px rgba(0, 243, 255, 0.22);
-    animation: ca-pulse 1.4s ease-in-out infinite;
-}
-.ca-tactician.ready .ca-act:hover {
-    background: linear-gradient(135deg, rgba(0, 243, 255, 0.45), rgba(0, 243, 255, 0.15));
-    transform: translateY(-1px);
-}
-
-/* ============================================================
-   ARCANIST — GLYPH VORTEX
-   Title + status stamped on the LEFT; a large vortex (seal +
-   orbiting glyphs) dominates the center-right. Energy tendrils
-   reach from the left corner into the vortex, implying the
-   player's will is channeled into the glyphs.
-   ============================================================ */
-.ca-arcanist .ca-used-label {
-    position: absolute;
-    left: 12px;
-    top: 32px;
-    font-size: 0.55rem;
-    letter-spacing: 0.22em;
-    color: rgba(188, 19, 254, 0.75);
-    text-shadow: 0 0 6px rgba(188, 19, 254, 0.7);
-    z-index: 4;
-}
-/* Deliberate spell choices keep their positions throughout each turn. */
-.ca-arcanist .ca-used-label { position:static; width:auto; text-align:center; font:700 11px/1.15 Rajdhani,sans-serif; }
-#class-ability-widget.ca-arcanist { display:flex; gap:4px; align-items:center; padding:3px 6px; justify-content:center; }
-#class-ability-widget.ca-arcanist.hidden { display:none; }
-.ca-options { flex:1; display:grid; grid-template-columns:1fr 1.3fr 1fr; gap:4px; }
-.ca-options button.ca-glyph { width:100%; min-width:0; min-height:44px; height:auto; display:grid; place-items:center;
-    border:1px solid currentColor; border-radius:8px; color:#ffd4a2; background:#130f26; padding:2px;
-    font:700 12px/1.08 Rajdhani,sans-serif; }
-.ca-options .ca-glyph[data-idx="1"] { color:#91f6ff; }
-.ca-options .ca-glyph[data-idx="2"] { color:#f6d3ff; }
-.ca-options .ca-glyph .game-icon { width:16px; height:16px; }
-.ca-options button:disabled { opacity:.52; }
-.ca-options button.active { opacity:1; background:#382255; }
-#class-ability-widget .ca-act small { font-size:11px; font-weight:bold; }
-#class-ability-widget .ca-tribute-cost { font:700 11px/1.08 Rajdhani,sans-serif; white-space:normal; }
-#class-ability-widget .ca-heat-label { white-space:pre; font:700 12px/1.2 Rajdhani,sans-serif; letter-spacing:0; text-shadow:0 1px 4px black; }
-#class-ability-widget.apex-ready .ca-plot[hidden] { display:none; }
-#class-ability-widget.apex-ready .ca-plot:first-child { width:82%; border-radius:10px; height:44px; font-size:15px; }
-#class-ability-widget.apex-ready .ca-plots { justify-content:center; }
-/* ============================================================
-   BLOODSTALKER — BLOOD POOL
-   The heart sits on the left; a horizontal bar fills with crimson
-   from damage taken. When full, the bar glows red and three Tribute
-   buttons (m / M / G) on the right unlock. Heart bpm ramps with fill.
-   ============================================================ */
-.ca-bloodstalker .ca-blood {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 10px 6px 10px;
-    border: none !important;
-    background: transparent;
-    box-shadow: none !important;
-}
-.ca-bloodstalker .ca-heart {
-    position: relative;
-    flex: 0 0 auto;
-    width: 46px; height: 46px;
-    margin-left: 44px;                 /* leave room for corner title */
-    color: #ff4060;
-    filter: drop-shadow(0 0 4px rgba(255, 0, 40, 0.45));
-    animation: ca-heart-beat 1.4s ease-in-out infinite;
-}
-.ca-bloodstalker .ca-heart .game-icon { width: 100%; height: 100%; }
-@keyframes ca-heart-beat {
-    0%, 100% { transform: scale(1);    filter: drop-shadow(0 0 4px rgba(255, 0, 40, 0.4)); }
-    20%      { transform: scale(1.12); filter: drop-shadow(0 0 9px rgba(255, 0, 40, 0.7)); }
-    35%      { transform: scale(0.98); }
-    50%      { transform: scale(1.06); filter: drop-shadow(0 0 7px rgba(255, 0, 40, 0.55)); }
-}
-.ca-bloodstalker.charged-1 .ca-heart { animation-duration: 1.1s; }
-.ca-bloodstalker.charged-2 .ca-heart { animation-duration: 0.85s; }
-.ca-bloodstalker.charged-3 .ca-heart { animation-duration: 0.6s; filter: drop-shadow(0 0 12px rgba(255, 0, 40, 0.95)); }
-
-/* Blood Pool fill bar — slim horizontal gauge between the heart and the
-   tribute triad. No numeric readout (the fill % is itself the story) — when
-   full, the bar + heart glow intensely in sync with the tribute buttons
-   unlocking, so the "ready" state is unmistakable. Flex-shrinkable so the
-   tribute buttons to the right always have room. */
-.ca-bloodstalker .ca-blood-bar {
-    position: relative;
-    flex: 1 1 80px;
-    min-width: 60px;
-    max-width: 180px;
-    height: 14px;
-    border-radius: 7px;
-    background: rgba(60, 0, 10, 0.55);
-    border: 1px solid rgba(255, 0, 40, 0.35);
-    overflow: hidden;
-    box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.6);
-}
-.ca-bloodstalker .ca-blood-fill {
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 0%;
-    background: linear-gradient(90deg, rgba(180, 0, 20, 0.95), rgba(255, 40, 60, 0.95));
-    box-shadow: 0 0 8px rgba(255, 0, 40, 0.7), inset 0 0 4px rgba(255, 255, 255, 0.25);
-    transition: width 240ms var(--ease-out-smart);
-}
-/* Hide the legacy numeric readout. Left in the CSS as a hidden class in
-   case the HTML still carries one from an older render cycle. */
-.ca-bloodstalker .ca-blood-readout { display: none !important; }
-.ca-bloodstalker.ready .ca-blood-bar {
-    border-color: rgba(255, 0, 40, 0.95);
-    box-shadow: 0 0 14px rgba(255, 0, 40, 0.85), inset 0 0 6px rgba(255, 80, 100, 0.5);
-    animation: ca-blood-ready-pulse 0.9s ease-in-out infinite;
-}
-.ca-bloodstalker.ready .ca-blood-fill {
-    background: linear-gradient(90deg, rgba(255, 60, 90, 1), rgba(255, 120, 160, 1));
-    box-shadow: 0 0 14px rgba(255, 80, 120, 0.95), inset 0 0 6px rgba(255, 255, 255, 0.45);
-}
-@keyframes ca-blood-ready-pulse {
-    0%, 100% { box-shadow: 0 0 14px rgba(255, 0, 40, 0.7),  inset 0 0 6px rgba(255, 80, 100, 0.5); }
-    50%      { box-shadow: 0 0 22px rgba(255, 0, 40, 1.0),  inset 0 0 8px rgba(255, 120, 140, 0.7); }
-}
-
-/* =========================================================
-   BLOOD TRIBUTE — three angular crimson buttons.
-   Each tribute is a notched cyber-panel button carrying a row of
-   blood-drop pip icons — one drop for Minor, two for Major, three
-   for Grand. The pip count is the "small/mid/large" read. Width and
-   height scale up with tier so silhouette alone also telegraphs
-   the power level, and the cost percent sits at the base of each
-   button in bold crimson.
-   Disabled by default until the Blood Pool fills; on READY every
-   button lights up with its own pulse intensity (minor = gentle,
-   major = medium, grand = strong with radiating halo). Taps get a
-   squish animation so touch input reads instantly on mobile.
-   ========================================================= */
-.ca-bloodstalker .ca-tributes {
-    flex: 0 0 auto;
-    display: flex;
-    gap: 5px;
-    align-items: center;
-    padding-left: 2px;
-}
-.ca-bloodstalker .ca-tribute {
-    position: relative;
-    flex: 0 0 auto;
-    padding: 2px 0;
-    /* Angular HUD-panel shape — top-right corner chipped, bottom-left
-       corner chipped. Reads as a "cyber console key" rather than a
-       generic rectangle. */
-    clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
-    border: none;
-    background: linear-gradient(180deg, rgba(50, 0, 12, 0.98), rgba(20, 0, 6, 0.98));
-    cursor: not-allowed;
-    opacity: 0.55;
-    transition: opacity 220ms, transform 140ms, filter 220ms;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 1px;
-    color: #ff96a6;
-    font-family: 'Orbitron', sans-serif;
-    font-weight: 900;
-    line-height: 1;
-    /* Inset box-shadow draws the crimson rim INSIDE the clip-path — a
-       regular border would get sheared off by the chipped corners. */
-    box-shadow: inset 0 0 0 1.5px rgba(255, 40, 70, 0.55);
-    filter: drop-shadow(0 0 2px rgba(255, 0, 40, 0.3));
-}
-/* Size hierarchy — small, mid, large. Wider buttons on Grand so the
-   three pip icons have breathing room. */
-.ca-bloodstalker .ca-tribute-minor { width: 30px; height: 34px; }
-.ca-bloodstalker .ca-tribute-major { width: 38px; height: 38px; }
-.ca-bloodstalker .ca-tribute-grand { width: 48px; height: 42px; }
-
-/* Pip row — one / two / three blood drops, horizontally centred. */
-.ca-bloodstalker .ca-tribute-pips {
-    display: inline-flex;
-    align-items: flex-end;
-    gap: 2px;
-    color: #ff4466;
-    filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.6));
-}
-.ca-bloodstalker .ca-tribute-pips .ca-drop-glyph {
-    width: 6px; height: 9px;
-    display: block;
-}
-.ca-bloodstalker .ca-tribute-major .ca-tribute-pips .ca-drop-glyph { width: 7px; height: 10px; }
-.ca-bloodstalker .ca-tribute-grand .ca-tribute-pips .ca-drop-glyph { width: 8px; height: 11px; }
-
-/* Cost label — tight, bright, sits directly under the pip row. */
-.ca-bloodstalker .ca-tribute-cost {
-    font-size: 0.56rem;
-    letter-spacing: 0.3px;
-    color: #ff7a90;
-    text-shadow: 0 0 4px rgba(0, 0, 0, 0.9);
-    z-index: 2;
-    position: relative;
-}
-.ca-bloodstalker .ca-tribute-major .ca-tribute-cost { font-size: 0.58rem; }
-.ca-bloodstalker .ca-tribute-grand .ca-tribute-cost { font-size: 0.62rem; color: #ffaab8; }
-
-/* READY — all three unlock. Pips glow bright, cost label brightens,
-   inset crimson rim goes full-intensity. */
-.ca-bloodstalker.ready .ca-tribute:not(:disabled) {
-    opacity: 1;
-    cursor: pointer;
-    color: #fff;
-    filter: drop-shadow(0 0 4px rgba(255, 0, 50, 0.85));
-    background: linear-gradient(180deg, rgba(80, 0, 20, 0.98), rgba(30, 0, 10, 0.98));
-    box-shadow: inset 0 0 0 1.5px rgba(255, 80, 110, 1);
-}
-.ca-bloodstalker.ready .ca-tribute:not(:disabled) .ca-tribute-pips {
-    color: #ff2850;
-    filter: drop-shadow(0 0 4px rgba(255, 40, 80, 0.95));
-}
-.ca-bloodstalker.ready .ca-tribute:not(:disabled) .ca-tribute-cost {
-    color: #ffd0d8;
-    text-shadow: 0 0 6px rgba(255, 40, 80, 0.9), 0 0 2px rgba(0, 0, 0, 0.95);
-}
-
-/* Per-tier pulse intensity — bigger tribute = heavier breathing.
-   Minor gets a soft opacity/brightness pulse, Major a glow-and-halo
-   pulse, Grand gets the full brightness + halo + subtle scale. */
-.ca-bloodstalker.ready .ca-tribute-minor:not(:disabled) {
-    animation: ca-tribute-pulse-minor 1.8s ease-in-out infinite;
-}
-.ca-bloodstalker.ready .ca-tribute-major:not(:disabled) {
-    animation: ca-tribute-pulse-major 1.5s ease-in-out infinite;
-}
-.ca-bloodstalker.ready .ca-tribute-grand:not(:disabled) {
-    animation: ca-tribute-pulse-grand 1.2s ease-in-out infinite;
-}
-@keyframes ca-tribute-pulse-minor {
-    0%, 100% { filter: drop-shadow(0 0 3px rgba(255, 0, 50, 0.75)); }
-    50%      { filter: drop-shadow(0 0 7px rgba(255, 60, 100, 0.95)); }
-}
-@keyframes ca-tribute-pulse-major {
-    0%, 100% { filter: drop-shadow(0 0 4px rgba(255, 0, 50, 0.8))  drop-shadow(0 0 8px rgba(255, 0, 50, 0.3)); }
-    50%      { filter: drop-shadow(0 0 10px rgba(255, 60, 110, 1)) drop-shadow(0 0 16px rgba(255, 0, 50, 0.5)); }
-}
-@keyframes ca-tribute-pulse-grand {
-    0%, 100% {
-        filter: drop-shadow(0 0 5px rgba(255, 0, 50, 0.9)) drop-shadow(0 0 12px rgba(255, 0, 50, 0.4));
-        transform: scale(1);
-    }
-    50% {
-        filter: drop-shadow(0 0 14px rgba(255, 80, 140, 1)) drop-shadow(0 0 26px rgba(255, 0, 50, 0.7));
-        transform: scale(1.04);
-    }
-}
-
-/* Hover — lift + intensify. Pointer-device only so mobile taps don't
-   leave a stuck hover halo. */
-@media (hover: hover) {
-    .ca-bloodstalker.ready .ca-tribute:not(:disabled):hover {
-        transform: translateY(-2px) scale(1.02);
-        filter: drop-shadow(0 0 12px rgba(255, 60, 110, 1));
-    }
-    .ca-bloodstalker.ready .ca-tribute-grand:not(:disabled):hover {
-        transform: translateY(-2px) scale(1.06);
-    }
-}
-
-/* Active-tap squish — touch feedback without waiting on hover. */
-.ca-bloodstalker.ready .ca-tribute:not(:disabled):active {
-    transform: scale(0.92);
-    transition-duration: 60ms;
-}
-
-/* Shared keyframes used by other widgets (arcanist conduit) — kept here
-   because the bloodstalker widget originally owned them. */
-@keyframes ca-vein-flow { to { background-position-x: 20px; } }
-
-/* ============================================================
-   ANNIHILATOR — REACTOR CORE
-   Horizontal plasma chamber framed by a reactor chassis. Rising
-   bubbles inside the plasma + hazard-warning markers at yellow
-   and red thresholds. Chassis changes tone with zone.
-   ============================================================ */
-.ca-annihilator .ca-heat {
-    position: absolute;
-    left: 60px;
-    right: 14px;
-    top: 50%;
-    transform: translateY(-50%);
-    padding: 0;
-    border: none !important;
-    background: transparent;
-    box-shadow: none !important;
-    display: flex; flex-direction: column; align-items: stretch; gap: 0;
-    cursor: pointer;
-    z-index: 2;
-}
-.ca-annihilator .ca-reactor-frame {
-    position: relative;
-    width: 100%;
-    padding: 4px;
-    background: linear-gradient(180deg, rgba(30, 15, 0, 0.85), rgba(15, 5, 0, 0.95));
-    border: 1px solid rgba(255, 140, 0, 0.45);
-    border-radius: 5px;
-    box-shadow: inset 0 0 10px rgba(255, 170, 0, 0.1);
-}
-.ca-annihilator .ca-reactor-frame::before,
-.ca-annihilator .ca-reactor-frame::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    width: 6px; height: 10px;
-    transform: translateY(-50%);
-    background: linear-gradient(180deg, #553300, #221100);
-    border: 1px solid rgba(255, 140, 0, 0.4);
-    border-radius: 1px;
-}
-.ca-annihilator .ca-reactor-frame::before { left: -8px; }
-.ca-annihilator .ca-reactor-frame::after  { right: -8px; }
-/* Taller, wider bar so the inline label is comfortably readable. */
-.ca-annihilator .ca-heat-bar {
-    position: relative;
-    width: 100%;
-    height: 32px;
-    background: rgba(0, 0, 0, 0.65);
-    border: 1px solid rgba(255, 170, 0, 0.35);
-    border-radius: 4px;
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-}
-.ca-annihilator .ca-heat-fill {
-    position: absolute;
-    inset: 0 auto 0 0;
-    height: 100%;
-    width: 0;
-    background: linear-gradient(to right, #ffaa00 0%, #ff6a00 55%, #ff2200 90%);
-    box-shadow: 0 0 8px #ff8800;
-    transition: width 260ms var(--ease-out-smart);
-    z-index: 1;
-}
-.ca-annihilator .ca-heat-tick {
-    position: absolute;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    width: 14px;
-    height: 16px;
-    z-index: 3;
-    text-align: center;
-    font-family: var(--font-cyber);
-    font-size: 10px;
-    font-weight: 900;
-    line-height: 16px;
-    background: none;
-    text-shadow:
-        -1px -1px 0 #000, 1px -1px 0 #000,
-        -1px  1px 0 #000, 1px  1px 0 #000,
-         0 0 4px currentColor;
-}
-.ca-annihilator .ca-heat-tick.ca-tick-y { color: #ffee55; }
-.ca-annihilator .ca-heat-tick.ca-tick-r { color: #ff3322; }
-/* Plasma bubbles rising inside the chamber. Purely decorative. */
-.ca-annihilator .ca-heat-bubbles {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    pointer-events: none;
-    z-index: 2;
-}
-.ca-annihilator .ca-heat-bubbles span {
-    position: absolute;
-    bottom: 0;
-    width: 4px; height: 4px;
-    border-radius: 50%;
-    background: radial-gradient(circle, #ffee88 0%, rgba(255, 100, 0, 0.6) 70%, transparent 100%);
-    opacity: 0;
-    animation: ca-plasma-bubble 2.6s ease-in infinite;
-}
-.ca-annihilator .ca-heat-bubbles span:nth-child(1) { left: 18%; animation-delay: 0s; }
-.ca-annihilator .ca-heat-bubbles span:nth-child(2) { left: 40%; animation-delay: 0.65s; width: 3px; height: 3px; }
-.ca-annihilator .ca-heat-bubbles span:nth-child(3) { left: 62%; animation-delay: 1.3s; }
-.ca-annihilator .ca-heat-bubbles span:nth-child(4) { left: 80%; animation-delay: 1.95s; width: 3px; height: 3px; }
-@keyframes ca-plasma-bubble {
-    0%   { bottom: 0;    opacity: 0; transform: scale(0.5); }
-    15%  { opacity: 0.9; }
-    80%  { opacity: 0.5; }
-    100% { bottom: 30px; opacity: 0; transform: scale(1.3); }
-}
-/* Label sits INSIDE the bar. The zone-cool default is muted so the
-   label reads as "not actionable yet" — when the heat crosses into
-   yellow / red the label brightens and pulses to advertise that VENT
-   is now an actual button you can press. */
-.ca-annihilator .ca-heat-label {
-    position: relative;
-    margin-inline-start: 10px;
-    transform-origin: left center;
-    z-index: 3;
-    font-family: var(--font-cyber);
-    font-size: 0.95rem;
-    font-weight: 900;
-    letter-spacing: 0.22em;
-    color: rgba(255, 221, 51, 0.55);
-    text-transform: uppercase;
-    text-shadow:
-        -1.5px -1.5px 0 #000,
-         1.5px -1.5px 0 #000,
-        -1.5px  1.5px 0 #000,
-         1.5px  1.5px 0 #000,
-         0 0 6px rgba(0, 0, 0, 0.9);
-    line-height: 1;
-    pointer-events: none;
-    transition: color 200ms ease, transform 200ms ease, text-shadow 200ms ease;
-}
-/* COOL — label is dim-amber, no glow. Reads as "warming up". */
-.ca-annihilator.zone-cool .ca-heat-label {
-    opacity: 0.5;
-}
-/* YELLOW — label brightens, breathes, gains a soft yellow halo. */
-.ca-annihilator.zone-yellow .ca-heat-label {
-    color: #fff7a0;
-    text-shadow:
-        -1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000,
-        -1.5px  1.5px 0 #000, 1.5px  1.5px 0 #000,
-         0 0 12px rgba(255, 230, 80, 0.95),
-         0 0 20px rgba(255, 200, 0, 0.7);
-    animation: ca-vent-breathe 1.05s ease-in-out infinite;
-}
-/* RED — label is bright crimson and pulses faster + larger. */
-.ca-annihilator.zone-red .ca-heat-label {
-    color: #ffd0c0;
-    text-shadow:
-        -1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000,
-        -1.5px  1.5px 0 #000, 1.5px  1.5px 0 #000,
-         0 0 14px rgba(255, 80, 40, 1),
-         0 0 28px rgba(255, 0, 0, 0.85);
-    animation: ca-vent-flash 0.55s ease-in-out infinite;
-}
-@keyframes ca-vent-breathe {
-    0%, 100% { transform: scale(1);    filter: brightness(1); }
-    50%      { transform: scale(1.08); filter: brightness(1.25); }
-}
-@keyframes ca-vent-flash {
-    0%, 100% { transform: scale(1);    filter: brightness(1.05); }
-    50%      { transform: scale(1.18); filter: brightness(1.5); }
-}
-
-/* Bar border + chassis frame pick up the zone color too — gives the
-   whole reactor a "live circuit" read, not just an outer halo. */
-.ca-annihilator.zone-yellow .ca-heat-bar {
-    border-color: #ffcc33;
-    box-shadow: inset 0 0 8px rgba(255, 200, 50, 0.4),
-                0 0 10px rgba(255, 200, 50, 0.45);
-}
-.ca-annihilator.zone-yellow .ca-reactor-frame {
-    border-color: #ffcc33;
-    box-shadow: inset 0 0 12px rgba(255, 200, 50, 0.18),
-                0 0 14px rgba(255, 200, 50, 0.5);
-}
-.ca-annihilator.zone-red .ca-heat-bar {
-    border-color: #ff4422;
-    box-shadow: inset 0 0 12px rgba(255, 80, 40, 0.55),
-                0 0 14px rgba(255, 40, 20, 0.7);
-    animation: ca-pulse-fast 0.55s ease-in-out infinite;
-}
-.ca-annihilator.zone-red .ca-reactor-frame {
-    border-color: #ff2200;
-    box-shadow: inset 0 0 14px rgba(255, 60, 30, 0.3),
-                0 0 18px rgba(255, 40, 20, 0.85);
-}
-
-/* Outer widget halo retained — same colour family as the bar/frame,
-   gives the eye an additional cue at peripheral vision. */
-.ca-annihilator.zone-yellow {
-    border-color: #ffcc33;
-    box-shadow: 0 0 14px rgba(255, 200, 50, 0.55), inset 0 0 18px rgba(0,0,0,0.5);
-}
-.ca-annihilator.zone-red {
-    border-color: #ff2200;
-    box-shadow: 0 0 22px rgba(255, 40, 20, 0.85), inset 0 0 18px rgba(0,0,0,0.5);
-    animation: ca-pulse-fast 0.55s ease-in-out infinite;
-}
-
-/* Tap affordance — bar lifts/scales on hover when actionable. Cool
-   zone gets a "not allowed" cursor so players don't waste a tap. */
-.ca-annihilator.zone-cool .ca-heat { cursor: not-allowed; }
-.ca-annihilator.zone-yellow .ca-heat,
-.ca-annihilator.zone-red .ca-heat { cursor: pointer; }
-.ca-annihilator.zone-yellow .ca-heat:hover,
-.ca-annihilator.zone-red .ca-heat:hover {
-    transform: translateY(-50%) scale(1.03);
-}
-.ca-annihilator.zone-yellow .ca-heat:active,
-.ca-annihilator.zone-red .ca-heat:active {
-    transform: translateY(-50%) scale(0.97);
-}
-/* Status banner above the bar when vent is actionable — explicit
-   "TAP TO VENT" text so the player can't miss the call to action. */
-.ca-annihilator .ca-heat::before {
-    content: '';
-    position: absolute;
-    bottom: calc(100% + 4px);
-    left: 50%;
-    transform: translateX(-50%);
-    font-family: var(--font-cyber);
-    font-size: 0.5rem;
-    letter-spacing: 0.28em;
-    font-weight: 900;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity 200ms ease;
-    white-space: nowrap;
-}
-.ca-annihilator.zone-yellow .ca-heat::before {
-    content: 'TAP TO VENT ▾';
-    color: #fff7a0;
-    text-shadow: 0 0 8px rgba(255, 230, 80, 0.9);
-    opacity: 0.95;
-    animation: ca-vent-breathe 1.05s ease-in-out infinite;
-}
-.ca-annihilator.zone-red .ca-heat::before {
-    content: '⚠ TAP TO VENT ⚠';
-    color: #ffd0c0;
-    text-shadow: 0 0 10px rgba(255, 60, 30, 1);
-    opacity: 1;
-    animation: ca-vent-flash 0.55s ease-in-out infinite;
-}
-
-/* ============================================================
-   SENTINEL — AEGIS PROTOCOL
-   Three hex plates orbit a central guardian sigil in a triangular
-   formation. The sigil lights bright when all 3 plates are earned,
-   signalling that the next incoming attack will be nullified.
-   ============================================================ */
-.ca-sentinel .ca-wall {
-    position: absolute;
-    right: 20px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 130px;
-    height: 72px;
-    padding: 0;
-    border: none !important;
-    background: transparent;
-    box-shadow: none !important;
-    cursor: pointer;
-    display: block;
-    z-index: 2;
-}
-.ca-sentinel .ca-aegis-sigil {
-    position: absolute;
-    top: 50%; left: 50%;
-    width: 36px; height: 36px;
-    transform: translate(-50%, -50%);
-    color: var(--ability-color);
-    opacity: 0.35;
-    pointer-events: none;
-    filter: drop-shadow(0 0 2px currentColor);
-    transition: opacity 200ms, filter 220ms, transform 260ms var(--ease-out-smart);
-    z-index: 1;
-}
-.ca-sentinel .ca-aegis-sigil .game-icon { width: 100%; height: 100%; }
-.ca-sentinel.ready .ca-aegis-sigil {
-    opacity: 1;
-    filter: drop-shadow(0 0 10px currentColor) drop-shadow(0 0 18px currentColor);
-    transform: translate(-50%, -50%) scale(1.1);
-}
-.ca-sentinel .ca-plate {
-    position: absolute;
-    width: 20px; height: 24px;
-    background: linear-gradient(180deg, rgba(255,255,255,0.08), rgba(255,255,255,0.02));
-    border: 1.5px solid rgba(255,255,255,0.22);
-    clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
-    transition: background 160ms, border-color 160ms, box-shadow 200ms, transform 220ms var(--ease-out-smart);
-    z-index: 2;
-}
-.ca-sentinel .ca-plate-top   { top: 0;       left: 50%; transform: translate(-50%, 0); }
-.ca-sentinel .ca-plate-left  { bottom: 0;    left: 18%; }
-.ca-sentinel .ca-plate-right { bottom: 0;    right: 18%; }
-.ca-sentinel .ca-plate.lit {
-    background: linear-gradient(180deg, rgba(0, 243, 255, 0.45), rgba(0, 243, 255, 0.18));
-    border-color: var(--ability-color);
-    box-shadow: 0 0 12px var(--ability-color), inset 0 0 6px rgba(255, 255, 255, 0.2);
-}
-.ca-sentinel.ready .ca-plate {
-    animation: ca-pulse 1.2s ease-in-out infinite;
-}
-/* Thin connective lines from each plate toward the central sigil, lit when plates are on */
-.ca-sentinel .ca-wall::before,
-.ca-sentinel .ca-wall::after {
-    content: '';
-    position: absolute;
-    background: var(--ability-color);
-    opacity: 0;
-    transition: opacity 220ms;
-    pointer-events: none;
-    z-index: 1;
-}
-.ca-sentinel .ca-wall::before {
-    /* connector segments radiating from center; uses a single dotted ring */
-    top: 50%; left: 50%;
-    width: 50px; height: 50px;
-    transform: translate(-50%, -50%);
-    border-radius: 50%;
-    background: transparent;
-    border: 1px dashed var(--ability-color);
-}
-.ca-sentinel.ready .ca-wall::before { opacity: 0.75; animation: ca-arc-pulse 1.4s ease-in-out infinite; }
-
-/* ============================================================
-   SUMMONER — SACRED GROVE
-   A living vine winds across the entire bar: trunk rises from
-   bottom-left, main vine snakes horizontally with gentle S-curves,
-   leaf sprouts branch off at three arc peaks, floating motes drift
-   between them. The three plot buttons anchor onto the peaks of
-   the vine so the grove reads as one continuous plant.
-   ============================================================ */
-.ca-summoner .ca-vine {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    pointer-events: none;
-    z-index: 0;
-    overflow: visible;
-}
-/* Vine line colors. Outer trunk is darker green, main vine softer,
-   core is a bright filament. Drop-shadow provides the glow without
-   expensive filter passes. */
-.ca-summoner .ca-vine-trunk {
-    stroke: #1a6a35;
-    fill: none;
-    stroke-linecap: round;
-    filter: drop-shadow(0 0 3px rgba(0, 255, 153, 0.5));
-}
-.ca-summoner .ca-vine-main {
-    stroke: url(#vine-glow);
-    fill: none;
-    stroke-linecap: round;
-    filter: drop-shadow(0 0 3px rgba(0, 255, 153, 0.55));
-}
-.ca-summoner .ca-vine-core {
-    stroke: rgba(220, 255, 230, 0.55);
-    fill: none;
-    stroke-linecap: round;
-}
-/* Cradle wreaths — open rings encircling each plot. Slightly darker
-   green so they read as "older woody growth" the plot button rests on,
-   while the bright braids pass over them in front. */
-.ca-summoner .ca-vine-cradle {
-    stroke: rgba(60, 200, 110, 0.7);
-    fill: none;
-    stroke-linecap: round;
-    stroke-dasharray: 3 4;
-    filter: drop-shadow(0 0 2px rgba(0, 255, 153, 0.45));
-    opacity: 0.85;
-}
-/* Mossy ground patches at the bottom of the canvas — fills the lower
-   band so the widget no longer reads as an empty box with a thin line. */
-.ca-summoner .ca-vine-moss {
-    fill: url(#vine-mossy);
-    opacity: 0.55;
-}
-.ca-summoner .ca-leaf-shoot {
-    stroke: rgba(0, 255, 153, 0.7);
-    fill: none;
-    stroke-linecap: round;
-    filter: drop-shadow(0 0 2px rgba(0, 255, 153, 0.5));
-}
-.ca-summoner .ca-leaf {
-    fill: rgba(90, 220, 140, 0.85);
-    filter: drop-shadow(0 0 3px rgba(0, 255, 153, 0.6));
-}
-.ca-summoner .ca-vine-mote {
-    fill: #ffee88;
-    filter: drop-shadow(0 0 4px #ffee88);
-    animation: ca-mote-twinkle 2.4s ease-in-out infinite;
-}
-.ca-summoner .ca-vine-mote:nth-of-type(2) { animation-delay: 0.6s; }
-.ca-summoner .ca-vine-mote:nth-of-type(3) { animation-delay: 1.2s; }
-.ca-summoner .ca-vine-mote:nth-of-type(4) { animation-delay: 1.8s; }
-@keyframes ca-mote-twinkle {
-    0%, 100% { opacity: 0.25; transform: translateY(0); }
-    50%      { opacity: 1;    transform: translateY(-2px); }
-}
-/* Vine brightens with grove growth (0..3 bloomed plots). Uses opacity
-   + drop-shadow strength only — the canopy stays green; 3/3 instead
-   makes the BUDS at the leaf-shoot tips bloom with gold petals (see
-   .ca-bud rules below). */
-.ca-summoner[data-growth="0"] .ca-vine-main { opacity: 0.65; }
-.ca-summoner[data-growth="1"] .ca-vine-main { opacity: 0.85; }
-.ca-summoner[data-growth="2"] .ca-vine-main { opacity: 1; }
-.ca-summoner[data-growth="3"] .ca-vine-main {
-    opacity: 1;
-    filter: drop-shadow(0 0 5px rgba(0, 255, 153, 0.85));
-}
-
-/* ── BUDS (leaf-shoot tips) ───────────────────────────────────────
-   Each bud holds the green leaf body plus four petal ellipses that
-   stay invisible until the grove reaches full bloom (3/3 plots). At
-   that point the petals unfurl with a gold glow and a soft pulse —
-   signalling that GROVE APEX is available if the player also has
-   3 minions out (see .apex-ready rules further down). */
-.ca-summoner .ca-bud-petal {
-    fill: transparent;
-    transition: fill 280ms ease, filter 280ms ease;
-    pointer-events: none;
-}
-.ca-summoner .ca-bud-core {
-    fill: transparent;
-    transition: fill 280ms ease, filter 280ms ease;
-    pointer-events: none;
-}
-.ca-summoner[data-growth="3"] .ca-bud-petal {
-    fill: #ffd76a;
-    filter: drop-shadow(0 0 4px #ffee88);
-    animation: ca-bud-petal-flash 1.6s ease-in-out infinite;
-}
-.ca-summoner[data-growth="3"] .ca-bud-core {
-    fill: #fff7c0;
-    filter: drop-shadow(0 0 5px #ffd76a);
-}
-.ca-summoner[data-growth="3"] .ca-leaf {
-    fill: #ffd76a;
-    filter: drop-shadow(0 0 5px #ffee88);
-}
-@keyframes ca-bud-petal-flash {
-    0%, 100% { fill: #ffd76a; opacity: 1; }
-    50%      { fill: #fff7c0; opacity: 0.85; }
-}
-
-/* APEX-ready stagger — when the player can actually trigger the ×3
-   (full grove + 3 minions out), pump the bud animation faster so it
-   reads as "go now". */
-.ca-summoner.apex-ready .ca-bud-petal {
-    animation-duration: 0.95s;
-    filter: drop-shadow(0 0 7px #ffee88);
-}
-
-/* Plots now anchored at the three vine peaks. Absolute positioning
-   by percentage so they stay on the vine as the bar rescales. */
-/* Plot container — a flex row that fills the widget. Padding reserves
-   60 px on each side for the corner reroll/end-turn buttons (52 px
-   button + 4 px edge inset + 4 px breathing room) so plots can never
-   sit under those buttons. justify-content: space-between pins plot 0
-   to the left padding edge, plot 2 to the right padding edge, and
-   centres plot 1 between them — symmetric by construction with no
-   percentage / cqw arithmetic to go wrong.
-   Earlier passes anchored each plot by absolute `left:` percentages or
-   px insets, but a duplicate `.ca-summoner .ca-plot` rule below set
-   `position: relative` and overrode the `position: absolute` we
-   needed for those anchors to bind, leaving the rightmost plot
-   floating off-screen on every render. The flex layout removes the
-   need for absolute positioning entirely. */
-.ca-summoner .ca-plots {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 60px;
-    pointer-events: none;
-    z-index: 2;
-}
-.ca-summoner .ca-plot {
-    pointer-events: auto;
-}
-
-/* Right-anchored title variant for Summoner (top-left corner is reserved
-   for the vine trunk). Reuses the base ca-title styling but mirrors
-   horizontal position + tick direction. */
-.class-ability .ca-title.ca-title-right {
-    left: auto;
-    right: 12px;
-    text-align: right;
-}
-.class-ability .ca-title.ca-title-right::after {
-    left: auto;
-    right: 0;
-}
-.ca-summoner .ca-plot {
-    position: relative;
-    width: 42px; height: 42px;
-    border-radius: 10px;
-    border: 1.5px solid rgba(255,255,255,0.2);
-    /* Soft soil-like background that reads as a "plot". */
-    background:
-        radial-gradient(ellipse at 50% 85%, rgba(60, 40, 20, 0.55) 0%, transparent 60%),
-        linear-gradient(180deg, rgba(0, 25, 15, 0.7), rgba(0, 40, 20, 0.55));
-    color: #8d6a3a;                      /* seed-stage default: warm earth */
-    display: inline-flex; align-items: center; justify-content: center;
-    padding: 2px;
-    /* Allow the wreath ring (::before, drawn outside the button) to be
-       visible — the original `overflow: hidden` clipped it. */
-    overflow: visible;
-    transition: background 200ms, border-color 200ms, box-shadow 220ms, color 200ms, transform 180ms;
-}
-/* Dashed vine wreath drawn as an oval ring around each plot — replaces
-   the SVG cradle paths so the wreath always sits exactly where the
-   plot does, regardless of widget width or SVG preserveAspectRatio. */
-.ca-summoner .ca-plot::before {
-    content: '';
-    position: absolute;
-    left: 50%; top: 50%;
-    width: 64px; height: 56px;
-    transform: translate(-50%, -50%);
-    border: 2px dashed rgba(60, 200, 110, 0.7);
-    border-radius: 50%;
-    pointer-events: none;
-    filter: drop-shadow(0 0 2px rgba(0, 255, 153, 0.45));
-    opacity: 0.85;
-    z-index: -1;
-}
-.ca-summoner .ca-plot .game-icon {
-    width: 84%; height: 84%;
-    filter: drop-shadow(0 0 4px currentColor);
-}
-.ca-summoner .ca-plot.stage-seed   { color: #b08a4a; }
-.ca-summoner .ca-plot.stage-sprout {
-    color: #7fff99;
-    border-color: rgba(127, 255, 153, 0.55);
-    background:
-        radial-gradient(ellipse at 50% 85%, rgba(20, 80, 30, 0.7) 0%, transparent 65%),
-        linear-gradient(180deg, rgba(0, 30, 15, 0.7), rgba(0, 50, 25, 0.6));
-}
-.ca-summoner .ca-plot.stage-bloom  {
-    color: var(--ability-color);
-    border-color: var(--ability-color);
-    background:
-        radial-gradient(circle at 50% 55%, rgba(0, 255, 153, 0.28) 0%, transparent 70%),
-        linear-gradient(180deg, rgba(0, 40, 25, 0.7), rgba(0, 60, 35, 0.6));
-    box-shadow: 0 0 12px var(--ability-color), inset 0 0 10px rgba(0, 255, 153, 0.15);
-    animation: ca-pulse 1.3s ease-in-out infinite;
-}
-
-/* AMPLIFY mode — grove is full, a bloom tap will x2 minions.
-   Swap green bloom colors for gold + a badge sits on the corner. */
-.ca-summoner.amplify-ready .ca-plot.stage-bloom {
-    color: var(--neon-gold);
-    border-color: var(--neon-gold);
-    background:
-        radial-gradient(circle at 50% 55%, rgba(255, 215, 0, 0.28) 0%, transparent 70%),
-        linear-gradient(180deg, rgba(40, 30, 0, 0.7), rgba(60, 45, 0, 0.6));
-    box-shadow: 0 0 14px var(--neon-gold), inset 0 0 10px rgba(255, 215, 0, 0.2);
-    animation: ca-pulse-fast 0.95s ease-in-out infinite;
-}
-.ca-plot-amp-badge {
-    position: absolute;
-    top: -4px;
-    right: -4px;
-    min-width: 22px;
-    height: 14px;
-    padding: 0 4px;
-    border-radius: 4px;
-    background: var(--neon-gold);
-    color: #111;
-    font-family: var(--font-cyber);
-    font-size: 0.58rem;
-    font-weight: 900;
-    letter-spacing: 0.06em;
-    line-height: 14px;
-    text-align: center;
-    box-shadow: 0 0 8px var(--neon-gold);
-    border: 1px solid #000;
-    pointer-events: none;
-}
-/* APEX-ready (×3) — punchier badge so the player notices the upgraded
-   amplify is live. */
-.ca-summoner.apex-ready .ca-plot-amp-badge {
-    min-width: 26px;
-    height: 16px;
-    line-height: 16px;
-    font-size: 0.66rem;
-    background: linear-gradient(180deg, #ffe066, #ff9d2a);
-    box-shadow: 0 0 14px #ffd76a, 0 0 4px #fff;
-    animation: ca-pulse-fast 0.85s ease-in-out infinite;
-}
-
-/* Shared pulses */
-@keyframes ca-pulse {
-    0%, 100% { filter: brightness(1); }
-    50%      { filter: brightness(1.35); }
-}
-@keyframes ca-pulse-fast {
-    0%, 100% { filter: brightness(1); }
-    50%      { filter: brightness(1.6); }
-}
-
-/* Narrow-container refinement — the game container is always 9:16 portrait
-   so this applies on every device. Nudges the asymmetric layouts tighter so
-   every element fits at 300px bar width without clipping off-screen. */
-/* Class-ability widget sizing — applied universally so the 540px
-   game-container looks identical on mobile and PC. Widget spans the
-   full lower strip; corner buttons sit on top via z-index. */
-.class-ability {
-    width: clamp(300px, 94cqw, 520px);
-    height: 80px;
-    bottom: 10px;
-}
-.ca-tactician .ca-reticle-bg { left: 42px; width: 60px; height: 60px; }
-.ca-tactician .ca-track { left: 104px; right: 100px; }
-.ca-tactician .ca-pip { width: 24px; height: 16px; }
-.ca-tactician .ca-actions { right: 8px; gap: 3px; }
-.ca-tactician .ca-act { width: 24px; height: 24px; font-size: 0.85rem; }
-.ca-arcanist::after { width: 50%; }
-.ca-bloodstalker .ca-blood { padding: 4px 12px 4px 12px; gap: 8px; }
-.ca-bloodstalker .ca-heart { width: 44px; height: 44px; margin-left: 44px; }
-.ca-bloodstalker .ca-blood-readout { font-size: 0.6rem; }
-.ca-bloodstalker .ca-tributes { gap: 3px; }
-.ca-bloodstalker .ca-tribute-minor { width: 26px; height: 30px; }
-.ca-bloodstalker .ca-tribute-major { width: 34px; height: 34px; }
-.ca-bloodstalker .ca-tribute-grand { width: 42px; height: 38px; }
-.ca-bloodstalker .ca-tribute-pips { gap: 1.5px; }
-.ca-bloodstalker .ca-tribute-pips .ca-drop-glyph { width: 5px; height: 7.5px; }
-.ca-bloodstalker .ca-tribute-major .ca-tribute-pips .ca-drop-glyph { width: 6px; height: 9px; }
-.ca-bloodstalker .ca-tribute-grand .ca-tribute-pips .ca-drop-glyph { width: 7px; height: 10px; }
-.ca-bloodstalker .ca-tribute-cost { font-size: 0.48rem; }
-.ca-bloodstalker .ca-tribute-major .ca-tribute-cost { font-size: 0.50rem; }
-.ca-bloodstalker .ca-tribute-grand .ca-tribute-cost { font-size: 0.54rem; }
-.ca-annihilator .ca-heat { left: 52px; right: 10px; }
-.ca-annihilator .ca-heat-bar { height: 28px; }
-.ca-annihilator .ca-heat-label { font-size: 0.85rem; }
-.ca-sentinel .ca-wall { right: 14px; width: 116px; height: 64px; }
-.ca-sentinel .ca-plate { width: 18px; height: 22px; }
-.ca-summoner .ca-plot { width: 38px; height: 38px; }
 .btn-circle {
     width: 100%; height: 100%; border-radius: 50%;
     background: rgba(20,20,30,0.8); color: #fff;
@@ -9845,6 +8567,11 @@ body.first-launch-active .bottom-controls {
 body.first-launch-active #dice-container {
     min-height: var(--lesson-die);
     margin-bottom: 15px !important;
+}
+/* Fade each lesson die in at its final touch position. The normal upward
+   entrance moves the gold brackets through the instructions on slow frames. */
+body.first-launch-active #dice-container .die.die-entering {
+    transform: none;
 }
 body.first-launch-active .bottom-controls .reroll-wrapper,
 body.first-launch-active .bottom-controls .control-bar #btn-end-turn {
@@ -19133,23 +17860,6 @@ body.high-contrast #reroll-badge {
     transform: translate(-50%, -50%);
     text-wrap: balance;
 }
-.class-ability {
-    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
-    width: calc(100% - 20px);
-    max-width: 520px;
-    min-width: 0;
-}
-.ca-tactician .ca-actions { right: 8px; gap: 5px; }
-.ca-tactician .ca-act { width: 44px; height: 44px; clip-path: none; font-size: 1rem; }
-.ca-tactician .ca-track { left: 66px; right: 158px; }
-.ca-tactician .ca-pip { width: 18px; }
-.ca-tactician .ca-reticle-bg { left: 6px; width: 52px; height: 52px; }
-.ca-bloodstalker .ca-tribute-minor,
-.ca-bloodstalker .ca-tribute-major,
-.ca-bloodstalker .ca-tribute-grand { min-width: 44px; min-height: 44px; }
-.ca-bloodstalker .ca-heart { margin-left: 0; }
-.ca-bloodstalker .ca-tributes { gap: 5px; }
-.ca-summoner .ca-plot { min-width: 44px; min-height: 44px; }
 .map-navigation { display: flex; gap: 8px; width: 96%; justify-content: space-between; margin-bottom: 8px; }
 .map-navigation .btn { min-height: 44px; flex: 1; padding: 8px 4px; font-size: var(--text-xs); }
 .run-exit-help { font-family: var(--font-main); color: var(--text-muted); font-size: var(--text-sm); line-height: 1.4; margin: 0 0 10px; }
@@ -19526,15 +18236,6 @@ canvas.operator-portrait, canvas.archive-portrait {
 @container gc (max-height:660px) {
     #game-container #boss-combat-status[data-hazard]:not([data-hazard=""]) { top:41%; bottom:auto; max-width:calc(100% - 24px); transform:translate(-50%,-50%); }
 }
-#class-ability-widget .ca-heat-label { opacity:1; color:#fff4df; text-transform:none; text-shadow:0 1px 3px black;
-    background:#100e13d9; margin-inline:0; align-self:flex-start; width:100%; line-height:1.3; padding:1px 0; }
-#class-ability-widget .ca-heat-tick { font-size:0; width:2px; background:currentColor; }
-#class-ability-widget .ca-heat-bar { height:34px; }
-#class-ability-widget .ca-act:disabled { opacity:.62; }
-#class-ability-widget .ca-tribute-cost { text-transform:none; }
-#class-ability-widget .ca-tribute { width:auto; flex:1; padding:2px; min-width:44px; min-height:44px; }
-#class-ability-widget.ca-arcanist .ca-used-label { color:#ffe0fb; letter-spacing:.04em; font-size:11px; }
-#class-ability-widget.ca-arcanist::after { display:none; }
 #dice-container .die-slot:has(> .die.selected)::after { background-color:#ffda71; border:1px solid #5b3911; border-radius:50%; }
 body.first-launch-active #tutorial-spotlight {
     --pin:#ffdf78;
@@ -19648,3 +18349,330 @@ body.reduced-motion #game-container .turn-digest.active { opacity:1; }
     #cipher-intro .cipher-intro-card { padding: 12px; max-height: calc(100dvh - 32px); }
     #cipher-intro .cipher-intro-actions .btn { font-size: .84rem; letter-spacing: .02em; }
 }
+
+/* Class controls. Keep the touch surface still while the inset artwork moves.
+   The dice strip reserves 96px, including the gap and bottom safe area. */
+.class-ability {
+    --rail: #e4bcff;
+    --hue: var(--rail);
+    --wash: color-mix(in srgb, var(--rail) 13%, transparent);
+    position: absolute;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2;
+    height: 80px;
+    width: calc(100% - 20px);
+    max-width: 520px;
+    padding: 0;
+    display: grid;
+    grid-template-rows: 19px 61px;
+    container-type: inline-size;
+    user-select: none;
+    font-family: var(--font-main);
+    color: #f9fbff;
+    background: radial-gradient(ellipse at 50% 90%, var(--wash), transparent 82%),
+        linear-gradient(90deg, transparent, #070718e6 9% 91%, transparent);
+}
+.class-ability.hidden, .class-ability [hidden] { display: none !important; }
+.class-ability::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--rail), transparent);
+    opacity: .65;
+}
+.class-ability .ca-title {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    justify-content: center;
+    color: var(--rail);
+    font-size: clamp(12px, min(4.2cqw, calc(13px * var(--text-scale-multiplier))), 15px);
+    line-height: 1;
+    font-weight: 700;
+    text-transform: uppercase;
+    white-space: nowrap;
+    letter-spacing: .09em;
+    padding-top: 2px;
+}
+.class-ability .ca-title::before, .class-ability .ca-title::after {
+    content: '';
+    flex: 0 1 22%;
+    height: 5px;
+    margin-inline: 4px;
+    background: linear-gradient(90deg, transparent, currentColor) left center/100% 1px no-repeat,
+        linear-gradient(currentColor,currentColor) right 3px center/1px 100% no-repeat;
+    opacity: .73;
+}
+.class-ability .ca-title::after { transform: scaleX(-1); }
+.class-ability .ca-hands {
+    position: relative;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0,1fr);
+}
+/* Each command already fills a 61px row. Additional large-touch padding
+   would push the caption through the icon, especially on the four plots. */
+body .class-ability button {
+    --light: var(--hue);
+    --glow: color-mix(in srgb, var(--light) 24%, transparent);
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 1px;
+    appearance: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    font: 700 clamp(12px, min(4.5cqw, calc(14px * var(--text-scale-multiplier))), 16px)/1.04 var(--font-main);
+    white-space: nowrap;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    min-height: 56px;
+    min-width: 44px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+    transition: color .16s;
+}
+.class-ability button > * { pointer-events: none; }
+.class-ability button b {
+    color: var(--light);
+    text-transform: uppercase;
+    font-weight: 700;
+    letter-spacing: .04em;
+}
+.class-ability button:disabled { cursor: default; }
+.class-ability .ca-hands button:disabled:not(.active) {
+    --light: #a2abc4;
+    --glow: transparent;
+    color: #bac4da;
+}
+.class-ability .ca-hands button:disabled:not(.active) .ca-mark { opacity: .8; }
+.class-ability button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.class-ability .ca-hands button::after {
+    content: '';
+    position: absolute;
+    inset: auto 6% 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--light), transparent);
+    opacity: .59;
+}
+.class-ability .ca-hands button:disabled:not(.active)::after { opacity: 0; }
+.class-ability .ca-mark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    width: 100%;
+    height: 27px;
+    color: var(--light);
+    background: radial-gradient(ellipse at center, var(--glow), transparent 68%);
+    transition: opacity .18s, transform .1s, color .18s;
+}
+.class-ability .ca-mark .game-icon {
+    position: relative;
+    width: 22px;
+    height: 22px;
+    color: inherit;
+}
+.class-ability button:not(:disabled):active .ca-mark { transform: scale(.89); }
+.class-ability button:not(:disabled):active { background: linear-gradient(transparent, var(--glow)); }
+@media (hover:hover) {
+    .class-ability button:not(:disabled):hover { background: linear-gradient(transparent, var(--glow)); }
+}
+.class-ability .ca-conduit {
+    position: absolute;
+    width: 100%;
+    height: 24px;
+    top: 4px;
+    fill: none;
+    stroke: var(--rail);
+    stroke-width: .75px;
+    pointer-events: none;
+}
+.ca-conduit > path:first-child { opacity: .45; }
+.ca-conduit .ca-current { stroke-dasharray: 8 58; stroke-linecap: round; stroke-width: 1.5; }
+body:not(.perf-low,.reduced-motion) .class-ability:not(.used) .ca-current { animation: ca-flow 6s linear infinite; }
+@keyframes ca-flow { to { stroke-dashoffset: -66; } }
+
+/* Arcanist. Three gemstone seals share one use per turn. */
+.ca-arcanist .ca-options { grid-template-columns: 30% 40% 30%; }
+.ca-arcanist .ca-glyph[data-idx="0"] { --hue: #ffbd7c; }
+.ca-arcanist .ca-glyph[data-idx="1"] { --hue: #88ecff; }
+.ca-arcanist .ca-glyph[data-idx="2"] { --hue: #dfbbff; }
+.ca-arcanist .ca-mark::before, .ca-arcanist .ca-mark::after {
+    content: '';
+    position: absolute;
+}
+.ca-arcanist .ca-mark::before {
+    width: min(80%,72px);
+    height: 27px;
+    clip-path: polygon(0 50%,27% 33%,50% 0,73% 33%,100% 50%,73% 67%,50% 100%,27% 67%);
+    background: linear-gradient(transparent, currentColor 35%, #171026 48% 52%, currentColor 65%, transparent);
+}
+.ca-arcanist .ca-mark::after {
+    width: 26px;
+    height: 26px;
+    border: 1px solid;
+    border-radius: 50%;
+    background: radial-gradient(var(--glow), transparent), #0b0920;
+    box-shadow: 0 0 8px var(--glow), inset 0 0 5px var(--glow);
+}
+.ca-arcanist .ca-mark .game-icon { z-index: 1; }
+body:not(.perf-low,.reduced-motion) .ca-arcanist:not(.used) .ca-mark::after {
+    border-top-color: white;
+    animation: ca-orbit 8s linear infinite;
+}
+.ca-arcanist.used .ca-conduit { opacity: .45; }
+.ca-arcanist.used .ca-glyph.active b::before { content: '✓ '; }
+.ca-arcanist.used .ca-used-label { color: #fff; }
+@keyframes ca-orbit { to { transform: rotate(360deg); } }
+
+/* Tactician. The charge indicators stay independent of queued attack damage. */
+.ca-tactician { --rail: #8afcf3; }
+.ca-tactician .ca-track, .ca-bloodstalker .ca-blood-bar {
+    position: absolute;
+    display: flex;
+    left: 50%;
+    top: -1px;
+    transform: translateX(-50%) skew(-30deg);
+    gap: 3px;
+    height: 4px;
+}
+.ca-tactician .ca-pip { background: #245059; width: 13px; transition: background .2s; }
+.ca-tactician .ca-pip.lit { background: #76fff4; box-shadow: 0 0 6px #1ffff6b3; }
+.ca-tactician .ca-act[data-action="tact-dmg"] { --hue: #ffda97; }
+.ca-tactician .ca-act[data-action="tact-reroll"] { --hue: #9bedff; }
+.ca-tactician .ca-mark::before, .ca-tactician .ca-mark::after {
+    content: '';
+    width: min(24%,25px);
+    margin-right: 8px;
+    height: 13px;
+    border: solid currentColor;
+    border-width: 1px 0 1px 2px;
+    transform: skewX(-19deg);
+}
+.ca-tactician .ca-mark::after { transform: scaleX(-1) skewX(-19deg); margin: 0 0 0 8px; }
+body:not(.perf-low,.reduced-motion) .ca-tactician.ready .ca-mark .game-icon {
+    animation: ca-engage .34s ease-out;
+}
+@keyframes ca-engage { from { transform: scale(.7); } 65% { transform: scale(1.1); } }
+
+/* Aegis. Partial progress fills the next of three shield plates. */
+.ca-sentinel { --rail: #ffdfa3; }
+.ca-sentinel .ca-plates { display: flex; align-items: center; gap: 8px; height: 37px; }
+.ca-sentinel .ca-plates::before, .ca-sentinel .ca-plates::after {
+    content: '';
+    width: 16cqw;
+    height: 8px;
+    background: linear-gradient(90deg, transparent, #cfa563);
+    clip-path: polygon(0 0, 72% 0, 87% 85%, 100% 85%, 100% 100%, 86% 100%, 71% 15%, 0 15%);
+}
+.ca-sentinel .ca-plates::after { transform: scaleX(-1); }
+.ca-sentinel .ca-plate {
+    width: 44px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    color: #c9c4c3;
+    clip-path: polygon(0 20%,16% 0,84% 0,100% 20%,89% 73%,50% 100%,11% 73%);
+    background: linear-gradient(0deg,#9d7545 var(--charge),#272636 var(--charge));
+}
+.ca-sentinel .ca-plate .game-icon { width: 25px; height: 25px; }
+.ca-sentinel .ca-plate.lit {
+    color: #fff6da;
+    background: linear-gradient(145deg,#fff6c1,#9d7241 55%,#633115);
+}
+body:not(.perf-low,.reduced-motion) .ca-sentinel .ca-plate.lit { animation: ca-engage .32s ease-out; }
+.ca-sentinel .ca-wall { cursor: default; }
+.ca-sentinel .ca-progress { margin-top: 3px; }
+
+/* Bloodstalker. Health cost and remaining HP are separate, always visible. */
+.ca-bloodstalker { --rail: #ff94a7; }
+.ca-bloodstalker .ca-blood-bar {
+    width: 34%;
+    background: #5e2e40;
+    mask-image: repeating-linear-gradient(90deg, black 0 8%, transparent 8% 10%);
+}
+.ca-bloodstalker .ca-blood-fill {
+    background: linear-gradient(90deg, #f23863, #ff98a9); transition: width .24s;
+}
+.ca-bloodstalker .ca-mark { gap: 1px; }
+.ca-bloodstalker .ca-tribute-minor { --hue: #ffbbb5; }
+.ca-bloodstalker .ca-tribute-grand { --hue: #ffdd9a; }
+.ca-bloodstalker .ca-drop-glyph { height: 18px; width: 10px; }
+.ca-bloodstalker .ca-price { margin-left: 3px; font-weight: 700; color: #ffbcc7; }
+.ca-bloodstalker .ca-extras { display: flex; align-items: center; gap: 1px; }
+.ca-bloodstalker .ca-extras .game-icon { width: 13px; height: 13px; }
+.ca-bloodstalker .ca-extras .game-icon:first-child { color: #64eaff; }
+.ca-bloodstalker .ca-tribute-grand .ca-mark { font-size: clamp(11px,3.4cqw,14px); }
+.class-ability.ca-bloodstalker .ca-hands .ca-tribute:disabled .ca-mark { opacity: 1; }
+body:not(.perf-low,.reduced-motion) .ca-bloodstalker.ready .ca-tribute:enabled .ca-drop-glyph {
+    animation: ca-heartbeat 2.4s ease-in-out infinite;
+}
+@keyframes ca-heartbeat { 10%,28% { transform: scale(1.16); } 0%,20%,38%,100% { transform: scale(1); } }
+
+/* Annihilator. One native button keeps the gauge and action a single target. */
+.ca-annihilator { --rail: #ffc971; }
+.ca-annihilator.zone-red { --rail: #ff9469; }
+.ca-annihilator .ca-heat { display: grid; grid-template-columns: 1.16fr 1fr; gap: 3%; }
+.ca-annihilator .ca-reactor-frame, .ca-annihilator .ca-heat-vent {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    height: 94%;
+    row-gap: 5px;
+}
+.ca-annihilator .ca-heat-bar {
+    background: #363340;
+    width: 96%;
+    height: 19px;
+    transform: skewX(-12deg);
+    mask-image: repeating-linear-gradient(90deg, black 0 4%, transparent 4% 5%);
+}
+.ca-annihilator .ca-heat-fill {
+    display: block;
+    height: 100%;
+    background: linear-gradient(#fff5c2, var(--rail) 34%, #b65c20);
+    transition: width .22s;
+}
+.ca-annihilator .ca-heat-vent {
+    background: linear-gradient(#6b2912,#2b141c);
+    border-block: 1px solid var(--rail);
+    clip-path: polygon(8px 0,calc(100% - 8px) 0,100% 8px,100% calc(100% - 8px),calc(100% - 8px) 100%,8px 100%,0 calc(100% - 8px),0 8px);
+}
+.ca-annihilator.zone-cool .ca-heat-vent { background: #24212f; border-color: #575266; }
+.ca-annihilator.zone-red .ca-heat-label { color: #ffb9b1; }
+body:not(.perf-low,.reduced-motion) .ca-annihilator.zone-red .ca-heat-fill { animation: ca-glow 2.2s ease-in-out infinite; }
+@keyframes ca-glow { 50% { opacity: .73; } }
+
+/* Summoner. Four distinct growing plots merge into a single Apex action. */
+.ca-summoner { --rail: #87ffbc; }
+.ca-summoner.apex-ready { --rail: #ffe28a; }
+.ca-summoner .ca-conduit { stroke-width: 1.6; }
+.ca-summoner .ca-mark { min-height: 0; flex: 0 1 27px; }
+.ca-summoner .ca-mark .game-icon {
+    height: 24px; width: 24px;
+    padding: 1px;
+    background: radial-gradient(var(--glow), transparent), #081b21;
+    border: 1px solid;
+    border-radius: 50%;
+}
+.ca-summoner .stage-sprout .game-icon { color: var(--rail); }
+.ca-summoner .ca-plot:is(.stage-seed,.stage-sprout):disabled:not(.active) .ca-mark { opacity: 1; }
+body:not(.perf-low,.reduced-motion) .ca-summoner .stage-bloom:enabled .game-icon { animation: ca-engage .36s ease-out; }
+@container (max-width: 320px) {
+    .class-ability .ca-title { letter-spacing: .035em; }
+    .class-ability button b { letter-spacing: .01em; }
+    .ca-arcanist.used .ca-glyph.active b::before { content: ''; }
+    .ca-bloodstalker .ca-drop-glyph { width: 8px; }
+}
+body.high-contrast .class-ability .ca-hands button:disabled:not(.active) { --light: #dccfef; color: #eee; }
+body.high-contrast .class-ability .ca-hands button:disabled .ca-mark { opacity: 1; }
