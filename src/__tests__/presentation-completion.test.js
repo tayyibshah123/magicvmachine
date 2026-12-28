@@ -42,6 +42,24 @@ it('staggered labels stop with presentation time, clear between encounters and n
     }
 });
 
+it('clears idle label bounds and wakes the particle pool for a delayed status', () => {
+    for (const key of ['createFloatingText', 'clear', '_acquire']) ParticleSys[key].mockRestore();
+    ParticleSys.clear();
+    try {
+        ParticleSys.createFloatingText(540, 440, 'AEGIS +20 SHIELD', '#fff');
+        ParticleSys.createFloatingText(820, 450, 'CAPACITOR', '#fff');
+        for (const particle of ParticleSys.particles) ParticleSys._release(particle);
+        expect(ParticleSys.activeCount).toBe(0);
+        ParticleSys.reserveLabelSpace(540, 440, 80, 24);
+        ParticleSys.draw(null);
+        expect(ParticleSys._boxCount).toBe(0);
+        for (let frame = 0; frame < 28; frame++) ParticleSys.update(1 / 60);
+        expect(ParticleSys.particles.map(p => p.text)).toEqual(['CAPACITOR']);
+    } finally {
+        ParticleSys.clear();
+    }
+});
+
 it.each([15, 30, 60, 120])('keeps overlapping labels off health and each other at %i fps', fps => {
     for (const key of ['createFloatingText', 'clear', '_acquire']) ParticleSys[key].mockRestore();
     ParticleSys.clear();
@@ -76,6 +94,47 @@ describe('frame pacing', () => {
             _lastRenderTime: 0, _statusFrameId: 0, _targetFrameInterval: 1000 / 30 });
     });
     afterEach(() => vi.unstubAllGlobals());
+
+    it('paints the Sanctuary on entry and in View World, and refreshes changed trophies without polling', () => {
+        const stop = trackBrowserListeners();
+        const screen = document.createElement('section');
+        screen.id = 'screen-meta';
+        screen.className = 'screen hidden';
+        screen.innerHTML = '<span id="fragment-count"></span><div id="upgrade-list"></div>';
+        document.body.append(screen);
+        const render = vi.spyOn(Game, 'renderMeta').mockImplementation(() => {});
+        const wall = vi.spyOn(Game, '_readTrophyWall');
+        const scene = vi.spyOn(Game, 'drawSanctuary');
+        const error = vi.spyOn(console, 'error');
+        try {
+            Game.bindTabVisibility();
+            Game.changeState(STATE.META);
+            Game.loop(34);
+            expect(scene).toHaveBeenCalledOnce();
+            screen.classList.add('active');
+            Game.loop(67);
+            expect(scene).toHaveBeenCalledOnce();
+            screen.classList.add('viewing-mode');
+            Game.loop(100);
+            Game.loop(134);
+            expect(scene).toHaveBeenCalledTimes(3);
+            expect(wall).toHaveBeenCalledOnce();
+            localStorage.setItem('mvm_trophy_s3', 'data:image/jpeg;base64,AQ==');
+            window.dispatchEvent(new StorageEvent('storage', { key: 'mvm_trophy_s3' }));
+            Game.loop(167);
+            expect(wall).toHaveBeenCalledTimes(2);
+            expect(Game._trophySectors).toEqual([3]);
+            Game.changeState(STATE.COMBAT_WIN);
+            vi.advanceTimersByTime(600);
+            expect(render).not.toHaveBeenCalled();
+            expect(screen.classList.contains('hidden')).toBe(true);
+            expect(document.getElementById('screen-combat-win').classList.contains('active')).toBe(true);
+            expect(error).not.toHaveBeenCalled();
+        } finally {
+            stop();
+            Game._trophySectors = Game._trophyImgCache = Game._sanctuaryCache = null;
+        }
+    });
 
     it.each([30, 60])('keeps %i paints per second with rounded browser timestamps', target => {
         Game._targetFrameInterval = 1000 / target;

@@ -819,20 +819,22 @@ test.describe('save recovery', () => {
 });
 
 async function captureActions(page, testInfo, name, selectors, { minGap = 6 } = {}) {
-  const boxes = [];
   for (const selector of selectors) {
-    const element = page.locator(selector);
-    await expect(element).toBeVisible();
-    const box = await element.evaluate(node => {
-      const r = node.getBoundingClientRect();
-      return { x: r.x, y: r.y, width: r.width, height: r.height,
-        reachable: node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) };
-    });
+    await expect(page.locator(selector)).toBeVisible();
+  }
+  // Compare controls in one frame. Separate browser calls can sample different
+  // positions of a moving panel and count its travel as a smaller gap.
+  const boxes = await page.evaluate(selectors => selectors.map(selector => {
+    const node = document.querySelector(selector);
+    const r = node.getBoundingClientRect();
+    return { selector, x: r.x, y: r.y, width: r.width, height: r.height,
+      reachable: node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) };
+  }), selectors);
+  for (const box of boxes) {
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.reachable).toBe(true);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
-    boxes.push({ selector, ...box });
   }
   for (let i = 1; i < boxes.length; i++) {
     const previous = boxes[i - 1], current = boxes[i];

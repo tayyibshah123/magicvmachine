@@ -95,18 +95,24 @@
     height: 70%;
     transform-origin: 50% 0%;
     transform: perspective(420px) rotateX(58deg);
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, black 0%, black 60%, transparent 100%);
+            mask-image: linear-gradient(to bottom, black 0%, black 60%, transparent 100%);
+    opacity: 0.7;
+}
+.menu-v2.dropbay .db-bg-floor::before {
+    content: '';
+    position: absolute;
+    inset: -30px 0 0;
     background-image:
         linear-gradient(rgba(var(--db-accent-rgb), 0.22) 1px, transparent 1px),
         linear-gradient(90deg, rgba(var(--db-accent-rgb), 0.16) 1px, transparent 1px);
     background-size: 30px 30px;
     animation: db-floor-roll 6s linear infinite;
-    -webkit-mask-image: linear-gradient(to bottom, black 0%, black 60%, transparent 100%);
-            mask-image: linear-gradient(to bottom, black 0%, black 60%, transparent 100%);
-    opacity: 0.7;
 }
 @keyframes db-floor-roll {
-    from { background-position: 0 0; }
-    to   { background-position: 0 30px; }
+    from { transform: translateY(0); }
+    to   { transform: translateY(30px); }
 }
 
 .menu-v2.dropbay .db-bg-scan {
@@ -163,7 +169,7 @@
 /* Reduced motion */
 .reduced-motion .menu-v2.dropbay .db-bg-radial-a,
 .reduced-motion .menu-v2.dropbay .db-bg-radial-b,
-.reduced-motion .menu-v2.dropbay .db-bg-floor,
+.reduced-motion .menu-v2.dropbay .db-bg-floor::before,
 .reduced-motion .menu-v2.dropbay .db-bg-scan,
 .reduced-motion .menu-v2.dropbay .db-bg-particles i {
     animation: none !important;
@@ -1190,7 +1196,7 @@
  * ────────────────────────────────────────────────────────── */
 body.perf-low .menu-v2.dropbay .db-bg-radial-a,
 body.perf-low .menu-v2.dropbay .db-bg-radial-b,
-body.perf-low .menu-v2.dropbay .db-bg-floor,
+body.perf-low .menu-v2.dropbay .db-bg-floor::before,
 body.perf-low .menu-v2.dropbay .db-bg-scan,
 body.perf-low .menu-v2.dropbay .db-bg-particles i,
 body.perf-low .menu-v2.dropbay .db-orb-halo,

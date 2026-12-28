@@ -1,6 +1,5 @@
-// Per-section frame profiler. Off by default, zero-cost when inactive
-// (every mark() is gated on `active` before any work). Turn on at runtime
-// from DevTools:
+// Frame timings and section totals are always available locally.
+// Enable per-frame breakdowns and console reports from DevTools:
 //
 //   Perf.startTrace()                 // defaults: 25ms slow threshold, 3s report
 //   Perf.startTrace({ thresholdMs: 18, intervalMs: 5000 })
@@ -17,9 +16,8 @@
 // the previous mark and this one).
 
 const sections = new Map(); // label -> { sum, count, max }
-let frameStart = 0;
+let frameStart = -1;
 let lastMarkAt = 0;
-let lastLabel = '__begin';
 const frameLog = []; // {label, ms} entries for the current frame
 let slowFrameThresholdMs = 25;
 let reportIntervalMs = 3000;
@@ -51,8 +49,7 @@ const workBuf = new Float32Array(FRAME_BUF_SIZE);     // render work per frame
 let bufWrite = 0;
 let bufFilled = 0;
 let totalFramesObserved = 0;
-let lastFrameStamp = 0;
-let prevFrameStart = 0; // wall-clock at previous beginFrame, for interval calc
+let prevFrameStart = -1; // zero is a valid first timestamp
 // Always-on per-section accumulator that survives `stop()` so the Diag
 // dump can show top phase costs even if PerfTrace was never started.
 const alwaysSections = new Map();
@@ -137,7 +134,7 @@ export const PerfTrace = {
         // first frame and any monstrous deltas (>500ms = page hidden
         // / tab swap / GC pause) so the post-resume stutter doesn't
         // drag the rolling avg down for the next 10s.
-        if (prevFrameStart > 0) {
+        if (prevFrameStart >= 0) {
             const interval = now - prevFrameStart;
             if (interval >= 0 && interval < 500) {
                 intervalBuf[bufWrite] = interval;
@@ -153,40 +150,30 @@ export const PerfTrace = {
         prevFrameStart = now;
         frameStart = now;
         lastMarkAt = now;
-        lastLabel = '__begin';
         if (this.active) {
             frameLog.length = 0;
         }
     },
 
     mark(label) {
-        // Always-on path runs even when the verbose console reporter is
-        // off, so the Diag dump's per-section cost table populates from
-        // every real combat frame. The active-mode console accumulator
-        // is only updated when `active` is true.
-        if (lastMarkAt === 0 || !lastLabel) {
-            // First mark of a fresh frame — set the cursor without any
-            // accumulation since there's no prior section to close.
-            lastMarkAt = performance.now();
-            lastLabel = label;
-            return;
-        }
+        if (frameStart < 0) return;
+        // Game.loop marks a section after completing it, including the
+        // single mark on HTML screens. Attribute the elapsed time to it.
         const now = performance.now();
         const dt = now - lastMarkAt;
         // Always-on accumulator (Diag dump source).
-        let ae = alwaysSections.get(lastLabel);
-        if (!ae) { ae = { sum: 0, count: 0, max: 0 }; alwaysSections.set(lastLabel, ae); }
+        let ae = alwaysSections.get(label);
+        if (!ae) { ae = { sum: 0, count: 0, max: 0 }; alwaysSections.set(label, ae); }
         ae.sum += dt; ae.count++; if (dt > ae.max) ae.max = dt;
         // Active-mode console accumulator + per-frame log.
         if (this.active) {
-            const e = getEntry(lastLabel);
+            const e = getEntry(label);
             e.sum += dt;
             e.count++;
             if (dt > e.max) e.max = dt;
-            frameLog.push({ label: lastLabel, ms: dt });
+            frameLog.push({ label, ms: dt });
         }
         lastMarkAt = now;
-        lastLabel = label;
     },
 
     endFrame() {
@@ -194,14 +181,15 @@ export const PerfTrace = {
         // frame interval (the actual fps source) was already captured
         // at beginFrame() above. This runs regardless of `active` so
         // the Diag dump always has the last ~10s to summarise.
+        if (frameStart < 0) return;
         const now = performance.now();
         const work = now - frameStart;
-        if (frameStart > 0 && work >= 0) {
+        frameStart = -1;
+        if (work >= 0) {
             workBuf[bufWrite] = work;
             bufWrite = (bufWrite + 1) % FRAME_BUF_SIZE;
             if (bufFilled < FRAME_BUF_SIZE) bufFilled++;
             totalFramesObserved++;
-            lastFrameStamp = now;
             // Slow-frame ring — gated on the *interval* (true frame
             // duration) so the dump highlights real stutters, not
             // frames where we happened to do a lot of optional work
@@ -215,25 +203,15 @@ export const PerfTrace = {
                     t: now,
                     total: interval,
                     work,
-                    breakdown: frameLog.slice(0, 6).map(s => `${s.label}=${s.ms.toFixed(1)}`).join(' ')
+                    breakdown: this.active ? frameLog.slice(0, 6).map(s => `${s.label}=${s.ms.toFixed(1)}`).join(' ') : ''
                 });
             }
         }
         if (!this.active) return;
-        // Close the trailing section (work between the last mark and now).
-        const dt = now - lastMarkAt;
-        const e = getEntry(lastLabel);
-        e.sum += dt;
-        e.count++;
-        if (dt > e.max) e.max = dt;
-        const aeT = alwaysSections.get(lastLabel) || { sum: 0, count: 0, max: 0 };
-        aeT.sum += dt; aeT.count++; if (dt > aeT.max) aeT.max = dt;
-        alwaysSections.set(lastLabel, aeT);
-        frameLog.push({ label: lastLabel, ms: dt });
-
+        // Unmarked work after the last section only belongs to the frame total.
         framesSinceReport++;
 
-        if (total >= slowFrameThresholdMs) {
+        if (work >= slowFrameThresholdMs) {
             // Sort the sections in *this* frame by cost so the breakdown
             // reads heaviest-first. Cap to top 6 to keep the line scannable.
             const top = frameLog
@@ -242,7 +220,7 @@ export const PerfTrace = {
                 .slice(0, 6)
                 .map(s => `${s.label}=${s.ms.toFixed(1)}`)
                 .join(' ');
-            console.warn(`[PerfTrace] slow frame ${total.toFixed(1)}ms — ${top}`);
+            console.warn(`[PerfTrace] slow frame ${work.toFixed(1)}ms (${top})`);
         }
 
         if (now - lastReportAt >= reportIntervalMs) {

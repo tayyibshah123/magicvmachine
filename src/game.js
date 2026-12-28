@@ -2653,12 +2653,18 @@ startDrag(e, die, el) {
 
         this._clearRerollIntervals();
 
-        document.querySelectorAll('.screen').forEach(el => {
-            el.classList.remove('active');
-            setTimeout(() => {
-                if (this._screenTransitionGen === transition && !el.classList.contains('active')) el.classList.add('hidden');
-            }, 500);
-        });
+        // One cleanup for the whole transition. Include screens still fading
+        // from a previous handoff, and leave newly activated overlays alone.
+        const screens = document.querySelectorAll('.screen');
+        for (const el of screens) {
+            if (el.classList.contains('active')) el.classList.remove('active');
+        }
+        setTimeout(() => {
+            if (this._screenTransitionGen !== transition) return;
+            for (const el of screens) {
+                if (!el.classList.contains('active') && !el.classList.contains('hidden')) el.classList.add('hidden');
+            }
+        }, 500);
         // Defensive null-guards on chrome elements — every state change
         // touches these and a missing element (template hot-swap, A/B
         // test stripping a node, third-party script removing a div)
@@ -2753,11 +2759,16 @@ startDrag(e, die, el) {
         const activate = (id) => {
             const el = document.getElementById(id);
             if(!el) return;
+            const wasHidden = el.classList.contains('hidden');
             const show = () => {
                 if (this._screenTransitionGen !== transition || this.currentState !== newState
                     || document.getElementById(id) !== el || !el.isConnected) return;
-                el.classList.add('active');
                 el.classList.remove('hidden');
+                if (el.classList.contains('active')) return;
+                // The reward cards have now had their initial layout. Reset once
+                // before revealing them, never again on the fallback timer.
+                if (newState === STATE.REWARD) el.scrollTop = 0;
+                el.classList.add('active');
             };
             el.classList.remove('hidden');
             // Retint or hide the ambient VFX layer for this screen.
@@ -2774,29 +2785,22 @@ startDrag(e, die, el) {
                 if (child.classList && child.classList.contains('spacer')) return false;
                 return true;
             };
-            // Step 1: ensure stagger-in is applied to all direct children (this sets the
-            // initial invisible/offset state via CSS).
-            Array.from(el.children).forEach(child => {
-                if (!isStaggerable(child)) return;
-                child.classList.remove('stagger-in');
-                child.style.transitionDelay = '';
-            });
-            // Force reflow so removal commits before re-add (resets transitions).
-            void el.offsetHeight;
-            // Compute per-visible-child delays so hidden/skipped siblings don't
-            // create dead air in the cascade.
-            let visibleIdx = 0;
-            Array.from(el.children).forEach(child => {
-                if (!isStaggerable(child)) return;
-                const delay = 40 + visibleIdx * 70; // 40ms intro + 70ms per visible child
-                child.style.transitionDelay = `${delay}ms`;
+            const children = Array.from(el.children).filter(isStaggerable);
+            // A display:none screen has no running transitions to reset. Let
+            // the first frame lay it out with the new content already in place.
+            // Only a rapid return during fade-out needs a forced reset.
+            if (!wasHidden) {
+                for (const child of children) {
+                    child.classList.remove('stagger-in');
+                    child.style.transitionDelay = '';
+                }
+                void el.offsetHeight;
+            }
+            children.forEach((child, i) => {
+                child.style.transitionDelay = `${40 + i * 70}ms`;
                 child.classList.add('stagger-in');
-                visibleIdx++;
             });
-            // Force the browser to commit the opacity:0/translateY initial state BEFORE we
-            // add `.active`. Without this, the same-tick class swap may be coalesced and
-            // the transition never visibly fires.
-            void el.offsetHeight;
+            if (!wasHidden) void el.offsetHeight;
             // Use double-rAF: first frame paints initial state, second frame triggers
             // the transition by adding `.active`. Reliable in all browsers.
             requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -2885,13 +2889,16 @@ startDrag(e, die, el) {
                 this.renderTutorial();
                 break;
             case STATE.META: {
+                this._trophySectors = null;
                 activate('screen-meta');
                 document.getElementById('fragment-count').innerText = `Fragments: ${this.techFragments}`;
                 const metaProgress = Math.min(1, (this.metaUpgrades ? this.metaUpgrades.length : 0) / (META_UPGRADES ? META_UPGRADES.length : 10));
                 const metaScreen = document.getElementById('screen-meta');
                 if (metaScreen) metaScreen.dataset.restoration = metaProgress >= 0.7 ? 'restored' : metaProgress >= 0.35 ? 'healing' : 'corrupted';
                 this.showSkeleton('upgrade-list', 4);
-                setTimeout(() => this.renderMeta && this.renderMeta(), 280);
+                setTimeout(() => {
+                    if (this._screenTransitionGen === transition && this.currentState === STATE.META) this.renderMeta();
+                }, 280);
                 // First-visit explainer. One-shot — the dialog covers
                 // the screen with a focused breakdown of what
                 // Fragments and Sparks are, what nodes do, and that
@@ -2963,7 +2970,6 @@ startDrag(e, die, el) {
                     }
                 }
                 this.generateRewards();
-                if (rewardScreen) rewardScreen.scrollTop = 0;
                 if (!firstCampaignReward) this.showHintOnce('first_reward', "REWARDS: pick carefully. Synergies with your modules are highlighted.");
                 break;
             }
@@ -3729,7 +3735,8 @@ startDrag(e, die, el) {
         // v1.9.40 — compute the currently-hovered NPC so the draw path
         // can apply an aura glow on the active one. Cheap: one squared-
         // distance check per NPC, mirrors the _sanctuaryHit logic.
-        const hovered = this._sanctuaryHit ? this._sanctuaryHit(this.mouseX || -999, this.mouseY || -999) : null;
+        const ascUnlocked = this.corruptionLevel > 0 || Ascension.getSelected() > 0;
+        const hovered = this._sanctuaryHit(this.mouseX || -999, this.mouseY || -999, ascUnlocked);
 
         // Gatekeeper — always visible
         this._drawSanctuaryNPC(ctx, time, {
@@ -3748,7 +3755,7 @@ startDrag(e, die, el) {
         }
 
         // Oracle — unlocks after first Ascension run.
-        if (this.corruptionLevel > 0 || (typeof Ascension !== 'undefined' && Ascension.getSelected && Ascension.getSelected() > 0)) {
+        if (ascUnlocked) {
             this._drawSanctuaryNPC(ctx, time, {
                 x: w * 0.5, y: h * 0.55, color: '#bc13fe',
                 label: 'ORACLE', size: 1.0, sway: 0.4, float: true,
@@ -3769,12 +3776,11 @@ startDrag(e, die, el) {
 
     // Hit-test and open the matching NPC modal. Called from the canvas
     // click handler when currentState === STATE.META.
-    _sanctuaryHit(x, y) {
+    _sanctuaryHit(x, y, ascUnlocked = this.corruptionLevel > 0 || Ascension.getSelected() > 0) {
         const w = CONFIG.CANVAS_WIDTH;
         const h = CONFIG.CANVAS_HEIGHT;
         const R = 60; // generous tap target
         const unlockedCount = (this.metaUpgrades || []).length;
-        const ascUnlocked = this.corruptionLevel > 0 || (typeof Ascension !== 'undefined' && Ascension.getSelected && Ascension.getSelected() > 0);
         const loreUnlocked = (this.unlockedLore && this.unlockedLore.length >= 6);
         const R2 = R * R;
         const within = (nx, ny) => { const _dx = x - nx, _dy = y - ny; return _dx * _dx + _dy * _dy < R2; };
@@ -4068,22 +4074,28 @@ startDrag(e, die, el) {
     // of the sanctuary. Each trophy is the boss-death snapshot for that
     // sector, with a sector-colored neon border + tick-marks.
     _drawTrophyWall(ctx, w, h, time) {
-        const trophies = this._readTrophyWall();
-        const sectors = Object.keys(trophies).map(Number).sort((a, b) => a - b);
-        if (sectors.length === 0) return;
-
-        if (!this._trophyImgCache) this._trophyImgCache = {};
-        // Lazy-load images once per dataURL.
-        sectors.forEach(s => {
-            const url = trophies[s];
-            const cached = this._trophyImgCache[s];
-            if (!cached || cached.src !== url) {
-                const img = new Image();
-                img.src = url;
-                this._trophyImgCache[s] = { src: url, img, ready: false };
-                img.onload = () => { this._trophyImgCache[s].ready = true; };
+        // Avoid rereading five JPEG data URLs from storage on every frame.
+        // Recheck on entry or a storage change and reuse already decoded images.
+        if (!this._trophySectors) {
+            const trophies = this._readTrophyWall();
+            const images = {};
+            this._trophySectors = Object.keys(trophies).map(Number).sort((a, b) => a - b);
+            for (const s of this._trophySectors) {
+                const url = trophies[s];
+                const cached = this._trophyImgCache?.[s];
+                if (cached?.src === url) {
+                    images[s] = cached;
+                    continue;
+                }
+                const entry = { src: url, img: new Image(), ready: false };
+                entry.img.onload = () => { entry.ready = true; };
+                entry.img.src = url;
+                images[s] = entry;
             }
-        });
+            this._trophyImgCache = images;
+        }
+        const sectors = this._trophySectors;
+        if (!sectors.length) return;
 
         const frameW = 140, frameH = 100;
         const gap = 22;
@@ -5621,6 +5633,11 @@ triggerPhaseGlitch() {
     },
 
     bindTabVisibility() {
+        // A boss kill or a reset in another tab can change the visible trophy wall.
+        window.addEventListener('storage', ({ key }) => {
+            if (key == null || key.includes('mvm_trophy_s')) this._trophySectors = null;
+        });
+
         // When returning from background on mobile the AudioContext often
         // ends up 'suspended' (Android) or 'interrupted' (iOS Safari).
         // Resuming here and re-arming a one-shot gesture covers
@@ -6656,6 +6673,7 @@ triggerPhaseGlitch() {
             // Persistent copy — only overwritten by the *next* kill of that
             // sector's boss so each sector's trophy is the most recent victory.
             localStorage.setItem(`mvm_trophy_s${sector}`, url);
+            this._trophySectors = null;
             this._lastDissolveSnap = { sector, url };
         } catch (e) { /* storage quota — drop silently */ }
     },
@@ -9061,7 +9079,9 @@ triggerSystemCrash() {
         }
 
         const container = document.getElementById('map-nodes');
-        container.innerHTML = `<div class="map-svg-layer" id="map-svg"></div>`;
+        container.innerHTML = `<div class="map-motes" aria-hidden="true"><span></span></div>
+            <div class="map-beam" aria-hidden="true"></div>
+            <div class="map-svg-layer" id="map-svg"></div>`;
 
         // Phase 8: figure out the current node id — the completed node at the end of our path.
         // "currentIdx" tracks the node most recently entered; if we've left combat it's completed.
@@ -27748,8 +27768,7 @@ drawEffects(dt = 1 / 60) {
             this._lastRenderTime += slots * this._targetFrameInterval;
         }
 
-        // Diagnostic profiler. No-op when Perf.startTrace() has not been
-        // called — the active flag is checked first in every PerfTrace call.
+        // Always collect totals. Detailed per-frame logging is opt-in.
         Perf.trace.beginFrame();
 
         // Cosmetic timers were authored in 60Hz ticks, independent of hit-stop and slow motion.
@@ -27834,7 +27853,11 @@ drawEffects(dt = 1 / 60) {
                     STATE.TUTORIAL, STATE.EVENT, STATE.INTEL, STATE.VICTORY, STATE.BOOT
                 ]);
             }
-            if (Game._domOnlyStates.has(this.currentState)) {
+            // The Sanctuary upgrades panel is opaque. Keep the scene live on
+            // entry and in View World, where its clock tracks wall time.
+            const sanctuary = this.currentState === STATE.META && document.getElementById('screen-meta')?.classList;
+            if (Game._domOnlyStates.has(this.currentState) || (sanctuary && sanctuary.contains('active')
+                && !sanctuary.contains('hidden') && !sanctuary.contains('viewing-mode'))) {
                 Perf.trace.mark('domOnlyExit');
                 Perf.trace.endFrame();
                 requestAnimationFrame(this._boundLoop);
@@ -27919,6 +27942,7 @@ drawEffects(dt = 1 / 60) {
                 paintOperator(this.ctx, this.player.classId, this.player.x, this.player.y, this.player.radius || 120,
                     0, 0, { time: reduced ? 0 : this._sceneMs, low: Perf.tier === 'low',
                         victory: reduced ? 0 : Math.min(1, ms / 550) });
+                Perf.trace.mark('victoryPose');
             }
 
             ParticleSys.update(dt);

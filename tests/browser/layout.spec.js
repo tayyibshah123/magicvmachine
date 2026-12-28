@@ -173,6 +173,7 @@ for (const { type, options, owned, selected } of shortPickerCases) {
     const start = await capture(page, testInfo, `${type}-module-picker-large-text-top-360`,
       [shell, panel, ...header, ...cards]);
     const startPanel = start[panel];
+    expect(await page.locator(panel).evaluate(element => element.scrollTop)).toBe(0);
     expect(startPanel.scrollHeight).toBeGreaterThan(startPanel.clientHeight);
     expect(startPanel.scrollWidth).toBe(startPanel.clientWidth);
     const peak = await page.locator(title).evaluate(heading => {
@@ -353,6 +354,24 @@ test('operator selection, class details and Custom Run fit small touch screens',
   await page.locator('#sb-btn-begin').tap();
   await expect(page.locator('#screen-char-select')).toHaveCSS('opacity', '1');
 
+  // Check the real animation tracks, independent of the runner's frame rate.
+  // A full-size gradient repaint or width animation can stall the entire picker.
+  await page.evaluate(async () => (await import('/src/services/perf.js')).Perf.setOverride('high'));
+  const tracks = await page.locator('#screen-char-select').evaluate(screen => {
+    const names = ['vfx-aurora-drift', 'vfx-grid-scroll', 'menu-heading-bar', 'vfx-rune-breath'];
+    return Object.fromEntries(screen.getAnimations({ subtree: true })
+      .filter(a => names.includes(a.animationName))
+      .map(a => [a.animationName, a.effect.getKeyframes()]));
+  });
+  for (const name of ['vfx-aurora-drift', 'vfx-grid-scroll', 'menu-heading-bar', 'vfx-rune-breath']) {
+    expect(tracks[name]?.some(frame => frame.transform), name).toBe(true);
+    for (const frame of tracks[name]) {
+      expect(Object.keys(frame)).not.toContain('width');
+      expect(Object.keys(frame).some(key => key.startsWith('backgroundPosition'))).toBe(false);
+    }
+  }
+  await page.evaluate(async () => (await import('/src/services/perf.js')).Perf.setOverride('auto'));
+
   const selectTitle = '#screen-char-select > h2';
   const title = await capture(page, testInfo, 'operator-title-320', ['#game-container', selectTitle]);
   expect(title[selectTitle].labelLeft).toBeGreaterThanOrEqual(title[selectTitle].left - 1);
@@ -417,6 +436,18 @@ for (const width of [360, 390]) {
     await page.goto('/');
     const combat = page.locator('.map-node-abs.available[data-type="combat"]');
     await expect(combat).toBeVisible();
+    const ambient = await page.locator('#screen-map').evaluate(map => {
+      const host = map.querySelector('.vfx-host');
+      return {
+        clipped: !host.offsetHeight || !host.offsetWidth,
+        effects: [...host.children].flatMap(layer => layer.getAnimations({ subtree: true })).length,
+        running: map.getAnimations({ subtree: true }).map(a => a.animationName)
+      };
+    });
+    expect(ambient.clipped).toBe(true);
+    expect(ambient.effects).toBe(0);
+    expect(ambient.running).toEqual(expect.arrayContaining(['map-scan-travel', 'map-radar-sweep', 'map-node-inner-pulse']));
+    expect(ambient.running.filter(name => name === 'map-motes')).toHaveLength(3);
     // Keep the real banners on screen long enough to sample their settled CSS
     // and capture a screenshot on a busy runner. The compact notice is still
     // nonblocking, and its normal timeout is covered by the lifecycle tests.

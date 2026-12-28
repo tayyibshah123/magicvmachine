@@ -13,7 +13,6 @@ function render(entry, low) {
     const enter = Math.min(1, elapsed / 430);
     const lost = outcome === 'defeat' ? Math.min(1, elapsed / 760) : 0;
     const won = outcome === 'victory' ? Math.min(1, elapsed / 650) : 0;
-    const colour = tint.get(id) || colours[0];
     ctx.clearRect(0, 0, w, h);
     ctx.save();
     try {
@@ -24,10 +23,13 @@ function render(entry, low) {
             ctx.globalAlpha = 1 - rise * .42;
         }
         if (!low && radius > 60) {
-            const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1.44 * radius);
-            glow.addColorStop(0, colour + '35');
-            glow.addColorStop(1, colour + '00');
-            ctx.fillStyle = glow;
+            if (!entry.glow) {
+                const colour = tint.get(id) || colours[0];
+                entry.glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1.44 * radius);
+                entry.glow.addColorStop(0, colour + '35');
+                entry.glow.addColorStop(1, colour + '00');
+            }
+            ctx.fillStyle = entry.glow;
             ctx.fillRect(-w / 2, -h / 2, w, h);
         }
         paintOperator(ctx, id, 0, 0, radius, 0, 0, {

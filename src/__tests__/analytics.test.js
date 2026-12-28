@@ -1,4 +1,4 @@
-// Analytics service — schema validation + ring buffer behavior.
+// Local event and frame diagnostics.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Analytics } from '../services/analytics.js';
@@ -83,5 +83,57 @@ describe('Analytics', () => {
         const failure = new Error('example failure');
         expect(() => Analytics.wrap('roll', () => { throw failure; })()).toThrow(failure);
         expect(Analytics.recent(1)[0]).toMatchObject({ name: 'error_client', props: { where: 'roll', message: 'example failure' } });
+    });
+});
+
+describe('Frame diagnostics', () => {
+    let trace, now;
+    beforeEach(async () => {
+        vi.resetModules();
+        trace = (await import('../services/perf-trace.js')).PerfTrace;
+        now = 0;
+        vi.spyOn(performance, 'now').mockImplementation(() => now);
+    });
+
+    it('records a single menu mark and separates game work from frame intervals', () => {
+        trace.beginFrame();
+        now = 4;
+        trace.mark('domOnlyExit');
+        now = 5;
+        trace.endFrame();
+        now = 30;
+        trace.beginFrame();
+        now = 32;
+        trace.mark('domOnlyExit');
+        trace.endFrame();
+        expect(trace.topSections()).toEqual([{ label: 'domOnlyExit', avg: 3, max: 4, count: 2 }]);
+        expect(trace.frameStats()).toMatchObject({ count: 2, avgMs: 30, workAvgMs: 3.5 });
+    });
+
+    it('charges each mark to the completed section and keeps verbose data out of later frames', () => {
+        for (const name of ['info', 'log', 'groupCollapsed', 'groupEnd', 'warn']) {
+            vi.spyOn(console, name).mockImplementation(() => {});
+        }
+        trace.start();
+        trace.beginFrame();
+        now = 20;
+        trace.mark('drawEnvironment');
+        now = 27;
+        trace.mark('drawEntities');
+        now = 28;
+        trace.endFrame();
+        expect(trace.snapshot()).toEqual({
+            drawEnvironment: { avg: 20, max: 20, count: 1 },
+            drawEntities: { avg: 7, max: 7, count: 1 }
+        });
+        expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('drawEnvironment=20.0 drawEntities=7.0'));
+        expect(trace.topSections()[0]).toEqual({ label: 'drawEnvironment', avg: 20, max: 20, count: 1 });
+        trace.stop();
+        now = 40;
+        trace.beginFrame();
+        now = 42;
+        trace.mark('domOnlyExit');
+        trace.endFrame();
+        expect(trace.recentSlow(1)[0]).toMatchObject({ total: 40, work: 2, breakdown: '' });
     });
 });
