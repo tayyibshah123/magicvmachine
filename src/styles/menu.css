@@ -1629,6 +1629,26 @@ body.perf-low .menu-v2.dropbay .db-energy-sweep { display: none; }
     box-sizing: border-box;
 }
 #game-container #screen-char-select > h2 { font-size: clamp(17px,5.4cqw,28px) !important; letter-spacing:.02em; margin:0; padding:0; }
+#screen-char-select:not(.first-class-choice) > :is(.first-class-note,.first-class-help),
+#game-container #screen-char-select.first-class-choice > :is(.difficulty-title,#difficulty-frames,#ascension-picker,#custom-run-bar) {
+    display: none;
+}
+#screen-char-select.first-class-choice > :is(.first-class-note,.first-class-help) {
+    flex: none;
+    margin: 0;
+    text-align: center;
+    font: 600 calc(clamp(14px,4.1cqw,20px) * var(--text-scale-multiplier,1))/1.25 var(--font-main);
+}
+#screen-char-select.first-class-choice .first-class-note {
+    color: #83f6cc;
+    text-transform: uppercase;
+    letter-spacing: .14em;
+}
+#screen-char-select.first-class-choice .first-class-help {
+    color: #d5e8fb;
+    max-width: 34ch;
+    text-wrap: balance;
+}
 #screen-char-select .op-carousel {
     display:grid; grid-template-columns: 46px minmax(0,1fr) 46px;
     place-items:center;
