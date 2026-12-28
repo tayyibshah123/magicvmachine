@@ -7,7 +7,7 @@ import { Entity, registerEntityClasses } from './entities/entity.js';
 import { Player } from './entities/player.js';
 import { Minion } from './entities/minion.js';
 import { Enemy } from './entities/enemy.js';
-import { paintOperator, paintSignature, signatureTime, signatureLaunch, signatureImpact, paintBackdrop, paintMachine } from './effects/facets.js';
+import { paintOperator, paintSignature, signatureTime, signatureLaunch, signatureImpact, paintBackdrop, mountSectorLight, tickSectorLights, paintMachine } from './effects/facets.js';
 import { ParticleSys } from './effects/particles.js';
 import { TooltipMgr } from './ui/tooltip.js';
 import { IntelModal } from './ui/intel-modal.js';
@@ -37,6 +37,7 @@ import { DieActions, announce as announceDieAction } from './ui/die-actions.js';
 import { Assist } from './services/assist.js';
 import { Intel } from './services/intel.js';
 import { CAMPAIGN_SCHEMA_VERSION, SaveSync } from './services/save-sync.js';
+import { bindPortrait, tickPortraits, outcomePortrait } from './ui/operator-motion.js';
 import { OperatorMenu } from './ui/operator-menu.js';
 import { SpecialRoutes } from './ui/special-routes.js';
 import { RetiredUpgrades } from './services/retired-upgrades.js';
@@ -562,6 +563,8 @@ const Game = {
         const { canvas, ctx } = this;
         const { clientWidth, clientHeight } = canvas;
         if (!clientWidth || !clientHeight) return;
+        this._fieldHeight = clientHeight;
+        this._fieldWidth = clientWidth;
 
         // Size the backing store to the displayed canvas, keeping all combat
         // drawing and touch coordinates in the existing logical field.
@@ -698,6 +701,9 @@ const Game = {
         attachButtonEvent('btn-back-char', () => this.changeState(STATE.MENU));
         attachButtonEvent('btn-char-detail-back', () => this.closeCharDetail());
         attachButtonEvent('btn-char-detail-confirm', () => this.confirmCharDetail());
+        for (const id of ['btn-char-detail-back', 'btn-char-detail-confirm', 'btn-view-operator', 'operator-prev', 'operator-next']) {
+            this._bindCombatButtonTouch(d.getElementById(id));
+        }
         // btn-tutorial-mode removed — tutorial only fires from the storyboard's TUTORIAL button.
         attachButtonEvent('btn-tutorial-skip', () => this.skipFirstRunTutorial());
         // Main-menu TUTORIAL tile — practice flow. Spawns the scripted
@@ -794,6 +800,9 @@ const Game = {
             }
         };
         attachButtonEvent('btn-settings', handleSettings);
+        // A drag followed by a tap can finish without a synthetic click.
+        // Use the same release and duplicate-click guard as End Turn.
+        this._bindCombatButtonTouch(d.getElementById('btn-settings'));
         attachButtonEvent('btn-settings-main', handleSettings);
         attachButtonEvent('btn-quit', () => this.saveAndReturn());
         attachButtonEvent('btn-map-return', () => this.saveAndReturn());
@@ -4288,8 +4297,7 @@ startDrag(e, die, el) {
         // rule (Ascension picker hidden on Initiate/Operator).
         this._applyDifficultyVisibility();
 
-        // Build a persistent mock Player for each class — reused by the animation loop
-        // both for the grid-card canvases and the detail-overlay canvas.
+        // Minion previews read the owner's class, independent of a saved run.
         this._charPreviewPlayers = PLAYER_CLASSES.map(cls => {
             const p = new Player(cls);
             p.classId = cls.id;
@@ -4335,62 +4343,11 @@ startDrag(e, die, el) {
                 OperatorMenu.preview(this, cls);
                 this.openCharDetail(cls);
             };
+            this._bindCombatButtonTouch(card);
             grid.appendChild(card);
         });
         OperatorMenu.preview(this, PLAYER_CLASSES[0]);
 
-    },
-
-    // Bake a class preview into an offscreen cache keyed by classId+size.
-    // Returns the cache canvas. Cheap subsequent calls return the cached one.
-    _getCharPreviewCache(classId, size) {
-        const key = `${classId}_${size}`;
-        this._charPreviewCache = this._charPreviewCache || {};
-        if (this._charPreviewCache[key]) return this._charPreviewCache[key];
-
-        const idx = PLAYER_CLASSES.findIndex(c => c.id === classId);
-        if (idx < 0) return null;
-        const p = this._charPreviewPlayers && this._charPreviewPlayers[idx];
-        if (!p) return null;
-
-        const cache = document.createElement('canvas');
-        cache.width = size; cache.height = size;
-        const pctx = cache.getContext('2d');
-
-        const origCtx = this.ctx;
-        const origEnemy = this.enemy;
-        this.ctx = pctx;
-        this.enemy = null;
-        p.x = size / 2;
-        p.y = size / 2 + size * 0.08;
-        p.radius = size * 0.22;
-        p.currentHp = p.maxHp;
-        // Freeze any idle animation by clamping timers
-        p.anim = { type: 'idle', timer: 0, startVal: 0 };
-        p.flashTimer = 0;
-        p.spawnTimer = 0;
-        try { this.drawEntity(p); } catch (e) { /* tolerate partial render */ }
-        this.ctx = origCtx;
-        this.enemy = origEnemy;
-
-        this._charPreviewCache[key] = cache;
-        return cache;
-    },
-
-    // Paint (or refresh) a single preview canvas from its cache.
-    _paintCharPreview(canvas) {
-        if (!canvas) return;
-        const id = canvas.dataset.classId;
-        if (!id) return;
-        const size = Math.min(canvas.width, canvas.height);
-        const cache = this._getCharPreviewCache(id, size);
-        if (!cache) return;
-        const pctx = canvas.getContext('2d');
-        pctx.clearRect(0, 0, canvas.width, canvas.height);
-        // Center the cached square inside the (possibly rectangular) canvas
-        const dx = (canvas.width  - size) / 2;
-        const dy = (canvas.height - size) / 2;
-        pctx.drawImage(cache, dx, dy);
     },
 
     // Paint a single Enemy into a target canvas (used by the death-screen
@@ -4463,12 +4420,13 @@ startDrag(e, die, el) {
         minionMock.spawnTimer = 0;
         minionMock.anim = { type: 'idle', timer: 0, startVal: 0 };
 
-        try { this.drawEntity(minionMock); } catch (e) { /* tolerate partial render */ }
-
-        this.ctx = origCtx;
-        this.player = origPlayer;
-        this.enemy = origEnemy;
-        ParticleSys.suppress = origSuppress;
+        try { this.drawEntity(minionMock); }
+        finally {
+            this.ctx = origCtx;
+            this.player = origPlayer;
+            this.enemy = origEnemy;
+            ParticleSys.suppress = origSuppress;
+        }
     },
 
     openCharDetail(cls) {
@@ -4480,15 +4438,12 @@ startDrag(e, die, el) {
         if (frame && overlay.parentNode !== frame) frame.appendChild(overlay);
         const meta = (this._classMeta && this._classMeta[cls.id]) || {};
 
-        // Stop any previously-running preview animation before rebinding canvases.
-        this._stopCharDetailAnim();
-
-        // Inject a canvas bound to this class and paint it once from cache.
+        // The portrait scheduler releases detached canvases when switching class.
         const slot = overlay.querySelector('.char-detail-canvas-slot');
         if (slot) {
             slot.innerHTML = `<canvas class="char-preview" data-class-id="${cls.id}" width="280" height="280" aria-hidden="true"></canvas>`;
             const canvas = slot.querySelector('canvas.char-preview');
-            if (canvas) this._paintCharPreview(canvas);
+            bindPortrait(canvas, cls.id, 100);
         }
         // Inject the minion preview canvas next to the player one and paint it once.
         const minionSlot = overlay.querySelector('.char-detail-minion-slot');
@@ -4518,15 +4473,14 @@ startDrag(e, die, el) {
         const detailBody = overlay.querySelector('.char-detail-body');
         if (detailBody) detailBody.scrollTop = 0;
 
-        // Kick off the live animation (player + minion) for this class.
-        this._startCharDetailAnim(cls.id);
+        this._detailAlly = minionSlot?.querySelector('.char-preview-minion');
     },
 
     closeCharDetail() {
         AudioMgr.playSound('click');
         const overlay = document.getElementById('char-detail-overlay');
         if (!overlay) return;
-        this._stopCharDetailAnim();
+        this._detailAlly = null;
         overlay.classList.add('hidden');
         const slot = overlay.querySelector('.char-detail-canvas-slot');
         if (slot) slot.innerHTML = '';
@@ -4542,169 +4496,18 @@ startDrag(e, die, el) {
         const cls = PLAYER_CLASSES.find(c => c.id === id);
         if (!cls) return;
         overlay.dataset.selected = '';
-        this._stopCharDetailAnim();
+        this._detailAlly = null;
         overlay.classList.add('hidden');
         const slot = overlay.querySelector('.char-detail-canvas-slot');
         if (slot) slot.innerHTML = '';
         const minionSlot = overlay.querySelector('.char-detail-minion-slot');
         if (minionSlot) minionSlot.innerHTML = '';
-        // Bump generation so the preview loop halts — selectClass may change state asynchronously.
-        this._charPreviewGen = (this._charPreviewGen || 0) + 1;
         this._startSelectedClass(cls);
     },
 
     _startSelectedClass(cls) {
         if (this._choosingFirstClass) return FirstLaunch.startCampaign(this, cls);
         this.selectClass(cls);
-    },
-
-    // ----- Character-detail preview animation -----
-    // Runs only while the detail overlay is open. Drives the player + minion
-    // canvases with continuous idle motion (drawEntity's built-in time-based
-    // rotation/pulse) plus occasional `pulse`/`lunge` beats to suggest combat.
-    // Throttled to ~30fps, paused when the tab is hidden, and downgraded on
-    // low-tier hardware. ParticleSys is suppressed during preview draws so
-    // ambient trails (see drawEntity) do not leak into combat pools.
-    _startCharDetailAnim(classId) {
-        this._stopCharDetailAnim();
-        const overlay = document.getElementById('char-detail-overlay');
-        if (!overlay || overlay.classList.contains('hidden')) return;
-        const playerCanvas = overlay.querySelector('.char-detail-canvas-slot canvas.char-preview');
-        const minionCanvas = overlay.querySelector('.char-detail-minion-slot canvas.char-preview-minion');
-        if (!playerCanvas && !minionCanvas) return;
-
-        const gen = (this._charDetailAnimGen || 0) + 1;
-        this._charDetailAnimGen = gen;
-
-        const tier = (Perf && Perf.tier) || 'high';
-        const targetFps = tier === 'low' ? 20 : 30;
-        const minFrameMs = 1000 / targetFps;
-
-        // Schedule the first "combat beat" 1.2s out so the overlay settles first.
-        const nextBeatAt = performance.now() + 1200;
-
-        const state = {
-            gen,
-            classId,
-            playerCanvas,
-            minionCanvas,
-            lastFrame: 0,
-            minFrameMs,
-            nextBeatAt,
-            tier,
-            rafId: 0,
-        };
-        this._charDetailAnimState = state;
-
-        const tick = (now) => {
-            // Cancel if a newer animation took over or the overlay closed.
-            if (this._charDetailAnimGen !== gen) return;
-            const stillOpen = overlay && !overlay.classList.contains('hidden') &&
-                document.body.contains(state.playerCanvas || state.minionCanvas) &&
-                this.currentState === STATE.CHAR_SELECT;
-            if (!stillOpen) { this._stopCharDetailAnim(); return; }
-
-            // Pause while the tab isn't visible — still reschedule so we resume cleanly.
-            if (typeof document !== 'undefined' && document.hidden) {
-                state.rafId = requestAnimationFrame(tick);
-                return;
-            }
-
-            // Throttle to targetFps to limit CPU + battery.
-            if (now - state.lastFrame < state.minFrameMs) {
-                state.rafId = requestAnimationFrame(tick);
-                return;
-            }
-            state.lastFrame = now;
-
-            this._drawCharDetailFrame(state, now);
-            state.rafId = requestAnimationFrame(tick);
-        };
-
-        state.rafId = requestAnimationFrame(tick);
-    },
-
-    _stopCharDetailAnim() {
-        const s = this._charDetailAnimState;
-        this._charDetailAnimGen = (this._charDetailAnimGen || 0) + 1;
-        if (s && s.rafId) {
-            cancelAnimationFrame(s.rafId);
-        }
-        this._charDetailAnimState = null;
-    },
-
-    _drawCharDetailFrame(state, now) {
-        const { classId, playerCanvas, minionCanvas, tier } = state;
-        const idx = PLAYER_CLASSES.findIndex(c => c.id === classId);
-        if (idx < 0) return;
-        const playerMock = this._charPreviewPlayers && this._charPreviewPlayers[idx];
-        const minionMock = this._charPreviewMinions && this._charPreviewMinions[idx];
-
-        // Trigger a combat beat occasionally — skipped on 'low' tier (idle only).
-        if (tier !== 'low' && now >= state.nextBeatAt) {
-            const beat = Math.floor(Math.random() * 3);
-            // Alternate which entity performs the beat so the preview feels alive.
-            const target = (Math.random() < 0.55) ? playerMock : minionMock;
-            if (target) {
-                if (beat === 0) target.anim = { type: 'pulse',  timer: 18, maxTimer: 18, startVal: 0 };
-                else if (beat === 1) target.anim = { type: 'lunge',  timer: 16, maxTimer: 16, startVal: 0 };
-                else target.anim = { type: 'windup', timer: 1, maxTimer: 12, startVal: 0 };
-                // Clear windup after a short hold so it doesn't latch forever.
-                if (beat === 2) setTimeout(() => {
-                    if (target.anim && target.anim.type === 'windup') {
-                        target.anim = { type: 'idle', timer: 0, startVal: 0 };
-                    }
-                }, 260);
-            }
-            // Next beat in 1.4 – 2.6s.
-            state.nextBeatAt = now + 1400 + Math.random() * 1200;
-        }
-
-        // Swap in each canvas, render one entity, restore global drawing state.
-        const origCtx = this.ctx;
-        const origPlayer = this.player;
-        const origEnemy = this.enemy;
-        const origSuppress = ParticleSys.suppress;
-        ParticleSys.suppress = true;
-
-        try {
-            if (playerCanvas && playerMock) {
-                const pctx = playerCanvas.getContext('2d');
-                pctx.clearRect(0, 0, playerCanvas.width, playerCanvas.height);
-                this.ctx = pctx;
-                this.enemy = null;
-                this.player = playerMock;
-                const size = Math.min(playerCanvas.width, playerCanvas.height);
-                playerMock.x = playerCanvas.width / 2;
-                playerMock.y = playerCanvas.height / 2 + size * 0.08;
-                playerMock.radius = size * 0.22;
-                playerMock.currentHp = playerMock.maxHp;
-                playerMock.flashTimer = 0;
-                playerMock.spawnTimer = 0;
-                try { this.drawEntity(playerMock); } catch (e) { /* tolerate partial render */ }
-            }
-
-            if (minionCanvas && minionMock) {
-                const mctx = minionCanvas.getContext('2d');
-                mctx.clearRect(0, 0, minionCanvas.width, minionCanvas.height);
-                this.ctx = mctx;
-                this.enemy = null;
-                // Minion drawing dispatches on this.player.classId / classColor — use the mock player.
-                this.player = playerMock;
-                minionMock.x = minionCanvas.width / 2;
-                minionMock.y = minionCanvas.height / 2;
-                minionMock.radius = 75;
-                minionMock.currentHp = minionMock.maxHp;
-                minionMock.flashTimer = 0;
-                minionMock.spawnTimer = 0;
-                try { this.drawEntity(minionMock); } catch (e) { /* tolerate partial render */ }
-            }
-        } finally {
-            this.ctx = origCtx;
-            this.player = origPlayer;
-            this.enemy = origEnemy;
-            ParticleSys.suppress = origSuppress;
-        }
     },
 
     selectClass(cls, { firstCampaign = false } = {}) {
@@ -5359,10 +5162,9 @@ triggerPhaseGlitch() {
             mechData.minionDmgMult || mechData.damageNoiseRange || spire
         ));
         if (hasRealMech) {
-            mechLine = `${mechData.label}: ${mechData.desc}`;
-            if (typeof Hints !== 'undefined' && Hints.trigger) {
-                Hints.trigger(`sector_rule_${sectorNum}`);
-            }
+            // Campaign arrivals already name the rule in the sector tag.
+            // Keep the sky clear and give the description one place to read.
+            mechLine = spire ? `${mechData.label}: ${mechData.desc}` : mechData.desc;
         }
         // Hide the legacy sector-intro element if the DOM still has it —
         // the cinematic overlay is now the only sector intro. Defensive
@@ -7238,7 +7040,7 @@ triggerPhaseGlitch() {
             host = document.createElement('div');
             host.id = 'sector-collapse-overlay';
             host.className = 'sector-collapse';
-            document.body.appendChild(host);
+            (document.getElementById('game-container') || document.body).appendChild(host);
         }
         // Look up the sector identity. Use `_pendingSector` if a caller
         // set it ahead of time (mid-flight transition), otherwise the
@@ -7353,6 +7155,7 @@ triggerPhaseGlitch() {
         host.classList.remove('active');
         void host.offsetWidth;
         host.classList.add('active');
+        mountSectorLight(host.querySelector('.sector-collapse-bg'), sec);
         try {
             AudioMgr.playSound('grid_fracture', { playbackRate: 0.85, volume: 0.9 });
             setTimeout(() => { try { AudioMgr.playSound('beam'); } catch (_) {} }, 280);
@@ -14813,6 +14616,9 @@ async startCombat(type, { eventTitle = null } = {}) {
             played = true;
             const show = () => {
                 reveal?.();
+                if (kind === 'hit' && this.enemy && this._inCombatScreen) {
+                    this._lastContact = { target: this.enemy, at: this._sceneMs || 0 };
+                }
                 feedback?.();
             };
             if (owner) this._captureCombatPresentation(owner, show);
@@ -15295,6 +15101,7 @@ async startTurn() {
                         this.triggerScreenFlash('rgba(255, 0, 255, 0.6)', 180);
                     }
                     this.player.mana = 0;
+                    ClassAbility.refreshMana();
                     if (this.player.takeDamage(100, this.enemy, false) && this.player.currentHp <= 0) { this.gameOver(); return; }
                     // Post-impact black vortex — magenta sparkles spiraling
                     // back into the boss as the rift closes. Reads as the
@@ -16060,6 +15867,7 @@ async startTurn() {
             }
             if (voidDrain && player.currentHp > 0 && player.mana > 0) {
                 player.mana = Math.max(0, player.mana - 1);
+                ClassAbility.refreshMana();
                 ParticleSys.createFloatingText(player.x, player.y - 80, 'MANA DRAIN -1', '#bc13fe');
             }
             if (target !== player && target.currentHp <= 0) {
@@ -17822,6 +17630,7 @@ async startTurn() {
         const next = Math.max(before, Math.min(cap, before + amount));
         const actual = next - before;
         this.player.mana = next;
+        if (actual) ClassAbility.refreshMana();
         if (actual > 0 && !silent) {
             ParticleSys.createFloatingText(this.player.x, this.player.y - 80, `+${actual} MANA`, '#aa00ff');
             ParticleSys.createSparks(this.player.x, this.player.y - 30, '#aa00ff', 5);
@@ -18103,6 +17912,7 @@ async startTurn() {
 
         if(effectiveCost > 0) {
             this.player.mana -= effectiveCost;
+            ClassAbility.refreshMana();
             // OVERCHARGE VENT module — accumulate mana-spent so the
             // +2 dmg perm-bonus tier check at next turn-start sees it.
             this._manaSpentThisCombat = (this._manaSpentThisCombat || 0) + effectiveCost;
@@ -19579,12 +19389,12 @@ async startTurn() {
         else if (type === 'lightning') {
             contact()?.();
             this.effects.push({
-                type: 'lightning',
+                type: 'lightning', flame: !!opts.flame,
                 x: x, y: y,
-                life: 55, maxLife: 55,
+                life: opts.flame ? 72 : 55, maxLife: opts.flame ? 72 : 55,
                 branches: []
             });
-            AudioMgr.playSound('zap');
+            if (!opts.flame) AudioMgr.playSound('zap');
         }
         else if (type === 'overheat') {
             this.effects.push({
@@ -20969,10 +20779,42 @@ drawEffects(dt = 1 / 60) {
             }
 
             if (e.type === 'lightning') {
-                e.life--;
+                e.life -= e.flame ? Math.min(3.8, dt * 60) : 1;
                 if(e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const pr = 1 - (e.life / e.maxLife);
                 const alpha = Math.max(0, e.life / e.maxLife);
+                // Fire is a point-blank ignition at contact. Its embers lift
+                // from the target instead of launching a second attack.
+                if (e.flame) {
+                    const still = this._isReducedMotion();
+                    ctx.save();
+                    ctx.translate(e.x, e.y);
+                    ctx.globalAlpha = alpha;
+                    ctx.strokeStyle = '#ffbd67';
+                    ctx.lineWidth = 2 + alpha * 5;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, still ? 82 : 48 + 132 * (1 - alpha ** 3), 0, Math.PI * 2);
+                    ctx.stroke();
+                    if (!still) {
+                        const count = Perf.tier === 'low' ? 6 : 12;
+                        for (let j = 0; j < count; j++) {
+                            const angle = j * Math.PI * 2 / count;
+                            const r = 28 + (67 + j % 3 * 25) * Math.sqrt(pr);
+                            const dx = r * Math.cos(angle), dy = r * Math.sin(angle) - 64 * pr;
+                            const size = (10 + j % 4 * 4) * alpha;
+                            ctx.fillStyle = ['#ff6a2d', '#ffc143', '#fff1ac'][j % 3];
+                            ctx.beginPath();
+                            ctx.moveTo(dx, dy - size * 2.6);
+                            ctx.lineTo(dx + size * .7, dy);
+                            ctx.lineTo(dx, dy + size);
+                            ctx.lineTo(dx - size * .7, dy);
+                            ctx.closePath();
+                            ctx.fill();
+                        }
+                    }
+                    ctx.restore();
+                    continue;
+                }
                 // Strobe flash on frames 1-3
                 if (e.maxLife - e.life < 4) {
                     ctx.save();
@@ -23053,6 +22895,7 @@ drawEffects(dt = 1 / 60) {
         // Single-flight via this flag; reset in finally so next combat is clean.
         if (this._winCombatRunning) return;
         this._winCombatRunning = true;
+        this._wonAt = this._sceneMs || 0;
         let finishWin;
         const completion = new Promise(resolve => { finishWin = resolve; });
         this._winCombatCompletion = completion;
@@ -24574,6 +24417,7 @@ drawEffects(dt = 1 / 60) {
             portraitSlot.innerHTML = `<canvas class="go-portrait" width="220" height="220" aria-hidden="true"></canvas>`;
             const canvas = portraitSlot.querySelector('canvas.go-portrait');
             if (canvas) this._paintEnemyPortrait(canvas, this.enemy);
+            outcomePortrait(portraitSlot, this.player?.classId, 'defeat');
         } else if (portraitSlot) {
             portraitSlot.innerHTML = '';
         }
@@ -24892,6 +24736,7 @@ drawEffects(dt = 1 / 60) {
         const ring = document.getElementById('victory-grade-ring');
         if (ring) {
             const colors = { S: '#ffd700', A: '#00f3ff', B: '#00ff99', C: '#aaa', D: '#ff7766' };
+            outcomePortrait(ring, this.player?.classId, 'victory');
             ring.style.borderColor = colors[grade] || '#ffd700';
             ring.style.boxShadow = 'none';
             if (gradeEl) { gradeEl.style.color = colors[grade]; gradeEl.style.textShadow = `0 0 20px ${colors[grade]}`; }
@@ -24993,8 +24838,14 @@ drawEffects(dt = 1 / 60) {
             if (moved || button.disabled || this.dragState?.active || !button.contains(target)) return;
             // Some mobile taps finish without generating a compatibility click.
             // Invoke the current action here, including after a lesson resumes.
+            // Suppress a subsequent touch click even if a new screen replaces
+            // this button before the browser sends it to the same coordinates.
+            release.handled = true;
             button.onclick?.(event);
         });
+        button.addEventListener('touchend', event => {
+            if (release?.handled && event.cancelable && event.timeStamp - release.time < 700) event.preventDefault();
+        }, { passive: false });
         button.addEventListener('click', event => {
             if (!release || event.timeStamp - release.time > 700) return;
             const compatibilityClick = event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents;
@@ -25139,7 +24990,11 @@ drawEffects(dt = 1 / 60) {
         if (this._isReducedMotion()) amount = Math.round(amount * 0.25);
         this.shakeTime = amount;
     },
-    updateHUD() {},
+    updateHUD() {
+        ClassAbility.refreshMana();
+        ClassAbility.refreshGrove();
+        ClassAbility.refreshTributes();
+    },
 
     // Day 5 — share-worthy moment trigger. Records that a notable beat
     // just happened so the next victory/death screen activation can pulse
@@ -25327,6 +25182,15 @@ drawEffects(dt = 1 / 60) {
         // Preserve launch slots until every projectile has landed. Removing
         // an earlier casualty must not move the next target out of its path.
         if (this._visibleVitals(foe) !== foe) return;
+        // Reserve space for two rows throughout the encounter. A redraw,
+        // reroll or ally loss should never slide a live drop target.
+        if (hero && this.currentState === STATE.COMBAT && this._fieldHeight
+            && !this._combatActionDepth && !this.dragState?.active) {
+            const h = this._fieldHeight;
+            const die = Math.max(44, Math.min(56, (this._fieldWidth - 52) / 6));
+            const room = (h - 115 - 2 * die) * CONFIG.CANVAS_HEIGHT / h;
+            hero.y = Math.max(870, Math.min(1080, room - 239));
+        }
         // Keep the owner's centre, health and intent row clear. For a
         // full swarm, stagger the outer and inner columns so health text
         // stays clear of the upper toolbar and the marked drone's ring.
@@ -25352,7 +25216,7 @@ drawEffects(dt = 1 / 60) {
             const m = hero.minions[i];
             if (!m) continue;
             const side = i % 2 ? 1 : -1;
-            m.x = hero.x + (i < 2 ? side * 280 : i < 4 ? side * 165 : 0);
+            m.x = hero.x + (i < 2 ? side * 280 : i < 4 ? side * 201 : 0);
             m.y = hero.y + (i < 2 ? 0 : i < 4 ? 155 : 245);
         }
     },
@@ -25378,6 +25242,28 @@ drawEffects(dt = 1 / 60) {
         const x = entity.x - width/2;
         const y = entity.y - entity.radius - 50 + 4;
         ParticleSys.reserveLabelSpace(entity.x, y + height / 2, width / 2 + 94, 42);
+
+        const hero = entity instanceof Player;
+        const showMana = hero && Breakout.allowsFeature('mana');
+        if (hero) {
+            // Backplate only under visible resources. Leave the space above
+            // the life bar for Momentum and below it for the shield rim.
+            const left = x - (showMana ? 120 : 12);
+            const right = x + width + (visible.shield > 0 ? (visible.shield >= 100 ? 149 : 124) : 12);
+            ctx.fillStyle = '#08132cf2';
+            ctx.strokeStyle = '#81c5eb80';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(left - 14, y + 11);
+            ctx.lineTo(left, y - 10);
+            ctx.lineTo(right, y - 10);
+            ctx.lineTo(right + 14, y + 11);
+            ctx.lineTo(right, y + 32);
+            ctx.lineTo(left, y + 32);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+        }
 
         // Draw Bar Background
         ctx.fillStyle = COLORS.HP_BAR_BG;
@@ -25431,7 +25317,7 @@ drawEffects(dt = 1 / 60) {
         // Low-HP warning pulse for player (Phase 4d)
         const isCritical = entity instanceof Player && pct < 0.15 && visible.currentHp > 0;
         if (isCritical) {
-            const pulse = 0.6 + 0.4 * Math.sin(Date.now() / 200);
+            const pulse = this._isReducedMotion() ? .7 : .6 + .4 * Math.sin((this._sceneMs || 0) / 200);
             ctx.fillStyle = `rgba(255, ${Math.floor(40 * pulse)}, ${Math.floor(85 * pulse)}, 1)`;
         }
 
@@ -25452,9 +25338,27 @@ drawEffects(dt = 1 / 60) {
         ctx.shadowBlur = 0;
 
         // Border
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x, y, width, height);
+        if (hero) {
+            const half = 5 + 12 * String(Math.floor(visible.currentHp)).length;
+            ctx.fillStyle = '#051727';
+            ctx.beginPath();
+            ctx.moveTo(entity.x - half - 9, y + 11);
+            ctx.lineTo(entity.x - half, y - 9);
+            ctx.lineTo(entity.x + half, y - 9);
+            ctx.lineTo(entity.x + half + 9, y + 11);
+            ctx.lineTo(entity.x + half, y + 31);
+            ctx.lineTo(entity.x - half, y + 31);
+            ctx.closePath();
+            ctx.fill();
+            // A continuous fine edge keeps the fraction readable even as it
+            // passes under the central number.
+            ctx.fillStyle = isCritical ? '#ff6177' : '#53ffd3';
+            ctx.fillRect(x, y + height + 5, width * pct, 3);
+        } else {
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x, y, width, height);
+        }
 
         // --- 2. HP TEXT ---
         // Sprite-cached: bold 33px Orbitron stroke+fill is one of the most
@@ -25465,7 +25369,7 @@ drawEffects(dt = 1 / 60) {
         // unique-HP-value churn in a single combat (2 sides × ~60 HP
         // values = ~120 max).
         const hpString = Math.floor(visible.currentHp).toString();
-        const cacheKey = (isPlayerSide ? 'P|' : 'E|') + hpString;
+        const cacheKey = (hero ? 'H|' : isPlayerSide ? 'P|' : 'E|') + hpString;
         if (!Game._hpTextCache) Game._hpTextCache = new Map();
         let hpSprite = Game._hpTextCache.get(cacheKey);
         if (!hpSprite) {
@@ -25479,7 +25383,10 @@ drawEffects(dt = 1 / 60) {
             oc.textBaseline = 'middle';
             oc.lineWidth = 4;
             const cx = spriteW / 2, cy = spriteH / 2;
-            if (isPlayerSide) {
+            if (hero) {
+                oc.fillStyle = '#f1fff8';
+                oc.fillText(hpString, cx, cy);
+            } else if (isPlayerSide) {
                 oc.strokeStyle = '#ffffff'; oc.strokeText(hpString, cx, cy);
                 oc.fillStyle = '#000000';   oc.fillText(hpString, cx, cy);
             } else {
@@ -25534,7 +25441,7 @@ drawEffects(dt = 1 / 60) {
         }
 
         // --- MANA DISPLAY ---
-         if (entity instanceof Player && Breakout.allowsFeature('mana')) {
+        if (showMana) {
             const mx = x - 20;
             const my = y + height/2;
 
@@ -27418,7 +27325,12 @@ drawEffects(dt = 1 / 60) {
         if (this.currentState === STATE.META) return;
         const sector = this.currentState === STATE.BREAKOUT ? 0 : this.archiveMode ? 5 : this.sector || 1;
         if (!this._spireSector() && paintBackdrop(this.ctx, sector, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT,
-            this._isReducedMotion() ? 0 : performance.now())) return;
+            this._isReducedMotion() ? 0 : (this._sceneMs || 1), {
+                low: Perf.tier === 'low', boss: !!this.enemy?.isBoss,
+                phase: this.enemy?.phase || 1, archive: !!this.archiveMode,
+                hit: this.enemy && this._lastContact?.target === this.enemy
+                    ? Math.max(0, 1 - (this._sceneMs - this._lastContact.at) / 290) : 0
+            })) return;
 
         // Initialize BG State if missing or sector changed
         if (!this.bgState || this.bgState.sector !== this.sector) {
@@ -27841,6 +27753,9 @@ drawEffects(dt = 1 / 60) {
         // Cosmetic timers were authored in 60Hz ticks, independent of hit-stop and slow motion.
         const visualDt = Math.max(0, Math.min(0.1, (timestamp - this.lastTime) / 1000));
         const visualTicks = visualDt * 60;
+        // Idle animation follows visible time, independently from the signature
+        // clock. A pause, a slow frame or tab suspension cannot advance a cast.
+        this._sceneMs = (this._sceneMs || 1) + (document.hidden ? 0 : visualDt * 1000);
         let dt = visualDt;
 
         this.lastTime = timestamp;
@@ -27902,16 +27817,19 @@ drawEffects(dt = 1 / 60) {
         }
 
         try {
-            // Early-exit for DOM-only screens — the main canvas is fully covered by
-            // HTML overlays on these states, so the combat backdrop + particle update
-            // is pure waste. On CHAR_SELECT we also have a second rAF chain redrawing
-            // 6 preview canvases; keeping the main loop idle here is a major win.
-            // Set is lazily built once and reused every frame (avoids per-frame alloc).
+            const detail = this.currentState === STATE.CHAR_SELECT && this._detailAlly?.isConnected;
+            tickSectorLights(visualDt * 1000, Perf.tier === 'low');
+            if (!this._inCombatScreen) tickPortraits(visualDt * 1000, Perf.tier === 'low', detail);
+            if (detail && !document.hidden && (!this._allyFrame || timestamp - this._allyFrame >= 40)) {
+                this._allyFrame = timestamp;
+                this._paintMinionPreview(this._detailAlly);
+            }
+            // The HTML screens cover the combat canvas completely.
             if (!Game._domOnlyStates) {
                 Game._domOnlyStates = new Set([
                     STATE.MENU, STATE.CHAR_SELECT, STATE.MAP, STATE.SHOP,
                     STATE.REWARD, STATE.GAMEOVER, STATE.ACHIEVEMENTS,
-                    STATE.TUTORIAL, STATE.EVENT, STATE.INTEL
+                    STATE.TUTORIAL, STATE.EVENT, STATE.INTEL, STATE.VICTORY, STATE.BOOT
                 ]);
             }
             if (Game._domOnlyStates.has(this.currentState)) {
@@ -27950,6 +27868,8 @@ drawEffects(dt = 1 / 60) {
                 // Hot-path: plain for-loops instead of forEach to avoid allocating
                 // a closure per call per frame (×4 — drawEntity + drawHealthBar for
                 // both sides' minions). Adds up on mid-tier mobile.
+                // Summons and removals can finish after the initial ability event.
+                if (this.player.classId === 'summoner') ClassAbility.refreshGrove();
                 this.drawEntity(this.player, false, visualTicks);
                 const pMinions = this._visibleVitals(this.player).minions;
                 if (pMinions) {
@@ -27991,6 +27911,12 @@ drawEffects(dt = 1 / 60) {
                     }
                 }
                 Perf.trace.mark('drawHealthBars');
+            } else if (this.currentState === STATE.COMBAT_WIN && this.player) {
+                const reduced = this._isReducedMotion();
+                const ms = this._sceneMs - (this._wonAt || 0);
+                paintOperator(this.ctx, this.player.classId, this.player.x, this.player.y, this.player.radius || 120,
+                    0, 0, { time: reduced ? 0 : this._sceneMs, low: Perf.tier === 'low',
+                        victory: reduced ? 0 : Math.min(1, ms / 550) });
             }
 
             ParticleSys.update(dt);
@@ -28163,6 +28089,7 @@ drawEffects(dt = 1 / 60) {
 
         // Insert as the first child so it sits behind title/nodes/legend.
         screen.insertBefore(bg, screen.firstChild);
+        if (!spireBackdrop) mountSectorLight(bg, sector);
     },
 
     // Sector silhouette underlayer — drawn BEHIND the base enemy shape so
@@ -28485,7 +28412,8 @@ drawEffects(dt = 1 / 60) {
         if (!entity) return;
 
         const ctx = this.ctx;
-        const time = Date.now() / 1000;
+        const still = portraitOnly || this._isReducedMotion();
+        const time = still ? 0 : (this._sceneMs || performance.now()) / 1000;
         let animX = 0, animY = 0;
         let scale = 1.0; 
         
@@ -28549,7 +28477,7 @@ drawEffects(dt = 1 / 60) {
                 animX = Math.sin((1 - eased) * Math.PI * 3) * 4;
                 scale = 1.0 - (1 - eased) * 0.06;
             }
-        } else if (entity.anim && entity.anim.timer === 0 && Perf && Perf.tier !== 'low') {
+        } else if (!still && !(entity instanceof Player) && entity.anim && entity.anim.timer === 0 && Perf && Perf.tier !== 'low') {
             // Day 6 — idle breathing + per-shape micro-anim.
             //
             // Was: high-tier only, single universal sin() driving scale + bob.
@@ -28626,12 +28554,20 @@ drawEffects(dt = 1 / 60) {
         // 1. PLAYER CLASSES
         // ============================================================
         if (entity instanceof Player) {
-            const reduced = this._isReducedMotion();
-            const cast = !portraitOnly && !reduced && this.effects.find(e => e.type === 'signature' && e.source === entity);
-            const pose = cast ? signatureTime(cast, performance.now()) : 0;
-            const heat = !portraitOnly && entity.classId === 'annihilator' ? ClassAbility.getHeat() / 100 : 0;
-            const hover = reduced || portraitOnly ? 0 : Math.sin(time * 2) * 4;
-            paintOperator(ctx, entity.classId, 0, hover, entity.radius || 120, pose, heat);
+            const now = performance.now();
+            const cast = !still && this.effects.find(e => e.type === 'signature' && e.source === entity);
+            const power = ClassAbility.getPose();
+            const motion = {
+                ...(power?.classId === entity.classId ? power : null),
+                time: time * 1000, now, low: Perf.tier === 'low', mana: vitals.mana || 0,
+                victory: !still && this._winCombatRunning ? Math.min(1, (time * 1000 - (this._wonAt || 0)) / 550) : 0
+            };
+            if (!still && entity.classId === 'summoner' && !motion.low && vitals.minions?.length) {
+                motion.allyLinks = vitals.minions.filter(m => m && this._visibleVitals(m).currentHp > 0)
+                    .map(m => ({x: m.x - renderX, y: m.y - renderY}));
+            }
+            paintOperator(ctx, entity.classId, 0, 0, entity.radius || 120,
+                cast ? signatureTime(cast, now) : 0, 0, motion);
         }
         else if (entity instanceof Minion && entity.isPlayerSide) {
             ctx.save(); ctx.scale(1.5, 1.5);

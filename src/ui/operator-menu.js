@@ -1,6 +1,6 @@
 import { PLAYER_CLASSES, getSpireSector } from '../constants.js';
 import { SaveSync } from '../services/save-sync.js';
-import { paintOperator } from '../effects/facets.js';
+import { bindPortrait } from './operator-motion.js';
 
 const byId = id => document.getElementById(id);
 const setText = (id, value) => { const el = byId(id); if (el) el.textContent = value; };
@@ -86,13 +86,7 @@ function cardFor(summary) {
     return card;
 }
 function draw(canvas, classId) {
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx?.clearRect) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.save();
-    try { paintOperator(ctx, classId, 320, 250, 165, 0, 0); }
-    finally { ctx.restore(); }
+    bindPortrait(canvas, classId, 165);
 }
 function stale(game) {
     game._showSaveProblem('Another tab changed this campaign. Reload to continue from the latest saved progress.');

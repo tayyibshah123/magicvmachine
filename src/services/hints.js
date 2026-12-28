@@ -62,12 +62,12 @@ const HINTS = {
     // becomes actionable so players learn the beat without reading a wiki.
     first_volley:         { title: "VOLLEY",         body: "Drag SPECIAL onto the enemy for a free attack and +1 reroll next turn." },
     first_tactic_ready:   { title: "COMMAND TRACK READY", body: "Spend the three lights on a reroll, Shield or a stronger attack." },
-    first_overheat_yellow: { title: "YELLOW ZONE",    body: "Tap to vent for ×1.4 damage." },
-    first_overheat_red:    { title: "RED ZONE",       body: "Tap to blast 20 DMG + 5 self." },
-    first_blood_pool:      { title: "BLOOD POOL",     body: "Tribute blood for a bonus." },
-    first_shield_wall:     { title: "SHIELD WALL",    body: "Next enemy attack is nullified." },
-    first_grove_bloom:     { title: "GROVE BLOOM",    body: "Tap a bloomed plot for a spirit." },
-    first_arcanist_glyph:  { title: "GLYPH CYCLE",    body: "Tap the widget when your chosen glyph is lit." },
+    first_overheat_yellow: { title: "OVERCLOCK",      body: "Tap Overclock for ×1.4 damage on your next damage die." },
+    first_overheat_red:    { title: "VENT",           body: "Vent deals 20 base damage to all enemies and 5 to you." },
+    first_blood_pool:      { title: "BLOOD POOL",     body: "Choose a tribute. Each one shows how much HP you will have left." },
+    first_shield_wall:     { title: "PERFECT BLOCK",  body: "Your plates block the next attack automatically." },
+    first_grove_bloom:     { title: "GROVE BLOOM",    body: "Tap a flower to summon a Spirit for free." },
+    first_arcanist_glyph:  { title: "GLYPHS",         body: "Choose one free glyph each turn. Tap Fire, Ice or Lightning." },
 
     // Jargon stubs — first time each mechanic hits the player so the
     // vocabulary is taught at point of use, not via wiki or death.

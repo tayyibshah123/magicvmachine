@@ -481,3 +481,77 @@ body.perf-mid .vfx-particles .vfx-particle:nth-child(n+18) { display: none; }
 /* (Combat exemption: handled in JS — Game.changeState explicitly
    calls Vfx.setPresetForScreen for STATE.COMBAT / TUTORIAL_COMBAT /
    BREAKOUT, which sets display: none on the host.) */
+
+/* Shared cinematic and map lighting follows the same atlas framing as
+   each ::after painting in style.css. Keep the actual game controls above it. */
+#screen-map .map-sector-bg > canvas.sector-light,
+.sector-collapse-bg > canvas.sector-light {
+    position: absolute;
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    inset: 0 auto auto 0;
+    pointer-events: none;
+    z-index: 1;
+}
+#screen-map .map-sector-bg > canvas.sector-light {
+    top: 50%;
+    transform: translateY(-50%) scale(1.9);
+    opacity: .76;
+}
+.sector-collapse-bg > canvas.sector-light {
+    mask-image: linear-gradient(to bottom, #000 42%, transparent 78%);
+}
+#screen-map[data-challenge] .map-sector-bg > canvas.sector-light,
+body.high-contrast #screen-map .map-sector-bg > canvas.sector-light { opacity: .3; }
+/* Hide the competing legacy city silhouettes, storm and glitch bars when
+   the living painting is present. Retain their no-canvas fallback. */
+#screen-map .map-sector-bg:has(> canvas.sector-light) > :not(.sector-light,.msb-grid) {
+    display: none;
+}
+#screen-map .map-sector-bg:has(> canvas.sector-light) > .msb-grid {
+    animation: none;
+    opacity: .32;
+}
+#game-container > .sector-collapse {
+    position: absolute;
+}
+/* A mouse parked over an underlying route node must not cover the title. */
+#game-container:has(> .sector-collapse.active) #tooltip { visibility: hidden; }
+#game-container .sector-collapse-name {
+    font-size: clamp(1.35rem, 7cqw, 2.5rem);
+    line-height: 1.18;
+    letter-spacing: .12em;
+    text-wrap: balance;
+}
+#game-container .sector-collapse-tag {
+    letter-spacing: .16em;
+    font-size: clamp(.7rem, 3.5cqw, .96rem);
+}
+#game-container .sector-collapse-mech {
+    max-width: 95%;
+    font-size: clamp(.8rem, 3.6cqw, 1rem);
+    letter-spacing: .06em;
+    text-transform: none;
+    text-wrap: balance;
+}
+.sector-collapse.active {
+    animation-name: living-sector-reveal;
+}
+@keyframes living-sector-reveal {
+    0%, 100% { opacity: 0; transform: none; }
+    11%, 87% { opacity: 1; transform: none; }
+}
+.sector-collapse.active .sector-collapse-bg {
+    transform-origin: 50% 32%;
+    animation: sector-arrival 3.4s cubic-bezier(.18,.62,.39,1) both;
+}
+@keyframes sector-arrival {
+    from { transform: scale(1.12); }
+    to { transform: scale(1); }
+}
+body.perf-low .sector-collapse.active .sector-collapse-bg { animation: none; }
+/* The animated painting carries the scene. Retire the placeholder wires
+   and glitch bars while keeping the title and mechanic unobstructed. */
+.sector-collapse:has(canvas.sector-light) .sec-deco { display: none; }

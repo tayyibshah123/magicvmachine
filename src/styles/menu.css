@@ -1812,3 +1812,71 @@ body[data-hand="left"] #turn-timer-overlay { right: auto; left: 10px; }
 
 
 #screen-start.menu-v2.dropbay.first-visit .db-cluster #btn-menu-tutorial { grid-column:1/-1; width:100%; }
+
+/* Outcome illustrations occupy the existing artwork boxes. The losing
+   operator dissolves into the enemy portrait. Nothing moves the buttons. */
+#screen-gameover .go-portrait-slot, #screen-victory .victory-grade-ring { position:relative; }
+#game-container canvas.operator-outcome {
+    position:absolute !important;
+    inset:50% auto auto 50% !important;
+    transform:translate(-50%, -50%);
+    pointer-events:none;
+    width:100px !important;
+    height:100px !important;
+    max-width:none !important;
+    object-fit:contain;
+}
+#game-container #screen-victory canvas.operator-outcome {
+    left:calc(50% - 85px) !important;
+    width:86px !important;
+    height:86px !important;
+}
+#screen-gameover.active .go-portrait-slot:has(.defeat) .go-portrait {
+    animation: reveal-defeating-machine 740ms ease-out both;
+}
+@keyframes reveal-defeating-machine {
+    0%, 42% {opacity:0}
+    100% {opacity:1}
+}
+
+/* Give each module its own mark without adding height to compact cards. */
+#game-container :is(#screen-reward, #screen-module-pick) .reward-card .reward-icon:not(:empty) {
+    position:absolute;
+    display:grid !important;
+    place-items:center;
+    top:5px;
+    right:13px;
+    width:19px;
+    height:19px;
+    margin:0;
+    font-size:15px;
+    color:var(--rs-color, #9becff);
+    pointer-events:none;
+}
+#game-container .reward-card .reward-icon .game-icon {width:16px;height:16px}
+body:not(.perf-low) :is(#screen-reward,#screen-module-pick).active .reward-icon,
+body:not(.perf-low) #screen-meta.active .upgrade-card .upgrade-icon {
+    animation: module-light 5s ease-in-out infinite;
+}
+@keyframes module-light {
+    0%,100% {transform:translateY(0);opacity:.8}
+    50% {transform:translateY(-1.5px);opacity:1}
+}
+.reward-card .reward-rarity > span {display:inline-block;transform-origin:center}
+body:not(.perf-low) .reward-card .reward-rarity:is(.rarity-red,.rarity-legendary) > span {
+    animation: module-star 8s linear infinite;
+}
+@keyframes module-star { to {transform:rotate(360deg)} }
+
+@container gc (max-height: 620px) {
+    body:not(.first-launch-active) .bottom-controls .reroll-wrapper,
+    body:not(.first-launch-active) .bottom-controls .control-bar #btn-end-turn,
+    body:not(.first-launch-active) .bottom-controls .reroll-wrapper #btn-reroll {
+        width:46px !important;
+        height:46px !important;
+        min-width:46px !important;
+        min-height:46px !important;
+    }
+    body:not(.first-launch-active) .bottom-controls .reroll-wrapper,
+    body:not(.first-launch-active) .bottom-controls .control-bar #btn-end-turn { top:15px !important; }
+}
