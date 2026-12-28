@@ -2718,6 +2718,8 @@ startDrag(e, die, el) {
         }
 
         this.currentState = newState;
+        // Lessons and replays share the combat toolbar. Restore the gear on exit.
+        document.getElementById('btn-settings')?.classList.toggle('hidden', this._scriptedCombat());
         this._choosingFirstClass = newState === STATE.CHAR_SELECT && firstCampaign;
         if (!document.hidden) AudioMgr.setSceneSuspended(false);
         this._updateBossCombatStatus();

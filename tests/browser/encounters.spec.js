@@ -78,6 +78,7 @@ for (const width of [360, 390]) {
     const lesson = width === 360 ? 1 : 5;
     await picker.getByRole('button', {name: new RegExp('^' + lesson + '\\s')}).tap();
     await expect(page.locator('#first-launch-coach')).toContainText('LESSON ' + lesson + ' OF 6');
+    await expect(page.locator('#btn-settings')).toBeHidden();
     const exit = page.locator('.first-launch-exit');
     await expect(exit).toHaveCSS('opacity', '1');
     const boundsExit = await measure(exit);
@@ -86,6 +87,7 @@ for (const width of [360, 390]) {
     await page.screenshot({ path: info.outputPath('exit-practice-' + width + '.png') });
     await exit.tap();
     await expect(menu).toHaveCSS('opacity', '1');
+    await expect(settings).toBeVisible();
     await expect(exit).toHaveCount(0);
   });
 }

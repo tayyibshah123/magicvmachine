@@ -108,6 +108,7 @@ test('all six lessons show the action without scrolling on a compact enlarged-te
       const coach = page.locator('#first-launch-coach');
       await expect(coach).toContainText(`LESSON ${roomIndex + 1} OF 6`, { timeout: 20000 });
       await expect(coach).toHaveCSS('opacity', '1');
+      await expect(page.locator('#btn-settings')).toBeHidden();
       await expect(page.locator('#intro-overlay')).toHaveCount(0);
       const bounds = await coach.evaluate(coach => {
         const rect = element => element.getBoundingClientRect().toJSON();
@@ -250,7 +251,8 @@ for (const width of [360, 390]) {
     await expect(coach.locator('.first-launch-feedback')).toHaveCount(0);
     await expect(coach).not.toContainText('ATTACK');
     if (!selectAndApply) {
-      await page.locator('#btn-settings').tap();
+      await expect(page.locator('#btn-settings')).toBeHidden();
+      await page.keyboard.press('Escape');
       await page.locator('.settings-tab[data-tab="display"]').tap();
       await page.locator('#sld-text-scale').press('End');
       await expect(page.locator('#sld-text-scale')).toHaveValue('140');

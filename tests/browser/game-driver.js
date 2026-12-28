@@ -37,6 +37,17 @@ export async function openGame(page, { returning = false } = {}) {
   await page.waitForFunction(() => !document.querySelector('#intro-overlay'));
 }
 
+export const combatPicker = { screen: '#screen-reward', subtitle: '#reward-instruction', list: '#reward-options' };
+
+export async function waitForPicker(page, { screen, list }, count) {
+  await expect(page.locator(screen)).toHaveCSS('opacity', '1');
+  const cards = page.locator(`${list} > .reward-card`);
+  await expect(cards).toHaveCount(count);
+  await expect.poll(() => cards.evaluateAll(elements => elements.every(element =>
+    getComputedStyle(element).opacity === '1' && element.getAnimations().every(animation =>
+      animation.playState === 'finished' || animation.effect.getTiming().iterations === Infinity)))).toBe(true);
+}
+
 export async function readState(page) {
   return page.evaluate(async () => {
     const { Breakout } = await import('/src/services/breakout.js');

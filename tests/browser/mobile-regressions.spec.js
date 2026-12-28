@@ -281,7 +281,8 @@ test('mobile canvas fits the display, updates graphics quality live and preserve
     await mobile.setViewportSize({ width: 360, height: 740 });
     const resized = await observe(2, 'high');
     expect(resized.size[0]).toBeLessThan(high.size[0]);
-    await tap(mobile, '#btn-settings');
+    await expect(mobile.locator('#btn-settings')).toBeHidden();
+    await mobile.keyboard.press('Escape');
     await tap(mobile, '.settings-tab[data-tab="display"]');
     await mobile.locator('#sel-perf-tier').selectOption('low');
     const low = await observe(1, 'low');

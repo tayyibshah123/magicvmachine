@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
-import { dragDie, openGame, playUntil, previewClass, readState, tap } from './game-driver.js';
+import { combatPicker, dragDie, openGame, playUntil, previewClass, readState, tap, waitForPicker } from './game-driver.js';
 
 async function expectFirstClassChoice(page, testInfo) {
   const screen = page.locator('#screen-char-select.active');
@@ -73,6 +73,7 @@ test('fresh profile learns the first three campaign fights through touch control
     };
     const opening = await playUntil(page, openingHand, options);
     expect(opening.classId).toBe('tactician');
+    await expect(page.locator('#btn-settings')).toBeVisible();
     const combatNode = opening.mapCurrentIdx;
     await expect(labeledDice).toHaveCount(opening.dice.length);
     expect(opening.dice.map(die => die.type).every(type => type.startsWith('TAC_') || type === 'EARTHQUAKE')).toBe(true);
@@ -84,6 +85,8 @@ test('fresh profile learns the first three campaign fights through touch control
     await expect(page.locator('#reward-instruction')).toHaveText('Choose an upgrade for this run');
     await page.reload();
     await expect(rewardNames).toHaveText(names);
+    await expect(page.locator('#intro-overlay')).toHaveCount(0);
+    await waitForPicker(page, combatPicker, names.length);
     const nanoShield = page.locator('.reward-card').filter({ hasText: 'Nano-Shield' });
     await expect(nanoShield).toContainText('Start each fight with 5 Shield.');
     await captureLesson('first-module-390', nanoShield, { withHint: false });
@@ -143,6 +146,7 @@ for (const width of [360, 390]) {
     await expect(page.locator('#intro-overlay')).toHaveCount(0);
     await expect(page.locator('#first-launch-coach')).toBeVisible();
     await expect(page.locator('#first-launch-coach')).toContainText('ATTACK');
+    await expect(page.locator('#btn-settings')).toBeHidden();
     await expect(page.locator('#btn-end-turn, #btn-reroll').filter({ visible: true })).toHaveCount(0);
     const opening = await readState(page);
     expect(opening.dice.map(die => die.type)).toEqual(['TAC_ATTACK']);
@@ -173,7 +177,9 @@ for (const width of [360, 390]) {
     const defend = '#dice-container .die[data-slot="defend"]';
     await expectTutorialSpotlight(page, testInfo, defend, 'shield-after-refresh-' + width);
 
-    await tap(page, '#btn-settings');
+    await expect(page.locator('#btn-settings')).toBeHidden();
+    // Keep testing the existing shortcut, accessibility options and lesson resume.
+    await page.keyboard.press('Escape');
     await expect.poll(() => page.locator('#modal-settings').evaluate(modal => Number(getComputedStyle(modal).opacity))).toBe(1);
     await captureActions(page, testInfo, 'lesson-settings-' + width,
       ['.settings-tab[data-tab="display"]', '#btn-glossary']);
@@ -410,17 +416,11 @@ test('turn planning lesson keeps Continue reachable with large text on a short p
   await page.keyboard.press('Space');
   await expect(page.locator('#first-launch-coach')).toContainText('The arrow above');
   expect((await readState(page)).dice.every(die => !die.used && !die.selected)).toBe(true);
-  const settings = await page.locator('#btn-settings').evaluate(button => {
-    const box = button.getBoundingClientRect().toJSON();
-    const host = document.getElementById('game-container').getBoundingClientRect().toJSON();
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-    return { box, host, x, y, reachable: button.contains(document.elementFromPoint(x, y)) };
+  await expect(page.locator('#btn-settings')).toBeHidden();
+  const settings = await page.locator('.top-bar').evaluate(bar => {
+    const box = bar.getBoundingClientRect();
+    return { x: box.right - 32, y: box.top + box.height / 2 };
   });
-  expect(Math.min(settings.box.width, settings.box.height)).toBeGreaterThanOrEqual(44);
-  expect(settings.box.left).toBeGreaterThanOrEqual(settings.host.left);
-  expect(settings.box.right).toBeLessThanOrEqual(settings.host.right);
-  expect(settings.reachable).toBe(true);
   const path = testInfo.outputPath('turn-planning-large-text-320.png');
   await page.screenshot({ path });
   await testInfo.attach('turn-planning-large-text-320', { path, contentType: 'image/png' });
@@ -457,6 +457,9 @@ test('turn planning lesson keeps Continue reachable with large text on a short p
   expect(await page.evaluate(() => window.__qaCoachFadeOverlap)).toBe(false);
   await expectTutorialSpotlight(page, testInfo, '#dice-container .die[data-slot="attack"]');
   await page.touchscreen.tap(settings.x, settings.y);
+  await expect(page.locator('#modal-settings')).toBeHidden();
+  await expect(page.locator('#first-launch-coach')).toContainText('Drag ATTACK');
+  await page.keyboard.press('Escape');
   await expect(page.locator('#modal-settings')).toBeVisible();
   await tap(page, '.settings-tab[data-tab="display"]');
   await tap(page, 'label[for="chk-reduced-motion"]');

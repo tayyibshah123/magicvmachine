@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
+import { combatPicker, waitForPicker } from './game-driver.js';
 import { UPGRADES_POOL } from '../../src/constants.js';
 
 const menuActions = [
@@ -68,7 +69,6 @@ async function capture(page, testInfo, name, selectors) {
 }
 
 const combatModuleIds = ['retaliator', 'bait_drone', 'emergency_kit'];
-const combatPicker = { screen: '#screen-reward', subtitle: '#reward-instruction', list: '#reward-options' };
 const restPicker = { screen: '#screen-module-pick', subtitle: '.module-pick-subtitle', list: '#module-pick-options' };
 const rewardFixture = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
 
@@ -97,15 +97,6 @@ async function openRewardCheckpoint(page, { type = 'combat', options, textScale 
   }, { save, prefix: storagePrefix, textScale });
   await page.goto('/');
   await expect(page.locator('#intro-overlay')).toHaveCount(0);
-}
-
-async function waitForPicker(page, { screen, list }, count) {
-  await expect(page.locator(screen)).toHaveCSS('opacity', '1');
-  const cards = page.locator(`${list} > .reward-card`);
-  await expect(cards).toHaveCount(count);
-  await expect.poll(() => cards.evaluateAll(elements => elements.every(element =>
-    getComputedStyle(element).opacity === '1' && element.getAnimations().every(animation =>
-      animation.playState === 'finished' || animation.effect.getTiming().iterations === Infinity)))).toBe(true);
 }
 
 function pickerSelectors({ screen, subtitle, list }, count) {
