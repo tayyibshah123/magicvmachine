@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-27T22:30:40.260Z",
+  "generatedAt": "2026-12-28T00:00:03.046Z",
   "editions": {
     "stable": {
-      "version": "1.13.1",
+      "version": "1.13.2",
       "cachePrefix": "mvm-stable-shell-v",
-      "commit": "2a5c30edcb8dc0eddb33558bc7bb66b9659ffce9",
-      "bundleFingerprint": "455f4e1f03d6ca84c710370f6a5e9d7faeb4a844b5bb492a7f2bad2597598157",
+      "commit": "b9c84410db97dd64e9d1090ed7c1eb87819778d3",
+      "bundleFingerprint": "dcfbd56bd08a4d72d4d40fde2a31b3081f3861bbf62a58bdf64ace449e315878",
       "path": "./"
     }
   },
@@ -37,7 +37,7 @@
     "music/synth3.ogg": "ea9aa0f67e149651e42be98509c99c31bfe9540bf38def90c7361f87ce544dc8",
     "music/synth4.m4a": "8ae1d646cff854a309ebcf7b2c9f7fe6d4c6d211915fcdc04730866637ab4aa9",
     "music/synth4.ogg": "371b27473af497528fa47f3d32789fb8fba08be552eca008e13653cb5e089d82",
-    "service-worker.js": "e70189d6fa1996638c90bd4a4849cbf46d723983fb25c06f9da17dbfd9c40211",
+    "service-worker.js": "46acea8db5c8aa32d456c2c140bbee890373391637156a46fc6a4d2051c528d9",
     "sfx/ambush.m4a": "76e5d43200c3b830f7d1bb8005f14ff1531bfb9aca831f0ff38b52eb89243658",
     "sfx/ambush.ogg": "c831395444e1a478cf83230fbbc8aea879ec571c2de45220e41e5d46b7c21910",
     "sfx/attack.m4a": "d573754931e4994f26e8b7550d5ebbe571191ee909eacb9c391b2ed98fe876c4",
@@ -101,9 +101,9 @@
     "src/assets/sectors.png": "165d23a9ff5e8c25393a6484aaa7e26bd53fb415f97a1406a3ec74b8cd911cb8",
     "src/assets/share-preview.png": "db9af05ed0df8638499dd447c41a783b700468e7eb955bc1368e1f95090e0b24",
     "src/audio.js": "c4f67b9a04a148214dda48b4cc8eacf58491e73f482742f1c372a95a26bae096",
-    "src/constants.js": "ff6aa111ef0a52a2d5ea6ab8737323e0b426a7d63aa2a2893d431b64f536617b",
+    "src/constants.js": "1a42bc09ef3482f96a6dc2a5d0ced267d166b53f8084348f35f7ab7f45d1d549",
     "src/data/intel-codex.js": "ae350026cebec5210088775a766b642dd02c249dc7bf54904d823f81dca768c5",
-    "src/data/matchup-hints.js": "c7ba9a387957e619f5d4042794f985fe6b9ef2838ddb43819d0a1ec473147374",
+    "src/data/matchup-hints.js": "1a22af74b24cad7188da334c64624ee98400290fa83fcfab672e6210300f6858",
     "src/effects/facets.js": "5f139feffa33debacad3748a4e9ba3b79be528247c4923257f351bebd3d2a814",
     "src/effects/impact.js": "792bb4b438eadf8f6d7019b7f8a4b3fe8c89fca10f68c97e6842aef921a0b402",
     "src/effects/particles.js": "41b1d0897ddbf630209ddf04b10ba35a9b6f4fee57071fcedce9517ba59cbf7f",
@@ -111,10 +111,10 @@
     "src/effects/presentation/impact-glint.png": "5dcf61c61f4fbaab448e52553110b9d309afd6fc1eeba576a5d259d5ebe96757",
     "src/effects/presentation/weak-point-flare.png": "dc3bc923c42fbe8c0f44034d46d74e3bfef82193dc9dbf8e110b20d8ac2972ea",
     "src/entities/enemy.js": "62cebc3f1f6524c8a23aa813abf52e26d3ea16688f2ad0852e79d6bc32b8491c",
-    "src/entities/entity.js": "594bf386464a82226289642c50fd2e5375981075a93ffa48cd74c7da76aef4f8",
+    "src/entities/entity.js": "69f1ea1922a7d1a29861cfcb113d0de509d2f05cd6f9c54a8349dbf808a47592",
     "src/entities/minion.js": "f75315ebcc5ee4ea6534bed84aab33735aabbe93b1b2328b5ffed07e930b2b60",
     "src/entities/player.js": "aa60a38a5ca0a20a37f9c0a7f17c279d5960a4db14a92d58558ed9ddb3bf6606",
-    "src/game.js": "cae92a9e2dbc865e57f71a4d3a816bd701ef6cd493da9901cb5f67b9ff403506",
+    "src/game.js": "ed8ffc907a90088a2713ea12df9c74938ecfffb0cd6d4173e5420eb7754ecf4b",
     "src/services/achievements.js": "533b6784bbdee623b1b6d173397fa6e80889856ff88b9e5b6229a102b8105ae8",
     "src/services/analytics.js": "9a274950ddf4a9685886c60a7c9c5bfa87ed2eeee3c568af6da20a8b40be744e",
     "src/services/ascension.js": "cacc682c4754fdf80390f18dd9c0ef95fde38962f0948c91e091eb68c9678524",
@@ -122,7 +122,7 @@
     "src/services/boss-minion-roster.js": "b6a69adbe3b80ecab212ceab71a39e9ff0db70e7b63b8a126aa0cd933b604391",
     "src/services/breakout.js": "68e7cfa35b43f97f1e8146c533759f9fdb90f060f9f1d307c03b618fd0e13030",
     "src/services/canvas-cache.js": "d082046f14b883f32e2519a70ad666866be178aaeed0546713a2873d14be630b",
-    "src/services/class-briefing.js": "31dded96c1564778aa5624c7c9d30d8e4a47228aa4bf7029a0912535ad0f56bc",
+    "src/services/class-briefing.js": "c5273248856fc9d702ee81761696ffd615888711cf737c0c40ff8f08777ca7c3",
     "src/services/class-vfx.js": "1a7072c25f9722525663cecad3eab8ce324d9f965fda926de35c82e299b7e8ef",
     "src/services/combat-log.js": "6127b261e732be6d132c27bae503672cd7daf698ed4f46bda24cca1821b0840a",
     "src/services/combat-metrics.js": "f2d7faf9a3ddc146a0ce353b01903bfa15c61ded15cae1f34f3202f6e87815b8",
@@ -169,7 +169,7 @@
     "src/styles/tokens.css": "f9061e071d55504cb69de660621cccb782dafab1c6f48696a560cba2a34fac65",
     "src/styles/vfx.css": "6cefdd801e4e320e411a7be78dd6a6fc60921a13a2b8b5a5a74b86ad7ce42875",
     "src/ui/canvas-icons.js": "79d0f6d74213f0381e5d10cba28d7288f9147d6533a0c337b6fdba238868ee9d",
-    "src/ui/class-ability.js": "54578415ecd5fdb20f6cf49ea4587145579a13f95c8149dcf879427bf370dc09",
+    "src/ui/class-ability.js": "b4c3336fec4a46bbbb76c230709db8fd2d7ae6d0e3568212785f1a65f5538755",
     "src/ui/class-emblems.js": "536538e2003991859cd2ff910df57fc8f26a8713bdafae077a100594f84203d8",
     "src/ui/die-actions.js": "fa6147f8f8e4d295ecdabfc354bf8a398b47945327d43edb00da4158bdea5cb4",
     "src/ui/event-art.js": "13db16e64460782378922ac6ef4b0a16150116c77aed489f3a7d2fbf06af1842",
@@ -180,7 +180,7 @@
     "src/ui/progression.js": "5ca065f25989f2510a9ee5e170b6fabb64fdc9f7d314be58d43cce930271593f",
     "src/ui/special-routes.js": "93bd4392e7c4fdd8ae442f9d39f6ff638052484ee6df1b0281d08606320ea07d",
     "src/ui/tooltip.js": "fa2d5754bed54a454ba741dab254466f3d09a13237af8b1a8919de28e5575fc7",
-    "src/version.js": "974a7c733cd9869c869ccfc341e069a31070ddb81adc8e06531de28e06a19d0c",
+    "src/version.js": "f5e3e9b296f3051af5ee7b4e49795c85798947f2f0b5e7edb9bfbc13a44815c7",
     "style.css": "7975ad0945ee9de7254d23f24d48f948329d19badf860c8b6c66bb91106ea757"
   }
 }

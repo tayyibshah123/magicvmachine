@@ -23,11 +23,11 @@ export const MATCHUP_HINTS = {
         5: 'Choose your glyph before the enemy acts.',
     },
     bloodstalker: {
-        1: 'Each hit feeds your blood pool. Tribute when the volley ends.',
-        2: 'Feed on the spawns. Save tribute for the Crush turn.',
-        3: 'The Compiler buffs hard. Don\'t gamble blood pre-strike.',
-        4: 'Four hits per turn each take +1. Shield first, bleed later.',
-        5: 'Overwrite ignores armour. Stay above lifesteal break-even.',
+        1: 'Keep a Thrall alive. Eye Lock doubles boss damage when you fight alone.',
+        2: 'Kill the Voidlings to build Lifesteal before facing Void Crush.',
+        3: 'Destroy the Mechs first. Recompile turns Bleed into extra attack damage.',
+        4: 'Each unblocked hit costs 1 extra HP. Raise Thralls before the swarm attacks.',
+        5: 'Save Tribute for an exposed core. Healing hurts you during Reality Shift.',
     },
     annihilator: {
         1: 'Play a damaging die to earn a reroll token each turn.',

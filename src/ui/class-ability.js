@@ -91,7 +91,7 @@ const _peekTactPrimed  = { id: 'tact_primed',  val: 0, duration: 0, _permanent: 
 const _peekAegisPrimed = { id: 'aegis_primed', val: 0, duration: 0, _permanent: true, _hideCount: true };
 
 function $w() {
-    if (!widgetEl) widgetEl = document.getElementById('class-ability-widget');
+    if (!widgetEl?.isConnected) widgetEl = document.getElementById('class-ability-widget');
     return widgetEl;
 }
 
@@ -581,6 +581,13 @@ export const ClassAbility = {
                 state.ready = false;
 
                 let bossKilled = false;
+                // Offensive Tributes use the same "next attack" bonus as
+                // Attack dice. Consume it once, before resolving retaliation.
+                const strike = (base) => {
+                    const dmg = Game.calculateCardDamage(base, 'ATTACK', Game.enemy);
+                    p.nextAttackMult = 1;
+                    Game.enemy.takeDamage(dmg, p);
+                };
                 if (action === 'tribute-minor') {
                     Game.rerolls = (Game.rerolls || 0) + 1;
                     const badge = document.getElementById('reroll-badge');
@@ -590,14 +597,12 @@ export const ClassAbility = {
                 } else if (action === 'tribute-major') {
                     // Direct strike + bleed.
                     if (Game.enemy && Game.enemy.currentHp > 0) {
-                        const dmg = Game.calculateCardDamage(CFG.bloodstalker.majorAttack, 'ATTACK', Game.enemy);
-                        Game.enemy.takeDamage(dmg, p);
+                        strike(CFG.bloodstalker.majorAttack);
                         if (Game.triggerVFX) Game.triggerVFX('slash', p, Game.enemy);
                         ParticleSys.createBloodstalkerBurst(Game.enemy.x, Game.enemy.y - 20);
                         ParticleSys.createShockwave(Game.enemy.x, Game.enemy.y, '#ff2244', 28);
                         if (Game.enemy.currentHp > 0) {
-                            Game.enemy.addEffect('bleed', CFG.bloodstalker.bleedTurns, CFG.bloodstalker.majorBleed, '🩸',
-                                `Takes ${CFG.bloodstalker.majorBleed} DMG at end of turn.`, 'BLEED');
+                            Game.enemy.addPlayerBleed(CFG.bloodstalker.bleedTurns, CFG.bloodstalker.majorBleed);
                         }
                         bossKilled = _resolveKill(Game.enemy);
                     }
@@ -607,8 +612,7 @@ export const ClassAbility = {
                 } else if (action === 'tribute-grand') {
                     // Big strike + heavy bleed + mana + rerolls.
                     if (Game.enemy && Game.enemy.currentHp > 0) {
-                        const dmg = Game.calculateCardDamage(CFG.bloodstalker.grandAttack, 'ATTACK', Game.enemy);
-                        Game.enemy.takeDamage(dmg, p);
+                        strike(CFG.bloodstalker.grandAttack);
                         if (Game.triggerVFX) {
                             Game.triggerVFX('slash_heavy', p, Game.enemy);
                             Game.triggerVFX('lightning', p, Game.enemy);
@@ -621,8 +625,7 @@ export const ClassAbility = {
                         ParticleSys.createShockwave(Game.enemy.x, Game.enemy.y, '#ff0044', 48);
                         if (Game.triggerScreenFlash) Game.triggerScreenFlash('rgba(255, 0, 68, 0.35)', 320);
                         if (Game.enemy.currentHp > 0) {
-                            Game.enemy.addEffect('bleed', CFG.bloodstalker.bleedTurns, CFG.bloodstalker.grandBleed, '🩸',
-                                `Takes ${CFG.bloodstalker.grandBleed} DMG at end of turn.`, 'BLEED');
+                            Game.enemy.addPlayerBleed(CFG.bloodstalker.bleedTurns, CFG.bloodstalker.grandBleed);
                         }
                         bossKilled = _resolveKill(Game.enemy);
                     }
@@ -1250,6 +1253,10 @@ export const ClassAbility = {
         if (readyLabel) readyLabel.textContent = state.usedThisTurn ? 'USED' : 'READY';
     },
 
+    refreshTributes() {
+        if (classId === 'bloodstalker' && state) this._renderBloodstalker();
+    },
+
     _renderBloodstalker() {
         const el = $w(); if (!el) return;
         const p = Game && Game.player;
@@ -1271,15 +1278,9 @@ export const ClassAbility = {
 
         const tributes = (_nodeCache && _nodeCache.tributes) || el.querySelectorAll('.ca-tribute');
         tributes.forEach(btn => {
-            let costPct = 0;
-            if (btn.classList.contains('ca-tribute-minor')) costPct = CFG.bloodstalker.minorPct;
-            else if (btn.classList.contains('ca-tribute-major')) costPct = CFG.bloodstalker.majorPct;
-            else if (btn.classList.contains('ca-tribute-grand')) costPct = CFG.bloodstalker.grandPct;
-            const cost = p ? Math.max(1, Math.floor(p.maxHp * costPct)) : 0;
+            const cost = this._tributeCost(btn.dataset.action);
             const affordable = p ? p.currentHp > cost : false;
             btn.disabled = !state.ready || !affordable;
-            // Resolved-HP cost label so players don't have to math their
-            // own max HP against a percentage. Format: "5% (4 HP)".
             const costLabel = btn.querySelector('.ca-tribute-cost');
             if (costLabel) costLabel.textContent = affordable ? (p.currentHp - cost) + ' HP left' : 'Too low';
             btn.title = this._tributeDescription(btn.dataset.action);

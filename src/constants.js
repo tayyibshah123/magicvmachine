@@ -314,7 +314,7 @@ const PLAYER_CLASSES = [
     },
     {
         id: 'bloodstalker', name: 'Blood Stalker', icon: ICONS.classBloodstalker, color: '#ff0000',
-        desc: 'Lifesteal 2 HP on every hit.\nTakes +1 damage from every source.\nBlood Pool fills on damage taken. Spend HP for tribute payouts.\nMinion: Blood Thrall. Heals you for any damage it takes (x2 if upgraded).',
+        desc: 'Steal 2 HP when Attack or a signature hits enemy HP. Kills boost Lifesteal.\nTake +1 damage per unblocked hit.\nDamage fills your Blood Pool. Spend HP on Tributes.\nBlood Thralls heal you for HP lost (x2 if upgraded).',
         traits: { lifesteal: true, vulnerable: true, minionName: "Blood Thrall", minionTrait: "Alive: heals the player for damage it takes (x2 at level 2).", bloodTierPerKill: 1, bloodTierLifestealBonus: 1 },
         classDice: { attack: 'BLD_ATTACK', defend: 'BLD_DEFEND', mana: 'BLD_MANA', minion: 'BLD_MINION' }
     },
@@ -490,7 +490,7 @@ const UPGRADES_POOL = [
     { id: 'iron_lung',       name: "Iron Lung",       desc: "The first Defend die each turn grants +5 extra Shield.",                             icon: ICONS.defend, rarity: 'rare' },
     { id: 'dusk_protocol',   name: "Dusk Protocol",   desc: "After turn 5, deal +10% damage per turn beyond.",                                    icon: ICONS.annDuskProtocol, classLocked: 'annihilator', rarity: 'rare' },
     { id: 'dawn_protocol',   name: "Dawn Protocol",   desc: "First attack of each combat deals +100% damage.",                                    icon: ICONS.annDawnProtocol, classLocked: 'annihilator', rarity: 'epic' },
-    { id: 'reflection_glass',name: "Reflection Glass",desc: "When Hologram dodges an attack, deal 8 DMG to the attacker.",                                     icon: ICONS.relicHologram, rarity: 'common' },
+    { id: 'reflection_glass',name: "Reflection Glass",desc: "Requires Hologram. Each dodge deals 8 DMG to the attacker.",                                       icon: ICONS.relicHologram, rarity: 'common' },
     { id: 'venom_edge',      name: "Venom Edge",      desc: "Attack dice apply Poison for 2 damage per turn for 3 turns.",                          icon: ICONS.attack, rarity: 'epic' },
     { id: 'kinetic_battery', name: "Kinetic Battery", desc: "Every 5 shields gained grants +1 Reroll.",                                           icon: ICONS.metaReroll, rarity: 'legendary' },
     { id: 'salvage_arm',     name: "Salvage Arm",     desc: "Elite kills drop +15 Fragments.",                                                    icon: ICONS.relicLoot, rarity: 'common' },

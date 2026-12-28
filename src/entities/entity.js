@@ -869,7 +869,9 @@ class Entity {
             && Game.player.traits && Game.player.traits.minionName === 'Blood Thrall') {
             const lost = _hpBeforeHit - this.currentHp;
             if (lost > 0) {
-                const mult = (this.level && this.level >= 2) ? 2 : 1;
+                // A Bait Drone can be upgraded, but its sector-scaled HP
+                // should only pay the ordinary siphon, even at level 2.
+                const mult = !this.isDecoy && this.level >= 2 ? 2 : 1;
                 const healAmt = lost * mult;
                 Game.player.heal(healAmt);
                 ParticleSys.createFloatingText(Game.player.x, Game.player.y - 100, `SIPHON +${healAmt}`, '#ff5577');
@@ -877,7 +879,8 @@ class Entity {
         }
 
         // Med Dispenser: heal player when an enemy (or enemy minion) is killed by player damage.
-        const diedByPlayer = this.currentHp <= 0 && source && (source instanceof Player || (source instanceof Minion && source.isPlayerSide));
+        const diedByPlayer = this.currentHp <= 0 && (source instanceof Player
+            || (source instanceof Minion && source.isPlayerSide) || attribution?.playerBleed);
         const killedTargetIsHostile = (this instanceof Enemy) || (this instanceof Minion && !this.isPlayerSide);
         if (this.currentHp <= 0 && this instanceof Minion && !this.isPlayerSide && Game.player?.hasRelic('salvage_protocol')) {
             Game._salvageKills = (Game._salvageKills || 0) + 1;
@@ -1064,11 +1067,13 @@ class Entity {
         return Math.max(0, dmg);
     }
 
+    // Return the genuine excess after healing reductions and the HP cap.
+    // Sanguine Pact uses it for Blood Pool charge.
     heal(amount, { emergencyKit = false } = {}) {
         // Reflection and death bursts resolve before lifesteal or on-kill
         // healing. Only a consumed kit can intercept lethal damage here.
         // Second Life and Phoenix Protocol resolve separately in gameOver.
-        if (Player && this instanceof Player && this.currentHp <= 0 && !emergencyKit) return;
+        if (Player && this instanceof Player && this.currentHp <= 0 && !emergencyKit) return 0;
         // --- REALITY SHIFT — incoming heal redirect ---
         // v1.9.0. When the player carries `reality_shift`, every heal
         // they would receive becomes self-damage AND splashes onto
@@ -1102,7 +1107,7 @@ class Entity {
             ParticleSys.createFloatingText(this.x, this.y - 100, `INVERTED -${dmg}`, '#bc13fe');
             ParticleSys.createSparks(this.x, this.y, '#bc13fe', 12);
             if (Game && Game.shake) Game.shake(6);
-            return;
+            return 0;
         }
 
         let actualHeal = amount;
@@ -1119,11 +1124,7 @@ class Entity {
         // the player. Computed BEFORE the cap so we know how much heal the
         // player actually consumed vs threw away. Applied after the cap so
         // the heal numbers + flash still read normally first.
-        let overheal = 0;
-        if (Player && this instanceof Player && actualHeal > 0
-            && Game && Game._ascEffects && Game._ascEffects.overhealBecomesDot) {
-            overheal = Math.max(0, (this.currentHp + actualHeal) - this.maxHp);
-        }
+        const overheal = Math.max(0, actualHeal - Math.max(0, this.maxHp - this.currentHp));
 
         const healthBeforeHeal = this.currentHp;
         this.currentHp = Math.min(this.maxHp, this.currentHp + actualHeal);
@@ -1147,7 +1148,12 @@ class Entity {
             AudioMgr.playSound('mana');
         }
         if (Player && this instanceof Player && actualHeal > 0) {
-            if (this.currentHp > healthBeforeHeal) atImpact(() => Hints.trigger('first_heal'));
+            if (this.currentHp > healthBeforeHeal) atImpact(() => {
+                // Lifesteal and Thrall healing can make a Tribute affordable
+                // without changing the Blood Pool or spending another die.
+                if (this === Game.player && this.classId === 'bloodstalker') ClassAbility.refreshTributes();
+                Hints.trigger('first_heal');
+            });
             // Per-turn heal accumulator for the end-of-turn summary so
             // healing-build runs see their recovery beat called out
             // alongside damage. Was tracked-but-never-written — dead
@@ -1167,7 +1173,7 @@ class Entity {
             }
         }
 
-        if (overheal > 0) {
+        if (overheal > 0 && Player && this instanceof Player && Game?._ascEffects?.overhealBecomesDot) {
             // Cap the per-heal bleed so a chain of small overheals still
             // matters but a single huge overheal doesn't one-shot the player.
             const tick = Math.max(1, Math.min(8, Math.ceil(overheal / 4)));
@@ -1175,6 +1181,7 @@ class Entity {
                 `Overheal sickness. ${tick} DMG at end of turn.`, 'OVERHEAL ROT');
             ParticleSys.createFloatingText(this.x, this.y - 120, `OVERHEAL → ROT ${tick}`, '#ff3333');
         }
+        return overheal;
     }
 
     addShield(amount, { force = false, silent = false } = {}) {
@@ -1241,6 +1248,11 @@ class Entity {
         }
     }
 
+    addPlayerBleed(duration, val) {
+        const bleed = this.addEffect('bleed', duration, val, '🩸', `Takes ${val} DMG at end of turn.`, 'BLEED');
+        if (bleed) bleed.playerOwned = true;
+    }
+
     addEffect(id, duration, val, icon, desc, displayName = null) {
         // Status-immune entities (currently THE ARCHIVIST — Sector X) reject
         // every debuff outright. addEffect is only used for negative
@@ -1258,6 +1270,7 @@ class Entity {
             return;
         }
         const existing = this.effects.find(e => e.id === id);
+        let applied = existing;
         const name = displayName || id.toUpperCase();
 
         // Per-effect signature colour. Mirrors the aura ring palette in
@@ -1308,6 +1321,7 @@ class Entity {
             // statically alongside existing pips.
             eff._pulseUntil = ((typeof performance !== 'undefined') ? performance.now() : Date.now()) + 320;
             this.effects.push(eff);
+            applied = eff;
             // Fresh application — louder than a refresh. Shockwave +
             // sparks + floater all in the effect's signature colour so
             // every debuff landing reads as a deliberate moment, not a
@@ -1346,12 +1360,14 @@ class Entity {
                 this.updateIntentValues();
             }
         }
+        return applied;
     }
 
-    updateEffects() {
+    updateEffects(onlyId = null) {
         const pendingActions = [];
         for (let i = this.effects.length - 1; i >= 0; i--) {
             const e = this.effects[i];
+            if (onlyId && e.id !== onlyId) continue;
             // These statuses belong to completed action phases. Expiring at
             // turn entry would remove a one-turn effect before it can act.
             if (!(Enemy && this instanceof Enemy && e.id === 'stun')
@@ -1373,14 +1389,15 @@ class Entity {
                 }
                 const color = e.id === 'poison' ? '#88ff00' : '#ff3333';
                 ParticleSys.createFloatingText(this.x, this.y - 80, `${e.id === 'poison' ? 'POISON' : 'BLEED'} ${tickDmg}`, color);
-                const isDead = this.takeDamage(tickDmg, null, true);
+                // Credit the kill without replaying contact effects such as
+                // reflection. Self-inflicted Overheal Rot has no player credit.
+                const credit = e.id === 'bleed' && e.playerOwned ? { playerBleed: true } : null;
+                const isDead = this.takeDamage(tickDmg, null, true, false, credit);
                 if (isDead) {
-                    if (this === Game.enemy) Game.winCombat();
-                    else if (Game.enemy && Game.enemy.minions && Game.enemy.minions.includes(this)) {
-                        Game.enemy.minions = Game.enemy.minions.filter(m => m !== this);
-                    } else if (Game.player && Game.player.minions && Game.player.minions.includes(this)) {
-                        Game.player.minions = Game.player.minions.filter(m => m !== this);
-                    }
+                    // startTurn settles hero/boss deaths after pending actions.
+                    // takeDamage has already dispatched hostile roster hooks.
+                    if (Game.player?.minions?.includes(this)) _resolveEnemyKill(this);
+                    break;
                 }
             }
 
@@ -1418,7 +1435,7 @@ class Entity {
                 }).catch(error => Game._recoverFromCombatError('voodoo', error, false)));
             }
         }
-        this.effects = this.effects.filter(e => e.duration > 0);
+        this.effects = this.effects.filter(e => (onlyId && e.id !== onlyId) || e.duration > 0);
         // Reality Shift visual: when the player no longer carries
         // the reality_shift effect (just expired in the filter
         // above, or never had it), strip the body class so the
