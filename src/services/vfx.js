@@ -13,8 +13,7 @@
  * level layer would compete for paint budget.
  *
  * Lifecycle
- *   - Game.init() calls `Vfx.init()` once. Currently a no-op (kept
- *     for parity with other services).
+ *   - Game.init() calls `Vfx.init()` once to prepare the rune glyphs.
  *   - Game.changeState's activate() helper calls
  *     `Vfx.setPresetForScreen(screenId)` which lazily injects the
  *     host into the screen on first activation and retints it on
@@ -25,6 +24,8 @@
  * are O(1) (data-preset attribute change). DOM never gets garbage-
  * collected mid-session.
  */
+const runeSymbols = ['⌬', '⌖', '⏣', '◇', '◈', '⬢', '✦', '✧'];
+
 const Vfx = {
     _initialized: false,
     _hosts: new Map(), // screenId → host element
@@ -56,6 +57,16 @@ const Vfx = {
     init() {
         if (this._initialized) return;
         this._initialized = true;
+        // A saved fight skips the menu. Resolve fallback glyphs during an
+        // idle moment on the splash instead of on the first victory frame.
+        if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(() => {
+                const ctx = document.createElement('canvas').getContext('2d');
+                if (!ctx?.measureText) return;
+                ctx.font = '900 64px Orbitron, sans-serif';
+                ctx.measureText(runeSymbols.join(''));
+            });
+        }
     },
 
     /**
@@ -232,10 +243,9 @@ const Vfx = {
     _makeRunes(n) {
         const wrap = document.createElement('div');
         wrap.className = 'vfx-runes';
-        const symbols = ['⌬', '⌖', '⏣', '◇', '◈', '⬢', '✦', '✧'];
         for (let i = 0; i < n; i++) {
             const sp = document.createElement('span');
-            sp.textContent = symbols[i % symbols.length];
+            sp.textContent = runeSymbols[i % runeSymbols.length];
             const gx     = (15 + Math.random() * 70).toFixed(1) + '%';
             const gy     = (15 + Math.random() * 70).toFixed(1) + '%';
             const gr     = (Math.random() * 60 - 30).toFixed(0) + 'deg';

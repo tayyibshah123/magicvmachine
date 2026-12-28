@@ -201,6 +201,8 @@ const ParticleSys = {
                 if (this._textTime - item.time >= this._FT_WINDOW) this._recentFloatingTexts.splice(i, 1);
             }
         }
+        // Delayed labels above can wake an otherwise empty pool.
+        if (!this.activeCount) return;
         for (let i = 0; i < this.pool.length; i++) {
             const p = this.pool[i];
             if (!p.active) continue;
@@ -253,6 +255,10 @@ const ParticleSys = {
     },
 
     draw(ctx) {
+        if (!this.activeCount) {
+            this._boxCount = 0;
+            return;
+        }
         if (!_softSprite) _softSprite = _buildSoftSprite();
 
         ctx.save();

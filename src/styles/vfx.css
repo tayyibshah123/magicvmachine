@@ -78,6 +78,15 @@
     --vfx-bg-tint:       rgba(40, 0, 80, 0.12);
 }
 .vfx-host.vfx-host--enter { opacity: 1; }
+/* These screens position the host as a flex item. Keep its place in
+   the entrance sequence, but skip animations inside a zero-area clip. */
+:where(#screen-start, #screen-map, #screen-meta, #screen-intel, #screen-shop,
+       #screen-rest, #screen-event, #screen-ending, #screen-gameover) > .vfx-host {
+    container: ambient / size;
+}
+@container ambient (height: 0px) or (width: 0px) {
+    .vfx-host > * { display: none; }
+}
 
 /* Per-preset accent overrides */
 .vfx-host[data-preset="purple"] {
@@ -125,8 +134,8 @@
 /* ──────────────────────────────────────────────────────────
  * 2. AURORA — slow drifting radial wash
  *
- * Two stacked radial gradients counter-rotated. Sets the
- * ambient mood without dominating the screen content.
+ * Each gradient fills the box, so percentage positions always
+ * resolve to zero offset. Only the transform moves the wash.
  * ────────────────────────────────────────────────────────── */
 .vfx-aurora {
     position: absolute;
@@ -142,25 +151,23 @@
             var(--vfx-bg-tint) 0%,
             transparent 70%);
     background-size: 100% 100%, 100% 100%, 100% 100%;
-    background-position: 0% 0%, 100% 100%, 50% 50%;
     mix-blend-mode: screen;
     opacity: 0.9;
-    will-change: transform, background-position;
+    will-change: transform;
     animation: vfx-aurora-drift 24s ease-in-out infinite alternate;
 }
 @keyframes vfx-aurora-drift {
-    0%   { background-position: 0% 0%, 100% 100%, 50% 50%; transform: scale(1) rotate(0deg); }
-    50%  { background-position: 30% 20%, 70% 80%, 60% 40%; transform: scale(1.04) rotate(0.5deg); }
-    100% { background-position: 60% 40%, 40% 60%, 50% 60%; transform: scale(1.02) rotate(-0.4deg); }
+    0%   { transform: scale(1) rotate(0deg); }
+    50%  { transform: scale(1.04) rotate(0.5deg); }
+    100% { transform: scale(1.02) rotate(-0.4deg); }
 }
 
 
 /* ──────────────────────────────────────────────────────────
  * 3. PERSPECTIVE GRID FLOOR
  *
- * A faint grid that recedes toward the horizon. Drives the
- * "cyber arena" feel without dominating. Animates in via
- * background-position so the grid scrolls slowly toward camera.
+ * Keep the perspective and mask fixed. Move only the horizontal
+ * stripes underneath the stationary wash and vertical lines.
  * ────────────────────────────────────────────────────────── */
 .vfx-grid {
     position: absolute;
@@ -168,6 +175,34 @@
     right: -10%;
     bottom: -20%;
     height: 70%;
+    overflow: hidden;
+    transform: perspective(420px) rotateX(64deg);
+    transform-origin: 50% 100%;
+    opacity: 0.32;
+    mask-image: linear-gradient(180deg, transparent 0%, black 30%, black 70%, transparent 100%);
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, black 30%, black 70%, transparent 100%);
+}
+.vfx-grid::before,
+.vfx-grid::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+.vfx-grid::before {
+    /* The extra row covers the full travel. Preserve the original tile
+       height and origin even when the grid height is not a multiple of 48. */
+    top: -48px;
+    background: repeating-linear-gradient(
+        0deg,
+        var(--vfx-accent-soft) 0px,
+        var(--vfx-accent-soft) 1px,
+        transparent 1px, transparent 48px);
+    background-size: 100% calc(100% - 48px);
+    background-position: 0 48px;
+    will-change: transform;
+    animation: vfx-grid-scroll 6s linear infinite;
+}
+.vfx-grid::after {
     background:
         linear-gradient(180deg,
             transparent 0%,
@@ -177,23 +212,11 @@
             90deg,
             var(--vfx-accent-soft) 0px,
             var(--vfx-accent-soft) 1px,
-            transparent 1px, transparent 64px),
-        repeating-linear-gradient(
-            0deg,
-            var(--vfx-accent-soft) 0px,
-            var(--vfx-accent-soft) 1px,
-            transparent 1px, transparent 48px);
-    transform: perspective(420px) rotateX(64deg);
-    transform-origin: 50% 100%;
-    opacity: 0.32;
-    mask-image: linear-gradient(180deg, transparent 0%, black 30%, black 70%, transparent 100%);
-    -webkit-mask-image: linear-gradient(180deg, transparent 0%, black 30%, black 70%, transparent 100%);
-    will-change: background-position;
-    animation: vfx-grid-scroll 6s linear infinite;
+            transparent 1px, transparent 64px);
 }
 @keyframes vfx-grid-scroll {
-    0%   { background-position: 0 0, 0 0, 0 0; }
-    100% { background-position: 0 0, 0 0, 0 48px; }
+    0%   { transform: translateY(0); }
+    100% { transform: translateY(48px); }
 }
 
 

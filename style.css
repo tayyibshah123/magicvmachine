@@ -5413,10 +5413,10 @@ body[data-hand="left"] .control-bar #btn-end-turn {
     overflow: visible;
     margin-top: 4px;
 }
-.map-container::before {
+.map-motes {
     /* Faint scanline wash that fades out at the edges — ambient only, no hard border */
-    content: '';
     position: absolute; inset: 0;
+    overflow: hidden;
     background: repeating-linear-gradient(
         180deg,
         transparent 0px,
@@ -5443,16 +5443,9 @@ body[data-hand="left"] .control-bar #btn-end-turn {
     from { stroke-dashoffset: 0; }
     to   { stroke-dashoffset: -20; }
 }
-/* Completed routes get a soft "settled" reverse drift so they read
-   as established connections, not dead lines. Slower + lower contrast
-   than the active flow. */
+/* Completed paths are solid. Animating their dash offset only invalidates the SVG. */
 .map-svg-root .map-path-completed {
-    animation: map-path-settle 6s linear infinite;
     opacity: 0.75;
-}
-@keyframes map-path-settle {
-    from { stroke-dashoffset: 0; }
-    to   { stroke-dashoffset: 6; }
 }
 /* Reduced motion / low-tier perf — hold the dashes static. */
 body.reduced-motion .map-svg-root .map-path-active,
@@ -5642,7 +5635,6 @@ body.perf-low      .map-svg-root .map-path-glitched { animation: none; }
 .map-node-abs.available {
     border-color: var(--neon-blue);
     box-shadow: 0 0 16px var(--neon-blue), inset 0 0 10px rgba(0, 243, 255, 0.35);
-    animation: pulse-node 2s infinite;
 }
 .map-node-abs.completed {
     border-color: var(--neon-green);
@@ -5660,7 +5652,8 @@ body.perf-low      .map-svg-root .map-path-glitched { animation: none; }
     transform: translate(-50%, calc(-50% + 18px)) scale(0.6) !important;
 }
 
-/* Current-node indicator */
+/* The bracket skin overrides node box shadows with !important. Only
+   animate the visible inner glow, rings and special effects. */
 .map-node-abs.current {
     border-color: var(--neon-gold) !important;
     color: var(--neon-gold) !important;
@@ -5668,11 +5661,6 @@ body.perf-low      .map-svg-root .map-path-glitched { animation: none; }
     box-shadow: 0 0 18px var(--neon-gold), inset 0 0 12px rgba(255, 215, 0, 0.5);
     transform: translate(-50%, -50%) scale(1.25);
     z-index: 11;
-    animation: map-current-pulse 1.6s ease-in-out infinite;
-}
-@keyframes map-current-pulse {
-    0%, 100% { box-shadow: 0 0 18px var(--neon-gold), inset 0 0 10px rgba(255, 215, 0, 0.4); }
-    50%      { box-shadow: 0 0 32px var(--neon-gold), inset 0 0 14px rgba(255, 215, 0, 0.7); }
 }
 .map-here-arrow {
     position: absolute;
@@ -5763,13 +5751,6 @@ body.perf-low      .map-here-arrow::before { animation: none; }
 .map-node-abs.map-special-hot {
     box-shadow: 0 0 22px rgba(255, 93, 46, 0.7),
                 inset 0 0 14px rgba(255, 93, 46, 0.4);
-    animation: map-hot-pulse 1.6s ease-in-out infinite;
-}
-@keyframes map-hot-pulse {
-    0%, 100% { box-shadow: 0 0 22px rgba(255, 93, 46, 0.6),
-                           inset 0 0 14px rgba(255, 93, 46, 0.3); }
-    50%      { box-shadow: 0 0 38px rgba(255, 93, 46, 1.0),
-                           inset 0 0 22px rgba(255, 93, 46, 0.55); }
 }
 .map-node-abs.map-special-hot::before {
     content: 'HOT −5';
@@ -5863,11 +5844,6 @@ body.perf-low      .map-node-abs.map-special-infested { animation: none; }
 }
 .map-legend-top .map-legend-icon svg { display: block; width: 100%; height: 100%; }
 
-@keyframes pulse-node {
-    0%   { box-shadow: 0 0 10px var(--neon-blue), inset 0 0 8px rgba(0, 243, 255, 0.3); }
-    50%  { box-shadow: 0 0 25px var(--neon-blue), inset 0 0 12px rgba(0, 243, 255, 0.5); }
-    100% { box-shadow: 0 0 10px var(--neon-blue), inset 0 0 8px rgba(0, 243, 255, 0.3); }
-}
 
 /* Map layout — applied universally. The game-container is fixed at 540px
    wide so PC and mobile both see the same density. */
@@ -9791,6 +9767,9 @@ body.breakout-active #tutorial-spotlight { transition: none; }
 
 /* Story Screen — procedural background only, no image asset */
 #screen-story {
+    /* The final gradient fills every pixel of this screen. */
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     background:
         radial-gradient(ellipse at top, rgba(0, 243, 255, 0.05) 0%, transparent 45%),
         radial-gradient(ellipse at bottom, rgba(188, 19, 254, 0.06) 0%, transparent 50%),
@@ -13020,6 +12999,16 @@ canvas + .game-icon { filter: none; }
     animation: btn-sheen 5s ease-in-out infinite;
 }
 @keyframes btn-sheen {
+    /* Travel 170% of the button on a stripe that is 45% as wide. */
+    0%   { transform: translateX(0) skewX(-20deg); opacity: 0; }
+    20%  { opacity: 1; }
+    60%  { transform: translateX(377.777778%) skewX(-20deg); opacity: 0.4; }
+    100% { transform: translateX(377.777778%) skewX(-20deg); opacity: 0; }
+}
+/* The two end-turn prompts reuse the sheen element with their own width
+   and transform. Preserve their original positioning animation. */
+#btn-end-turn:is(.no-moves-pulse,.detonation-risk)::after { animation-name: prompt-sheen; }
+@keyframes prompt-sheen {
     0%   { left: -60%; opacity: 0; }
     20%  { opacity: 1; }
     60%  { left: 110%; opacity: 0.4; }
@@ -13058,6 +13047,9 @@ canvas + .game-icon { filter: none; }
 /* Screen-wide atmospheric wash (fallback if no sector backdrop injected) */
 #screen-map {
     background: linear-gradient(180deg, #06011a 0%, #030010 100%);
+    /* The map's bottom gradient is opaque, including in Challenge. */
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     /* Don't override the base .screen { position: absolute; inset: 0 } —
        otherwise the map only covers its content height and the combat
        canvas bleeds through at the bottom. */
@@ -13569,58 +13561,60 @@ body.reduced-motion #screen-map[data-sector="5"]::after { animation: none; }
     50%      { opacity: 1; filter: drop-shadow(0 0 12px rgba(0, 243, 255, 0.9)); }
 }
 
-/* Traveling scan bar inside the map */
-.map-container .map-scan-bar,
-.map-container::before {
-    /* Existing ::before gives the static scanlines; layer a moving beam via a child */
-}
-/* Overload with an additional pseudo via .map-container > svg::before? No — instead
-   add a dedicated animated element through a background on .map-svg-layer. */
-.map-svg-layer {
-    background:
-        linear-gradient(to bottom,
-            transparent 0%,
-            transparent 45%,
-            rgba(0, 243, 255, 0.1) 50%,
-            transparent 55%,
-            transparent 100%);
-    background-size: 100% 250%;
-    background-repeat: no-repeat;
-    animation: map-scan-travel 9s linear infinite;
+/* Only 10% of the original 250%-tall gradient contains colour.
+   Move that strip over precisely the same 450% of the map height. */
+.map-beam {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
     pointer-events: none;
+    z-index: 1;
+}
+.map-beam::before {
+    content: '';
+    position: absolute;
+    width: 100%;
+    height: 25%;
+    top: 0;
+    left: 0;
+    background: linear-gradient(transparent, rgba(0, 243, 255, 0.1), transparent);
+    animation: map-scan-travel 9s linear infinite;
 }
 @keyframes map-scan-travel {
-    0%   { background-position: 0 -100%; }
-    100% { background-position: 0 200%; }
+    from { transform: translateY(1050%); }
+    to   { transform: translateY(-750%); }
 }
 
-/* Ambient floating motes inside the map container */
-.map-container::before {
-    /* Keep existing scanlines AND add dot particles via multiple radial gradients */
-    background:
-        radial-gradient(circle at 10% 20%, rgba(0, 243, 255, 0.7) 0, rgba(0, 243, 255, 0.7) 1px, transparent 2px) 0 0 / 160px 160px,
-        radial-gradient(circle at 70% 40%, rgba(255, 0, 85, 0.6) 0, rgba(255, 0, 85, 0.6) 1px, transparent 2px) 0 0 / 220px 220px,
-        radial-gradient(circle at 30% 80%, rgba(255, 215, 0, 0.5) 0, rgba(255, 215, 0, 0.5) 1px, transparent 2px) 0 0 / 190px 190px,
-        repeating-linear-gradient(
-            180deg,
-            transparent 0px,
-            transparent 18px,
-            rgba(0, 243, 255, 0.02) 18px,
-            rgba(0, 243, 255, 0.02) 19px);
+/* Keep the mask and scanlines fixed. Each dot field travels by one
+   complete tile, so the loop joins without repainting the whole map. */
+.map-motes::before, .map-motes::after, .map-motes > span {
+    content: '';
+    position: absolute;
+    inset: 0;
     animation: map-motes 24s linear infinite;
 }
+.map-motes::after {
+    left: -160px;
+    bottom: -160px;
+    background: radial-gradient(circle at 10% 20%, rgba(0, 243, 255, 0.7) 1px, transparent 2px) 0 0 / 160px 160px;
+    --travel: 160px, -160px;
+}
+.map-motes > span {
+    right: -220px;
+    top: -220px;
+    background: radial-gradient(circle at 70% 40%, rgba(255, 0, 85, 0.6) 1px, transparent 2px) 0 0 / 220px 220px;
+    --travel: -220px, 220px;
+}
+.map-motes::before {
+    left: -190px;
+    background: radial-gradient(circle at 30% 80%, rgba(255, 215, 0, 0.5) 1px, transparent 2px) 0 0 / 190px 190px;
+    --travel: 190px, 0px;
+}
 @keyframes map-motes {
-    from { background-position: 0 0, 0 0, 0 0, 0 0; }
-    to   { background-position: 160px -160px, -220px 220px, 190px 0, 0 0; }
+    to { transform: translate(var(--travel)); }
 }
 
-/* Radar sweep rings emanating from center */
-.map-container::after,
-.map-container .map-radar {
-    /* Already used ::after above. Use a pseudo-element approach if we had one. */
-}
-/* Since ::before/::after are taken, use the h2's parent overflow trick:
-   We'll inject radar rings via SVG-layer background animation instead. */
+/* Radar sweep rings emanating from centre. */
 .map-svg-layer::before {
     content: '';
     position: absolute; inset: 0;
@@ -13661,7 +13655,7 @@ body.reduced-motion #screen-map[data-sector="5"]::after { animation: none; }
     100% { transform: scale(2.2); opacity: 0; }
 }
 
-/* Available-node breathing ring (tightly coupled with existing pulse) */
+/* Available-node breathing ring */
 .map-node-abs.available::before {
     content: '';
     position: absolute;
@@ -13680,11 +13674,6 @@ body.reduced-motion #screen-map[data-sector="5"]::after { animation: none; }
 .map-node-abs[data-type="boss"] {
     border-color: var(--neon-pink) !important;
     box-shadow: 0 0 18px var(--neon-pink), inset 0 0 14px rgba(255, 0, 85, 0.4) !important;
-    animation: map-boss-pulse 2.4s ease-in-out infinite;
-}
-@keyframes map-boss-pulse {
-    0%, 100% { box-shadow: 0 0 14px var(--neon-pink), inset 0 0 12px rgba(255, 0, 85, 0.35); }
-    50%      { box-shadow: 0 0 30px var(--neon-pink), inset 0 0 18px rgba(255, 0, 85, 0.6); }
 }
 
 /* Pact node — gold-purple gateway. Distinct from the boss-red so the
@@ -13696,21 +13685,6 @@ body.reduced-motion #screen-map[data-sector="5"]::after { animation: none; }
         0 0 18px rgba(255, 215, 100, 0.7),
         0 0 30px rgba(188, 19, 254, 0.4),
         inset 0 0 14px rgba(255, 215, 100, 0.35) !important;
-    animation: map-pact-pulse 2.6s ease-in-out infinite;
-}
-@keyframes map-pact-pulse {
-    0%, 100% {
-        box-shadow:
-            0 0 14px rgba(255, 215, 100, 0.6),
-            0 0 22px rgba(188, 19, 254, 0.35),
-            inset 0 0 12px rgba(255, 215, 100, 0.3);
-    }
-    50% {
-        box-shadow:
-            0 0 28px rgba(255, 215, 100, 0.85),
-            0 0 40px rgba(188, 19, 254, 0.55),
-            inset 0 0 18px rgba(255, 215, 100, 0.5);
-    }
 }
 
 /* Node hover — lift + brighten with light sweep */
@@ -13832,16 +13806,13 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
             transparent calc(var(--r, 0%) + 1px)
         ) !important;
 }
-#screen-map[data-challenge="true"] .map-svg-layer {
-    background: linear-gradient(to bottom,
-        transparent 0%,
-        transparent 45%,
-        rgba(255, 0, 60, 0.18) 50%,
-        transparent 55%,
-        transparent 100%) !important;
-    background-size: 100% 250%;
-    background-repeat: no-repeat;
-    animation: map-scan-travel 7s linear infinite !important;
+/* Challenge's original !important shorthand sizes the red beam to
+   the layer itself, so its percentage offsets never moved it. */
+#screen-map[data-challenge="true"] .map-beam::before {
+    top: 45%;
+    height: 10%;
+    background: linear-gradient(transparent, rgba(255, 0, 60, 0.18), transparent);
+    animation: none;
 }
 
 /* Map legend tinted red for Challenge runs. */
@@ -13876,7 +13847,7 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
     position: absolute;
     left: 50%; bottom: -8px;
     transform: translateX(-50%);
-    width: 140px;
+    width: 220px;
     height: 2px;
     background: linear-gradient(to right,
         transparent,
@@ -13886,8 +13857,8 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
     animation: menu-heading-bar 3.5s ease-in-out infinite;
 }
 @keyframes menu-heading-bar {
-    0%, 100% { opacity: 0.5; width: 140px; }
-    50%      { opacity: 1;   width: 220px; }
+    0%, 100% { opacity: 0.5; transform: translateX(-50%) scaleX(0.63636364); }
+    50%      { opacity: 1;   transform: translateX(-50%) scaleX(1); }
 }
 
 /* Subtle ambient backdrop for Intel / Shop / Rest / Event screens */
