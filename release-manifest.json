@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-28T12:56:50.405Z",
+  "generatedAt": "2026-12-28T13:38:18.827Z",
   "editions": {
     "stable": {
-      "version": "1.14.0",
+      "version": "1.14.1",
       "cachePrefix": "mvm-stable-shell-v",
-      "commit": "f058000746a25c67f011a03085ddf45aad4afd14",
-      "bundleFingerprint": "ce6919baac19ac528acde6160168f228a5591f6d3c7831f5529129eff9c5daf4",
+      "commit": "c743e6ecc5bb0db33d4367a01c5af89f73a2f3a0",
+      "bundleFingerprint": "4248c2961cfb98a2a6a4934e6c3948d5952142882d839c77f62566d0e757c40b",
       "path": "./"
     }
   },
@@ -37,7 +37,7 @@
     "music/synth3.ogg": "ea9aa0f67e149651e42be98509c99c31bfe9540bf38def90c7361f87ce544dc8",
     "music/synth4.m4a": "8ae1d646cff854a309ebcf7b2c9f7fe6d4c6d211915fcdc04730866637ab4aa9",
     "music/synth4.ogg": "371b27473af497528fa47f3d32789fb8fba08be552eca008e13653cb5e089d82",
-    "service-worker.js": "63b540bdf0c3ced3ca424e99b2ebe88cdc456a1cf9ee3f1d4c19076fada9cae8",
+    "service-worker.js": "3d6720b774c6c4556da1408fba149ca3fa70118d4e2a1053d137b326a301bb0e",
     "sfx/ambush.m4a": "76e5d43200c3b830f7d1bb8005f14ff1531bfb9aca831f0ff38b52eb89243658",
     "sfx/ambush.ogg": "c831395444e1a478cf83230fbbc8aea879ec571c2de45220e41e5d46b7c21910",
     "sfx/attack.m4a": "d573754931e4994f26e8b7550d5ebbe571191ee909eacb9c391b2ed98fe876c4",
@@ -114,7 +114,7 @@
     "src/entities/entity.js": "69f1ea1922a7d1a29861cfcb113d0de509d2f05cd6f9c54a8349dbf808a47592",
     "src/entities/minion.js": "f75315ebcc5ee4ea6534bed84aab33735aabbe93b1b2328b5ffed07e930b2b60",
     "src/entities/player.js": "aa60a38a5ca0a20a37f9c0a7f17c279d5960a4db14a92d58558ed9ddb3bf6606",
-    "src/game.js": "1459849da61ba5f838e78f1a6b30853375a2a722597a26a24de6aaf14f7418e5",
+    "src/game.js": "df68f343c7e963ca58832e60a4c1536c6fd24b78c01dbbf3da68c6534973e776",
     "src/services/achievements.js": "533b6784bbdee623b1b6d173397fa6e80889856ff88b9e5b6229a102b8105ae8",
     "src/services/analytics.js": "9a274950ddf4a9685886c60a7c9c5bfa87ed2eeee3c568af6da20a8b40be744e",
     "src/services/ascension.js": "cacc682c4754fdf80390f18dd9c0ef95fde38962f0948c91e091eb68c9678524",
@@ -181,7 +181,7 @@
     "src/ui/progression.js": "69c6339e0dcafaf2992efc80537c3b601fabb6b9c6c5809c5e80fa22d1d5a16e",
     "src/ui/special-routes.js": "93bd4392e7c4fdd8ae442f9d39f6ff638052484ee6df1b0281d08606320ea07d",
     "src/ui/tooltip.js": "fa2d5754bed54a454ba741dab254466f3d09a13237af8b1a8919de28e5575fc7",
-    "src/version.js": "57bf06a32023bccf66818d873c1654da1a99c4f8dfe81d91a97dc83ae9659b21",
+    "src/version.js": "9fa09459bc99b7408735281ccc6042cf2b3ad1632ac2160bff3bbfe5ae9f264a",
     "style.css": "aed074836fa45a7575fbef9e0faa03eb618d863715a734b1f6c128a4b133d060"
   }
 }
