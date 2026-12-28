@@ -468,8 +468,10 @@ const Game = {
             const isNewPlayer = this.shouldStartFirstLaunchTutorial();
             const resumeLesson = isNewPlayer && this.hasFirstLaunchCheckpoint();
             const action = document.getElementById('btn-intro-continue');
-            OperatorMenu.launch(this, resumeCampaign, isNewPlayer, resumeLesson);
-            action.textContent = resumeCampaign ? 'Resume run' : resumeLesson ? 'Resume lesson' : isNewPlayer ? 'Learn to play' : 'Continue';
+            const chooseClass = resumeLesson && this.firstClassPending();
+            OperatorMenu.launch(this, resumeCampaign, isNewPlayer, resumeLesson, chooseClass);
+            action.textContent = resumeCampaign ? 'Resume run' : chooseClass ? 'Choose class'
+                : resumeLesson ? 'Resume lesson' : isNewPlayer ? 'Learn to play' : 'Continue';
             const dismissIntro = () => {
                 if (intro.dataset.dismissed) return;
                 intro.dataset.dismissed = '1';
@@ -2580,7 +2582,7 @@ startDrag(e, die, el) {
         if (this._sharedGauntletStarted) return Share.buildPlayUrl({ gauntletId: this._sharedGauntlet.id });
     },
 
-    changeState(newState) {
+    changeState(newState, { firstCampaign = false } = {}) {
         if (newState === STATE.MENU) {
             this._skipClassicPrologue = false;
             if (this._sharedGauntletStarted) {
@@ -2707,6 +2709,7 @@ startDrag(e, die, el) {
         }
 
         this.currentState = newState;
+        this._choosingFirstClass = newState === STATE.CHAR_SELECT && firstCampaign;
         if (!document.hidden) AudioMgr.setSceneSuspended(false);
         this._updateBossCombatStatus();
         // Combat screens auto-apply reduced-motion for mobile perf. Menus,
@@ -2807,7 +2810,8 @@ startDrag(e, die, el) {
             case STATE.MENU: {
                 this._newRunConsent = null;
                 const startLabel = document.getElementById('btn-start-label');
-                if (startLabel) startLabel.textContent = this.hasFirstLaunchCheckpoint() ? 'RESUME LESSON'
+                if (startLabel) startLabel.textContent = this.hasFirstLaunchCheckpoint()
+                    ? (this.firstClassPending() ? 'CHOOSE CLASS' : 'RESUME LESSON')
                     : this.shouldStartFirstLaunchTutorial() ? 'LEARN TO PLAY' : 'INITIATE RUN';
                 activate('screen-start');
                 if (this._retiredRefundNotice > 0) {
@@ -3011,6 +3015,7 @@ startDrag(e, die, el) {
 
     shouldStartFirstLaunchTutorial() { return FirstLaunch.shouldStart(this); },
     hasFirstLaunchCheckpoint() { return FirstLaunch.hasCheckpoint(this); },
+    firstClassPending() { return FirstLaunch.readProgress()?.complete === true; },
     startFirstLaunchTutorial(options) { return FirstLaunch.start(this, options); },
     _exitFirstLaunchTutorial() { return FirstLaunch.exit(); },
     _saveFirstLaunchLesson() { return FirstLaunch.saveProgress(this._firstLaunchProgress); },
@@ -4257,6 +4262,13 @@ startDrag(e, die, el) {
     },
 
     renderCharSelect() {
+        const first = this._choosingFirstClass;
+        const screen = document.getElementById('screen-char-select');
+        screen.classList.toggle('first-class-choice', first);
+        screen.querySelector('h2').textContent = first ? 'Choose your class' : 'Choose an operator';
+        document.getElementById('btn-back-char').textContent = first ? 'Menu' : 'Back';
+        document.getElementById('btn-char-detail-confirm').textContent = first ? 'Start run' : 'Confirm';
+        screen.scrollTop = 0;
         const grid = document.getElementById('char-grid');
         grid.innerHTML = '';
 
@@ -4462,7 +4474,7 @@ startDrag(e, die, el) {
     openCharDetail(cls) {
         AudioMgr.playSound('click');
         const overlay = document.getElementById('char-detail-overlay');
-        if (!overlay) { this.selectClass(cls); return; }
+        if (!overlay) { this._startSelectedClass(cls); return; }
         // Anchor to the game frame, outside the animated class selection screen.
         const frame = document.getElementById('game-container');
         if (frame && overlay.parentNode !== frame) frame.appendChild(overlay);
@@ -4525,10 +4537,11 @@ startDrag(e, die, el) {
 
     confirmCharDetail() {
         const overlay = document.getElementById('char-detail-overlay');
-        if (!overlay) return;
+        if (!overlay || overlay.classList.contains('hidden') || this.currentState !== STATE.CHAR_SELECT || this._saveProblem) return;
         const id = overlay.dataset.selected;
         const cls = PLAYER_CLASSES.find(c => c.id === id);
         if (!cls) return;
+        overlay.dataset.selected = '';
         this._stopCharDetailAnim();
         overlay.classList.add('hidden');
         const slot = overlay.querySelector('.char-detail-canvas-slot');
@@ -4537,6 +4550,11 @@ startDrag(e, die, el) {
         if (minionSlot) minionSlot.innerHTML = '';
         // Bump generation so the preview loop halts — selectClass may change state asynchronously.
         this._charPreviewGen = (this._charPreviewGen || 0) + 1;
+        this._startSelectedClass(cls);
+    },
+
+    _startSelectedClass(cls) {
+        if (this._choosingFirstClass) return FirstLaunch.startCampaign(this, cls);
         this.selectClass(cls);
     },
 
@@ -4856,7 +4874,7 @@ startDrag(e, die, el) {
         this.renderRelics();
 
         // First-run auto-tutorial (Phase 3). Profile-level flag (persists across runs).
-        const skipPrologue = !!this._skipClassicPrologue;
+        const skipPrologue = firstCampaign || !!this._skipClassicPrologue;
         this._skipClassicPrologue = false;
         let firstRunDone = skipPrologue;
         try {
@@ -16705,9 +16723,12 @@ async startTurn() {
         prompt.id = 'opening-rematch';
         prompt.className = 'checkpoint-dialog';
         prompt.setAttribute('aria-labelledby', 'rematch-title');
+        const tip = this.player?.classId === 'bloodstalker'
+            ? 'Use Defend to heal. Summon a Blood Thrall to take hits and heal you.'
+            : 'Check the Drone’s next move. Use Defend before ending your turn if it plans to attack.';
         prompt.innerHTML = `<h2 id="rematch-title">Try the Sentry again</h2>
             <p>Your campaign is safe. Start this fight again with your original health and a fresh roll.</p>
-            <p>Check the Drone’s next move. Use Defend before ending your turn if it plans to attack.</p>
+            <p>${tip}</p>
             <button type="button" id="retry-opening" class="btn primary">Try again</button>
             <button type="button" id="leave-opening" class="btn secondary">Save and return</button>`;
         prompt.addEventListener('cancel', e => e.preventDefault());
@@ -16900,8 +16921,8 @@ async startTurn() {
         const hasSignature = !!DICE_TYPES.SIGNATURE && campaignStage !== 'first-fight';
         const SIG_RATE = 0.22;
         // Pity: guarantee SIGNATURE after two straight misses.
-        const showVolley = campaignStage === 'special-die' && this.turnCount === 1;
-        const sigPity = showVolley || (this.player.sigMissStreak || 0) >= 2;
+        const teachSignature = campaignStage === 'special-die' && this.turnCount === 1;
+        const sigPity = teachSignature || (this.player.sigMissStreak || 0) >= 2;
 
         // Per-slot pity (Roadmap Part 2.1.1) — track how many turns have
         // passed since each base slot (attack/defend/mana/minion) showed
@@ -17025,7 +17046,7 @@ async startTurn() {
             this.player._archivedDieType = null;
         }
 
-        if (showVolley && sigPlaced) Hints.trigger('first_volley');
+        if (teachSignature && sigPlaced) Hints.trigger('first_volley');
         // Combo detection — reward natural variety / repeats.
         this._detectAndApplyCombos();
         this.renderDiceUI();

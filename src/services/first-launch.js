@@ -163,6 +163,9 @@ export const FirstLaunch = {
         if (this.active || game._saveProblem || game._combatActionDepth > 0 || game._endTurnRunning) return false;
         if (![STATE.BOOT, STATE.MENU, STATE.MAP, STATE.CHAR_SELECT].includes(game.currentState)) return false;
         if (!replay && !this.shouldStart(game)) return false;
+        const progress = replay ? lesson : this.readProgress();
+        // A reload while comparing classes resumes the picker, outside practice.
+        if (!replay && progress?.complete) return this.chooseClass(game);
         if (typeof Breakout.cancelStaged !== 'function') return false;
         if (typeof window.__MVM_PROFILE_SCOPE__?.beginPractice !== 'function') return false;
         this._game = game;
@@ -172,11 +175,7 @@ export const FirstLaunch = {
         this.active = true;
         game._firstLaunchSession = true;
         game._firstLaunchReplay = replay;
-        game._firstLaunchProgress = replay ? lesson : this.readProgress();
-        if (game._firstLaunchProgress?.complete) {
-            this.finish();
-            return true;
-        }
+        game._firstLaunchProgress = progress;
         ClassAbility.endCombat();
         Hints.suspend();
         Unlocks.suspendAnnouncements();
@@ -246,10 +245,23 @@ export const FirstLaunch = {
         }
         this._cleanup();
         this._restoreProfile();
-        this._startCampaign(game);
+        this.chooseClass(game);
     },
 
-    _startCampaign(game) {
+    chooseClass(game) {
+        if (game._readSaveRaw() || game._protectedSaveError) {
+            return game._showSaveProblem('Your campaign changed while you were learning. Reload to continue from your saved progress.');
+        }
+        game.changeState(STATE.CHAR_SELECT, { firstCampaign: true });
+        return true;
+    },
+
+    startCampaign(game, cls) {
+        if (game.currentState !== STATE.CHAR_SELECT || !game._choosingFirstClass || game._saveProblem) return false;
+        // Another tab may already have confirmed a class or cleared the profile.
+        if (game._readSaveRaw() || game._protectedSaveError || !this.readProgress()?.complete) {
+            return game._showSaveProblem('Your progress changed while you were choosing a class. Reload to continue.');
+        }
         // Keep the completed lesson until the initial map is safely stored.
         // A retry of that map write must reuse the class, map and run count.
         const markComplete = () => {
@@ -262,19 +274,15 @@ export const FirstLaunch = {
                 return true;
             } catch (_) { return game._saveFailure(markComplete); }
         };
-        if (game._readSaveRaw() || game._protectedSaveError) {
-            return game._showSaveProblem('Your campaign changed while you were learning. Reload to continue from your saved progress.');
-        }
-        game._skipClassicPrologue = true;
         game.tutorialAutoRun = false;
-        game.selectClass(PLAYER_CLASSES.find(candidate => candidate.id === 'tactician'), { firstCampaign: true });
+        game.selectClass(cls, { firstCampaign: true });
         if (game._saveProblem) {
             game._afterSaveRetry(markComplete);
             return false;
         }
         if (game._readSaveRaw()) return markComplete();
         // Storage can also fail before class setup, while reserving the save.
-        return game._saveFailure(() => this._startCampaign(game));
+        return game._saveFailure(() => this.startCampaign(game, cls));
     },
 
     renderCoach({ title, story, action, showOrder, canContinue, continueDelay = 0, onContinue } = {}) {

@@ -32,7 +32,7 @@ const COPY = {
     },
     bloodstalker: {
         headline: 'BLOODSTALKER',
-        pillars: 'Hit enemy HP to steal life. Kills boost Lifesteal for this fight. Each unblocked hit costs 1 extra HP.',
+        pillars: 'Defend heals you. Hit enemy HP to steal life. Kills boost Lifesteal this fight. Each unblocked hit costs 1 extra HP.',
         ability: 'BLOOD POOL fills from damage taken. At full, spend HP for Minor (reroll), Major (20 damage + Bleed), or Grand Tribute (40 damage + Bleed + mana + rerolls). Blood Thrall minion siphons damage it takes back to you as healing (x2 once upgraded).',
         signature: 'Bite: 8 base damage and heal 3 HP.'
     },

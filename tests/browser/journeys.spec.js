@@ -1,17 +1,42 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
-import { dragDie, openGame, playUntil, readState, tap } from './game-driver.js';
+import { dragDie, openGame, playUntil, previewClass, readState, tap } from './game-driver.js';
+
+async function expectFirstClassChoice(page, testInfo) {
+  const screen = page.locator('#screen-char-select.active');
+  await expect(screen).toHaveCSS('opacity', '1');
+  await expect(screen.locator('.op-actions')).toHaveCSS('opacity', '1');
+  await expect(page.locator('#first-launch-coach, #intro-overlay')).toHaveCount(0);
+  await expect(page.locator('#difficulty-frames')).toBeHidden();
+  const classes = await screen.locator('.char-card').evaluateAll(cards => cards.map(card => card.dataset.classId));
+  expect([...classes].sort()).toEqual(['annihilator', 'arcanist', 'bloodstalker', 'sentinel', 'summoner', 'tactician']);
+  await captureActions(page, testInfo, 'first-class-choice-' + page.viewportSize().width,
+    [...classes.map(id => `#char-grid .char-card[data-class-id="${id}"]`), '#btn-back-char', '#btn-view-operator'],
+    { minGap: 5 });
+  expect(await recoverySave(page)).toBeNull();
+  expect(await page.evaluate(() => ({
+    lesson: JSON.parse(localStorage.getItem('mvm_first_launch_v1')),
+    runs: Number(localStorage.getItem('mvm_runs_started'))
+  }))).toMatchObject({ lesson: { roomIndex: 5, complete: true }, runs: 0 });
+}
 
 test('fresh profile learns the first three campaign fights through touch controls and reloads', async ({ page }, testInfo) => {
   test.setTimeout(15 * 60 * 1000);
   const events = [];
   try {
     await openGame(page);
-    await playUntil(page, s => s.state === s.states.MAP && !s.breakout, { timeout: 600000, events });
+    const choice = await playUntil(page, s => !s.breakout && [s.states.CHAR_SELECT, s.states.MAP].includes(s.state),
+      { timeout: 600000, events });
+    expect(choice.state).toBe(choice.states.CHAR_SELECT);
     expect([...new Set(events.filter(s => s.breakout && s.room < 6).map(s => s.room))].sort())
       .toEqual([0, 1, 2, 3, 4, 5]);
+    await expectFirstClassChoice(page, testInfo);
+    await previewClass(page, 'tactician');
+    await tap(page, '#btn-char-detail-confirm');
+    await expect(page.locator('#screen-map.active')).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('mvm_breakout_done'))).toBe('1');
     const firstMap = await readState(page);
+    expect(firstMap.classId).toBe('tactician');
     expect(firstMap.hp).toBeGreaterThan(0);
     expect(await page.evaluate(() => Game.map.nodes.find(n => n.status === 'available')?.enemyName)).toBe('Sentry Drone');
     await expect(page.locator('.map-route-help')).toBeVisible();
@@ -47,6 +72,7 @@ test('fresh profile learns the first three campaign fights through touch control
       await testInfo.attach(name + '-bounds', { body: JSON.stringify(bounds), contentType: 'application/json' });
     };
     const opening = await playUntil(page, openingHand, options);
+    expect(opening.classId).toBe('tactician');
     const combatNode = opening.mapCurrentIdx;
     await expect(labeledDice).toHaveCount(opening.dice.length);
     expect(opening.dice.map(die => die.type).every(type => type.startsWith('TAC_') || type === 'EARTHQUAKE')).toBe(true);
@@ -598,6 +624,51 @@ async function openingProfile(page, { rematch = false } = {}) {
 }
 
 test.describe('save recovery', () => {
+  test('the first class choice survives reload and a failed map write before the first fight', async ({ page }, testInfo) => {
+    test.setTimeout(120000);
+    await page.setViewportSize({ width: 360, height: 800 });
+    await recoveryProfile(page, { first_launch_v1: JSON.stringify({ v: 1, roomIndex: 5, roomId: 'ally-and-apply' }) });
+    await resumeProfile(page);
+    await expect(page.locator('#first-launch-coach')).toContainText('LESSON 6 OF 6');
+    await playUntil(page, s => !s.breakout && s.state === s.states.CHAR_SELECT, { timeout: 60000 });
+    await previewClass(page, 'sentinel');
+    await tap(page, '#btn-char-detail-back');
+    expect(await recoverySave(page)).toBeNull();
+    await page.reload();
+    await expectFirstClassChoice(page, testInfo);
+    await previewClass(page, 'bloodstalker');
+    await blockWrite(page, 'save_v1__A');
+    await tap(page, '#btn-char-detail-confirm');
+    await expect(page.locator('#save-recovery[open]')).toBeVisible();
+    expect(await recoverySave(page)).toBeNull();
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_first_launch_v1')).complete)).toBe(true);
+    await retryWrite(page);
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    const map = await recoverySave(page);
+    expect(map).toMatchObject({ sector: 1, currentIdx: 'start', player: { classId: 'bloodstalker' },
+      opening: { pending: false, won: false, losses: 0 }, runRules: { difficulty: 'operator', ascension: 0 } });
+    expect(await page.evaluate(() => localStorage.getItem('mvm_first_launch_v1'))).toBeNull();
+    await page.getByRole('button', { name: /^Enter Combat$/i }).tap();
+    await expect(page.locator('.class-briefing-overlay.active .cb-title')).toHaveText('BLOODSTALKER');
+    await page.locator('#cb-dismiss').tap();
+    const checkHand = async () => {
+      await page.waitForFunction(() => window.Game?.turnCount === 1 && Game.dicePool.length > 0 && !Game.inputLocked);
+      const opening = await readState(page);
+      expect(opening).toMatchObject({ classId: 'bloodstalker', state: opening.states.COMBAT, breakout: false });
+      expect(opening.dice.some(d => d.type.startsWith('BLD_'))).toBe(true);
+      expect(opening.dice.every(d => !d.used && (d.type.startsWith('BLD_') || d.type === 'EARTHQUAKE'))).toBe(true);
+      expect(await page.evaluate(() => Game.enemy.name)).toBe('Sentry Drone');
+      expect(await page.evaluate(() => localStorage.getItem('mvm_runs_started'))).toBe('1');
+      return opening.mapCurrentIdx;
+    };
+    const node = await checkHand();
+    await page.reload();
+    expect(await checkHand()).toBe(node);
+    await expect(page.locator('#screen-char-select')).toBeHidden();
+    await expect(page.locator('.class-briefing-overlay')).toHaveCount(0);
+    expect((await recoverySave(page)).player.classId).toBe('bloodstalker');
+  });
+
   test('the lethal tutorial attack waits for storage, then reloads the next lesson', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await recoveryProfile(page);

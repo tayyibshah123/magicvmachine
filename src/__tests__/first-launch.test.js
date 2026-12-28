@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { Game } from '../game.js';
-import { STATE } from '../constants.js';
+import { STATE, PLAYER_CLASSES, DICE_TYPES, SIGNATURE_DICE } from '../constants.js';
 import { FirstLaunch } from '../services/first-launch.js';
 import { Achievements } from '../services/achievements.js';
 import { Breakout } from '../services/breakout.js';
@@ -12,6 +12,12 @@ import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixt
 import { mountGamePage } from './helpers/browser-events.js';
 
 const KEY = 'mvm_first_launch_v1';
+
+function chooseClass(id = 'tactician') {
+    expect(Game.currentState).toBe(STATE.CHAR_SELECT);
+    document.querySelector(`#char-grid [data-class-id="${id}"]`).click();
+    Game.confirmCharDetail();
+}
 let backing;
 let scopeDescriptor;
 let localDescriptor;
@@ -185,6 +191,7 @@ describe('course completion and replay isolation', () => {
         expect(backing.getItem('mvm_achievements_v1')).toBeNull();
 
         FirstLaunch.finish();
+        chooseClass();
         expect(Game.currentState).toBe(STATE.MAP);
         expect(Achievements.unlock('FIRST_KILL')).toBe(true);
         expect(Achievements.isUnlocked('FIRST_KILL')).toBe(true);
@@ -192,21 +199,56 @@ describe('course completion and replay isolation', () => {
         expect(Achievements.unlock('FIRST_KILL')).toBe(false);
     });
 
-    it('hands the actual completed course to real Tactician campaign creation and saving', () => {
+    it.each(PLAYER_CLASSES.map(cls => cls.id))('starts the first campaign as %s only after the player confirms', id => {
         vi.spyOn(Game, 'renderMap').mockImplementation(() => {});
         expect(Game.startFirstLaunchTutorial()).toBe(true);
         FirstLaunch.finish();
+        expect(Game.currentState).toBe(STATE.CHAR_SELECT);
+        expect(Game._readSaveRaw()).toBeNull();
+        expect(FirstLaunch.readProgress().complete).toBe(true);
+        expect(localStorage.getItem('mvm_runs_started')).toBeNull();
+        expect(document.querySelectorAll('#char-grid .char-card')).toHaveLength(6);
+        expect(document.getElementById('screen-char-select').classList.contains('first-class-choice')).toBe(true);
+        chooseClass(id);
+        Game.confirmCharDetail();
         expect(Game.currentState).toBe(STATE.MAP);
-        expect(Game.player.classId).toBe('tactician');
+        expect(Game.player.classId).toBe(id);
         expect(Game.sector).toBe(1);
         expect(Game._firstLaunchSession).toBeFalsy();
         expect(Game._practiceSession).toBeFalsy();
         expect(Onboarding.isComplete()).toBe(true);
         expect(localStorage.getItem(KEY)).toBeNull();
         const save = JSON.parse(Game._readSaveRaw());
-        expect(save.player.classId).toBe('tactician');
+        expect(save.player.classId).toBe(id);
         expect(save.sector).toBe(1);
+        expect(save.opening).toEqual({ losses: 0, pending: false, interrupted: false, won: false });
+        expect(save.map.nodes.find(node => node.layer === 1)).toMatchObject({
+            enemyName: 'Sentry Drone', type: 'combat', teachDiceLabels: true
+        });
         expect(localStorage.getItem('mvm_runs_started')).toBe('1');
+    });
+
+    it.each(PLAYER_CLASSES.map(cls => cls.id))('teaches the chosen %s signature on the second coached fight', id => {
+        const previous = DICE_TYPES.SIGNATURE;
+        try {
+            Game.player.classId = id;
+            Game.currentState = STATE.COMBAT;
+            Game.sector = 1;
+            Game.map = { currentIdx: '3-0', nodes: [{ id: '3-0', layer: 3, teachDiceLabels: true }] };
+            Game.dicePool = [{ type: 'SIGNATURE', used: false }];
+            Game._syncSignatureDie();
+            const render = vi.spyOn(Hints, '_render').mockImplementation(() => {});
+            vi.spyOn(Hints, '_canShow').mockReturnValue(true);
+            vi.spyOn(Hints, '_screenDefersHints').mockReturnValue(false);
+            Hints.trigger('first_volley');
+            const signature = SIGNATURE_DICE[id][0];
+            expect(render).toHaveBeenCalledWith(expect.objectContaining({
+                title: signature.name.toUpperCase(), body: expect.stringContaining('SPECIAL')
+            }));
+        } finally {
+            if (previous) DICE_TYPES.SIGNATURE = previous;
+            else delete DICE_TYPES.SIGNATURE;
+        }
     });
 
     it('restores profile before creating one real campaign and clears progress only after its save succeeds', () => {
@@ -225,6 +267,8 @@ describe('course completion and replay isolation', () => {
         expect(Game.startFirstLaunchTutorial()).toBe(true);
         FirstLaunch.finish();
         FirstLaunch.finish();
+        expect(select).not.toHaveBeenCalled();
+        chooseClass();
         expect(select).toHaveBeenCalledTimes(1);
         expect(Onboarding.isComplete()).toBe(true);
         expect(localStorage.getItem('mvm_breakout_done')).toBe('1');
@@ -249,6 +293,8 @@ describe('course completion and replay isolation', () => {
         document.querySelector('#save-recovery[open] #retry-save').click();
         expect(FirstLaunch.readProgress().complete).toBe(true);
         vi.advanceTimersByTime(350);
+        expect(select).not.toHaveBeenCalled();
+        chooseClass();
         expect(select).toHaveBeenCalledTimes(1);
         expect(Game.currentState).toBe(STATE.MAP);
         expect(localStorage.getItem(KEY)).toBeNull();
@@ -260,6 +306,7 @@ describe('course completion and replay isolation', () => {
         Game.startFirstLaunchTutorial();
         const fault = blockWrite(key);
         FirstLaunch.finish();
+        chooseClass('arcanist');
         expect(Onboarding.isComplete()).toBe(false);
         expect(localStorage.getItem('mvm_first_run_done')).toBeNull();
         expect(localStorage.getItem('mvm_breakout_done')).toBeNull();
@@ -274,7 +321,7 @@ describe('course completion and replay isolation', () => {
         retry.click();
         retry.click();
         expect(Game.currentState).toBe(STATE.MAP);
-        expect(JSON.parse(Game._readSaveRaw()).player.classId).toBe('tactician');
+        expect(JSON.parse(Game._readSaveRaw()).player.classId).toBe('arcanist');
         expect(localStorage.getItem('mvm_runs_started')).toBe('1');
         expect(localStorage.getItem('mvm_first_run_done')).toBe('1');
         expect(Onboarding.isComplete()).toBe(true);
@@ -288,9 +335,30 @@ describe('course completion and replay isolation', () => {
         const start = vi.spyOn(Breakout, 'start');
         expect(Game.startFirstLaunchTutorial()).toBe(true);
         expect(start).not.toHaveBeenCalled();
+        expect(Game.currentState).toBe(STATE.CHAR_SELECT);
+        expect(Game._readSaveRaw()).toBeNull();
+        expect(Game._practiceSession).toBeFalsy();
+        Game.changeState(STATE.MENU);
+        expect(document.getElementById('btn-start-label').textContent).toBe('CHOOSE CLASS');
+        expect(Game.startFirstLaunchTutorial()).toBe(true);
+        expect(start).not.toHaveBeenCalled();
+        chooseClass('sentinel');
         expect(Game.currentState).toBe(STATE.MAP);
+        expect(Game.player.classId).toBe('sentinel');
         expect(localStorage.getItem('mvm_runs_started')).toBe('1');
         expect(localStorage.getItem(KEY)).toBeNull();
+    });
+
+    it('cannot overwrite a campaign confirmed by another tab while comparing classes', () => {
+        Game.startFirstLaunchTutorial();
+        FirstLaunch.finish();
+        const select = vi.spyOn(Game, 'selectClass');
+        localStorage.removeItem(KEY);
+        localStorage.setItem(Game._saveKey(), JSON.stringify({ v: Game.SAVE_SCHEMA_VERSION + 1 }));
+        chooseClass('summoner');
+        expect(select).not.toHaveBeenCalled();
+        expect(document.querySelector('#save-recovery[open]')).not.toBeNull();
+        expect(localStorage.getItem(Game._saveKey())).toBe(JSON.stringify({ v: Game.SAVE_SCHEMA_VERSION + 1 }));
     });
 
     it('retries the onboarding flag without starting a second campaign', () => {
@@ -298,6 +366,7 @@ describe('course completion and replay isolation', () => {
         Game.startFirstLaunchTutorial();
         const fault = blockWrite('mvm_onboarding_done');
         FirstLaunch.finish();
+        chooseClass();
         const saved = Game._readSaveRaw();
         expect(saved).toBeTruthy();
         expect(FirstLaunch.readProgress().complete).toBe(true);

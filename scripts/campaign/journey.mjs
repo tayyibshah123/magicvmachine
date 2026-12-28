@@ -1,25 +1,25 @@
-// Normal front-end paths only. A new profile is always Tactician until
-// the first reward. Start other classes through Save and Return, then
-// confirm the game’s normal New Run prompt before class selection.
+// The tutorial opens class selection directly. Later attempts reach the
+// same picker through New Run, the story and difficulty selection.
 import { rewardScore } from './strategy.mjs';
 
 export function createJourney({ page, requestedClass, controls, log, screenshot }) {
     const { click, drag, inspect, short, visible, wait } = controls;
-    async function startRequestedClass(fromFirstMap = false) {
-        if (fromFirstMap) {
-            await click('#btn-map-settings');
-            await click('#btn-quit');
+    async function startRequestedClass({ afterTutorial = false } = {}) {
+        if (afterTutorial) {
+            await page.locator('#screen-char-select.active .char-card').first().waitFor();
+            await screenshot('choose-first-class');
+        } else {
             await click('#btn-start');
-            await click('#btn-replace-run');
-        } else await click('#btn-start');
-        await page.locator('#sb-btn-next').waitFor();
-        for (let scene = 0; scene < 10 && (await visible('#sb-btn-next')); scene++) {
-            await click('#sb-btn-next');
-            await short(160);
+            await page.locator('#sb-btn-next').waitFor();
+            for (let scene = 0; scene < 10 && (await visible('#sb-btn-next')); scene++) {
+                await click('#sb-btn-next');
+                await short(160);
+            }
+            await click('#sb-btn-begin');
+            await click(`.diff-frame[data-tier="operator"]`);
         }
-        await click('#sb-btn-begin');
-        await click(`.diff-frame[data-tier="operator"]`);
         await click(`.char-card[data-class-id="${requestedClass}"]`);
+        await page.locator(`#char-detail-overlay[data-selected="${requestedClass}"]`).waitFor();
         await click('#btn-char-detail-confirm');
         await wait(
             (expected) =>
@@ -31,6 +31,12 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
         const start = await inspect();
         if (start.stat?.turns || start.sector !== 1 || start.stat?.kills || start.classId !== requestedClass)
             throw new Error('Campaign did not reset properly ' + JSON.stringify(start));
+        const saved = await page.evaluate(() => {
+            const data = JSON.parse(Game._readSaveRaw());
+            return { classId: data?.player?.classId, sector: data?.sector, node: data?.map?.currentIdx };
+        });
+        if (saved.classId !== requestedClass || saved.sector !== 1 || saved.node !== 'start')
+            throw new Error('Selected class missing from the initial map save ' + JSON.stringify(saved));
         return start;
     }
 

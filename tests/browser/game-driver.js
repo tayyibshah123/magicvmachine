@@ -44,7 +44,7 @@ export async function readState(page) {
     const g = Game, r = g.canvas.getBoundingClientRect();
     return {
       state: g.currentState, states: STATE, turn: g.turnCount, hp: g.player?.currentHp,
-      mana: g.player?.mana, enemyHp: g.enemy?.currentHp,
+      classId: g.player?.classId, mana: g.player?.mana, enemyHp: g.enemy?.currentHp,
       locked: g.inputLocked, running: g._endTurnRunning, depth: g._combatActionDepth,
       paused: g.paused, room: Breakout._roomIdx, breakout: Breakout.isActive(), staged: Breakout.isStaged(),
       mapCurrentIdx: g.map?.currentIdx,
@@ -90,6 +90,14 @@ export async function dragDie(page, dieId, target = 'enemy') {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
+export async function previewClass(page, classId) {
+  await expect(page.locator('#screen-char-select')).toHaveClass(/active/);
+  const card = page.locator(`#char-grid .char-card[data-class-id="${classId}"]`);
+  await card.tap();
+  await expect(page.locator('#char-detail-overlay')).toHaveAttribute('data-selected', classId);
+  await expect(page.locator('#btn-char-detail-confirm')).toBeVisible();
+}
+
 export async function playUntil(page, predicate, { timeout = 360000, events = [] } = {}) {
   const deadline = Date.now() + timeout;
   let previous = '';
@@ -121,7 +129,6 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
           && getComputedStyle(element).visibility !== 'hidden';
       };
       return {
-        classId: window.Game?.player?.classId,
         onboarding: visible('#onb-name'),
         confirm: visible('#btn-char-detail-confirm'), banner: visible('.class-briefing-overlay.active #cb-dismiss'),
         rest: visible('#screen-rest.active'),
@@ -151,14 +158,7 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       continue;
     }
     if (s.state === s.states.CHAR_SELECT) {
-      await expect(page.locator('#screen-char-select')).toHaveClass(/active/);
-      await page.waitForFunction(() => {
-        const card = document.querySelector('.char-card[data-class-id="summoner"]');
-        const rect = card?.getBoundingClientRect();
-        return !!rect && card.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-      });
-      await tap(page, '.char-card[data-class-id="summoner"]');
-      await expect(page.locator('#btn-char-detail-confirm')).toBeVisible();
+      await previewClass(page, 'summoner');
       continue;
     }
     if (s.storyboard) {
@@ -241,7 +241,7 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       : s.breakout && s.wait === 'die_used' ? available.find(d => d.type === 'SIGNATURE') || available[0]
         : (needsMana && available.find(d => d.slot === 'mana'))
           || available.find(d => d.type === 'SIGNATURE') || heavy
-          || (ui.classId === 'summoner' && available.find(d => d.slot === 'minion'))
+          || (s.classId === 'summoner' && available.find(d => d.slot === 'minion'))
           || available.find(d => d.slot === 'attack') || available.find(d => d.slot === 'minion')
           || available.find(d => d.slot === 'defend') || available.find(d => d.slot !== 'mana');
     if (s.breakout && s.wait === 'enemy_turn') die = null;

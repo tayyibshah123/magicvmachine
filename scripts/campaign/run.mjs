@@ -21,7 +21,7 @@ source and www bundle from that passing comprehensive check.
 
   --classes LIST   Comma-separated IDs, default all six
                    ${roster.join(', ')}
-  --until STAGE    opening (first reward), handoff (requested class),
+  --until STAGE    handoff (first class and map), opening (first reward),
                    sector-1, sector-3 (reach Sector 4) or victory (default)
   --rematches N    Intentionally lose the opening N times via End Turn,
                    then win. Only for --classes tactician --until opening
@@ -34,9 +34,9 @@ source and www bundle from that passing comprehensive check.
   --width N        360 or 390 CSS pixels (default alternates 390, 360)
   --dpr N          Device scale factor, 1 or 2 (default 1)
 
-The automated player completes all lessons and earns the Tactician opening
-reward before using the normal menu to switch classes. It tries again after
-defeat using only earned Sparks. It fails on any timing prompt.
+The automated player completes all lessons and picks its class before
+Sector 1. It retries the opening with the same class and uses only earned
+Sparks after campaign defeats. It fails on any timing prompt.
 These runs emulate phone input using installed desktop browsers. They do
 not establish phone frame rates or how a new player learns the game.
 
@@ -114,6 +114,7 @@ function options() {
     const stopAt = values.until ?? 'victory';
     assert(['opening', 'handoff', 'sector-1', 'sector-3', 'victory'].includes(stopAt), 'Unknown --until checkpoint');
     const rematchProbe = number('rematches', 0, 0, 3);
+    // A passive class such as Summoner can win even if the player passes.
     assert(
         !rematchProbe || (stopAt === 'opening' && classes.join() === 'tactician'),
         'Use --classes tactician --until opening for intentional rematches'

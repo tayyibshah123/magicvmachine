@@ -106,7 +106,7 @@ async function play({
         auditDefaults(s);
         if (s.classId !== requestedClass || s.node !== 'start')
             throw new Error('Unexpected starting map ' + JSON.stringify(s));
-        if (s.runs !== attempt + 1 + (requestedClass === 'tactician' ? 0 : 1))
+        if (s.runs !== attempt + 1)
             throw new Error('Profile run number mismatch ' + JSON.stringify(s));
         attempt++;
         out = base + '/attempt-' + String(attempt).padStart(2, '0');
@@ -172,7 +172,7 @@ async function play({
         if (
             after.hp !== openingEntry.hp ||
             after.node !== openingEntry.node ||
-            after.classId !== 'tactician' ||
+            after.classId !== requestedClass ||
             after.stage !== 'first-fight' ||
             after.runs !== openingEntry.runs ||
             after.sparks !== openingEntry.sparks ||
@@ -296,6 +296,13 @@ async function play({
             auditDefaults(s);
             await recordLesson(s);
             recorder.observe(s, lastAction);
+            if (s.state === 'CHAR_SELECT') {
+                if (trainingRooms.size !== 6 || attempt || s.runs || s.historyCount || s.sparks || s.meta.length)
+                    throw new Error('Unexpected tutorial class selection ' + JSON.stringify(s));
+                const start = await startRequestedClass({ afterTutorial: true });
+                await beginAttempt(start);
+                continue;
+            }
             if (s.rematch) {
                 await retryOpening(s);
                 continue;
@@ -306,7 +313,10 @@ async function play({
                 s.stage === 'first-fight' &&
                 s.enemy?.name === 'Sentry Drone'
             ) {
+                if (!firstMap || s.classId !== requestedClass || s.runs !== 1)
+                    throw new Error('First combat started with the wrong class or run ' + JSON.stringify(s));
                 openingEntry = {
+                    classId: s.classId,
                     runs: s.runs,
                     hp: s.hp,
                     node: s.node,
@@ -316,10 +326,12 @@ async function play({
                 log('opening checkpoint', openingEntry);
             }
             if (s.state === 'MAP' && !firstMap) {
-                firstMap = true;
                 if (
                     trainingRooms.size !== 6 ||
-                    s.classId !== 'tactician' ||
+                    attempt !== 1 ||
+                    s.classId !== requestedClass ||
+                    !s.opening || s.opening.won || s.opening.losses || s.opening.pending || s.opening.interrupted ||
+                    s.openingResult || s.historyCount ||
                     s.stat?.kills ||
                     s.meta.length ||
                     s.sparks ||
@@ -328,6 +340,7 @@ async function play({
                     throw new Error(
                         'Unexpected initial handoff ' + JSON.stringify({ training: [...trainingRooms], s })
                     );
+                firstMap = true;
                 log('fresh handoff', {
                     training: [...trainingRooms],
                     classId: s.classId,
@@ -335,13 +348,13 @@ async function play({
                     runs: s.runs,
                     settings: { pace: s.pace, fastBanners: s.fastBanners }
                 });
-                if (requestedClass === 'tactician') await beginAttempt(s);
             }
             if (s.state === 'MAP' && firstReward && !firstFightWon) {
                 if (s.stat?.kills < 1 || s.rewardReceipt)
                     throw new Error('First fight payout missing ' + JSON.stringify(s));
                 if (
                     !openingEntry ||
+                    s.classId !== requestedClass ||
                     !s.openingResult ||
                     s.openingResult.losses !== openingCampaign.rematches ||
                     s.openingResult.interrupted ||
@@ -377,24 +390,6 @@ async function play({
                     outcome = 'checkpoint';
                     break;
                 }
-                if (requestedClass !== 'tactician') {
-                    log('first-run class switch', {
-                        from: s.classId,
-                        to: requestedClass,
-                        reason: 'Normal menu after first earned reward. This counts as a run started by the game but is not a class defeat.'
-                    });
-                    const start = await startRequestedClass(true);
-                    await beginAttempt(start);
-                    if (stopAt === 'handoff') {
-                        outcome = 'checkpoint';
-                        break;
-                    }
-                    continue;
-                }
-                if (stopAt === 'handoff') {
-                    outcome = 'checkpoint';
-                    break;
-                }
             }
             if (s.sector !== previousSector && s.sector > 0 && s.state === 'MAP') {
                 if (s.sector !== previousSector + 1)
@@ -408,7 +403,8 @@ async function play({
                 await short(550);
                 await screenshot('sector-' + s.sector + '-map');
                 await context.storageState({ path: out + '/sector-' + s.sector + '-earned-storage.json' });
-                if ((stopAt === 'sector-1' && s.sector === 2) || (stopAt === 'sector-3' && s.sector === 4)) {
+                if ((stopAt === 'handoff' && s.sector === 1) ||
+                    (stopAt === 'sector-1' && s.sector === 2) || (stopAt === 'sector-3' && s.sector === 4)) {
                     outcome = 'checkpoint';
                     break;
                 }
@@ -419,6 +415,10 @@ async function play({
                 continue;
             }
             if (await visible('.class-briefing-overlay.active #cb-dismiss')) {
+                const title = await page.locator('.class-briefing-overlay.active .cb-title').innerText();
+                if (title.replace(/\s+/g, '').toLowerCase() !== requestedClass)
+                    throw new Error('Incorrect class briefing ' + title);
+                log('class briefing', { classId: s.classId, title });
                 await click('#cb-dismiss');
                 continue;
             }
@@ -480,9 +480,9 @@ async function play({
                 const summary = await page.evaluate(() => Game._resultShareSummary);
                 await screenshot('campaign-defeat');
                 await context.storageState({ path: out + '/defeat-storage.json' });
-                if (!attempt)
+                if (!attempt || !firstFightWon)
                     throw new Error(
-                        'Mandatory first encounter failed before class handoff ' + JSON.stringify({ cause, summary })
+                        'Opening encounter ended the campaign instead of offering a rematch ' + JSON.stringify({ cause, summary })
                     );
                 const record = attempts.at(-1);
                 Object.assign(record, {
@@ -536,7 +536,7 @@ async function play({
                 if (!firstReward) {
                     if (
                         !firstMap ||
-                        s.classId !== 'tactician' ||
+                        s.classId !== requestedClass ||
                         s.stage !== 'first-fight' ||
                         s.rewardReceipt?.killName !== 'Sentry Drone' ||
                         s.rewardReceipt?.payoutState !== 'settled'
@@ -619,7 +619,8 @@ async function play({
     const final = await inspect().catch(() => lastState);
     const passed =
         (won || outcome === 'checkpoint') &&
-        firstFightWon &&
+        firstMap &&
+        (stopAt === 'handoff' || firstFightWon) &&
         trainingRooms.size === 6 &&
         initialEmptyProfile &&
         !errors.length;

@@ -101,9 +101,14 @@ function stale(game) {
 export const OperatorMenu = {
     paint(id, classId) { draw(byId(id), classId); },
 
-    launch(game, resume, fresh, lesson) {
+    launch(game, resume, fresh, lesson, chooseClass) {
         const summary = resume ? describe(decode(game._readSaveRaw())) : null;
         this.paint('launch-portrait', summary?.cls.id || 'tactician');
+        if (chooseClass) {
+            setText('launch-title', 'Training complete');
+            setText('launch-sub', 'Choose your class for Sector 1.');
+            return;
+        }
         setText('launch-title', summary?.place || (lesson ? 'Back to the prison' : fresh ? 'Escape the prison' : 'Welcome back'));
         setText('launch-sub', summary?.label || (lesson ? 'Continue your last lesson.' : fresh ? 'Six short lessons to learn the dice.' : 'A cyber roguelite'));
     },
@@ -117,6 +122,12 @@ export const OperatorMenu = {
         root.classList.toggle('first-visit', fresh);
         root.classList.toggle('has-checkpoint', !!summary);
         this.paint('menu-portrait', summary?.cls.id || previous?.id || 'tactician');
+        if (lesson && game.firstClassPending()) {
+            setText('menu-operator', 'Training complete');
+            setText('menu-location', 'Choose your class for Sector 1');
+            setText('btn-start-label', 'CHOOSE CLASS');
+            return;
+        }
         setText('menu-operator', summary?.label || (fresh ? 'Prison' : previous?.name || 'Campaign'));
         setText('menu-location', summary?.place || (fresh ? lesson ? 'Continue your lesson' : 'Start with one attack die' : 'Choose your next run'));
         if (summary) setText('btn-start-label', 'NEW RUN');

@@ -7,7 +7,7 @@
 // Content is data-driven so designers can add/tweak hints without touching
 // game code.
 
-import { STATE } from '../constants.js';
+import { STATE, DICE_TYPES } from '../constants.js';
 import { Analytics } from './analytics.js';
 
 const STORAGE_KEY = 'mvm_hints_seen';
@@ -268,7 +268,11 @@ export const Hints = {
         const [id] = this._queue.splice(index, 1);
         this._activeId = id;
         this._persistPending();
-        const hint = HINTS[id];
+        // Keep the saved hint ID from the original Tactician opening.
+        const special = id === 'first_volley' && DICE_TYPES.SIGNATURE;
+        const hint = special && special.signatureName !== 'Volley'
+            ? { title: special.signatureName.toUpperCase(), body: 'Use SPECIAL on the enemy for free. ' + special.desc }
+            : HINTS[id];
         Analytics.emit('tooltip_shown', { id });
         this._render(hint);
     },
