@@ -1,4 +1,5 @@
-import { atImpact, deferImpact } from '../effects/impact.js';
+import { atImpact, deferImpact, recordImpact } from '../effects/impact.js';
+import { Progress } from '../services/class-progress.js';
 import { gameplayRandom } from '../services/gauntlet-preset.js';
 import { COLORS, FIREWALL, REFLECT_DAMAGE, STATE } from '../constants.js';
 import { AudioMgr } from '../audio.js';
@@ -88,6 +89,34 @@ class Entity {
         return amount;
     }
 
+    _recordContact(source, hpLoss, absorbed, broken, critical) {
+        const friendly = this instanceof Player || !!this.isPlayerSide;
+        const sourceKind = source instanceof Player ? 'player'
+            : source instanceof Minion && source.isPlayerSide ? 'minion'
+            : source instanceof Enemy || source instanceof Minion ? 'enemy' : null;
+        const color = friendly ? (sourceKind === 'enemy' ? Game._dmgTypeColor?.(source) : null) || '#ff4455'
+            : source?.classColor || '#dbfbff';
+        recordImpact({ target: this, source, sourceKind, friendly, hpLoss, absorbed, broken, color,
+            critical: critical && hpLoss > 0, lethal: hpLoss > 0 && this.currentHp <= 0 }, hit => {
+            const { secondary, followup, final, lethal } = hit;
+            Game._beginImpact(hit);
+            if (broken) ParticleSys.createFloatingText(this.x, this.y - 120, 'SHIELD DOWN', COLORS.SHIELD, { immediate: true });
+            if (absorbed && !secondary) {
+                AudioMgr.playSound(broken ? 'guard-break' : 'defend',
+                    { bypassDedupe: true, duration: broken ? .41 : .22, fadeOut: .06, offset: broken ? 0 : .055 });
+            }
+            if (hpLoss) {
+                const tier = ParticleSys.createDamageText(this.x, this.y, hpLoss, this instanceof Player, sourceKind, hit.critical);
+                AudioMgr.playHit(tier, { final, secondary, followup, broken });
+                if (!Game._isReducedMotion()) ParticleSys.createSparks(this.x, this.y, color, secondary || followup ? 4 : 10);
+            }
+            if (!secondary && (!followup || broken)) {
+                if (broken || lethal || hit.critical) Game.haptic?.('heavy');
+                else if (hpLoss) Game.haptic?.('hit');
+            }
+        });
+    }
+
     takeDamage(amount, source = null, suppressBlockText = false, bypassShield = false, attribution = null) {
         // A settled death cannot take more damage or pay out another kill.
         if (this.currentHp <= 0) return true;
@@ -154,6 +183,7 @@ class Entity {
                 if (this.shield > 0) {
                     const take = Math.min(this.shield, amount);
                     this.shield -= take;
+                    this._recordContact(source, 0, take, !this.shield, false);
                     ParticleSys.createFloatingText(this.x, this.y - 80, "PHASE (SHIELD)", "#bc13fe");
                     return false;
                 }
@@ -213,7 +243,7 @@ class Entity {
         }
         // ------------------------------------------
 
-        let shieldAbsorbed = 0;
+        let shieldAbsorbed = 0, shieldBroken = false;
         if (this.shield > 0 && !bypassShield) {
             const shieldWas = this.shield;
             // Compiler phase 3 — armor-projectile mode: attacks from the
@@ -237,16 +267,8 @@ class Entity {
             }
             shieldAbsorbed = shieldWas - this.shield;
             if (attribution?.block) attribution.block.absorbed = (attribution.block.absorbed || 0) + shieldAbsorbed;
-            // Shield just broke this hit — pop a glass-shatter VFX/SFX
-            // so the collapse reads, and shake for impact.
-            if (shieldWas > 0 && this.shield === 0) {
-                ParticleSys.createPresentationCue('impact-glint', this.x, this.y,
-                    Math.max(100, this.radius * 1.8), Game._isReducedMotion());
-                ParticleSys.createShockwave(this.x, this.y, COLORS.SHIELD, 24);
-                ParticleSys.createSparks(this.x, this.y, COLORS.SHIELD, 14);
-                ParticleSys.createFloatingText(this.x, this.y - 120, "SHIELD DOWN", COLORS.SHIELD);
-                AudioMgr.playSound('guard-break');
-                if (Game && Game.shake) Game.shake(4);
+            shieldBroken = shieldAbsorbed > 0 && this.shield === 0;
+            if (shieldBroken) {
                 if (Player && this instanceof Player) atImpact(() => Hints.trigger('first_shield_break'));
             }
             // Coolant Loop: shield just broke this hit → heal per stack.
@@ -267,7 +289,7 @@ class Entity {
             // don't trivialise the trait — a base 4 dmg ping vs a 1000-HP
             // boss is meaningless. Each sector adds a flat +2 on top of
             // the trait's base value.
-            if (this instanceof Player && shieldWas > 0 && this.shield === 0 && this.traits && this.traits.shieldCounter) {
+            if (this instanceof Player && shieldWas > 0 && this.shield === 0 && this.traits?.shieldCounter && Progress.has('sentinel', 600)) {
                 const sectorScale = Math.max(0, ((Game && Game.sector) || 1) - 1) * 2;
                 const retaliateDmg = this.traits.shieldCounter + sectorScale;
                 const target = source || (Game && Game.enemy);
@@ -452,27 +474,8 @@ class Entity {
             this.checkPhase();
         }
 
-        // Low-HP threshold fanfare (Roadmap #5). When an enemy crosses
-        // below 25% HP for the first time this fight, fire a one-shot
-        // alarm sting + a brief screen pulse so the player feels the
-        // tide turn. One-shot per fight via _lowHpFired flag — cleared
-        // in startCombat / _buildBreakoutCombat.
-        if (Enemy && this instanceof Enemy && this.currentHp > 0 && !this._lowHpFired) {
-            const pct = this.currentHp / Math.max(1, this.maxHp);
-            if (pct < 0.25) {
-                this._lowHpFired = true;
-                if (typeof AudioMgr !== 'undefined' && AudioMgr.playSting) {
-                    try { AudioMgr.playSting('low_hp_warning'); } catch (_) {}
-                }
-                if (Game && Game.triggerScreenFlash) {
-                    Game.triggerScreenFlash('rgba(255, 51, 85, 0.18)', 220);
-                }
-                if (Game && Game.shake) Game.shake(6);
-                if (typeof ParticleSys !== 'undefined' && ParticleSys.createFloatingText) {
-                    ParticleSys.createFloatingText(this.x, this.y - 110, 'CRITICAL', '#ff3355');
-                }
-            }
-        }
+        // Preserve the direct, capped change before nested reflections or heals.
+        const directLoss = Math.max(0, _hpBeforeHit - this.currentHp);
 
         // Track the player's highest damage dealt so Mirror enemies can
         // reflect it on their next intent.
@@ -512,63 +515,7 @@ class Entity {
             else if (actualDmg > 0) this.tryArmSelfDestruct();
         }
 
-        if (actualDmg <= 0 && this instanceof Player && Game.haptic) {
-            Game.haptic('damage');
-        }
-
-        this.playAnim('shake');
-        // Phase E: damage-scaled impact VFX. When the player or an allied
-        // minion takes damage from an enemy, tint the impact with the sector's
-        // enemy-projectile color so each zone's hits feel different.
-        const particleCount = Math.min(45, 12 + Math.floor(actualDmg * 0.6));
-        let impactColor = '#fff';
-        let shockColor = '#ffffff';
-        if (this instanceof Player || (this instanceof Minion && this.isPlayerSide)) {
-            const enemySource = source && Game && Game._sourceIsEnemy && Game._sourceIsEnemy(source);
-            if (enemySource) {
-                // v1.9.44 — palette-driven impact tint. Reads source.dmgType
-                // (Compiler fire, NULL_POINTER void, Cryo Sentinel ice etc.)
-                // with sector-default fallback. Player perceives the
-                // attack's element by colour even before the damage
-                // number resolves.
-                impactColor = (Game._dmgTypeColor)
-                    ? Game._dmgTypeColor(source)
-                    : (Game._sectorEnemyProjectileColor ? Game._sectorEnemyProjectileColor() : '#f00');
-                shockColor = impactColor;
-            } else {
-                impactColor = '#f00';
-                shockColor = '#ff4444';
-            }
-        }
-        ParticleSys.createExplosion(this.x, this.y, particleCount, impactColor);
-        // Sparks on every meaningful hit — tapered streaks fan outward for
-        // a visceral "physical contact" feel. Count scales with damage.
-        if (actualDmg > 0 && ParticleSys.createSparks) {
-            const sparkCount = Math.min(14, 4 + Math.floor(actualDmg * 0.25));
-            ParticleSys.createSparks(this.x, this.y, impactColor, sparkCount);
-        }
-        if (actualDmg >= 30) {
-            ParticleSys.createShockwave(this.x, this.y, shockColor, 28);
-        }
-        
         if (actualDmg > 0) {
-             atImpact(() => { this.flashTimer = 0.2; });
-             // Enemy-side hit-stop — small but it makes hits feel decisive (skip if player is the target since they get a bigger hit-stop above).
-             // Heavy/catastrophic hits get a meaningful freeze for impact.
-             if (!(this instanceof Player) && Game.hitStop) {
-                 let hs = Math.min(80, 25 + actualDmg * 0.6);
-                 if (actualDmg >= 100) hs = 200;
-                 else if (actualDmg >= 30) hs = Math.max(hs, 110);
-                 Game.hitStop(hs);
-             }
-             // Tiered damage text — chip / solid / heavy / catastrophic.
-             // Pass source attribution so multi-target combat stays legible:
-             // white for the player's hits, cyan for their minions, red for
-             // enemy hits landing on the player side.
-             let sourceKind;
-             if (source instanceof Player) sourceKind = 'player';
-             else if (Minion && source instanceof Minion && source.isPlayerSide) sourceKind = 'minion';
-             else if ((Enemy && source instanceof Enemy) || (Minion && source instanceof Minion && !source.isPlayerSide)) sourceKind = 'enemy';
              // A single die may hit several times or roll several critical
              // bonuses. Only count a critical that actually dealt damage.
              const _isCrit = !!attribution?.critical;
@@ -576,18 +523,6 @@ class Entity {
                  attribution.counted = true;
                  Game.runStats.criticalHits = (Game.runStats.criticalHits || 0) + 1;
              }
-             atImpact(() => {
-                 const dmgTier = ParticleSys.createDamageText(this.x, this.y, actualDmg, this instanceof Player, sourceKind, _isCrit);
-                 // Pitch-shifted + gain-scaled hit sample per tier so chip pings
-                 // and catastrophic crunches feel audibly distinct.
-                 AudioMgr.playHit(dmgTier);
-                 // Heavy hits earn a screen flash even on enemies for the pop.
-                 if (dmgTier === 'catastrophic' && Game.triggerScreenFlash) {
-                     Game.triggerScreenFlash('rgba(255,220,80,0.35)', 200);
-                     // Side-chain the music a notch so the impact cuts through.
-                     if (AudioMgr.duck) AudioMgr.duck(0.3, 220);
-                 }
-             });
              if (Game.logCombatEvent) {
                  Game.logCombatEvent({
                      type: 'damage',
@@ -638,41 +573,13 @@ class Entity {
              }
         } else {
              if (amount > 0 && !suppressBlockText) ParticleSys.createFloatingText(this.x, this.y - 60, "BLOCKED", COLORS.SHIELD);
-             AudioMgr.playSound('defend');
+             if (!shieldAbsorbed && amount > 0) AudioMgr.playSound('defend');
         }
 
         if(this instanceof Player && actualDmg > 0) {
             // Notify class abilities that the player just lost HP — Bloodstalker
             // uses this to fill the Blood Pool.
             ClassAbility.onEvent('damage_taken', { amount: actualDmg, source });
-            // v1.9.36 — heavy hits (≥25 dmg) swap the default shake anim
-            // for the more dramatic crush+sway 'flinch' so the player
-            // sprite reads as physically struck. Chip damage keeps the
-            // flat shake to avoid melodrama on every burn tick.
-            if (actualDmg >= 25 && typeof this.playAnim === 'function') {
-                this.playAnim('flinch');
-            }
-            // Tier-aware shake (replaces flat magnitude) — scales with damage % of max HP
-            if (Game.shakeFromDamage) Game.shakeFromDamage(actualDmg);
-            else Game.shake(Math.min(22, 4 + actualDmg / 3));
-            // Player-side hit-stop — proportional to damage, capped at 90ms
-            const hsMs = Math.min(90, 30 + actualDmg * 1.6);
-            if (Game.hitStop) Game.hitStop(hsMs);
-            // Three-tier red screen flash so every hit registers, not
-            // just brutal ones. Was: only > 50% maxHp got a flash; smaller
-            // hits felt like the player was clipping a cube. Now the
-            // flash intensity scales with damage proportion.
-            if (Game.triggerScreenFlash) {
-                const ratio = actualDmg / Math.max(1, this.maxHp);
-                if (ratio > 0.5) Game.triggerScreenFlash('rgba(255, 40, 80, 0.50)', 320);    // brutal
-                else if (ratio > 0.2) Game.triggerScreenFlash('rgba(255, 50, 90, 0.30)', 220); // heavy
-                else if (ratio > 0.05) Game.triggerScreenFlash('rgba(255, 60, 100, 0.18)', 160); // chip
-                // sub-5% (DoT ticks, sector burns) stays unflashed so the
-                // screen doesn't strobe during heat-tile turns.
-            }
-            // Heavier haptic the bigger the hit — feels physical.
-            if (Game.haptic) Game.haptic(actualDmg >= 25 ? 'warn' : actualDmg >= 12 ? 'heavy' : 'hit');
-
             // v1.9.36 — player CRITICAL HP state. When the player drops
             // below 20% maxHp the body gets a `player-critical-hp` class
             // that drives a pulsing red vignette via CSS, and a heartbeat
@@ -690,7 +597,7 @@ class Entity {
                     if (typeof AudioMgr !== 'undefined' && AudioMgr.playSound) {
                         AudioMgr.playSound('heartbeat');
                     }
-                    ParticleSys.createFloatingText(this.x, this.y - 130, 'CRITICAL', '#ff3355');
+                    ParticleSys.createFloatingText(this.x, this.y - 130, 'LOW HP', '#ff3355');
                 }
             } catch (_) {}
             
@@ -860,6 +767,9 @@ class Entity {
             }
         }
 
+        this._recordContact(source, Math.max(0, Math.min(directLoss, _hpBeforeHit - this.currentHp)),
+            shieldAbsorbed, shieldBroken, !!attribution?.critical);
+
         // Bloodstalker — Blood Thrall siphon. Runs AFTER the Anchor clamp
         // above so a thrall whose hit was anchored back to 1 HP only pays
         // out the actual HP lost (which can still be the full pre-anchor
@@ -953,7 +863,9 @@ class Entity {
         // we skip them here to avoid double-blast. Skipped on tutorial
         // dummy and non-hostile target sides.
         if (this.currentHp <= 0 && killedTargetIsHostile && !this.isBoss && !this.isTutorialDummy && Game.deathBurst) {
-            try { Game.deathBurst(this, { hostile: true }); } catch (_) {}
+            atImpact(() => {
+                if (!Game._isReducedMotion()) Game.deathBurst(this, { hostile: true });
+            });
         }
         // v1.9.0 — fire _resolveEnemyKill on the LETHAL HIT so a dead
         // enemy minion is removed from `enemy.minions` immediately,
@@ -1144,7 +1056,6 @@ class Entity {
             ParticleSys.createSparks(this.x, this.y, '#00ff66', sparkCount);
             // Tier audio — small heals keep the soft mana ping; bigger
             // recoveries get an extra upgrade-style sting layered on top.
-            if (restored >= 10) AudioMgr.playSound('upgrade');
             AudioMgr.playSound('mana');
         }
         if (Player && this instanceof Player && actualHeal > 0) {

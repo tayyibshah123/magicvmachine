@@ -1,5 +1,6 @@
-import { CORRUPTED_RELICS, DICE_UPGRADES, MODULE_FUSIONS, UPGRADES_POOL } from '../constants.js';
+import { CORRUPTED_RELICS, DICE_UPGRADES, DICE_TYPES, MODULE_FUSIONS, UPGRADES_POOL } from '../constants.js';
 
+import { Progress } from './class-progress.js';
 export const REWARD_TIERS = Object.freeze({
     common:    { label: 'Common', icon: '◆', className: 'rarity-common', border: '' },
     rare:      { label: 'Rare', icon: '★', className: 'rarity-gold', border: 'gold-border' },
@@ -37,10 +38,14 @@ export function getRewardTier(item) {
     return Object.hasOwn(REWARD_TIERS, tier) ? tier : 'common';
 }
 
-export function isRegularModuleEligible(item, classId, relics = []) {
+export function isRegularModuleEligible(item, classId, relics = [], manaCap = Infinity) {
     const module = regularModules.get(typeof item === 'string' ? item : item?.id);
-    if (!module || module.rarity === 'story' || (module.classLocked && module.classLocked !== classId)
+    if (!module || !Progress.module(module.id) || module.rarity === 'story' || (module.classLocked && module.classLocked !== classId)
         || ((!classId || classId === 'annihilator') && noRerollModules.has(module.id))) return false;
+    if (module.id === 'reflection_glass' && !relics.some(r => r?.id === 'hologram')) return false;
+    if (module.id === 'voodoo_doll' && manaCap < DICE_TYPES.VOODOO.cost
+        && !relics.some(r => ['echo_chamber', 'c_paradox'].includes(r?.id))
+        && manaCap + relics.filter(r => r?.id === 'hex_fragment').length < DICE_TYPES.VOODOO.cost) return false;
     const copies = relics.filter(relic => relic?.id === module.id);
     return !copies.some(relic => relic.fused) && copies.length < (stackCaps.get(module.id) ?? Infinity);
 }
@@ -53,7 +58,7 @@ export function getRegularModuleCap(id) {
 // Ordinary combat rewards pass their run's corruption level explicitly.
 export function eligibleCorruptedModules(relics, corruption = Infinity) {
     if (corruption <= 0) return [];
-    return CORRUPTED_RELICS.filter(item => corruption >= (item.minAscension || 0)
+    return CORRUPTED_RELICS.filter(item => Progress.module(item.id) && corruption >= (item.minAscension || 0)
         && !relics.some(copy => copy.id === item.id && (copy.fused || !stackableCorrupted.has(item.id))));
 }
 

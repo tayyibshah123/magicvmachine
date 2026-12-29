@@ -27,7 +27,7 @@ function choiceRow(type, value, item, extra = '') {
 }
 
 export const ModuleExchangePanel = {
-    renderButtons({ available, offer, relics, classId, open }) {
+    renderButtons({ available, offer, relics, classId, manaCap, open }) {
         const actions = byId('shop-exchange-actions');
         if (!actions) return;
         actions.hidden = !available;
@@ -39,7 +39,7 @@ export const ModuleExchangePanel = {
         for (const [sourceTier, targetTier] of Object.entries(EXCHANGE_RECIPES)) {
             const button = byId(`btn-shop-exchange-${sourceTier}`);
             const count = getExchangeSources(sourceTier, relics).length;
-            const destinations = getExchangeDestinations(sourceTier, classId, relics, offer?.[sourceTier]);
+            const destinations = getExchangeDestinations(sourceTier, classId, relics, offer?.[sourceTier], manaCap);
             button.hidden = !!result;
             button.disabled = count < EXCHANGE_COUNT || !destinations.length || !!result;
             if (count < EXCHANGE_COUNT) {

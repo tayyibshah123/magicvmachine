@@ -921,6 +921,8 @@ export function tickSectorLights(deltaMs, low) {
             continue;
         }
         if (document.hidden || !screen.classList.contains('active') || screen.classList.contains('hidden')) continue;
+        // Rest and its module chooser sit on top of the still-mounted map.
+        if (screen.id === 'screen-map' && (mapCoveredBy('screen-rest') || mapCoveredBy('screen-module-pick'))) continue;
         const interval = low ? 80 : 1000/24;
         layer.age += deltaMs;
         layer.wait += deltaMs;
@@ -930,6 +932,11 @@ export function tickSectorLights(deltaMs, low) {
         layer.ctx.clearRect(0,0,512,512);
         layer.paint(layer.sector, layer.age, layer);
     }
+}
+
+function mapCoveredBy(id) {
+    const classes = document.getElementById(id)?.classList;
+    return classes?.contains('active') && !classes.contains('hidden');
 }
 
 export function paintMachine(ctx,sector,boss,time) {

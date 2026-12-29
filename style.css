@@ -6279,8 +6279,10 @@ body.perf-low      .map-node-abs.map-special-infested { animation: none; }
 .hack-overlay.hidden { display: none; }
 .hack-overlay.is-hard .hack-panel {
     border-color: var(--neon-pink) !important;
-    animation: hack-hard-siren 0.9s ease-in-out infinite,
-               hack-panel-jitter 0.18s steps(2) infinite;
+    animation: hack-hard-siren 0.9s ease-in-out infinite;
+}
+.hack-overlay.is-hard .hack-panel::before {
+    animation: hack-bracket-rotate 8s linear infinite, hack-panel-jitter 0.18s steps(2) infinite;
 }
 @keyframes hack-hard-siren {
     0%, 100% { box-shadow: 0 0 40px rgba(255, 0, 85, 0.45), inset 0 0 30px rgba(255, 0, 85, 0.15); }
@@ -6310,9 +6312,7 @@ body.perf-low      .map-node-abs.map-special-infested { animation: none; }
         0 0 40px rgba(255, 0, 85, 0.55),
         0 0 14px rgba(0, 243, 255, 0.18),
         inset 0 0 26px rgba(255, 0, 85, 0.14) !important;
-    /* Panel reacts to the overall throb — gentle scale pulse + a faint
-       drift on the inner glow. is-hard above adds a jitter on top. */
-    animation: hack-panel-breathe 1.4s ease-in-out infinite;
+    /* Pulse the scanner, keeping the controls and maze stationary. */
     z-index: 1;
 }
 .hack-panel::before {
@@ -6326,7 +6326,7 @@ body.perf-low      .map-node-abs.map-special-infested { animation: none; }
     pointer-events: none;
     border: 1px dashed rgba(255, 0, 85, 0.45);
     border-radius: inherit;
-    animation: hack-bracket-rotate 8s linear infinite;
+    animation: hack-bracket-rotate 8s linear infinite, hack-panel-breathe 1.4s ease-in-out infinite;
 }
 @keyframes hack-panel-breathe {
     0%,100% { transform: scale(1); }
@@ -18647,3 +18647,195 @@ body:not(.perf-low,.reduced-motion) .ca-summoner .stage-bloom:enabled .game-icon
 }
 body.high-contrast .class-ability .ca-hands button:disabled:not(.active) { --light: #dccfef; color: #eee; }
 body.high-contrast .class-ability .ca-hands button:disabled .ca-mark { opacity: 1; }
+
+/* Keep the city at the edge of each scene. Choices stay on solid surfaces. */
+#screen-start .db-bg::after, #screen-rest::after {
+    content: "";
+    position: absolute;
+    inset: 20% -8% 37%;
+    pointer-events: none;
+    background:
+        linear-gradient(0deg, #090e24 5%, #111f38c0 70%, #24496e66),
+        repeating-linear-gradient(90deg, #4b8dba 0 2px, transparent 2px 19px);
+    clip-path: polygon(0 0,15% 0,15% 29%,20% 29%,20% 23%,25% 23%,25% 52%,32% 52%,32% 39%,
+        38% 39%,38% 64%,57% 64%,57% 49%,65% 49%,65% 33%,71% 33%,71% 48%,79% 48%,79% 12%,
+        87% 12%,87% 28%,93% 28%,93% 8%,100% 8%,100% 100%,0 100%);
+}
+#screen-start.active .db-bg::after { animation: city-drift 29s ease-in-out alternate infinite; }
+@keyframes city-drift { from { transform:translateX(-3%); } to { transform:translateX(3%); } }
+#screen-start.menu-v2.dropbay #btn-browse-classes[hidden] { display: none; }
+#screen-start.menu-v2.dropbay.has-checkpoint #btn-start { grid-column: 1 / -1; }
+#screen-start.menu-v2.dropbay .db-shell .db-console #btn-browse-classes,
+#screen-start.menu-v2.dropbay.has-checkpoint .db-console #btn-start {
+    background: #0c172c;
+    border-color: #4c668a;
+}
+#screen-start.menu-v2.dropbay.has-checkpoint .db-console #btn-start-warn { display:none; }
+#screen-start.menu-v2.dropbay .db-shell { overflow-y: auto; }
+#screen-start.menu-v2.dropbay .db-shell .return-summary { color: #b9dbee; }
+#screen-start.menu-v2.dropbay .db-shell .return-summary strong { font: 600 clamp(16px,4.8cqw,24px)/1.15 var(--font-main); }
+.class-standing:not([hidden]) {
+    display:grid; grid-template-columns: auto 1fr; gap: 5px 10px; align-items:center;
+    width:100%; padding: 8px 12px; background: #0b1429; border-radius: 8px;
+    font: 700 var(--text-sm, 15px)/1.15 var(--font-main); color:#e6f5ff; font-variant-numeric:tabular-nums;
+}
+.class-standing progress { width: 100%; height: 10px; min-width: 0; }
+.class-standing span { grid-column: 1 / -1; font-weight:600; color:#cae6fa; }
+#screen-rest::after { inset: 8% -6% 30%; opacity:.43; z-index:0; }
+#screen-rest { overflow: hidden auto; touch-action: pan-y; background: radial-gradient(ellipse at 56% 33%, #203d59, #081126 55%, #050715); }
+#screen-rest > :not(.vfx-host) { z-index:2; flex-shrink:0; }
+#screen-rest #btn-rest-more { min-height:44px; padding:9px; margin:4px auto 10px; font:700 var(--text-sm,15px)/1.2 var(--font-main); letter-spacing:.03em; }
+#screen-rest #btn-rest-more[hidden], #screen-rest.first-stop :is(#btn-rest-module,#btn-rest-tinker) { display:none; }
+#screen-rest.first-stop #btn-rest-more { order:4; }
+#screen-rest.first-stop .rest-stage { grid-template-rows: minmax(92px, .95fr) minmax(100px,1fr); }
+#screen-rest.first-stop .rest-option { grid-row:2; }
+#screen-rest.first-stop .rest-center { top:24%; }
+#screen-rest.first-stop .rest-streams { display:none; }
+#screen-rest .rest-option { min-height:105px; background:#0a182c; color:#e8f5ff; }
+#screen-rest .rest-option:disabled { opacity:.68; cursor:default; }
+#screen-rest .rest-option-label { text-transform:none; letter-spacing:.015em;
+    font:800 calc(clamp(16px,4.6cqw,22px) * var(--text-scale-multiplier,1))/1.12 var(--font-main); }
+#screen-rest .rest-option-desc { color:#ecf4ff; text-shadow:none; text-transform:none; letter-spacing:.01em;
+    font:600 calc(clamp(14px,4cqw,19px) * var(--text-scale-multiplier,1))/1.12 var(--font-main);
+    padding:0; text-wrap:balance; }
+#screen-rest .rest-option--meditate { --opt-color:#eaaaff; }
+#screen-rest .rest-option--module { --opt-color:#ff90ac; }
+#screen-rest .rest-option--meditate .rest-option-icon { color:var(--opt-color); }
+#screen-rest .rest-option.at-risk { --opt-color:#ff8588; }
+#screen-module-pick button.reward-card { display:block; width:100%; text-align:left; color:inherit; font-family:inherit; }
+#screen-module-pick button.reward-card .at-risk { color:#ff929e; }
+#screen-rest .rest-stage { margin-block:4px; }
+#screen-rest:has(.rest-stage) { justify-content:safe center; }
+#screen-map .map-navigation { display:grid; grid-template-columns:1.1fr 1.45fr .95fr; gap:5px; width:100%; }
+#screen-map .map-navigation .btn { font-size:clamp(13px,calc(3.8cqw * var(--text-scale-multiplier,1)),19px);
+    text-transform:none; padding:6px 3px; width:100%; word-break:normal; overflow-wrap:normal; }
+#screen-map #btn-route-key { min-width:44px; padding:5px; text-transform:none; }
+#screen-map #route-key { margin:auto; position:fixed; inset:0; }
+#screen-map #route-key .map-legend-group { display:grid; grid-template-columns:1fr; gap:6px; }
+#screen-map #route-key .map-legend-top { grid-template-columns:1fr 1fr; text-align:left; }
+#screen-map #route-key :is(.map-legend-item,b) { justify-content:flex-start; }
+#screen-map #map-gain { margin:2px auto; color:#ffdd91; font:700 var(--text-sm,15px)/1.18 var(--font-main); }
+#screen-map .map-container { flex: 1 1 auto; min-height: 150px; height:auto; margin:0; }
+#screen-map #map-choices {
+    width:100%; margin: 0 auto 3px; display:flex; gap:5px; flex:0 0 auto;
+    max-height:21cqh; overflow-y:auto; touch-action: pan-y; overscroll-behavior:contain;
+}
+#screen-map #map-choices button {
+    flex:1 1 0; min-width:0; min-height:44px; border:1px solid #2b95ae;
+    color:#8af2ff; background:#091a30; padding:6px 3px; border-radius:7px;
+    font:700 calc(clamp(13px,3.9cqw,18px) * var(--text-scale-multiplier,1))/1.12 var(--font-main);
+}
+#screen-map #map-choices button.at-risk { color:#ffb0ac; border-color:#ff847f; }
+#screen-map #map-choices button:disabled { color:#c7d9de; border-style:dashed; border-color:#618093; }
+#screen-map #map-choices button small { display:block; font:600 .95em/1.12 var(--font-main); margin-top:4px; }
+#screen-map .map-node-abs.available:disabled { animation:none; cursor:not-allowed; }
+#map-choices button:focus-visible, #screen-module-pick button:focus-visible, #screen-rest button:focus-visible,
+#screen-start button:focus-visible, #screen-shop button:focus-visible, #screen-event button:focus-visible {
+    outline:3px solid #d7ffff; outline-offset:-4px;
+}
+.station-question p { white-space:pre-line; color:#e1efff; }
+.station-question .btn { white-space:normal; line-height:1.22; min-height:44px; }
+#screen-shop .shop-grid { grid-template-columns:minmax(0,1fr); gap:7px; overflow:hidden auto; }
+#screen-shop #btn-hack-shop[hidden] { display:none; }
+#screen-shop .shop-header-strip { align-items:center; }
+#screen-shop .shop-item { background:#0b182e; text-align:left; }
+#screen-shop .shop-title { font-family:var(--font-main); font-weight:700; text-shadow:none; letter-spacing:.01em; }
+#screen-shop .shop-info { min-width:0; }
+#screen-shop .shop-balance { display:block; color:#aeefd9; font-size:.95em; }
+#screen-shop .shop-shortfall { color:#ffadb4; }
+#screen-event #event-story { width:100%; max-height:25cqh; overflow-y:auto; flex-shrink:0; }
+#screen-event #event-story summary,
+#settings-troubleshooting summary, .run-details summary {
+    display:list-item; text-align:center; padding:10px 6px; color:#a8eaff;
+    font:700 var(--text-sm,15px)/1.3 var(--font-main); cursor:pointer; min-height:44px;
+}
+#screen-event .event-option-text { text-align:left; }
+#screen-pact .pact-card-cost { color:#ff9f9d; }
+.currency-guide { font:600 var(--text-sm,15px)/1.23 var(--font-main); text-align:left;
+    color:#e6f3fc; padding:10px; border-radius:7px; background:#0a192e; margin:0 0 8px; }
+#upgrade-list .currency-guide { grid-column:1 / -1; }
+#screen-victory #victory-loot { font:700 var(--text-sm,16px)/1.28 var(--font-main); color:#ffda90; margin:6px auto; }
+#screen-victory .run-details, #screen-gameover .run-details { width:100%; }
+#screen-gameover .run-details .run-summary { width:100%; max-width:100%; }
+#screen-gameover .run-details .run-summary-title { display:none; }
+#screen-gameover #btn-retry-class { text-transform:none; }
+body:has(#hack-minigame-overlay:not(.hidden)) #game-container:has(#pause-overlay.active) { z-index:9100; }
+#pause-overlay.active { z-index:9500; }
+#pause-overlay .btn { min-height:44px; }
+#modal-settings #settings-troubleshooting { display:block; }
+#modal-settings #settings-troubleshooting .setting-row { padding-block:10px; }
+@container (max-height: 470px) {
+    #screen-map .map-title { font-size: var(--text-sm,15px) !important; }
+    #screen-map .map-route-help { margin:2px auto; }
+    #screen-map .map-container { min-height:112px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #screen-start.active .db-bg::after { animation:none; }
+}
+
+/* Class milestones and the single settled reward. */
+.progress-locked { display:none !important; }
+.class-ability .ca-hands:has(.progress-locked) { display:flex; justify-content:center; gap:5px; }
+.class-ability .ca-hands:has(.progress-locked) button { flex:1; max-width:60%; }
+#reroll-badge.hp-price { white-space:nowrap; width:auto; padding-inline:5px; border-radius:9px; font-size:.77rem; }
+#screen-reward button.reward-card { color:inherit; font-family:inherit; text-align:left; align-items:start; touch-action:pan-y; animation:awardEnter 220ms ease-out both; }
+#screen-reward .reward-hp-cost { color:#ffacb4; font-weight:700; }
+#screen-reward .reward-icon { display:none; }
+#screen-reward #reward-instruction { color:#fcf5dc; font-family:var(--font-main); font-size:calc(.96rem * var(--text-scale-multiplier)); }
+#class-award { width:94%; max-width:470px; padding:6px 9px; margin:0 auto 6px; border-radius:9px; background:#071526ed; color:#edf8ff; text-align:center; font:600 calc(.91rem * var(--text-scale-multiplier))/1.23 var(--font-main); }
+.earned-loot { color:#ffdc8a; padding-bottom:5px; }
+.xp-caption,.xp-move { display:flex; align-items:center; gap:4px; justify-content:space-between; text-align:left; }
+.xp-caption span { font-size:.9em; color:#b7daec; text-align:right; }
+.xp-meter { height:7px; border-radius:6px; background:#1e3549; overflow:hidden; margin:6px 0; }
+.xp-meter::after { content:''; display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,var(--fill),#a4fff5); transform-origin:left; transform:scaleX(var(--to)); animation:xpAdvance .5s ease-out; }
+.xp-move { min-height:66px; color:#9cffde; }
+.die-cost.blood-price { color:#ff99b2; border-color:#cc426a; font-size:clamp(8px,2.4cqw,11px); }
+.xp-move > div { flex:1; min-width:0; display:grid; align-items:center; }
+.xp-move > div > * { grid-area:1 / 1; }
+.xp-move .preview-hidden { visibility:hidden; pointer-events:none; }
+.xp-move .preview-hidden * { animation:none !important; }
+.watch-move { flex:0 0 65px; min-height:44px; background:#0d2537; color:#afffff; font:inherit; border:1px solid #4cd6ed; border-radius:7px; }
+.move-sample { display:grid; grid-template-columns:44px 1fr; align-items:center; gap:1px 6px; color:#f5f7ff; font:600 calc(.83rem * var(--text-scale-multiplier))/1.16 var(--font-main); }
+.move-sample b { color:#8de7ff; }
+.move-sample span { grid-column:2; animation:moveOutcome 1.5s ease-out; }
+.move-sample svg { grid-row:1/3; width:44px; overflow:visible; }
+.move-sample .outcome { animation:moveOutcome 1.5s ease-out; }
+.move-sample .move-bolt { animation:moveShot 1.5s ease-in-out forwards; }
+@keyframes moveShot { 0%,15% { transform:translateX(0); opacity:0; } 25% { opacity:1; } 44% { transform:translateX(32px); opacity:1; } 45%,100% { transform:translateX(32px); opacity:0; } }
+@keyframes moveOutcome { 0%,40% { opacity:.24; } 50%,100% { opacity:1; } }
+@keyframes xpAdvance { from {transform:scaleX(var(--from));} }
+@keyframes awardEnter { from {opacity:0; transform:translateY(4px);} }
+body.reduced-motion .move-bolt, body.reduced-motion #screen-reward .reward-card { animation:none; }
+
+#game-container:has(:is(#screen-reward,#screen-rest,#screen-module-pick).active) #achievement-toast { visibility:hidden; pointer-events:none; }
+#screen-reward .vfx-host { z-index:0; pointer-events:none; }
+#screen-reward > :is(#reward-title,#reward-instruction,#reward-boss-destroyed,#class-award,#reward-options) { position:relative; z-index:2; }
+#screen-reward > #class-award { background:#081426; }
+#screen-reward #reward-options .reward-card { background-color:#081324; }
+#screen-reward .hint-toast { display:none; }
+
+/* A delayed opacity transition leaves fully invisible controls clickable.
+   Visibility uses the same delay: visible from the first painted part of
+   the fade, then hidden only after the outgoing transition finishes. */
+.screen.screen-preparing > .stagger-in { transition: none !important; }
+.screen > .stagger-in {
+    visibility: hidden;
+    transition-property: opacity, transform, filter, visibility;
+    transition-duration: 480ms, 480ms, 380ms, 480ms;
+}
+.screen.active > .stagger-in { visibility: visible; }
+#screen-map .map-node-abs.node-entering { visibility: hidden; }
+
+/* Rest and its picker temporarily cover the live map. Resume the same
+   animation positions on return without dropping any of the route art. */
+#screen-map:has(~ :is(#screen-rest,#screen-module-pick).active:not(.hidden)),
+#screen-map:has(~ :is(#screen-rest,#screen-module-pick).active:not(.hidden)) * {
+    pointer-events: none !important;
+    animation-play-state: paused !important;
+}
+#screen-map:has(~ :is(#screen-rest,#screen-module-pick).active:not(.hidden)) *::before,
+#screen-map:has(~ :is(#screen-rest,#screen-module-pick).active:not(.hidden)) *::after,
+#screen-map:has(~ :is(#screen-rest,#screen-module-pick).active:not(.hidden))::before,
+#screen-map:has(~ :is(#screen-rest,#screen-module-pick).active:not(.hidden))::after {
+    animation-play-state: paused !important;
+}

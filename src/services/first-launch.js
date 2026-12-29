@@ -86,7 +86,7 @@ export const FirstLaunch = {
         try {
             const progress = JSON.parse(localStorage.getItem(KEY) || 'null');
             if (progress?.v === 1 && Number.isInteger(progress.roomIndex) && progress.roomIndex >= 0
-                && progress.roomIndex < 6 && typeof progress.roomId === 'string') return progress;
+                && Breakout.practiceLessons()[progress.roomIndex]?.roomId === progress.roomId && !!progress.roomId) return progress;
         } catch (_) {}
         return null;
     },
@@ -239,7 +239,7 @@ export const FirstLaunch = {
         if (game._saveProblem) return;
         if (game._firstLaunchReplay) { this.exit(); return; }
         if (!game._firstLaunchProgress?.complete
-            && !this.saveProgress({ v: 1, roomIndex: 5, roomId: 'ally-and-apply', complete: true })) {
+            && !this.saveProgress({ v: 1, roomIndex: 1, roomId: 'shield-and-turn', complete: true })) {
             game._afterSaveRetry(() => this.finish());
             return;
         }
