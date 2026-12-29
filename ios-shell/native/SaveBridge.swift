@@ -135,7 +135,7 @@ private struct ProgressStore {
 public final class SaveBridge: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "SaveBridge"
     public let jsName = "SaveBridge"
-    public let pluginMethods = [
+    public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "load", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "commit", returnType: CAPPluginReturnPromise)
     ]
@@ -154,7 +154,7 @@ public final class SaveBridge: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    @objc func load(_ call: CAPPluginCall) {
+    @objc public func load(_ call: CAPPluginCall) {
         perform(call) { store in
             let (record, recovered) = try store.load()
             return ["schema": record.schema, "revision": record.revision,
@@ -162,7 +162,7 @@ public final class SaveBridge: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    @objc func commit(_ call: CAPPluginCall) {
+    @objc public func commit(_ call: CAPPluginCall) {
         guard let snapshot = call.getString("snapshot") else {
             call.reject("Missing progress.", SaveIssue.damaged.rawValue)
             return
