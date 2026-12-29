@@ -4,9 +4,16 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux ]]
 cd "$(dirname "$0")"
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+# New command-line tools may create the AVD outside the directory used
+# by emulator. Give the two tools the same disposable location.
+export ANDROID_USER_HOME="${RUNNER_TEMP:?}/mvm-android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+mkdir -p "$ANDROID_AVD_HOME"
 image='system-images;android-35;google_apis;x86_64'
 sdkmanager --install 'emulator' "$image"
 echo no | avdmanager create avd --name mvm --package "$image" --device pixel_6
+emulator -list-avds | grep -Fx mvm
 sudo chown "$USER" /dev/kvm
 emulator -avd mvm -port 5554 -no-window -no-snapshot -no-boot-anim -noaudio \
   -gpu software -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
