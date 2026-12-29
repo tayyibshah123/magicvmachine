@@ -27,6 +27,9 @@ final class GameViewController: CAPBridgeViewController {
             status.accessibilityLabel = "{}"
             status.isAccessibilityElement = true
             status.isUserInteractionEnabled = false
+            // The coordinate-driven test only reads this one label. Skip
+            // rebuilding the entire WebKit accessibility tree on each poll.
+            webView.accessibilityElementsHidden = true
             let controller = webView.configuration.userContentController
             controller.add(status, name: "mvmStatus")
             controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))

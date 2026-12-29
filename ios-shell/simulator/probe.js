@@ -23,6 +23,12 @@
         return from ? { step, from } : { step: 'waiting-' + step };
     }
     const check = (test, message) => { if (!test) throw Error(message); };
+    function checkWidth(selector) {
+        const box = query(selector)?.getBoundingClientRect();
+        if (!box?.width) return;
+        check(box.left >= -1 && box.right <= innerWidth + 1,
+            selector + ' outside screen ' + [box.left, box.right, innerWidth].join('/'));
+    }
     function drag(g, die, target, step) {
         const from = centre('#dice-container .die[data-die-id="' + die.id + '"]');
         const box = g.canvas.getBoundingClientRect();
@@ -57,8 +63,10 @@
             ({ Breakout } = await import(new URL('src/services/breakout.js', location.href).href));
         }
         const screen = g.currentState;
+        checkWidth('#game-container');
         if (query('#intro-overlay')) {
             if (goal === 'claim' || goal === 'restored' || goal === 'reopened') return { step: 'resuming' };
+            checkWidth('#btn-intro-sound');
             check(query('#btn-intro-continue')?.textContent === 'Learn to play', 'Unexpected entry point');
             check(!g._readSaveRaw() && !g.sparks, 'Expected an empty profile');
             return tap('learn', '#btn-intro-continue');
@@ -130,6 +138,8 @@
             return drag(g, die, defend ? g.player : g.enemy, defend ? 'defend' : 'drone');
         }
         if (screen === STATE.COMBAT && g.turnCount && g.dicePool.length) {
+            checkWidth('#btn-end-turn');
+            checkWidth('#btn-reroll');
             check(g.enemy.name === 'Sentry Drone', 'Wrong opening encounter');
             const attack = nextDie('attack'), defend = nextDie('defend');
             if (attack) return drag(g, attack, g.enemy, 'attack');

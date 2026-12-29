@@ -100,7 +100,12 @@ async function capture(page, info, name, selectors) {
 for (const width of [360,390]) test('packaged opening and recovery at ' + width, async ({page},info) => {
     await page.setViewportSize({width,height:width === 360 ? 800 : 844});
     const {errors,disk} = await harness(page);
-    await openGame(page);
+    await page.goto('/');
+    await page.waitForFunction(() => window.Game?.canvas && window.Game?.ctx);
+    await expect(page.locator('#btn-intro-sound')).toBeVisible();
+    await capture(page, info, 'start-' + width, ['#game-container','#btn-intro-sound','#btn-intro-continue']);
+    await tap(page, '#btn-intro-continue');
+    await page.waitForFunction(() => !document.querySelector('#intro-overlay'));
     await playUntil(page, s => !s.breakout && s.state === s.states.CHAR_SELECT);
     await expect(page.locator('#screen-char-select.active .op-actions')).toHaveCSS('opacity','1');
     await capture(page, info, 'carousel-' + width, ['#btn-view-operator']);
@@ -118,6 +123,7 @@ for (const width of [360,390]) test('packaged opening and recovery at ' + width,
     await tap(page, '#btn-resume');
     expect(await page.evaluate(() => Game._framePacing.idle)).toBe(false);
     await playUntil(page, s => s.state === s.states.COMBAT && s.dice.length && !s.locked);
+    await capture(page, info, 'turn-' + width, ['#game-container','#btn-end-turn']);
     await page.evaluate(() => window.appStateChange({isActive:false}));
     expect(await page.evaluate(() => Game.paused)).toBe(true);
     await page.evaluate(() => window.appStateChange({isActive:true}));

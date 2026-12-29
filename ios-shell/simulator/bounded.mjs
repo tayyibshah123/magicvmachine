@@ -3,11 +3,12 @@
 import { spawn } from 'node:child_process';
 import { openSync, closeSync, fstatSync, readSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { createInterface } from 'node:readline';
 
 const [seconds, command, ...args] = process.argv.slice(2);
 if (!(Number(seconds) > 0) || !command) throw new Error('Missing time limit or command');
-function start(program, options) {
-    const child = spawn(program, options, { stdio: 'inherit', detached: true });
+function start(program, options, capture = false) {
+    const child = spawn(program, options, { stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit', detached: true });
     child.done = new Promise(resolve => {
         child.once('error', error => { console.error(error.message); resolve(127); });
         child.once('exit', code => resolve(code ?? 1));
@@ -56,8 +57,19 @@ function finalised(path) {
 }
 
 const { MVM_MOVIE: output, MVM_PHONE: udid } = process.env;
-const video = output && start('xcrun', ['simctl', 'io', udid, 'recordVideo', '--codec=h264', output]);
-const task = start(command, args);
+let video;
+const task = start(command, args, Boolean(output));
+if (output) {
+    const lines = createInterface({ input: task.stdout });
+    lines.on('line', line => {
+        console.log(line);
+        // Skip installation and simulator housekeeping before XCTest launches
+        // the app. Use the test-start line on hosts that buffer Swift prints.
+        if (!video && running(task) && /MVM_START_OPENING|Test Case .*testTactician.*started/.test(line)) {
+            video = start('xcrun', ['simctl', 'io', udid, 'recordVideo', '--codec=h264', output]);
+        }
+    });
+}
 const deadline = setTimeout(() => {
     console.error('::error::' + command + ' exceeded ' + seconds + ' seconds');
     process.exitCode = 124;
@@ -70,6 +82,10 @@ for (const name of ['SIGTERM', 'SIGINT']) process.once(name, () => {
 const status = await task.done;
 clearTimeout(deadline);
 process.exitCode ||= status;
+if (output && !video) {
+    console.error('::error::Opening test did not signal start of recording');
+    process.exitCode ||= 1;
+}
 if (video) {
     console.log('Finalising simulator recording');
     await stop(video, true);

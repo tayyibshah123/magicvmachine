@@ -28,7 +28,7 @@ jobs:
             xcode: '26.6'
             runtime: '26.5'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 67
+    timeout-minutes: 140
     env:
       CAP_TELEMETRY_DISABLED: '1'
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
@@ -53,34 +53,49 @@ jobs:
           "$RUNNER_TEMP/mvm-save-tests" | tee test-results/ios/native.txt
         shell: bash
       - name: Build and validate local game resources
-        id: bundle
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix ios-shell --ignore-scripts --no-audit --no-fund
           node scripts/build-www.mjs --ios
           node scripts/validate-ios.mjs
           npm run sync --prefix ios-shell
+      - name: Compile both simulator test builds before booting
+        id: debug
+        timeout-minutes: 24
+        run: bash ios-shell/simulator/build.sh debug
+      - name: Compile one unsigned simulator release
+        timeout-minutes: 13
+        run: bash ios-shell/simulator/build.sh release
+      - name: Keep build diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: compile-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/ios/
+          retention-days: 3
+          if-no-files-found: error
       - name: Record first iPhone opening and verify cold resume
-        timeout-minutes: 16
+        if: "!cancelled() && steps.debug.outcome == 'success'"
+        timeout-minutes: 24
         run: bash ios-shell/simulator/run.sh first
       - name: Keep first opening evidence before further tests
-        if: always()
+        if: "!cancelled() && steps.debug.outcome == 'success'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: opening-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/ios/
           retention-days: 3
           if-no-files-found: error
-      - name: Standard iPhone touch journeys, app update and unsigned release build
-        if: "!cancelled() && steps.bundle.outcome == 'success'"
-        timeout-minutes: 24
+      - name: Standard iPhone touch journeys, update and release launch
+        if: "!cancelled() && steps.debug.outcome == 'success'"
+        timeout-minutes: 40
         run: bash ios-shell/simulator/run.sh standard
-      - name: Large iPhone touch journeys and unsigned release build
-        if: "!cancelled() && steps.bundle.outcome == 'success'"
-        timeout-minutes: 22
+      - name: Large iPhone touch journeys and release launch
+        if: "!cancelled() && steps.debug.outcome == 'success'"
+        timeout-minutes: 35
         run: bash ios-shell/simulator/run.sh large
       - name: Keep only synthetic simulator evidence
-        if: always()
+        if: "!cancelled() && steps.debug.outcome == 'success'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ios-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}

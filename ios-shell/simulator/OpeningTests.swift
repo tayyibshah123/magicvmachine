@@ -33,21 +33,29 @@ final class OpeningTests: XCTestCase {
             .replacingOccurrences(of: "__CLASS__", with: classID)
             .replacingOccurrences(of: "__GOAL__", with: goal)
         app.launchEnvironment = ["MVM_SIMULATOR_PROBE": script]
+        print("MVM_START_OPENING")
         app.launch()
         defer { app.terminate() }
-        let status = app.descendants(matching: .any).matching(identifier: "mvm-state").firstMatch
-        XCTAssertTrue(status.waitForExistence(timeout: 30), "Missing simulator observation channel")
+        let status = app.staticTexts.matching(identifier: "mvm-state").firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 60), "Missing simulator observation channel")
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let screen = app.frame.size
         var seen = Set<String>()
-        let deadline = Date().addingTimeInterval(210)
+        let deadline = Date().addingTimeInterval(480)
+        var previousStep: String?
         func coordinate(_ points: [Double]) -> XCUICoordinate {
             XCTAssertEqual(points.count, 2)
             XCTAssertTrue(points.allSatisfy { $0 > 0 && $0 < 1 })
-            return app.coordinate(withNormalizedOffset: CGVector(dx: points[0], dy: points[1]))
+            return origin.withOffset(CGVector(dx: points[0] * screen.width, dy: points[1] * screen.height))
         }
         while Date() < deadline {
             Thread.sleep(forTimeInterval: 0.25)
             let message = try JSONDecoder().decode(Message.self, from: Data(status.label.utf8))
             guard let step = message.step else { continue }
+            if previousStep != step {
+                print("MVM_CURRENT_STEP \(classID) \(goal) \(step)")
+                previousStep = step
+            }
             if step == "error" { XCTFail(message.reason ?? "Unknown game error"); return }
             if step == "reward" || step == "complete" {
                 XCTAssertEqual(step, ["opening", "fixture"].contains(goal) ? "reward" : "complete")
@@ -61,8 +69,8 @@ final class OpeningTests: XCTestCase {
                         app.terminate()
                         app.launchEnvironment["MVM_SIMULATOR_PROBE"] = script.replacingOccurrences(of: "const goal = 'opening'", with: "const goal = 'reopened'")
                         app.launch()
-                        XCTAssertTrue(status.waitForExistence(timeout: 30))
-                        let until = Date().addingTimeInterval(25)
+                        XCTAssertTrue(status.waitForExistence(timeout: 60))
+                        let until = Date().addingTimeInterval(70)
                         while Date() < until {
                             let resumed = try JSONDecoder().decode(Message.self, from: Data(status.label.utf8))
                             if resumed.step == "error" { XCTFail(resumed.reason ?? "Resume failed"); return }

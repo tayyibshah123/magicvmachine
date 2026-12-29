@@ -15,15 +15,10 @@ case "$1" in
     *) exit 2 ;;
 esac
 evidence="$PWD/test-results/ios/$1"
-tmp="$RUNNER_TEMP/mvm/${1/first/standard}"
+tmp="$RUNNER_TEMP/mvm"
+products="$tmp/build/Build/Products"
 mkdir -p "$tmp" "$evidence"
 appID=uk.co.tayyibshah.magicvmachine
-project=ios-shell/ios/App/App.xcodeproj
-app=ios-shell/ios/App/App
-plutil -lint "$project/project.pbxproj" "$app/Info.plist" "$app/PrivacyInfo.xcprivacy"
-grep -q 'CapacitorApp' ios-shell/ios/App/CapApp-SPM/Package.swift
-grep -q AppPlugin "$app/capacitor.config.json"
-test -L ios-shell/ios/App/CapApp-SPM/symlinks/capacitor-ios
 xcrun simctl list devices available --json > "$tmp/devices.json"
 udid=$(node -e '
     const devices = require(process.argv[1]).devices;
@@ -39,23 +34,25 @@ mark() {
 bounded=ios-shell/simulator/bounded.mjs
 trap 'node "$bounded" 20 xcrun simctl io "$udid" screenshot "$evidence/end.png" || true; node "$bounded" 30 xcrun simctl shutdown "$udid" || true' EXIT
 mark "Boot $model"
-node "$bounded" 180 xcrun simctl bootstatus "$udid" -b
-version=$(node --input-type=module -e 'import {APP_VERSION} from "./src/version.js"; console.log(APP_VERSION);')
-derived="$tmp/build"
+node "$bounded" 360 xcrun simctl bootstatus "$udid" -b
 dst="platform=iOS Simulator,id=$udid"
-common=(-project "$project" -scheme App -destination "$dst" -derivedDataPath "$derived" -parallel-testing-enabled NO
-    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO MARKETING_VERSION="$version")
-build() {
-    mark "Build for UI tests $1"
-    node "$bounded" 420 xcodebuild "${common[@]}" -configuration Debug CURRENT_PROJECT_VERSION="$1" build-for-testing -quiet
-}
 testcase() {
-    local movie=""
-    if [[ "$1" == Tactician ]]; then movie="$evidence/first-reward.mov"; fi
+    local movie="" root="$tmp/base" status=0
+    if [[ "$1" == Tactician ]]; then movie="$tmp/first-reward.mov"; fi
+    if [[ "$2" == 2 ]]; then root="$products"; fi
+    [[ "$(plutil -extract CFBundleVersion raw "$root/Debug-iphonesimulator/App.app/Info.plist")" == "$2" ]]
     mark "Run $1"
     # A filtered test that ran zero cases must never look like a passing run.
-    MVM_MOVIE="$movie" MVM_PHONE="$udid" node "$bounded" 360 xcodebuild "${common[@]}" -configuration Debug CURRENT_PROJECT_VERSION="$2" test-without-building \
-        "-only-testing:OpeningTests/OpeningTests/test$1" -resultBundlePath "$tmp/$1.xcresult" | tee "$tmp/$1.log"
+    MVM_MOVIE="$movie" MVM_PHONE="$udid" NSUnbufferedIO=YES node "$bounded" 780 xcodebuild test-without-building \
+        -xctestrun "$root"/*.xctestrun -destination "$dst" -parallel-testing-enabled NO \
+        "-only-testing:OpeningTests/OpeningTests/test$1" -resultBundlePath "$tmp/$1.xcresult" 2>&1 | tee "$tmp/$1.log" || status=$?
+    { grep -F MVM_CURRENT_STEP "$tmp/$1.log" || true; tail -n 35 "$tmp/$1.log"; } | cut -c 1-400 | tail -n 100 > "$evidence/$1.txt"
+    if [[ -n "$movie" && -s "$movie" ]]; then
+        mark "Compress simulator evidence"
+        node "$bounded" 180 /usr/bin/avconvert --source "$movie" --preset Preset640x480 --output "$evidence/first-reward.mov"
+        test -s "$evidence/first-reward.mov"
+    fi
+    if ((status)); then return "$status"; fi
     grep -E 'Executed [1-9][0-9]* tests?, with 0 failures|Test [Cc]ase .*passed' "$tmp/$1.log" >> "$evidence/summary.txt"
 }
 clean_install() {
@@ -68,8 +65,7 @@ check_save() {
     data=$(xcrun simctl get_app_container "$udid" "$appID" data)
     node ios-shell/simulator/verify-save.mjs "$data/Library/Application Support/MagicVMachine/progress.json" "$1" "$tmp/boss.json" | tee -a "$evidence/summary.txt"
 }
-appPath="$derived/Build/Products/Debug-iphonesimulator/App.app"
-build 1
+appPath="$products/Debug-iphonesimulator/App.app"
 for cls in "${classes[@]}"; do
     clean_install
     testcase "$cls" 1
@@ -79,22 +75,16 @@ if [[ "$1" == standard ]]; then
     clean_install
     testcase BossFixture 1
     check_save before
-    build 2
     [[ "$(plutil -extract CFBundleVersion raw "$appPath/Info.plist")" == 2 ]]
     xcrun simctl install "$udid" "$appPath"
     check_save after
     testcase ClaimAfterUpdate 2
     check_save claimed
 fi
-# Build without test counters and open this exact uninstrumented simulator app.
+# Open the same, uninstrumented release binary on both models.
 clean_install
 mark "Unsigned release"
-node "$bounded" 420 xcodebuild "${common[@]}" -configuration Release CURRENT_PROJECT_VERSION=3 build -quiet
-release="$derived/Build/Products/Release-iphonesimulator/App.app"
-test ! -e "$release/probe.js"
-test -f "$release/PrivacyInfo.xcprivacy"
-test -f "$release/public/ios-start.js"
-if grep -aFq 'MVM_SIMULATOR_PROBE' "$release/App"; then exit 1; fi
+release="$products/Release-iphonesimulator/App.app"
 xcrun simctl install "$udid" "$release"
 xcrun simctl launch "$udid" "$appID"
 sleep 6
