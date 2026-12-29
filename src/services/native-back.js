@@ -21,7 +21,7 @@ function getCapacitorApp() {
     if (typeof window === 'undefined') return null;
     const cap = window.Capacitor;
     if (!cap || typeof cap.isNativePlatform !== 'function') return null;
-    if (!cap.isNativePlatform()) return null;
+    if (!cap.isNativePlatform() || (cap.getPlatform && cap.getPlatform() !== 'android')) return null;
     const plugins = cap.Plugins;
     if (!plugins || !plugins.App) return null;
     return plugins.App;

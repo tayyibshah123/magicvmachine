@@ -21,7 +21,8 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
-const OUT  = join(ROOT, 'www');
+const ios = process.argv.includes('--ios');
+const OUT = join(ROOT, ios ? 'ios-shell' : '', 'www');
 
 const COPY_FILES = [
     'index.html',
@@ -51,9 +52,10 @@ const COPY_DIRS = [
 // exist alongside (compress-music.mjs produces them). Saves ~50% of
 // the music payload on Android. The web build still ships both since
 // the audio loader picks its codec at runtime.
-const STRIP_OGG_IF_M4A_PRESENT = process.argv.includes('--native');
+const STRIP_OGG_IF_M4A_PRESENT = ios || process.argv.includes('--native');
+if (ios && process.argv.includes('--native')) throw Error('Choose one native target');
 for (const argument of process.argv.slice(2)) {
-    if (argument !== '--native') throw new Error('Unknown build option: ' + argument);
+    if (!['--native', '--ios'].includes(argument)) throw new Error('Unknown build option: ' + argument);
 }
 
 // Pruned from copied dirs: dev-only files that have no business in the APK.
@@ -82,7 +84,7 @@ function pruneRecursive(dir) {
     }
 }
 
-if (existsSync(OUT) && fsRealpath(OUT) !== OUT) throw Error('Build output must be inside the checkout');
+if (fsRealpath(dirname(OUT)) !== dirname(OUT) || (existsSync(OUT) && fsRealpath(OUT) !== OUT)) throw Error('Build output must be inside the checkout');
 console.log('build-www: cleaning', OUT);
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
@@ -91,6 +93,7 @@ if (!STRIP_OGG_IF_M4A_PRESENT) cpSync(join(ROOT, 'publication', 'guided'), join(
 
 let copiedFiles = 0;
 for (const f of COPY_FILES) {
+    if (ios && (f.startsWith('mockup-') || ['service-worker.js', 'manifest.json'].includes(f))) continue;
     const src = join(ROOT, f);
     if (!existsSync(src)) {
         console.warn(`build-www: missing ${f}, skipping`);
@@ -112,6 +115,14 @@ for (const d of COPY_DIRS) {
 }
 
 pruneRecursive(OUT);
+if (ios) {
+    const { packageIOS } = await import('./ios-assets.mjs');
+    packageIOS(ROOT, OUT);
+} else {
+    for (const filename of readdirSync(join(OUT, 'src/services'))) {
+        if (/^ios-.*\.js$/.test(filename)) rmSync(join(OUT, 'src/services', filename));
+    }
+}
 
 // Drop OGG variants whose M4A sibling exists — Android prefers M4A,
 // no need to ship both inside the APK. After stripping, we also

@@ -14,6 +14,8 @@
     "check:comprehensive": "node scripts/check-game.mjs --comprehensive",
     "package:release": "node scripts/package-release.mjs",
     "build:www": "node scripts/build-www.mjs",
+    "build:ios": "node scripts/build-www.mjs --ios && node scripts/validate-ios.mjs",
+    "test:ios": "npm run build:ios && playwright test --config tests/ios/playwright.config.js",
     "build:native": "node scripts/build-www.mjs --native",
     "compress:music": "node scripts/compress-music.mjs",
     "compress:audio": "node scripts/compress-music.mjs --sfx",

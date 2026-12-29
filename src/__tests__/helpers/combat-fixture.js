@@ -131,6 +131,8 @@ export function setupCombatFixture({ classId = 'tactician', maxHp = 100, hp = ma
         _revivePending: null, _turnStartOwner: null, _enemyTurnFeedback: null,
         _settledCombatVfx: undefined, _activeCombatPresentation: null,
         _combatPresentations: new Set(), _presentationEffectOwners: new WeakMap(),
+        _combatVisualMs: undefined, _combatClockAt: undefined, _combatClockSuspended: false,
+        _lastCombatPaintMs: undefined, hitStopUntil: 0, slowMoTimer: 0, slowMoScale: 1,
         _combatActionInputWasLocked: false, inputLocked: false, paused: false,
         inputCooldown: 0, godMode: false, assistDisabled: true, _firstDamageDiePlayed: false,
         challengeMode: false, archiveMode: false, _bankedRerollTokens: 0,

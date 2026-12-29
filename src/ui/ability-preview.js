@@ -70,6 +70,19 @@ export function renderClassReward(receipt, award) {
         const watch = document.createElement('button');
         watch.type = 'button';
         watch.className = 'watch-move';
+        // The screen rejects transparent taps. A button must be operable as
+        // soon as it appears, including on the slowest transition frames.
+        const screen = panel.closest('#screen-reward');
+        if (screen && (screen.classList.contains('screen-preparing') || !screen.classList.contains('active'))) {
+            watch.disabled = true;
+            const reveal = () => {
+                if (!watch.isConnected || screen.classList.contains('hidden')) return;
+                if (screen.classList.contains('active') && Number(getComputedStyle(screen).opacity) > 0
+                    && Number(getComputedStyle(panel).opacity) > 0) watch.disabled = false;
+                else requestAnimationFrame(reveal);
+            };
+            requestAnimationFrame(reveal);
+        }
         const preview = document.createElement('div');
         const caption = document.createElement('span');
         caption.textContent = move.name + ' unlocked';

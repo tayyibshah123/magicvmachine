@@ -120,6 +120,12 @@ export const Perf = {
             this.setTier(override, { remember: false });
             return;
         }
+        // The packaged iPhone build exposes explicit image quality settings.
+        // A cadence change must never silently lower the chosen detail level.
+        if (window.__MVM_IOS_STORAGE__) {
+            this.setTier('high', { remember: false });
+            return;
+        }
 
         let prior = null;
         try { prior = localStorage.getItem(KEY_TIER); } catch (_) {}
@@ -191,6 +197,7 @@ export const Perf = {
     // compare and an integer tick per frame.
     _monitor: null,
     startMonitor() {
+        if (window.__MVM_IOS_STORAGE__) return;
         if (this._monitor) return; // idempotent
         // User-pinned tier — skip the runtime monitor. Wrap localStorage
         // since Safari Private mode throws on access; treat any failure

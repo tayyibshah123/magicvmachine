@@ -15,12 +15,13 @@ import { OfflineAudio } from './src/services/offline-audio.js';
 import { createLocalDiagnosticsPreference } from './src/services/consent.js';
 
 // Detect device perf tier BEFORE Game.init so the game can read `Perf.tier`.
+const iosApp = !!window.__MVM_IOS_STORAGE__;
 Perf.detect();
 ParticleSys.quality = Perf.particleQuality();
 
 // Set the diagnostics preference before the game can record any events.
 window.MVMConsent = createLocalDiagnosticsPreference();
-window.MVMOfflineAudio = OfflineAudio;
+if (!iosApp) window.MVMOfflineAudio = OfflineAudio;
 
 Hints.init();
 Unlocks.init();
@@ -68,16 +69,17 @@ function wireLandscapeHint() {
 
 function bootGame() {
   Game.init();
-  OfflineAudio.init();
+  if (!iosApp) OfflineAudio.init();
   wireLandscapeHint();
   Gesture.init();
-  NativeBack.init();
+  if (!iosApp) NativeBack.init();
 }
 
 // Network-first navigation can deliver a new game to a tab still owned by
 // the previous worker. That older game saves on pagehide, so let the player
 // activate the update across tabs before opening a newer save format.
 async function bootCompatibleGame() {
+    if (iosApp) return bootGame();
     const workers = navigator.serviceWorker;
     const active = workers?.controller;
     if (!active?.scriptURL || active.scriptURL !== new URL('./service-worker.js', import.meta.url).href
@@ -175,7 +177,7 @@ function reloadForServiceWorkerUpdate() {
     window.location.reload();
 }
 
-if ('serviceWorker' in navigator) {
+if (!iosApp && 'serviceWorker' in navigator) {
     window.addEventListener('load', () => {
         navigator.serviceWorker.register('./service-worker.js').then(reg => {
             // A browser can disable registration while exposing the API.

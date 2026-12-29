@@ -1,0 +1,49 @@
+name: Android regression
+
+on:
+  push:
+    branches: [ios-candidate]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    if: github.repository == 'tayyibshah123/magicvmachine' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CAP_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and check the independent Android bundle
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build:native
+          node scripts/validate-build.mjs --native
+          npx --no-install cap sync android
+          test ! -e android/app/src/main/assets/public/ios-start.js
+          test ! -e android/app/src/main/assets/public/src/services/ios-storage.js
+      - name: Compile the debug app and instrumentation tests
+        working-directory: android
+        run: |
+          test -f "$ANDROID_HOME/platforms/android-34/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Test the installed app on a clean Android emulator
+        run: bash android/check-emulator.sh

@@ -18824,6 +18824,26 @@ body.reduced-motion .move-bolt, body.reduced-motion #screen-reward .reward-card 
     transition-duration: 480ms, 480ms, 380ms, 480ms;
 }
 .screen.active > .stagger-in { visibility: visible; }
+/* Watch inherits the award's fade. During the stagger, keep it out of
+   hit testing until the panel has started to appear. */
+#screen-reward .watch-move:disabled { visibility: hidden; pointer-events: none; }
+#screen-reward .move-sample span { animation: none; color: #edf8ff; }
+.ios-app #settings-pane-display .setting-select:has(#sel-power-mode) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+}
+.ios-app #settings-pane-display #sel-power-mode {
+    min-height: 44px;
+    width: 100%;
+    max-width: 100%;
+}
+.ios-app #settings-pane-display .setting-help {
+    margin: 0 0 8px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+.ios-app #ios-save-recovery { max-width: min(90vw, 410px); }
 #screen-map .map-node-abs.node-entering { visibility: hidden; }
 
 /* Rest and its picker temporarily cover the live map. Resume the same

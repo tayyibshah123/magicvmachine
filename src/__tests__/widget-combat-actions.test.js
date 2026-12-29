@@ -5,7 +5,7 @@ import { Minion } from '../entities/minion.js';
 import { STATE } from '../constants.js';
 import { ClassAbility } from '../ui/class-ability.js';
 import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
-import { renderFor } from './helpers/combat-renderer.js';
+import { renderFor, renderFrames } from './helpers/combat-renderer.js';
 
 beforeEach(() => {
     setupCombatFixture({ maxHp: 100, profiles: ['cosmetics', 'ui', 'renderer', 'terminal-services'] });
@@ -184,23 +184,19 @@ describe('settled widget attacks', () => {
         expect(Game.currentState).toBe(STATE.COMBAT);
         await vi.advanceTimersByTimeAsync(0);
         expect(Game.effects.filter(effect => effect.type === 'lightning')).toMatchObject([{ flame: true, life: 72 }]);
-        // At 30fps the contact animation spans 1.2s. At 8fps the capped
-        // frame steps must keep the action locked until the flame ends.
+        // Fire lasts 1.2 seconds in active game time, even on dropped frames.
         await renderFor(1100, fps);
         expect(Game.effects.some(effect => effect.flame)).toBe(true);
         expect(cleanup).not.toHaveBeenCalled();
         expect(Game.inputLocked).toBe(true);
-        if (fps === 8) {
-            await renderFor(1000, fps);
-            expect(Game.effects.some(effect => effect.flame)).toBe(true);
-            expect(cleanup).not.toHaveBeenCalled();
-            expect(Game.inputLocked).toBe(true);
-        } else {
-            await renderFor(100, fps);
-            expect(cleanup).not.toHaveBeenCalled();
-            expect(Game.inputLocked).toBe(true);
-        }
-        await renderFor(fps === 8 ? 800 : 350, fps);
+        await renderFrames([99]);
+        expect(Game.effects.some(effect => effect.flame)).toBe(true);
+        expect(cleanup).not.toHaveBeenCalled();
+        expect(Game.inputLocked).toBe(true);
+        await renderFrames([1]);
+        expect(cleanup).not.toHaveBeenCalled();
+        expect(Game.inputLocked).toBe(true);
+        await renderFor(350, fps);
         await attack;
         expect(damage).toHaveBeenCalledTimes(1);
         expect(Game.effects.some(effect => effect.type === 'lightning')).toBe(false);
@@ -220,11 +216,13 @@ describe('settled widget attacks', () => {
         expect(Game.player.currentHp).toBe(60);
         expect(Game.enemy.currentHp).toBe(0);
         expect(Game.currentState).toBe(STATE.COMBAT);
-        await renderFor(1500);
+        await renderFor(700);
+        expect(Game.effects.some(effect => effect.type === 'slash')).toBe(true);
+        expect(Game.effects.some(effect => effect.type === 'lightning')).toBe(true);
         expect(visual.mock.calls.filter(([type, , , callback]) =>
             ['slash_heavy', 'lightning'].includes(type) && callback === null)).toHaveLength(2);
         expect(cleanup).not.toHaveBeenCalled();
-        await renderFor(1000);
+        await renderFor(1800);
         await attack;
         expect(damage).toHaveBeenCalledTimes(1);
         expect(cleanup).toHaveBeenCalledTimes(1);

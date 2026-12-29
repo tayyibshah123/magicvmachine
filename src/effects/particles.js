@@ -202,21 +202,26 @@ const ParticleSys = {
             }
         }
         // Delayed labels above can wake an otherwise empty pool.
-        if (!this.activeCount) return;
+        if (!this.activeCount || dt <= 0) return;
+        const ticks = dt * 60;
         for (let i = 0; i < this.pool.length; i++) {
             const p = this.pool[i];
             if (!p.active) continue;
             p.life -= dt;
-            // Physics: apply gravity, integrate velocity with drag, update
-            // position + rotation. Values are gentle so the existing scenes
-            // still look recognisable — but motion now has arcs + settle.
-            if (p.gravity) p.vy += p.gravity * dt * 60;
-            p.vx *= p.drag;
-            p.vy *= p.drag;
-            p.x += p.vx;
-            // Label travel is in logical pixels per 60 Hz frame. The rest of
-            // the particle pool keeps its own drag and gravity model.
-            p.y += p.text ? p.vy * dt * 60 : p.vy;
+            // Integrate the authored 60 Hz sequence (gravity, drag, move)
+            // over fractional ticks. A 30 Hz frame covers two full steps.
+            if (p.drag === 1) {
+                p.x += p.vx * ticks;
+                p.y += p.vy * ticks + p.gravity * ticks * (ticks + 1) / 2;
+                p.vy += p.gravity * ticks;
+            } else {
+                const retained = Math.pow(p.drag, ticks);
+                const travel = p.drag * (1 - retained) / (1 - p.drag);
+                p.x += p.vx * travel;
+                p.y += p.vy * travel + p.gravity * p.drag * (ticks - travel) / (1 - p.drag);
+                p.vx *= retained;
+                p.vy = p.vy * retained + p.gravity * travel;
+            }
             if (p.spin) p.rotation += p.spin * dt;
             // Cubic ease-out on alpha so particles linger visually then fade fast
             const t = Math.max(0, p.life / p.maxLife);

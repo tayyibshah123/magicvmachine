@@ -537,7 +537,7 @@ export const ClassAbility = {
             && (player.currentHp > CFG.annihilator.redSelfDmg || state._redVentArmed);
         if (glyphAttack || tributeAttack || ventAttack) {
             return Game._runCombatAction(() => this._applyActivation(action, el), null,
-                { minimumPresentationMs: 1200 });
+                { minimumPresentationMs: Game._combatDelay(1200) });
         }
         // Utility actions remain synchronous and responsive. Damage actions
         // above own their full presentation before victory, death or unlock.

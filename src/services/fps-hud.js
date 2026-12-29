@@ -42,6 +42,7 @@ function ensureHost() {
 }
 
 function classifyFps(fps) {
+    if (Perf.trace.idle) return fps >= 28 ? 'good' : fps >= 24 ? 'warn' : 'bad';
     // Colour-codes the headline so a quick glance reads health at distance.
     // Threshold map matches the auto-downgrade thresholds in Perf.startMonitor:
     //   ≥58 = green (target), ≥48 = amber (livable), <48 = red (downgrade zone).
@@ -96,7 +97,7 @@ function render(now) {
         if (p99El) p99El.textContent = 'p99 --';
     }
 
-    if (tierEl) tierEl.textContent = (Perf.tier || '?').toUpperCase();
+    if (tierEl) tierEl.textContent = Perf.trace.idle ? 'IDLE' : (Perf.tier || '?').toUpperCase();
 
     if (sectionsEl && top && top.length) {
         // Top-N section costs as compact pill list.

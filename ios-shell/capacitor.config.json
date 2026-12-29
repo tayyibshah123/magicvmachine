@@ -1,0 +1,18 @@
+{
+  "appId": "uk.co.tayyibshah.magicvmachine",
+  "appName": "Magic v Machine",
+  "webDir": "www",
+  "loggingBehavior": "none",
+  "backgroundColor": "#050011",
+  "ios": {
+    "backgroundColor": "#050011",
+    "contentInset": "never",
+    "scrollEnabled": false,
+    "webContentsDebuggingEnabled": false,
+    "preferredContentMode": "mobile"
+  },
+  "plugins": {
+    "CapacitorHttp": { "disabled": true },
+    "CapacitorCookies": { "disabled": true }
+  }
+}

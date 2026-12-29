@@ -142,7 +142,11 @@ describe('ally casualties across damaging actions', () => {
 describe('Bomb Bot settled damage', () => {
     async function renderMissile() {
         installCanvasContext();
-        await renderFor(1200, 30);
+        await renderFor(1100, 30);
+        expect(Game.inputLocked).toBe(true);
+        expect(Game.winCombat).not.toHaveBeenCalled();
+        // The finishing blow can add 180 ms of slow motion on High.
+        await renderFor(300, 30);
     }
 
     it.each(['drone', 'direct attack'])('finishes a %s and the Bomb Bot counter before rolling the next hand', async source => {

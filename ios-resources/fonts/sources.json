@@ -1,0 +1,9 @@
+{
+  "use": "iPhone offline app only. Original Latin WOFF2 files and SIL OFL 1.1 notices, without font edits.",
+  "packages": {
+    "audiowide": "https://www.npmjs.com/package/@fontsource/audiowide/v/6.0.0",
+    "orbitron": "https://www.npmjs.com/package/@fontsource/orbitron/v/6.0.0",
+    "rajdhani": "https://www.npmjs.com/package/@fontsource/rajdhani/v/6.0.0",
+    "saira": "https://www.npmjs.com/package/@fontsource/saira/v/6.0.1"
+  }
+}

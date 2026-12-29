@@ -120,7 +120,7 @@ export function beginReaction(game, hit) {
     const length = Math.hypot(x, y);
     const reaction = {
         grade, cinematic, precise, broken, absorbed, lethal, hpLoss, target,
-        dx: x / length, dy: y / length, at: game._sceneMs || 0,
+        dx: x / length, dy: y / length, at: game._combatVisualMs ?? game._sceneMs ?? 0,
         radius: Math.max(42, target.radius || 90) * (hit.friendly ? 1 : 1.6),
         color: broken || !hpLoss ? '#56edff' : critical ? '#ffd76a' : hit.color,
         gen: game._combatGen, pace: game.combatPaceMult || 1
@@ -133,7 +133,7 @@ export function beginReaction(game, hit) {
 export function reactionPose(game, target, still) {
     const hit = reactions.get(target);
     if (!hit || hit.gen !== game._combatGen) return;
-    const age = ((game._sceneMs || 0) - hit.at) * hit.pace;
+    const age = ((game._combatVisualMs ?? game._sceneMs ?? 0) - hit.at) * hit.pace;
     if (age < 0 || (age >= 270 && !hit.lethal)) return;
     const force = still || !hit.hpLoss ? 0 : 1.5 * (hit.cinematic ? 1.52 : hit.precise ? .47 : 1);
     const compression = ease(age / 50) * (1 - ease((age - 50) / 85)) * force;

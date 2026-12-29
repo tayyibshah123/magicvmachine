@@ -52,6 +52,7 @@ import { Onboarding } from './services/onboarding.js';
 import { FirstLaunch, FIRST_CAMPAIGN_REWARDS, OPENING_FIGHTS } from './services/first-launch.js';
 import { Perf } from './services/perf.js';
 import { FpsHud } from './services/fps-hud.js';
+import { createFramePacing, bindForeground } from './services/frame-pacing.js';
 import { CombatStats } from './services/combat-stats.js';
 import { TurnDigest } from './services/turn-digest.js';
 import { CombatRecap } from './services/combat-recap.js';
@@ -309,6 +310,10 @@ const Game = {
             Perf.setTier = function (tier, options) { origSetTier(tier, options); syncRenderBudget(); };
         }
         syncRenderBudget();
+        if (window.__MVM_IOS_STORAGE__ && !this._framePacing) {
+            this._framePacing = createFramePacing(this, Perf.trace);
+            this._framePacing.listen(window);
+        }
 
         // Canvas shadow blur uses backing pixels regardless of the transform.
         // Keep glow proportional to the field and update it with render quality.
@@ -859,13 +864,14 @@ const Game = {
         d.getElementById('chk-sfx').onchange = (e) => { AudioMgr.toggleSFX(e.target.checked); this.saveSettings(); };
         
         const url = new URL(window.location.href);
-        this._debugToolsEnabled = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+        this._debugToolsEnabled = !window.__MVM_IOS_STORAGE__ && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
             && url.searchParams.get('dev') === '1';
         const canUseDevTools = () => this._debugToolsEnabled && !this._practiceSession && !this._sharedGauntletStarted;
         const settingsBuild = d.getElementById('settings-build-version');
         if (settingsBuild) settingsBuild.textContent = `v${APP_VERSION}`;
 
-        d.getElementById('chk-godmode').onchange = (e) => {
+        const godModeControl = d.getElementById('chk-godmode');
+        if (godModeControl) godModeControl.onchange = (e) => {
             if (!canUseDevTools()) return;
             this.godMode = e.target.checked;
             this.saveSettings();
@@ -1060,6 +1066,7 @@ const Game = {
                 FirstLaunch.writeProfileSetting(() => window.MVMConsent.write(event.target.checked));
             };
         }
+        hookSetting('sel-power-mode', el => this._framePacing?.configure(el.value));
         hookSetting('sel-perf-tier', (el) => {
             const tier = el.value;
             try {
@@ -1072,6 +1079,7 @@ const Game = {
         });
         hookSetting('chk-show-fps', (el) => {
             FpsHud.toggle(!!el.checked);
+            if (this._framePacing && el.checked) Perf.trace.startSample();
         });
 
         // --- Achievements viewer ---
@@ -2636,7 +2644,24 @@ startDrag(e, die, el) {
         if (this._sharedGauntletStarted) return Share.buildPlayUrl({ gauntletId: this._sharedGauntlet.id });
     },
 
+    // Native writes complete asynchronously. An old confirmation must never
+    // advance a replacement battle, player or screen.
+    _afterIOSWrite(fn) {
+        const store = window.__MVM_IOS_STORAGE__;
+        if (!store) return false;
+        const { player, enemy, currentState, _combatGen, _screenTransitionGen } = this;
+        return store.defer(() => {
+            if (player === this.player && enemy === this.enemy && currentState === this.currentState
+                && _combatGen === this._combatGen && _screenTransitionGen === this._screenTransitionGen) fn();
+        });
+    },
+
     changeState(newState, { firstCampaign = false, browse = false } = {}) {
+        if (((newState === STATE.MAP && !this._mapAlreadySaved) || newState === STATE.REWARD ||
+            (newState === STATE.CHAR_SELECT && firstCampaign)) &&
+            this._afterIOSWrite(() => this.changeState(newState, { firstCampaign, browse }))) return;
+        this._framePacing?.wake();
+        this._timedInteraction = newState === STATE.HEX;
         if (newState === STATE.MENU) {
             this._skipClassicPrologue = false;
             if (this._sharedGauntletStarted) {
@@ -5457,7 +5482,7 @@ triggerPhaseGlitch() {
         this.paused = true;
         this._pauseStarted ??= performance.now();
         if (this._archivistTimerLoopId != null) this._sampleArchivistClock();
-        for (const group of this._combatPresentations || []) group.suspended = true;
+        this._sampleCombatClocks();
         if (this.currentState === STATE.HEX && this.hex && !this.hex.finished
             && (this.hex.showingSequence || this.hex.acceptingInput)) {
             this.hex.playback = (this.hex.playback || 0) + 1;
@@ -5507,6 +5532,7 @@ triggerPhaseGlitch() {
         host.classList.add('active');
         resume.focus({ preventScroll: true });
         this.paused = true;
+        this._sampleCombatClocks();
     },
     _hidePauseOverlay() {
         const host = document.getElementById('pause-overlay');
@@ -5516,8 +5542,11 @@ triggerPhaseGlitch() {
         }
         const now = performance.now();
         this._lastRenderTime = this.lastTime = now;
+        this._framePacing?.resume();
         this._pauseStarted = null;
         this.paused = false;
+        this._sampleCombatClocks(now);
+        this._lastCombatPaintMs = this._combatVisualMs;
         if (this._archivistTimerLoopId != null) this._sampleArchivistClock();
         AudioMgr.setSceneSuspended(false);
         this._resumeMaze?.();
@@ -5753,7 +5782,7 @@ triggerPhaseGlitch() {
     },
 
     _isCombatHelpOpen() {
-        return !!this._saveProblem || !!document.querySelector('#modal-settings:not(.hidden), #modal-glossary:not(.hidden), #enemy-move-dialog[open], #die-action-dialog[open]');
+        return !!this._saveProblem || !!document.querySelector('#ios-save-recovery[open], #modal-settings:not(.hidden), #modal-glossary:not(.hidden), #enemy-move-dialog[open], #die-action-dialog[open]');
     },
 
     bindTabVisibility() {
@@ -5782,8 +5811,9 @@ triggerPhaseGlitch() {
             );
         };
 
-        document.addEventListener('visibilitychange', () => {
-            if (document.hidden) {
+        const nativeApp = window.__MVM_IOS_STORAGE__ && window.Capacitor?.Plugins?.App;
+        bindForeground(document, nativeApp, hidden => {
+            if (hidden) {
                 // Auto-pause: freeze the main loop so animations / sleep
                 // chains / particle ticks don't try to advance while the
                 // tab is suspended. rAF stops on its own when the tab
@@ -5806,6 +5836,7 @@ triggerPhaseGlitch() {
             } else {
                 // A background tab may receive no animation frames to rebase the clock.
                 this._lastRenderTime = this.lastTime = performance.now();
+                this._framePacing?.resume();
                 resumeAudio();
                 armResumeOnNextGesture();
                 // During COMBAT or TUTORIAL_COMBAT, surface a "TAP TO
@@ -6031,6 +6062,7 @@ triggerPhaseGlitch() {
         // exactly the kind of perceptual disturbance the setting is
         // meant to disable.
         if (this._isReducedMotion()) return;
+        this._sampleCombatClocks();
         this.slowMoScale = scale;
         this.slowMoTimer = duration;
     },
@@ -6106,6 +6138,7 @@ triggerPhaseGlitch() {
         if (this._isReducedMotion()) durationMs = Math.min(durationMs, 30);
         const until = performance.now() + durationMs;
         if (!this.hitStopUntil || until > this.hitStopUntil) {
+            this._sampleCombatClocks();
             this.hitStopUntil = until;
         }
     },
@@ -9493,6 +9526,7 @@ triggerSystemCrash() {
     },
 
     _enterNodeInstance(node, checkpoint = null) {
+        if (this._afterIOSWrite(() => this._enterNodeInstance(node, checkpoint))) return;
         // Resume enters directly so traversal costs and path locking run once.
         TooltipMgr.hide();
         // 4. Trigger Node Action
@@ -10137,6 +10171,7 @@ triggerSystemCrash() {
             this.showHintToast?.('Progress could not be reset. Try again in Settings.');
             return;
         }
+        if (window.__MVM_IOS_STORAGE__) return window.__MVM_IOS_STORAGE__.reset().then(() => window.location.reload());
         window.location.reload();
     },
 
@@ -10202,6 +10237,7 @@ triggerSystemCrash() {
                 largeTouch: get('chk-large-touch'),
                 selectAndApply: get('chk-select-apply'),
                 perfTier: get('sel-perf-tier', 'value') || 'auto',
+                ...(this._framePacing ? { powerMode: this._framePacing.adaptive ? 'adaptive' : 'premium' } : {}),
                 showFps: get('chk-show-fps'),
                 combatPace: Number(get('sld-combat-pace', 'value')) || 100,
                 handedness: get('sel-handedness', 'value') || 'right'
@@ -10257,9 +10293,16 @@ triggerSystemCrash() {
             this.selectAndApply = !!s.selectAndApply;
             setCheck('chk-select-apply', this.selectAndApply);
             document.body.classList.toggle('select-and-apply', this.selectAndApply);
-            setVal('sel-perf-tier', s.perfTier || 'auto');
+            setVal('sel-perf-tier', this._framePacing ? Perf.tier : s.perfTier || 'auto');
+            if (this._framePacing) {
+                this._framePacing.configure(s.powerMode);
+                setVal('sel-power-mode', this._framePacing.adaptive ? 'adaptive' : 'premium');
+            }
             setCheck('chk-show-fps', !!s.showFps);
-            if (s.showFps) FpsHud.show();
+            if (s.showFps) {
+                FpsHud.show();
+                if (this._framePacing) Perf.trace.startSample();
+            }
             if (s.reducedGlow) { document.body.classList.add('reduced-glow'); this.reducedGlow = true; }
             if (s.largeTouch)  document.body.classList.add('large-touch');
             setVal('sld-music-vol', s.musicVol);
@@ -10405,6 +10448,7 @@ triggerSystemCrash() {
         }
     },
     _showSavedMap() {
+        if (this._afterIOSWrite(() => this._showSavedMap())) return;
         this._mapAlreadySaved = true;
         try { this.changeState(STATE.MAP); }
         finally { this._mapAlreadySaved = false; }
@@ -14889,10 +14933,38 @@ async startCombat(type, { eventTitle = null } = {}) {
         };
     },
 
+    // Sample before a pause, a change of speed, or a paint. Jobs can also
+    // sample between frames. Only time since the previous sample is charged.
+    _sampleCombatClocks(now = performance.now()) {
+        const suspended = !!this.paused || document.hidden;
+        const previous = this._combatClockAt ?? now;
+        const elapsed = Math.max(0, now - previous);
+        this._combatClockAt = now;
+        const frozen = suspended || this._combatClockSuspended;
+        this._combatClockSuspended = suspended;
+        if (frozen && this.hitStopUntil > previous) this.hitStopUntil += elapsed;
+        let active = frozen ? 0 : Math.max(0, now - Math.max(previous, this.hitStopUntil || 0));
+        if (this.slowMoTimer > 0) {
+            // A frame can cross the end of slow motion. Consume exactly the
+            // remaining slowed portion, then advance normally.
+            const slowed = Math.min(active, this.slowMoTimer * 1000);
+            active -= slowed * (1 - this.slowMoScale);
+            this.slowMoTimer -= slowed / 1000;
+            if (this.slowMoTimer <= 1e-8) { this.slowMoTimer = 0; this.slowMoScale = 1; }
+        }
+        this._combatVisualMs = (this._combatVisualMs || 0) + active;
+        if (!this._combatPresentations?.size) return;
+        for (const group of this._combatPresentations) {
+            group.elapsed += active;
+            // Timestamp-based casts and delayed child effects advance together.
+            if (elapsed > active) this._shiftPresentationEffects(group, elapsed - active);
+        }
+    },
+
     _createCombatPresentation(current) {
+        this._sampleCombatClocks();
         const group = {
             current, effects: new Set(), jobs: [], delays: [], elapsed: 0,
-            lastSample: performance.now(), suspended: !!this.paused || document.hidden,
             sealed: false, finished: false, minimumUntil: 0, maximumUntil: Infinity
         };
         // One completion signal can be observed by its action and a later
@@ -14902,14 +14974,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         this._combatPresentations.add(group);
         if (!this._presentationVisibilityBound) {
             this._presentationVisibilityBound = true;
-            document.addEventListener('visibilitychange', () => {
-                for (const active of this._combatPresentations || []) {
-                    const now = performance.now();
-                    if (active.suspended) this._shiftPresentationEffects(active, now - active.lastSample);
-                    active.lastSample = now;
-                    active.suspended = !!this.paused || document.hidden;
-                }
-            });
+            document.addEventListener('visibilitychange', () => this._sampleCombatClocks());
         }
         const finish = completed => {
             if (group.finished) return;
@@ -14926,14 +14991,8 @@ async startCombat(type, { eventTitle = null } = {}) {
         const tick = () => {
             if (group.finished) return;
             if (!current()) { finish(false); return; }
-            const now = performance.now();
-            const suspended = !!this.paused || document.hidden;
-            const elapsed = Math.max(0, now - group.lastSample);
-            if (!suspended && !group.suspended) group.elapsed += elapsed;
-            else this._shiftPresentationEffects(group, elapsed);
-            group.lastSample = now;
-            group.suspended = suspended;
-            if (!suspended) {
+            this._sampleCombatClocks();
+            if (!this._combatClockSuspended) {
                 const ready = group.jobs.filter(job => job.due <= group.elapsed);
                 group.jobs = group.jobs.filter(job => job.due > group.elapsed);
                 for (const job of ready) {
@@ -14980,7 +15039,10 @@ async startCombat(type, { eventTitle = null } = {}) {
             if (!this._presentationEffectOwners) this._presentationEffectOwners = new WeakMap();
             for (const effect of this.effects) if (!before.has(effect)) {
                 group.effects.add(effect);
-                if (!this._presentationEffectOwners.has(effect)) this._presentationEffectOwners.set(effect, group);
+                if (!this._presentationEffectOwners.has(effect)) {
+                    this._presentationEffectOwners.set(effect, group);
+                    effect.lastEffectMs = group.elapsed;
+                }
             }
         }
     },
@@ -14995,7 +15057,7 @@ async startCombat(type, { eventTitle = null } = {}) {
     },
 
     _scheduleCombatPresentation(group, fn, ms) {
-        if (!group) return globalThis.setTimeout(fn, ms);
+        if (!group) return this.setTimer(fn, ms);
         if (group.finished || !group.current()) return;
         if (!(ms > 0)) return this._captureCombatPresentation(group, fn);
         group.jobs.push({ fn, due: group.elapsed + Math.max(0, ms || 0) });
@@ -19615,7 +19677,7 @@ async startTurn() {
         const still = this._isReducedMotion();
         for (let i = rings.length - 1; i >= 0; i--) {
             const ring = rings[i];
-            const age = (this._sceneMs - ring.at) * ring.pace;
+            const age = ((this._combatVisualMs ?? this._sceneMs) - ring.at) * ring.pace;
             if (ring.gen !== this._combatGen || age >= 270) rings.splice(i, 1);
             else if (ring.hpLoss) drawContact(this.ctx, ring, age, still);
         }
@@ -19662,7 +19724,7 @@ async startTurn() {
 
     triggerVFX(type, source, target, onHitCallback = null, opts = {}) {
         const presentation = this._activeCombatPresentation;
-        const setTimeout = (fn, ms) => this._scheduleCombatPresentation(presentation, fn, ms);
+        const setTimeout = (fn, ms) => this._scheduleCombatPresentation(presentation, fn, this._combatDelay(ms));
         if (this._settledCombatVfx) {
             this._settledCombatVfx.push({ type, source, target, opts, together: opts.simultaneous });
             // Damage belongs to the settled action. The later animation
@@ -19746,18 +19808,13 @@ async startTurn() {
             AudioMgr.playSound('grid_fracture');
         }
         else if (type === 'orbital_strike') {
-            // v1.9.37 — wall-clock travel timing. Was: e.y += e.speed
-            // per frame, which on a 30Hz device makes the meteor fall
-            // half as fast as on 60Hz, breaking sync with the wall-
-            // clock damage timer. Now: startMs + durationMs drive
-            // progress so the meteor lands at the same wall-clock
-            // moment regardless of frame rate.
+            // The group advances travel and contact together during active play.
             this.effects.push({
                 onContact: contact(),
                 type: 'orbital_strike',
                 x: x, y: -200, targetY: y,
                 startMs: performance.now(),
-                durationMs: 620,
+                durationMs: this._combatDelay(620),
                 color: COLORS.PURPLE,
                 onHit: () => {
                     Game.shake(20);
@@ -20286,7 +20343,7 @@ async startTurn() {
                     tx: x,  ty: y,                  // land at the player
                     progress: 0,
                     startMs: performance.now(),
-                    durationMs: 300,
+                    durationMs: this._combatDelay(300),
                     life: 30, maxLife: 30,
                     color: '#ff8800'
                 });
@@ -20484,11 +20541,8 @@ async startTurn() {
                 tx: target ? target.x : sx,
                 ty: target ? target.y : sy,
                 progress: 0,
-                // v1.9.37 — wall-clock fissure travel. Matches the
-                // earthquake VFX impactMs (480ms) so the crack reaches
-                // the target on schedule regardless of frame rate.
                 startMs: performance.now(),
-                durationMs: 480,
+                durationMs: this._combatDelay(480),
                 life: 60, maxLife: 60,
                 color: COLORS.ORANGE
             });
@@ -20640,20 +20694,36 @@ async startTurn() {
         }
     },
 
-drawEffects(dt = 1 / 60) {
+    drawEffects(dt = 1 / 60) {
+        if (!this.effects.length || this.paused || document.hidden) return;
         const ctx = this.ctx;
         const w = CONFIG.CANVAS_WIDTH;
         const h = CONFIG.CANVAS_HEIGHT;
-        const time = Date.now() / 1000;
-        // Preserve the flight at 60 Hz. Below 38 FPS let each frame
-        // advance proportionally, capped so a stall cannot skip a shot.
-        const flightStep = Math.min(3.8, dt * 60, Math.max(1, dt * 38));
+        const now = performance.now();
+        this._sampleCombatClocks(now);
+        const time = this._combatVisualMs / 1000;
+        const pace = this.combatPaceMult || 1;
         
         for(let i = this.effects.length - 1; i >= 0; i--) {
             const e = this.effects[i];
+            const owner = this._presentationEffectOwners?.get(e);
+            if (owner && (owner.finished || !owner.current())) {
+                this.effects.splice(i, 1);
+                continue;
+            }
+            // Original distances and lifetimes were authored at 60 Hz. Count
+            // only active time since this shot launched, including when it
+            // started part-way through a long frame. Ambient effects use dt.
+            const flightStep = (owner ? (owner.elapsed - e.lastEffectMs) / 1000 : dt) * 60 * pace;
+            if (owner) e.lastEffectMs = owner.elapsed;
+            const beforeLife = e.life;
+            if (beforeLife != null && e.type !== 'micro_laser') {
+                const left = beforeLife - flightStep;
+                e.life = left > 1e-8 ? left : 0;
+            }
             
             if (e.type === 'attack_blade' || e.type === 'shield_wall') {
-                const t = Math.max(0, (performance.now() - e.startMs) / e.duration);
+                const t = Math.max(0, (now - e.startMs) / e.duration);
                 if (t >= 1) {
                     e.onContact?.();
                     this.effects.splice(i, 1);
@@ -20686,8 +20756,6 @@ drawEffects(dt = 1 / 60) {
             }
             // --- VOID TENDRIL (Void Spawn consume — eldritch tentacles reach out and absorb target) ---
             if (e.type === 'void_tendril') {
-                e.life--;
-                if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const pr = 1 - (e.life / e.maxLife);
                 // Follow the target while it still exists so tendrils stay locked on.
                 if (e.targetRef && e.targetRef.currentHp > 0) {
@@ -20695,7 +20763,8 @@ drawEffects(dt = 1 / 60) {
                 }
                 // 0.0–0.5 = reach out & wrap. 0.5–1.0 = drag back, victim fades.
                 const reach = Math.min(1, pr * 2);
-                if (reach >= 1) e.onContact?.();
+                if (e.life <= e.maxLife / 2 + 1e-8) e.onContact?.();
+                if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const retract = Math.max(0, pr - 0.5) * 2;
                 const dx = e.tx - e.sx;
                 const dy = e.ty - e.sy;
@@ -20826,17 +20895,12 @@ drawEffects(dt = 1 / 60) {
                 
                 ctx.restore();
 
-                // Logic: Hit Detection (Target). Squared-distance check —
-                // fires every frame for every micro_laser in flight; sqrt
-                // showed up in the audit hotspot list.
-                {
-                    const _ldx = e.x - e.tx, _ldy = e.y - e.ty;
-                    if (_ldx * _ldx + _ldy * _ldy < 400 /* 20² */) {
-                        if (e.onHit) e.onHit();
-                        this.effects.splice(i, 1);
-                        e.onContact?.();
-                        ParticleSys.createExplosion(e.x, e.y, 15, e.color);
-                    }
+                // The travel clamp above places the bolt at the exact target.
+                if (e.x === e.tx && e.y === e.ty) {
+                    if (e.onHit) e.onHit();
+                    this.effects.splice(i, 1);
+                    e.onContact?.();
+                    ParticleSys.createExplosion(e.x, e.y, 15, e.color);
                 }
                 continue;
             }
@@ -20844,7 +20908,6 @@ drawEffects(dt = 1 / 60) {
             // ... [KEEP ALL OTHER EFFECTS BELOW UNCHANGED] ...
             
             if (e.type === 'digital_sever') {
-                e.life--;
                 if(e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const pr = 1 - (e.life / e.maxLife);
                 const reveal = Math.min(1, pr * 2);
@@ -20894,9 +20957,8 @@ drawEffects(dt = 1 / 60) {
             }
 
             if (e.type === 'hex_barrier') {
-                e.life--;
                 if(e.life <= 0) { this.effects.splice(i, 1); continue; }
-                e.radius += (e.maxRadius - e.radius) * 0.18;
+                e.radius += (e.maxRadius - e.radius) * (1 - Math.pow(0.82, flightStep));
                 // v1.9.33 — `ghost` flag halves opacity for the Sentinel
                 // bash settle-ring. Carries the same hex layout but reads
                 // as an after-image rather than a fresh impact.
@@ -20944,7 +21006,6 @@ drawEffects(dt = 1 / 60) {
             }
 
             if (e.type === 'binary_flow') {
-                e.life--;
                 if(e.life <= 0) { this.effects.splice(i, 1); continue; }
                 ctx.save();
                 ctx.font = "20px 'Orbitron'";
@@ -20961,11 +21022,11 @@ drawEffects(dt = 1 / 60) {
                 // per-frame speed if startMs/durationMs aren't set
                 // (defensive against any third-party spawner).
                 if (e.startMs != null && e.durationMs) {
-                    const elapsed = performance.now() - e.startMs;
+                    const elapsed = now - e.startMs;
                     const progress = Math.min(1, elapsed / e.durationMs);
                     e.y = -200 + (e.targetY + 200) * progress;
                 } else {
-                    e.y += (e.speed || 18);
+                    e.y += (e.speed || 18) * flightStep;
                 }
                 // Shadow-on-ground as it approaches (grows)
                 const proximity = Math.max(0, Math.min(1, (e.y + 200) / (e.targetY + 200)));
@@ -21015,7 +21076,6 @@ drawEffects(dt = 1 / 60) {
             }
 
             if (e.type === 'grid_fracture') {
-                e.life--;
                 if(e.life <= 0) { this.effects.splice(i, 1); continue; }
                 if (e.cracks.length === 0) {
                     for(let k=0; k<6; k++) {
@@ -21032,7 +21092,7 @@ drawEffects(dt = 1 / 60) {
                 ctx.shadowBlur = 15;
                 ctx.globalAlpha = e.life / e.maxLife;
                 e.cracks.forEach(c => {
-                    c.len += 5; 
+                    c.len += 5 * flightStep;
                     const ex = e.x + Math.cos(c.angle) * c.len;
                     const ey = e.y + Math.sin(c.angle) * c.len;
                     ctx.beginPath();
@@ -21045,7 +21105,6 @@ drawEffects(dt = 1 / 60) {
             }
 
             if (e.type === 'chains') {
-                e.life--;
                 if(e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const pr = 1 - (e.life / e.maxLife); // 0..1
                 const tighten = 1 - pr * 0.35;       // chains pull inward over time
@@ -21090,9 +21149,8 @@ drawEffects(dt = 1 / 60) {
             }
 
             if (e.type === 'logic_bomb') {
-                e.life--;
                 if(e.life <= 0) { this.effects.splice(i, 1); continue; }
-                if (e.life % 24 === 0) AudioMgr.playSound('ticking');
+                if (Math.ceil(e.life / 24) < Math.ceil(beforeLife / 24)) AudioMgr.playSound('ticking');
                 const pr = 1 - (e.life / e.maxLife);
                 const alpha = Math.min(1, e.life / 20);
                 // v1.9.41 — final-frames warning flicker. Bomb is about
@@ -21153,7 +21211,6 @@ drawEffects(dt = 1 / 60) {
             }
 
             if (e.type === 'lightning') {
-                e.life -= e.flame ? Math.min(3.8, dt * 60) : 1;
                 if(e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const pr = 1 - (e.life / e.maxLife);
                 const alpha = Math.max(0, e.life / e.maxLife);
@@ -21261,7 +21318,6 @@ drawEffects(dt = 1 / 60) {
             }
             
             if (e.type === 'overheat') {
-                e.life--;
                 if(e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const ratio = e.life / e.maxLife;
                 const intensity = Math.sin(ratio * Math.PI); // rises then falls
@@ -21314,7 +21370,6 @@ drawEffects(dt = 1 / 60) {
             }
 
             if (e.type === 'slash_windup') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
                 ctx.save();
@@ -21342,7 +21397,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- COMPILER CHARGE (rising orange aura telegraph for the smash) ---
             if (e.type === 'compiler_charge') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
                 ctx.save();
@@ -21371,16 +21425,15 @@ drawEffects(dt = 1 / 60) {
 
             // --- COMPILER SMASH (descending arc projectile, wall-clock timed) ---
             if (e.type === 'compiler_smash') {
-                e.life--;
                 // v1.9.34 — wall-clock progress so a low-FPS device still
                 // completes the arc in `durationMs`. Falls back to the
                 // legacy per-frame increment when startMs is missing
                 // (defensive against any spawner that didn't set it).
                 if (e.startMs != null && e.durationMs) {
-                    const elapsed = performance.now() - e.startMs;
+                    const elapsed = now - e.startMs;
                     e.progress = Math.min(1, elapsed / e.durationMs);
                 } else {
-                    e.progress = Math.min(1, e.progress + (e.speed || 0.07));
+                    e.progress = Math.min(1, e.progress + (e.speed || 0.07) * flightStep);
                 }
                 const p = e.progress;
                 if (p >= 1) {
@@ -21415,7 +21468,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- COMPILER CRACK (post-impact ground fissure overlay) ---
             if (e.type === 'compiler_crack') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
                 ctx.save();
@@ -21450,7 +21502,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- REALITY AURA (Tesseract Prime telegraph swatch) ---
             if (e.type === 'reality_aura') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
                 ctx.save();
@@ -21475,7 +21526,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- REALITY WARP (full-screen scan-line distortion blip) ---
             if (e.type === 'reality_warp') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife);
                 ctx.save();
@@ -21494,7 +21544,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- REALITY RIPPLE (post-impact concentric distortion wave) ---
             if (e.type === 'reality_ripple') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
                 e.radius = e.radius + (e.maxRadius - e.radius) * 0.2;
@@ -21514,7 +21563,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- ENEMY CHARGE (pre-strike telegraph at source for generic enemies) ---
             if (e.type === 'enemy_charge') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
                 ctx.save();
@@ -21541,13 +21589,8 @@ drawEffects(dt = 1 / 60) {
 
             // --- MULTI CHAIN TETHER (energy line connecting source to target across multi-hit chains) ---
             if (e.type === 'multi_chain_tether') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
-                // Wall-clock progress so the tether's pulse cadence stays
-                // consistent under low FPS. The chain's hit-cadence is
-                // wall-clock (await sleep(200)) so the visual must track
-                // the same clock or pulses will desync from impacts.
-                const elapsed = performance.now() - (e.startMs || performance.now());
+                const elapsed = (now - (e.startMs ?? now)) * pace;
                 const p = Math.min(1, elapsed / (e.durationMs || 600));
                 const dx = e.tx - e.sx;
                 const dy = e.ty - e.sy;
@@ -21581,7 +21624,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- HIVE SWARM STRIKE (sin-modulated wavy distortion line) ---
             if (e.type === 'hive_swarm_strike') {
-                e.life--;
                 if ((1 - e.life / e.maxLife) * 1.4 >= 1) e.onContact?.();
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
@@ -21613,7 +21655,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- OBSERVER EYE (Panopticon eye-glow telegraph) ---
             if (e.type === 'observer_eye') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
                 ctx.save();
@@ -21642,7 +21683,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- SIGHT LINE (Panopticon trailing aim line) ---
             if (e.type === 'sight_line') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
                 ctx.save();
@@ -21663,7 +21703,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- BLOOD POOL (Bloodstalker post-impact pool, fades over 36 frames) ---
             if (e.type === 'blood_pool') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
                 ctx.save();
@@ -21685,7 +21724,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- ARCANE GLYPH ORBIT (Arcanist glyphs that rotate AND lerp inward) ---
             if (e.type === 'arcane_glyph_orbit') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife);
                 const orbitAng = e.offsetAngle + p * Math.PI * 1.5;
@@ -21721,7 +21759,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- ANALYSE SWEEP (Panopticon's surveillance beam rotating across the field) ---
             if (e.type === 'analyse_sweep') {
-                e.life--;
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const p = 1 - (e.life / e.maxLife); // 0..1
                 const dx = e.tx - e.x;
@@ -21762,7 +21799,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- SLASH (huge diagonal blade cut across target) ---
             if (e.type === 'slash') {
-                e.life--;
                 if (e.life <= 0) {
                     // Impact burst at end-of-life
                     ParticleSys.createShockwave(e.x, e.y, e.color, e.heavy ? 36 : 24);
@@ -21812,7 +21848,6 @@ drawEffects(dt = 1 / 60) {
 
             // --- EARTHQUAKE RING (expanding shockwave rings) ---
             if (e.type === 'earthquake_ring') {
-                e.life--;
                 e.radius = e.maxRadius * (1 - e.life / e.maxLife);
                 if (e.life <= 0) { this.effects.splice(i, 1); continue; }
                 const alpha = e.life / e.maxLife;
@@ -21832,15 +21867,14 @@ drawEffects(dt = 1 / 60) {
 
             // --- EARTHQUAKE FISSURE (crack line from source to target with rubble) ---
             if (e.type === 'earthquake_fissure') {
-                e.life--;
                 // v1.9.37 — wall-clock progress. Falls back to legacy
                 // per-frame increment (0.04) if startMs/durationMs
                 // aren't set.
                 if (e.startMs != null && e.durationMs) {
-                    const elapsed = performance.now() - e.startMs;
+                    const elapsed = now - e.startMs;
                     e.progress = Math.min(1, elapsed / e.durationMs);
                 } else {
-                    e.progress = Math.min(1, e.progress + 0.04);
+                    e.progress = Math.min(1, e.progress + 0.04 * flightStep);
                 }
                 if (e.progress >= 1) {
                     e.onContact?.();
@@ -21872,7 +21906,6 @@ drawEffects(dt = 1 / 60) {
             }
 
             if (e.type === 'glitch_spike') {
-                e.life--;
                 if(e.life <= 0) { this.effects.splice(i, 1); continue; }
                 ctx.save();
                 ctx.strokeStyle = e.color;
@@ -21951,7 +21984,7 @@ drawEffects(dt = 1 / 60) {
                 fp.text = null;
 
                 // Draw the missile body — orange shell with a dark fuse on top, rotating as it tumbles.
-                e.rotation = (e.rotation || 0) + 0.35;
+                e.rotation = (e.rotation || 0) + 0.35 * flightStep;
                 const flightAngle = Math.atan2(e.ty - e.sy, e.tx - e.sx);
                 ctx.save();
                 ctx.translate(e.x, e.y);
@@ -22040,7 +22073,7 @@ drawEffects(dt = 1 / 60) {
             }
 
             if (e.type === 'beam') {
-                const t = Math.max(0, (performance.now() - e.startMs) / e.duration);
+                const t = Math.max(0, (now - e.startMs) / e.duration);
                 if (t >= 1) { this.effects.splice(i, 1); continue; }
                 ctx.save();
                 ctx.globalAlpha *= 1 - t;
@@ -22060,7 +22093,6 @@ drawEffects(dt = 1 / 60) {
             }
 
             if (e.type === 'signature') {
-                const now = performance.now();
                 const t = signatureTime(e, now), contact = signatureImpact(e.classId);
                 if (t >= contact) e.onContact?.();
                 if (t >= contact + (e.healed ? 345 : 0)) e.onReturn?.();
@@ -22114,8 +22146,8 @@ drawEffects(dt = 1 / 60) {
         // overhead when CombatMetrics._active is false). Snapshot
         // fans into Diag.dump on gameOver / Sector-5 win.
         try { CombatMetrics.sampleTurn(this.turnCount || 0); } catch (_) {}
-        // v1.8.4 — defensive effects[] cleanup. Each drawEffects branch
-        // decrements its own `life` and splices itself out, so this is
+        // Defensive effects[] cleanup. drawEffects advances each
+        // descriptor and retires it when complete, so this is
         // belt-and-braces: drop any entry whose life has already reached
         // 0 (in case a code path forgot the decrement) and hard-cap the
         // array length so a runaway push site can't accumulate. The cap
@@ -23941,7 +23973,13 @@ drawEffects(dt = 1 / 60) {
             this._finishLoot(() => this.showCombatWin({ frags, droppedFile, wasBoss, wasElite, killName }));
         };
         if (this.saveGame() === false && this._saveProblem) this._afterSaveRetry(present);
-        else present();
+        else {
+            if (window.__MVM_IOS_STORAGE__) {
+                await window.__MVM_IOS_STORAGE__.flush();
+                if (!continueWin()) return;
+            }
+            present();
+        }
         } finally {
             if ((this._combatGen || 0) === gen) this._winCombatRunning = false;
             if (this._winCombatCompletion === completion) this._winCombatCompletion = null;
@@ -23962,6 +24000,7 @@ drawEffects(dt = 1 / 60) {
     },
     showCombatWin() {
         if (this._saveProblem || !this.pendingReward) return;
+        if (this._afterIOSWrite(() => this.showCombatWin())) return;
         AudioMgr.playSound(this._lastClassAward?.unlocks?.length ? 'unlock'
             : this._lastClassAward?.before < 1400 ? 'xp-count' : 'victory');
         this.changeState(STATE.REWARD);
@@ -24028,6 +24067,11 @@ drawEffects(dt = 1 / 60) {
         if (prepareOnly) return options;
         if (!this.pendingReward.loot && this.saveGame() === false && this._saveProblem) return;
         renderClassReward(this.pendingReward, this._lastClassAward);
+        // A touch that lands during the entrance can end without a browser
+        // click. Use the same single, movement-checked release as End Turn.
+        for (const button of document.querySelectorAll('#class-award .watch-move')) {
+            this._bindCombatButtonTouch(button);
+        }
         const offer = this.pendingReward;
         if (!options.length) {
             const proceed = document.createElement('button');
@@ -24250,6 +24294,7 @@ drawEffects(dt = 1 / 60) {
         }
         this.pendingReward = null;
         const finish = () => {
+            if (this._afterIOSWrite(finish)) return;
             this.pendingReward = null;
             this._recordSpireDepth();
             this._showSavedMap();
@@ -25124,6 +25169,10 @@ drawEffects(dt = 1 / 60) {
         if (this.player && this._isInActiveRun()) {
             if (this.saveGame() === false) return false;
         }
+        if (this._afterIOSWrite(() => this._returnToSavedMenu())) return true;
+        return this._returnToSavedMenu();
+    },
+    _returnToSavedMenu() {
         AudioMgr.stopSectorAmbient();
         AudioMgr.clearSectorMusic();
         AudioMgr.setBossSilence(false);
@@ -27518,7 +27567,7 @@ drawEffects(dt = 1 / 60) {
                 low: Perf.tier === 'low', boss: !!this.enemy?.isBoss,
                 phase: this.enemy?.phase || 1, archive: !!this.archiveMode,
                 hit: !this._isReducedMotion() && this.enemy && this._lastContact?.target === this.enemy
-                    ? Math.max(0, 1 - (this._sceneMs - this._lastContact.at) / 290) : 0
+                    ? Math.max(0, 1 - ((this._combatVisualMs ?? this._sceneMs) - this._lastContact.at) * this._lastContact.pace / 290) : 0
             })) return;
 
         // Initialize BG State if missing or sector changed
@@ -27923,16 +27972,17 @@ drawEffects(dt = 1 / 60) {
         // since the game's animation budget plateaus at 60fps anyway.
         // On 'low' tier the cap drops to 30fps so weak devices don't
         // try to paint every native frame.
-        if (this._targetFrameInterval) {
+        const frameInterval = this._framePacing?.interval(timestamp) ?? this._targetFrameInterval;
+        if (frameInterval) {
             if (this._lastRenderTime == null) this._lastRenderTime = timestamp;
             // Use the same 1ms rounding tolerance for admission and advancement.
             // Otherwise a 33.3ms frame passes the 30fps gate without consuming a slot.
-            const slots = Math.floor((timestamp - this._lastRenderTime + 1) / this._targetFrameInterval);
+            const slots = Math.floor((timestamp - this._lastRenderTime + 1) / frameInterval);
             if (slots < 1) {
                 requestAnimationFrame(this._boundLoop);
                 return;
             }
-            this._lastRenderTime += slots * this._targetFrameInterval;
+            this._lastRenderTime += slots * frameInterval;
         }
 
         // Always collect totals. Detailed per-frame logging is opt-in.
@@ -27965,7 +28015,7 @@ drawEffects(dt = 1 / 60) {
             this._fpsWrite = 0;
             this._fpsCount = 0;
         }
-        if (dt > 0) {
+        if (dt > 0 && !this._framePacing) {
             this._fpsSamples[this._fpsWrite] = 1 / dt;
             this._fpsWrite = (this._fpsWrite + 1) % 60;
             if (this._fpsCount < 60) this._fpsCount++;
@@ -27987,13 +28037,11 @@ drawEffects(dt = 1 / 60) {
             this.qualityShakeScale = q < 0.6 ? 0.5 : q < 0.85 ? 0.8 : 1.0;
         }
 
-        // Cinematic slow-motion support: last-blow on boss kills, etc.
-        if (this.slowMoTimer && this.slowMoTimer > 0) {
-            this.slowMoTimer -= dt;
-            if (this.slowMoTimer <= 0) { this.slowMoTimer = 0; this.slowMoScale = 1; }
-        }
-        const timeScale = this.slowMoScale || 1;
-        dt *= timeScale;
+        // The presentation clock also advances between paints for delayed jobs.
+        this._sampleCombatClocks();
+        const previousPaint = this._lastCombatPaintMs ?? this._combatVisualMs;
+        this._lastCombatPaintMs = this._combatVisualMs;
+        if (this._inCombatScreen) dt = Math.min(.1, Math.max(0, this._combatVisualMs - previousPaint) / 1000);
 
         if (this.inputCooldown > 0) {
             this.inputCooldown -= dt;
@@ -28041,7 +28089,7 @@ drawEffects(dt = 1 / 60) {
             const accent = this._lastContact;
             if (!escape && accent?.cinematic && accent.gen === this._combatGen
                 && !this._isReducedMotion() && this._inCombatScreen) {
-                const age = (this._sceneMs - accent.at) * accent.pace;
+                const age = (this._combatVisualMs - accent.at) * accent.pace;
                 if (age <= 240) {
                     this.ctx.save();
                     this.ctx.globalAlpha *= .25 * (1 - age / 240);

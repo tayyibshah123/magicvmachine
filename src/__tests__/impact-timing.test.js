@@ -258,7 +258,7 @@ it('discards a cancelled signature without replaying damage feedback in the next
     expect(ParticleSys.createDamageText).not.toHaveBeenCalled();
 });
 
-it('holds a consumed ally and the missing HP until the tendril reaches it', async () => {
+it.each([30, 60, 120])('holds the ally and missing HP for the 400 ms tendril flight at %i FPS', async fps => {
     const { player, enemy } = battle();
     const ally = new Minion(260, 800, 1, true);
     player.minions = [ally];
@@ -267,18 +267,91 @@ it('holds a consumed ally and the missing HP until the tendril reaches it', asyn
     vi.spyOn(Game, '_resolveAlliedVolley').mockResolvedValue(true);
     vi.spyOn(Game, 'startTurn').mockResolvedValue();
     const turn = Game.endTurn();
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(enemy.currentHp).toBe(100);
     expect(player.minions).toHaveLength(0);
-    await renderFrames(Array(23).fill(16));
+    await renderFor(399, fps);
+    await renderFrames([0]);
     expect(Game._visibleVitals(enemy).currentHp).toBe(96);
     expect(Game._visibleVitals(player).minions).toContain(ally);
-    await renderFrames([16]);
+    await renderFrames([1]);
     expect(Game._visibleVitals(enemy).currentHp).toBe(100);
     expect(Game._visibleVitals(player).minions).toHaveLength(0);
+    expect(Game.effects.some(e => e.type === 'void_tendril')).toBe(true);
+    await renderFor(400, fps);
+    expect(Game.effects.some(e => e.type === 'void_tendril')).toBe(false);
     await renderFor(2000, 60);
     await turn;
     expect(Game.startTurn).toHaveBeenCalledOnce();
+});
+
+it.each([
+    [30, 1, 215], [60, 1, 215], [144, 1, 215],
+    [30, 2, 108], [60, .6, 358]
+])('reveals Hive contact at %i FPS and %sx pace after %i ms', async (fps, pace, contact) => {
+    const { player, enemy } = battle();
+    Game.combatPaceMult = pace;
+    const attack = Game._runCombatAction(() => player.takeDamage(5, enemy),
+        current => Game._presentCombatHits('hive_swarm_strike', enemy, player, 1, current));
+    expect(player.currentHp).toBe(45);
+    await renderFor(contact - 1, fps);
+    await renderFrames([0]);
+    expect(Game._visibleVitals(player).currentHp).toBe(50);
+    expect(ParticleSys.createDamageText).not.toHaveBeenCalled();
+    await renderFrames([1]);
+    expect(Game._visibleVitals(player).currentHp).toBe(45);
+    expect(ParticleSys.createDamageText).toHaveBeenCalledOnce();
+    await renderFor(2200, fps);
+    await attack;
+    expect(ParticleSys.createDamageText).toHaveBeenCalledOnce();
+    expect(Game.effects).toHaveLength(0);
+});
+
+it('honours hit-stop and only the slowed part of a frame for a shot and its recoil', async () => {
+    const { player, enemy } = battle();
+    Game.hitStop.mockRestore();
+    const attack = Game._runCombatAction(() => enemy.takeDamage(5, player),
+        current => Game._presentCombatHits('hive_swarm_strike', player, enemy, 1, current));
+    await renderFrames([17, 83]);
+    Game.hitStop(125);
+    Game.triggerSlowMo(.5, .15);
+    await renderFrames([72, 53, 100, 89]);
+    // 414 ms elapsed, less the 125 ms pause and 75 ms lost to slow motion.
+    expect(Game._visibleVitals(enemy).currentHp).toBe(100);
+    await renderFrames([1]);
+    expect(Game._visibleVitals(enemy).currentHp).toBe(95);
+    const before = reactionPose(Game, enemy, false);
+    Game.hitStop(90);
+    await renderFrames([90]);
+    expect(reactionPose(Game, enemy, false)).toEqual(before);
+    await renderFrames([37]);
+    expect(reactionPose(Game, enemy, false).compression).toBeGreaterThan(0);
+    await renderFor(1500, 60);
+    await attack;
+    expect(ParticleSys.createDamageText).toHaveBeenCalledOnce();
+});
+
+it('reveals every crossed contact once in logical order on a stalled frame', async () => {
+    const { enemy, player } = battle();
+    const announced = [];
+    vi.spyOn(Game, '_beginImpact').mockImplementation(hit => announced.push(hit.hpLoss));
+    const attack = Game._runCombatAction(() => {
+        for (const damage of [3, 5, 7]) {
+            if (damage !== 3) Game._activeCombatPresentation.impacts.next();
+            enemy.takeDamage(damage, player);
+        }
+    }, current => Game._presentCombatHits('hive_swarm_strike', player, enemy, 3, current));
+    expect(enemy.currentHp).toBe(85);
+    await renderFrames([201]);
+    expect(Game._visibleVitals(enemy).currentHp).toBe(100);
+    await renderFrames([535]);
+    expect(Game._visibleVitals(enemy).currentHp).toBe(85);
+    expect(announced).toEqual([3, 5, 7]);
+    expect(Game.inputLocked).toBe(true);
+    await renderFor(1500, 30);
+    await attack;
+    expect(ParticleSys.createDamageText).toHaveBeenCalledTimes(3);
+    expect(Game.effects).toHaveLength(0);
 });
 
 it('displays just the actual recovery once when a healing link hits the cap', async () => {

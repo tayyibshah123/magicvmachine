@@ -19,8 +19,23 @@ every task. Keep it short, accurate, and current.
 - **Current ship:** `src/version.js` is the source of truth.
 - **Author repo:** `tayyibshah123/magicvmachine` on GitHub, branch `main`.
 
-There is no backend. All state is `localStorage`. The PWA caches itself
+There is no backend. Browser and Android use `localStorage`. The PWA caches itself
 via `service-worker.js`.
+
+### iPhone candidate only
+
+- Keep the unsigned experiment on `ios-candidate`. Push candidate commits
+  to that branch only. Leave main, gh-pages, published versions and Android
+  dependencies alone. No paid runner, signing, account or store upload.
+- Use Node 24. Run `npm ci` and `npm ci --prefix ios-shell` separately.
+  `npm run build:ios` creates and validates `ios-shell/www`.
+  `npm run test:ios` exercises packaged web content with simulated storage.
+  Check the hosted iPhone simulator and Android regression workflows after
+  pushing. Their results are separate from web and physical phone results.
+- On iOS, load the native save before importing the game. Wait for a confirmed
+  revision before leaving a permanent checkpoint. Never sync a browser save,
+  key progress to the version, or ship test probes in a release build.
+  Keep Premium and Adaptive pacing independent of image quality and game time.
 
 ---
 

@@ -98,6 +98,32 @@ function emitReport() {
 
 export const PerfTrace = {
     active: false,
+    idle: false,
+    resetWindow(idle = false) {
+        this.idle = idle;
+        prevFrameStart = frameStart = -1;
+        bufFilled = bufWrite = 0;
+        intervalBuf.fill(0);
+    },
+
+    // Local only. Retain raw foreground stalls even when they fall outside
+    // the short HUD window. Keep separate distributions for the two cadences.
+    startSample() {
+        this.sample = { active: [], idle: [], truncated: false };
+    },
+    sampleStats() {
+        if (!this.sample) return null;
+        const stats = frames => {
+            if (!frames.length) return null;
+            const sorted = frames.slice().sort((a, b) => a - b);
+            const percentile = p => sorted[Math.ceil(frames.length * p) - 1];
+            const ms = frames.reduce((a, b) => a + b, 0);
+            return { frames: frames.length, ms, fps: frames.length * 1000 / ms,
+                p95: percentile(.95), p99: percentile(.99), max: sorted.at(-1),
+                stalls: frames.filter(gap => gap > 100).length };
+        };
+        return { active: stats(this.sample.active), idle: stats(this.sample.idle), truncated: this.sample.truncated };
+    },
 
     start(opts) {
         const o = opts || {};
@@ -136,6 +162,11 @@ export const PerfTrace = {
         // drag the rolling avg down for the next 10s.
         if (prevFrameStart >= 0) {
             const interval = now - prevFrameStart;
+            if (this.sample && interval > 0) {
+                const frames = this.idle ? this.sample.idle : this.sample.active;
+                if (frames.length < 120000) frames.push(interval);
+                else this.sample.truncated = true;
+            }
             if (interval >= 0 && interval < 500) {
                 intervalBuf[bufWrite] = interval;
             } else {
@@ -198,7 +229,7 @@ export const PerfTrace = {
             // since we incremented above).
             const intervalIdx = (bufWrite - 1 + FRAME_BUF_SIZE) % FRAME_BUF_SIZE;
             const interval = intervalBuf[intervalIdx] || work;
-            if (interval >= 25) {
+            if (interval >= (this.idle ? 40 : 25)) {
                 pushSlowFrame({
                     t: now,
                     total: interval,

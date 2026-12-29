@@ -74,6 +74,10 @@ function onTouchStart(e) {
     if (dragInProgress()) { active = null; return; }
     const t = e.touches[0];
     if (t.clientX > EDGE_THRESHOLD_PX) { active = null; return; }
+    if (e.target?.closest?.('input, select, textarea, button, [role="slider"], .die, #dice-container, .settings-body, .class-carousel, [data-no-back]')) {
+        active = null;
+        return;
+    }
     const target = findTopmostModal();
     if (!target || target.block) { active = null; return; }
     active = { startX: t.clientX, startY: t.clientY, target, fired: false };
@@ -82,10 +86,11 @@ function onTouchStart(e) {
 function onTouchMove(e) {
     if (!active || active.fired) return;
     if (!e.touches || e.touches.length !== 1) { active = null; return; }
-    if (dragInProgress()) { active = null; return; }
+    if (dragInProgress() || findTopmostModal() !== active.target) { active = null; return; }
     const t = e.touches[0];
     const dx = t.clientX - active.startX;
     const dy = t.clientY - active.startY;
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { active = null; return; }
     // Trigger as soon as the threshold is met — feels snappier than
     // waiting until touchend, and matches iOS's interruptible-back UX.
     if (dx >= TRIGGER_DISTANCE_PX && Math.abs(dx) > Math.abs(dy) * HORIZONTAL_BIAS) {
@@ -110,7 +115,7 @@ function isNativePlatform() {
     if (typeof window === 'undefined') return false;
     const cap = window.Capacitor;
     if (!cap || typeof cap.isNativePlatform !== 'function') return false;
-    return cap.isNativePlatform();
+    return cap.isNativePlatform() && cap.getPlatform?.() !== 'ios';
 }
 
 export const Gesture = {

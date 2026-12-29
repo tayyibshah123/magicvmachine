@@ -262,6 +262,8 @@ export const Diag = {
         const particles = particleSnapshot();
         const effects = effectsSnapshot();
         const stats = PerfTrace && PerfTrace.frameStats && PerfTrace.frameStats();
+        const sessionSample = PerfTrace?.sampleStats?.();
+        if (sessionSample) lines.push('Foreground frame intervals (ms): ' + JSON.stringify(sessionSample));
         const top = (PerfTrace && PerfTrace.topSections) ? PerfTrace.topSections(8) : [];
         const slow = (PerfTrace && PerfTrace.recentSlow) ? PerfTrace.recentSlow(10) : [];
         const sessionDuration = ts() - SESSION_START;

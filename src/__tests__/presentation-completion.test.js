@@ -60,6 +60,29 @@ it('clears idle label bounds and wakes the particle pool for a delayed status', 
     }
 });
 
+it.each([1, .91])('keeps impact particles on the same arc across frame rates with drag %s', drag => {
+    for (const key of ['clear', '_acquire']) ParticleSys[key].mockRestore();
+    const fly = intervals => {
+        ParticleSys.clear();
+        const p = Object.assign(ParticleSys._acquire(), { x: 4, y: 2, vx: 5, vy: -4,
+            life: 1, maxLife: 1, spin: 0, gravity: .25, drag });
+        for (const dt of intervals) ParticleSys.update(dt);
+        return [p.x, p.y, p.vx, p.vy];
+    };
+    try {
+        expect(fly([0])).toEqual([4, 2, 5, -4]);
+        const first = fly([1 / 60]);
+        expect(first[0]).toBeCloseTo(4 + 5 * drag);
+        expect(first[1]).toBeCloseTo(2 - 3.75 * drag);
+        const reference = fly(Array(12).fill(1 / 60));
+        for (const frames of [Array(6).fill(1 / 30), [.07, .003, .027, .1]]) {
+            fly(frames).forEach((value, index) => expect(value).toBeCloseTo(reference[index], 6));
+        }
+    } finally {
+        ParticleSys.clear();
+    }
+});
+
 it.each([15, 30, 60, 120])('keeps overlapping labels off health and each other at %i fps', fps => {
     for (const key of ['createFloatingText', 'clear', '_acquire']) ParticleSys[key].mockRestore();
     ParticleSys.clear();
@@ -186,7 +209,10 @@ describe('rendered combat presentation completion', () => {
         const action = Game._runCombatAction(() => enemy.takeDamage(200, Game.player),
             current => Game._presentCombatHits('nature_dart', source, enemy, 1, current, { settledDamage: true }));
         await vi.advanceTimersByTimeAsync(0);
-        await renderFor(1200);
+        // The old 30 Hz renderer stretched a 980 ms flight to 1.55 s
+        // regardless of the selected pace. Inspect the last pre-contact frame.
+        const contact = Math.ceil(981 / pace);
+        await renderFor(contact - 2);
 
         expect(enemy.currentHp).toBe(0);
         expect(damage).toHaveBeenCalledTimes(1);
@@ -194,7 +220,9 @@ describe('rendered combat presentation completion', () => {
         expect(Game.effects.find(effect => effect.type === 'nature_dart').progress).toBeLessThan(1);
         expect(Game.winCombat).not.toHaveBeenCalled();
         expect(Game.inputLocked).toBe(true);
-        await renderFor(1000);
+        await renderFrames([2]);
+        expect(Game.effects.some(effect => effect.type === 'nature_dart')).toBe(false);
+        await renderFor(100);
         await action;
 
         expect(Game.effects.some(effect => effect.type === 'nature_dart')).toBe(false);
@@ -232,11 +260,13 @@ describe('rendered combat presentation completion', () => {
             current => Game._presentCombatHits('micro_laser', { x: 260, y: 550 }, player, 1,
                 current, { settledDamage: true }));
         await vi.advanceTimersByTimeAsync(0);
-        await renderFor(1200);
+        await renderFor(800);
 
         expect(Game.effects.some(effect => effect.type === 'micro_laser')).toBe(true);
         expect(Game.gameOver).not.toHaveBeenCalled();
-        await renderFor(700);
+        await renderFor(100);
+        expect(Game.effects.some(effect => effect.type === 'micro_laser')).toBe(false);
+        await renderFor(600);
         await action;
 
         expect(Game.effects.some(effect => effect.type === 'micro_laser')).toBe(false);
@@ -252,13 +282,16 @@ describe('rendered combat presentation completion', () => {
             current => Game._presentCombatHits('reality_shift_strike', enemy, player, 3, current));
         await vi.advanceTimersByTimeAsync(0);
         expect(player.currentHp).toBe(0);
-        await renderFor(1600);
+        // Final slash starts at 1200 ms and lasts 22/60 seconds.
+        await renderFor(1500);
 
         expect(visual).toHaveBeenCalledTimes(3);
         expect(visual.mock.calls.every(call => call[3] === null)).toBe(true);
         expect(Game.effects.some(effect => effect.type === 'slash')).toBe(true);
         expect(Game.gameOver).not.toHaveBeenCalled();
-        await renderFor(1400);
+        await renderFor(100);
+        expect(Game.effects.some(effect => effect.type === 'slash')).toBe(false);
+        await renderFor(1300);
         await action;
 
         expect(Game.effects).toHaveLength(0);
@@ -410,7 +443,7 @@ describe('rendered combat presentation completion', () => {
         const damage = vi.spyOn(enemy, 'takeDamage');
         const attack = Game._runCombatAction(() => enemy.takeDamage(200, Game.player),
             current => Game._presentCombatHits('reality_shift_strike', Game.player, enemy, 3, current));
-        await renderFor(1800);
+        await renderFor(1500);
         expect(Game.winCombat).not.toHaveBeenCalled();
         expect(Game.effects.some(effect => effect.type === 'hex_barrier')).toBe(false);
         expect(Game.effects.length).toBeGreaterThan(0);
@@ -437,12 +470,16 @@ describe('rendered combat presentation completion', () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(Game.inputLocked).toBe(false);
         Game.useDie(attack, document.createElement('div'), Game.enemy);
-        await renderFor(1600);
+        // A real 54-tick barrier remains visible for 900 ms at either cap.
+        await renderFor(800);
         expect(Game.enemy.currentHp).toBe(0);
         expect(Game.effects.some(effect => effect.type === 'hex_barrier')).toBe(true);
         expect(Game.currentState).toBe(STATE.COMBAT);
         expect(ClassAbility.endCombat).not.toHaveBeenCalled();
-        await renderFor(600);
+        await renderFor(100);
+        expect(Game.effects.some(effect => effect.type === 'hex_barrier')).toBe(false);
+        expect(ClassAbility.endCombat).not.toHaveBeenCalled();
+        await renderFor(1300);
         expect(Game.effects).toHaveLength(0);
         expect(ClassAbility.endCombat).toHaveBeenCalledTimes(1);
     });
