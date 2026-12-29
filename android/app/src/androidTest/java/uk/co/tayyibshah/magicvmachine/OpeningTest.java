@@ -11,6 +11,9 @@ import android.view.MotionEvent;
 import android.webkit.WebView;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback;
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
+import androidx.test.runner.lifecycle.Stage;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
@@ -69,7 +72,23 @@ public class OpeningTest {
         assertEquals("uk.co.tayyibshah.magicvmachine", driver.getTargetContext().getPackageName());
         Intent start = new Intent(driver.getTargetContext(), MainActivity.class);
         start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        MainActivity game = (MainActivity) driver.startActivitySync(start);
+        // The title and splash paint continuously. startActivitySync waits
+        // for the main queue to go idle, which need not happen in a game.
+        // Wait for the real foreground activity and the playable DOM below.
+        ArrayBlockingQueue<MainActivity> resumed = new ArrayBlockingQueue<>(1);
+        ActivityLifecycleCallback observe = (activity, stage) -> {
+            if (activity instanceof MainActivity && stage == Stage.RESUMED)
+                resumed.offer((MainActivity) activity);
+        };
+        ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(observe);
+        MainActivity game;
+        try {
+            driver.getTargetContext().startActivity(start);
+            game = resumed.poll(45, TimeUnit.SECONDS);
+            assertNotNull("Game activity never resumed", game);
+        } finally {
+            ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(observe);
+        }
         try {
             driver.runOnMainSync(() -> web = game.getBridge().getWebView());
             waitFor("window.Game?.canvas && Game.ctx && Capacitor.getPlatform()==='android'" +

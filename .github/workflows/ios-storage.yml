@@ -1,0 +1,31 @@
+name: Swift storage
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios-candidate]
+permissions:
+  contents: read
+concurrency:
+  group: swift-storage-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  storage:
+    # This verifies the production storage logic separately from Xcode.
+    # Apple data protection and app integration still require Apple tests.
+    if: github.repository == 'tayyibshah123/magicvmachine' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Parse game and simulator Swift sources
+        run: |
+          swift --version
+          swiftc -frontend -parse -target arm64-apple-ios27.2-simulator -D DEBUG ios-shell/ios/App/App/*.swift ios-shell/native/SaveBridge.swift ios-shell/simulator/OpeningTests.swift
+          swiftc -frontend -parse -target arm64-apple-ios27.2 ios-shell/ios/App/App/*.swift ios-shell/native/SaveBridge.swift
+      - name: Build and exercise the production disk store
+        working-directory: ios-shell/native
+        run: |
+          swift build --disable-automatic-resolution --product SaveBridgeChecks
+          .build/debug/SaveBridgeChecks

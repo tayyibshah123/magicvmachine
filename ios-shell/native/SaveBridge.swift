@@ -1,6 +1,11 @@
 import Foundation
+#if os(Linux) && SAVE_BRIDGE_TEST
+import Crypto
+import Glibc
+#else
 import CryptoKit
 import Darwin
+#endif
 #if !SAVE_BRIDGE_TEST
 import Capacitor
 #endif
