@@ -9,12 +9,13 @@ case "$IOS_RUNTIME" in
     *) exit 2 ;;
 esac
 case "$1" in
-    standard) classes=(Tactician Arcanist BloodStalker); model="iPhone 17" ;;
+    first)    classes=(Tactician); model="iPhone 17" ;;
+    standard) classes=(Arcanist BloodStalker); model="iPhone 17" ;;
     large)    classes=(Annihilator Sentinel Summoner); model="$large" ;;
     *) exit 2 ;;
 esac
 evidence="$PWD/test-results/ios/$1"
-tmp="$RUNNER_TEMP/mvm/$1"
+tmp="$RUNNER_TEMP/mvm/${1/first/standard}"
 mkdir -p "$tmp" "$evidence"
 appID=uk.co.tayyibshah.magicvmachine
 project=ios-shell/ios/App/App.xcodeproj
@@ -32,27 +33,28 @@ udid=$(node -e '
     console.log(phone.udid);
 ' "$tmp/devices.json" "$model")
 echo "iOS $IOS_RUNTIME $model" | tee "$evidence/summary.txt"
-video=""
-stop_video() {
-    if [[ -n "$video" ]]; then
-        kill -INT "$video" 2>/dev/null || true
-        wait "$video" || true
-        video=""
-    fi
+mark() {
+    echo "$(date -u '+%T UTC') $*" | tee -a "$evidence/summary.txt"
 }
-trap 'stop_video; xcrun simctl io "$udid" screenshot "$evidence/end.png" || true; xcrun simctl shutdown "$udid" || true' EXIT
-xcrun simctl bootstatus "$udid" -b
+bounded=ios-shell/simulator/bounded.mjs
+trap 'node "$bounded" 20 xcrun simctl io "$udid" screenshot "$evidence/end.png" || true; node "$bounded" 30 xcrun simctl shutdown "$udid" || true' EXIT
+mark "Boot $model"
+node "$bounded" 180 xcrun simctl bootstatus "$udid" -b
 version=$(node --input-type=module -e 'import {APP_VERSION} from "./src/version.js"; console.log(APP_VERSION);')
 derived="$tmp/build"
 dst="platform=iOS Simulator,id=$udid"
 common=(-project "$project" -scheme App -destination "$dst" -derivedDataPath "$derived" -parallel-testing-enabled NO
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO MARKETING_VERSION="$version")
 build() {
-    xcodebuild "${common[@]}" -configuration Debug CURRENT_PROJECT_VERSION="$1" build-for-testing -quiet
+    mark "Build for UI tests $1"
+    node "$bounded" 420 xcodebuild "${common[@]}" -configuration Debug CURRENT_PROJECT_VERSION="$1" build-for-testing -quiet
 }
 testcase() {
+    local movie=""
+    if [[ "$1" == Tactician ]]; then movie="$evidence/first-reward.mov"; fi
+    mark "Run $1"
     # A filtered test that ran zero cases must never look like a passing run.
-    xcodebuild "${common[@]}" -configuration Debug CURRENT_PROJECT_VERSION="$2" test-without-building \
+    MVM_MOVIE="$movie" MVM_PHONE="$udid" node "$bounded" 360 xcodebuild "${common[@]}" -configuration Debug CURRENT_PROJECT_VERSION="$2" test-without-building \
         "-only-testing:OpeningTests/OpeningTests/test$1" -resultBundlePath "$tmp/$1.xcresult" | tee "$tmp/$1.log"
     grep -E 'Executed [1-9][0-9]* tests?, with 0 failures|Test [Cc]ase .*passed' "$tmp/$1.log" >> "$evidence/summary.txt"
 }
@@ -70,13 +72,9 @@ appPath="$derived/Build/Products/Debug-iphonesimulator/App.app"
 build 1
 for cls in "${classes[@]}"; do
     clean_install
-    if [[ "$cls" == Tactician ]]; then
-        xcrun simctl io "$udid" recordVideo --codec=h264 "$evidence/first-reward.mov" &
-        video=$!
-    fi
     testcase "$cls" 1
-    stop_video
 done
+if [[ "$1" == first ]]; then exit 0; fi
 if [[ "$1" == standard ]]; then
     clean_install
     testcase BossFixture 1
@@ -90,7 +88,8 @@ if [[ "$1" == standard ]]; then
 fi
 # Build without test counters and open this exact uninstrumented simulator app.
 clean_install
-xcodebuild "${common[@]}" -configuration Release CURRENT_PROJECT_VERSION=3 build -quiet
+mark "Unsigned release"
+node "$bounded" 420 xcodebuild "${common[@]}" -configuration Release CURRENT_PROJECT_VERSION=3 build -quiet
 release="$derived/Build/Products/Release-iphonesimulator/App.app"
 test ! -e "$release/probe.js"
 test -f "$release/PrivacyInfo.xcprivacy"

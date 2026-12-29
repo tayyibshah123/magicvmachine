@@ -1,0 +1,80 @@
+// Run simctl in the foreground from Node. A Bash background job can inherit
+// ignored SIGINT and never finalise its QuickTime file when the test ends.
+import { spawn } from 'node:child_process';
+import { openSync, closeSync, fstatSync, readSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const [seconds, command, ...args] = process.argv.slice(2);
+if (!(Number(seconds) > 0) || !command) throw new Error('Missing time limit or command');
+function start(program, options) {
+    const child = spawn(program, options, { stdio: 'inherit', detached: true });
+    child.done = new Promise(resolve => {
+        child.once('error', error => { console.error(error.message); resolve(127); });
+        child.once('exit', code => resolve(code ?? 1));
+    });
+    return child;
+}
+function running(child) {
+    return child?.pid && child.exitCode === null && child.signalCode === null;
+}
+function signal(child, value) {
+    if (!running(child)) return;
+    try { process.kill(-child.pid, value); }
+    catch (error) { if (error.code !== 'ESRCH') throw error; }
+}
+async function stop(child, interrupt = false) {
+    if (interrupt) {
+        signal(child, 'SIGINT');
+        await Promise.race([child.done, sleep(12_000, null, { ref: false })]);
+    }
+    if (!running(child)) return;
+    signal(child, 'SIGTERM');
+    await Promise.race([child.done, sleep(3_000, null, { ref: false })]);
+    signal(child, 'SIGKILL');
+}
+
+// Only upload a playable, finalised QuickTime recording. Check the top-level
+// media and index atoms without reading hundreds of MB into the runner.
+function finalised(path) {
+    let file;
+    try {
+        file = openSync(path, 'r');
+        const size = fstatSync(file).size, header = Buffer.alloc(16);
+        const atoms = new Set();
+        for (let offset = 0; offset + 8 <= size;) {
+            if (readSync(file, header, 0, 16, offset) < 8) return false;
+            let length = header.readUInt32BE();
+            if (length === 1) length = Number(header.readBigUInt64BE(8));
+            if (!length) length = size - offset;
+            if (length < 8 || offset + length > size) return false;
+            if (length > 16) atoms.add(header.toString('ascii', 4, 8));
+            offset += length;
+        }
+        return atoms.has('moov') && atoms.has('mdat');
+    } catch { return false; }
+    finally { if (file !== undefined) closeSync(file); }
+}
+
+const { MVM_MOVIE: output, MVM_PHONE: udid } = process.env;
+const video = output && start('xcrun', ['simctl', 'io', udid, 'recordVideo', '--codec=h264', output]);
+const task = start(command, args);
+const deadline = setTimeout(() => {
+    console.error('::error::' + command + ' exceeded ' + seconds + ' seconds');
+    process.exitCode = 124;
+    void stop(task);
+}, Number(seconds) * 1000);
+for (const name of ['SIGTERM', 'SIGINT']) process.once(name, () => {
+    process.exitCode = 1;
+    void stop(task);
+});
+const status = await task.done;
+clearTimeout(deadline);
+process.exitCode ||= status;
+if (video) {
+    console.log('Finalising simulator recording');
+    await stop(video, true);
+    if (!finalised(output)) {
+        console.error('::error::Simulator recording did not close cleanly');
+        process.exitCode ||= 1;
+    }
+}
