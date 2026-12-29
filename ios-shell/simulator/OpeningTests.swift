@@ -11,6 +11,8 @@ final class OpeningTests: XCTestCase {
         var xp: Int?
         var choices: Int?
         var offer: [String]?
+        var turn: Int?
+        var hp: Double?
     }
 
     func testTactician() throws { try play("tactician") }
@@ -33,7 +35,6 @@ final class OpeningTests: XCTestCase {
             .replacingOccurrences(of: "__CLASS__", with: classID)
             .replacingOccurrences(of: "__GOAL__", with: goal)
         app.launchEnvironment = ["MVM_SIMULATOR_PROBE": script]
-        print("MVM_START_OPENING")
         app.launch()
         defer { app.terminate() }
         let status = app.staticTexts.matching(identifier: "mvm-state").firstMatch
@@ -41,20 +42,31 @@ final class OpeningTests: XCTestCase {
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let screen = app.frame.size
         var seen = Set<String>()
-        let deadline = Date().addingTimeInterval(480)
+        let deadline = Date().addingTimeInterval(900)
+        var idleLimit = Date().addingTimeInterval(180)
+        var milestones = Set<String>()
         var previousStep: String?
         func coordinate(_ points: [Double]) -> XCUICoordinate {
             XCTAssertEqual(points.count, 2)
             XCTAssertTrue(points.allSatisfy { $0 > 0 && $0 < 1 })
             return origin.withOffset(CGVector(dx: points[0] * screen.width, dy: points[1] * screen.height))
         }
-        while Date() < deadline {
+        while Date() < deadline && Date() < idleLimit {
             Thread.sleep(forTimeInterval: 0.25)
             let message = try JSONDecoder().decode(Message.self, from: Data(status.label.utf8))
             guard let step = message.step else { continue }
             if previousStep != step {
                 print("MVM_CURRENT_STEP \(classID) \(goal) \(step)")
+                fflush(stdout)
                 previousStep = step
+            }
+            // Slow hosted phones may take a minute per gesture. Only new
+            // milestones buy more time. A spinner or repeated tap cannot.
+            if message.from != nil || step == "reward" || step == "complete" {
+                let milestone = "\(step) \(message.turn ?? 0) \(message.hp ?? 0)"
+                if milestones.insert(milestone).inserted {
+                    idleLimit = Date().addingTimeInterval(180)
+                }
             }
             if step == "error" { XCTFail(message.reason ?? "Unknown game error"); return }
             if step == "reward" || step == "complete" {
@@ -62,7 +74,22 @@ final class OpeningTests: XCTestCase {
                 XCTAssertEqual(message.xp, goal == "opening" ? 100 : 200)
                 if step == "reward" {
                     XCTAssertGreaterThan(message.choices ?? 0, 0)
+                    // Keep only this explicit screenshot, instead of XCTest
+                    // recording all the idle time between every UI action.
+                    // Allow the app's existing card transition to settle.
+                    Thread.sleep(forTimeInterval: 1)
+                    print("MVM_CAPTURE_REWARD")
+                    fflush(stdout)
+                    let shot = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation,
+                                             uniformTypeIdentifier: "public.png")
+                    shot.name = "reward-\(classID)-\(goal)"
+                    shot.lifetime = .keepAlways
+                    add(shot)
+                    Thread.sleep(forTimeInterval: 2)
                     XCTAssertTrue(Set(["learn", "wrong-target", "retry-lock", "defend", "tutorial-end-turn", "drone", "confirm"]).isSubset(of: seen))
+                    if goal == "fixture" {
+                        XCTAssertTrue(seen.contains("boss-attack"), "Missing finishing attack on the Sector 1 boss")
+                    }
                     if goal == "opening" {
                         XCTAssertTrue(seen.contains("attack") && seen.contains("map"))
                         // A cold relaunch must resume the actual offer.
@@ -99,6 +126,6 @@ final class OpeningTests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.45)
         }
-        XCTFail("Opening did not finish for \(classID), last state \(status.label)")
+        XCTFail("Opening reached its time limit for \(classID), last state \(status.label)")
     }
 }

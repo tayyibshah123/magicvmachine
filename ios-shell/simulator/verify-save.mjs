@@ -15,16 +15,37 @@ assert.equal(player.classId, 'tactician');
 assert.equal(amount, 200);
 assert.equal(profile.xp.tactician, 200);
 assert.deepEqual(profile.wins, [id]);
-const wallet = Number(value('sparks') || 0);
+const wallet = Number(value('sparks'));
+const achievements = JSON.parse(value('achievements_v1'));
+const receipts = JSON.parse(value('spark_receipts_v1'));
+assert.equal(wallet, Number(value('sparks_lifetime')));
+assert.equal(value('wallet_pending_v1'), undefined);
+assert.equal(new Set(achievements).size, achievements.length);
+assert.equal(receipts.filter(item => item.endsWith('/boss_kill_s1')).length, 1);
+assert.equal(receipts.filter(item => item.endsWith('/flawless_boss_s1')).length, 1);
+assert.equal(save.encrypted, 1);
+assert(achievements.includes('FIRST_BOSS') && achievements.includes('FIRST_KILL'));
+// Sector 2 gets a fresh per-sector pacifist counter. Run totals persist.
+assert.equal(save.runStats.usedAttackDie, phase !== 'claimed');
+assert.equal(save.runStats.pacifistSector, save.sector);
+assert.equal(save.runStats.kills, 1);
+assert.equal(save.runStats.damageTaken, 0);
+assert(save.runStats.totalDamage > 0);
+// One-turn, unhurt, fresh Tactician. The two boss grants pay 3 and 2.
+// The nine applicable achievements pay 26. No prior wallet or upgrade.
+const winWallet = 3 + 2 + 26;
 if (phase === 'claimed') {
     const previous = JSON.parse(readFileSync(evidence));
     assert.equal(previous.id, id);
     assert.equal(save.sector, 2);
     assert.equal(offer, null);
+    assert.equal(save.fragments, previous.fragments);
+    assert.deepEqual(receipts, previous.receipts);
+    assert.deepEqual(achievements.filter(item => item !== 'FIRST_RELIC'), previous.achievements);
+    assert(save.map.nodes.some(n => n.status === 'available'));
     // The fresh fixture has no relics. The first permanent module earns
     // FIRST_RELIC once. An instant stat upgrade earns no achievement.
     const selected = previous.offer.options[0];
-    const achievements = JSON.parse(value('achievements_v1') || '[]');
     const instant = { hull_plating: 10, reinforced_shell: 20, mana_battery: 0 };
     if (Object.hasOwn(instant, selected)) {
         assert.equal(player.maxHp, previous.player.maxHp + instant[selected]);
@@ -38,15 +59,26 @@ if (phase === 'claimed') {
         assert.equal(wallet, previous.wallet + 1);
     }
 } else {
+    assert.equal(save.sector, 1);
+    assert.equal(save.turnCount, 1);
     assert.equal(offer.encounterType, 'boss');
+    assert.equal(offer.killName, 'THE PANOPTICON');
+    assert.equal(offer.payoutState, 'settled');
+    assert.equal(offer.loot.sparks, wallet);
+    assert.equal(wallet, winWallet);
+    assert.equal(achievements.length, 9);
+    assert.equal(save.fragments, 140); // 95 boss, 20 full HP, 25 untouched
+    assert.equal(offer.loot.frags, save.fragments);
+    assert.equal(offer.loot.files, 1);
+    assert(!achievements.includes('FIRST_RELIC'));
     assert.equal(offer.status, 'offered');
     assert(offer.options.length);
     assert.deepEqual(player.relics, []);
-    const state = { id, offer, wallet, player };
+    const state = { id, offer, wallet, player, achievements, receipts, fragments: save.fragments };
     if (phase === 'before') writeFileSync(evidence, JSON.stringify(state));
     else {
         assert.equal(phase, 'after');
         assert.deepEqual(state, JSON.parse(readFileSync(evidence)));
     }
 }
-console.log(phase, 'Synthetic boss save verified', { sector: save.sector, xp: profile.xp.tactician, choices: offer?.options.length || 0 });
+console.log(phase, 'Synthetic 1 HP boss, touch victory verified', { sector: save.sector, xp: profile.xp.tactician, choices: offer?.options.length || 0, wallet });

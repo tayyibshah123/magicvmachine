@@ -36,24 +36,28 @@
         return { step, from, to: point(box.left + box.width * target.x / 1080, box.top + box.height * target.y / 1920) };
     }
 
-    // This separate, disposable profile tests update recovery without claiming
-    // to have cleared a boss through play. Use the real generator and writer.
+    // Disposable profile only. Jump to the sector boss, start the actual
+    // encounter and set up a single finishing blow. The test runner must drag
+    // the normal attack die. Never call victory, XP or reward code here.
     async function fixture(g) {
-        const { Progress } = await import(new URL('src/services/class-progress.js', location.href).href);
         const boss = g.map.nodes.find(node => node.type === 'boss');
-        check(boss && g.map.currentIdx === 'start', 'Missing initial boss node');
+        check(boss && g.map.currentIdx === 'start' && g.sector === 1, 'Missing initial boss node');
+        check(!g.pendingReward && !g.sparks && !g.player.relics.length, 'Expected a clean profile');
         g.map.currentIdx = boss.id;
+        boss.status = 'available';
         g._opening = null;
-        g.bossDefeated = true;
-        g._lastClassAward = Progress.plan(g, 'boss');
-        g._rewardContext = { encounterType: 'boss', killName: 'THE COMPILER' };
-        g.generateRewards({ prepareOnly: true });
-        check(g.saveGame() !== false, 'Boss fixture write failed');
+        await g.startCombat('boss');
         await window.__MVM_IOS_STORAGE__.flush();
-        g.showCombatWin();
+        check(g.enemy?.isBoss && g.enemy.name === 'THE PANOPTICON' && g.enemy.currentHp === g.enemy.maxHp,
+            'Expected a full-health Sector 1 boss');
+        check(g._campaignCheckpoint?.enemyName === g.enemy.name && !g.pendingReward, 'Boss checkpoint missing');
+        // Phase 1 and 2 cannot take a lethal hit. Start in the finishing
+        // state directly, without firing the random Blind Protocol intro.
+        g.enemy.phase = 3;
+        g.enemy.currentHp = 1;
     }
 
-    let seeded = false, testedWrongDrop = false;
+    let seeded = false, testedWrongDrop = false, finishingDie;
     let Breakout, STATE;
     async function next() {
         const g = window.Game;
@@ -103,6 +107,11 @@
             const offer = g.pendingReward;
             check(offer?.status === 'offered' && offer.payoutState === 'settled', 'Payout missing');
             check(offer.options.length && offer.encounterType === (xp === 100 ? 'combat' : 'boss'), 'Wrong offer');
+            if (xp === 200) {
+                check(offer.killName === 'THE PANOPTICON' && offer.loot?.files === 1 && offer.loot.frags > 0,
+                    'Missing Sector 1 boss loot');
+                if (goal === 'fixture') check(finishingDie?.used, 'Boss fell without using the finishing die');
+            }
             check(g.player.classId === requested && g._lastClassAward?.after === xp, 'XP receipt mismatch');
             check(query('.xp-caption b')?.textContent.includes(xp + ' XP'), 'XP label missing');
             await window.__MVM_IOS_STORAGE__.flush();
@@ -112,6 +121,10 @@
             const saved = JSON.parse(values[key + g._saveKey()]);
             check(saved.pendingReward.id === offer.id && profile.xp[requested] === xp && profile.wins.length === 1,
                 'Native save does not match the reward');
+            if (xp === 200) {
+                check(offer.loot.sparks > 0 && Number(values[key + 'mvm_sparks']) === offer.loot.sparks
+                    && saved.pendingReward.loot.sparks === offer.loot.sparks, 'Boss wallet disagrees with reward');
+            }
             if (goal === 'claim') return tap('claim', '#screen-reward .reward-card');
             return { step: 'reward', xp, choices: offer.options.length, offer: [offer.id, ...offer.options] };
         }
@@ -138,12 +151,25 @@
             return drag(g, die, defend ? g.player : g.enemy, defend ? 'defend' : 'drone');
         }
         if (screen === STATE.COMBAT && g.turnCount && g.dicePool.length) {
+            if (goal === 'fixture') {
+                check(seeded && g.turnCount === 1 && g.enemy?.name === 'THE PANOPTICON' && g.enemy.phase === 3 &&
+                    g.enemy.currentHp === 1 && !g.enemy.shield, 'Unexpected boss turn');
+                finishingDie = nextDie('attack');
+                check(finishingDie, 'Fresh Tactician has no opening attack');
+                return drag(g, finishingDie, g.enemy, 'boss-attack');
+            }
             checkWidth('#btn-end-turn');
             checkWidth('#btn-reroll');
             check(g.enemy.name === 'Sentry Drone', 'Wrong opening encounter');
             const attack = nextDie('attack'), defend = nextDie('defend');
             if (attack) return drag(g, attack, g.enemy, 'attack');
-            if (defend) return drag(g, defend, g.player, 'shield');
+            // The lessons already exercise DEFEND. Keep the opening a normal
+            // fight and skip surplus shield gestures when the player is safe.
+            const incoming = (g.enemy.nextIntents || []).filter(i => i.type === 'attack')
+                .reduce((n, i) => n + (i.effectiveVal ?? i.val ?? 0) * (i.hits || 1), 0);
+            if (defend && incoming > (g.player.shield || 0) && g.player.currentHp <= incoming + 9) {
+                return drag(g, defend, g.player, 'shield');
+            }
             return tap('end-turn', '#btn-end-turn');
         }
         return { step: 'waiting-' + screen };
@@ -151,7 +177,8 @@
     async function sample() {
         try {
             if (fault) throw Error(fault);
-            post(await next());
+            const action = await next();
+            post({ ...action, turn: window.Game?.turnCount || 0, hp: window.Game?.enemy?.currentHp || 0 });
             setTimeout(sample, 160);
         } catch (err) { post({ step: 'error', reason: String(err) }); }
     }

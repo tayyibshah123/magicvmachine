@@ -11,6 +11,7 @@ esac
 case "$1" in
     first)    classes=(Tactician); model="iPhone 17" ;;
     standard) classes=(Arcanist BloodStalker); model="iPhone 17" ;;
+    upgrade)  classes=(); model="iPhone 17" ;;
     large)    classes=(Annihilator Sentinel Summoner); model="$large" ;;
     *) exit 2 ;;
 esac
@@ -32,28 +33,85 @@ mark() {
     echo "$(date -u '+%T UTC') $*" | tee -a "$evidence/summary.txt"
 }
 bounded=ios-shell/simulator/bounded.mjs
-trap 'node "$bounded" 20 xcrun simctl io "$udid" screenshot "$evidence/end.png" || true; node "$bounded" 30 xcrun simctl shutdown "$udid" || true' EXIT
-mark "Boot $model"
-node "$bounded" 360 xcrun simctl bootstatus "$udid" -b
+finish() {
+    # Keep the iPhone 17 booted across the three consecutive workflow steps.
+    if [[ "$1" == upgrade || "$1" == large ]]; then
+        node "$bounded" 60 xcrun simctl shutdown "$udid" || true
+    fi
+}
+trap 'finish "$1"' EXIT
+mark "Wait for $model"
+node "$bounded" 420 xcrun simctl bootstatus "$udid" -b
 dst="platform=iOS Simulator,id=$udid"
+configure_test() {
+    # Modify documented attachment policies only on the matching UI test.
+    # Unknown layouts retain Xcode defaults and never block the journey.
+    local manifest="$1"
+    python3 - "$manifest" <<'PY'
+import plistlib, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+plan = plistlib.loads(path.read_bytes())
+def update(value):
+    if isinstance(value, dict):
+        if 'OpeningTests.xctest' in str(value.get('TestBundlePath', '')):
+            value['SystemAttachmentLifetime'] = 'keepNever'
+            value['UserAttachmentLifetime'] = 'keepAlways'
+            return True
+        return any(update(v) for v in value.values())
+    return isinstance(value, list) and any(update(v) for v in value)
+if update(plan):
+    path.write_bytes(plistlib.dumps(plan, fmt=plistlib.FMT_BINARY))
+PY
+}
+reward_screen() {
+    local path="$tmp/attachments-$1"
+    node "$bounded" 90 xcrun xcresulttool export attachments --path "$tmp/$1.xcresult" --output-path "$path" || return 1
+    # Preserve just our named attachment. Never upload system diagnostics,
+    # general app data, or any other files from the test result bundle.
+    node --input-type=commonjs - "$path" "$evidence/$1-reward.png" <<'NODE'
+const fs = require('node:fs'), join = require('node:path').join;
+const [dir, output] = process.argv.slice(2);
+const entry = JSON.parse(fs.readFileSync(join(dir, 'manifest.json')))
+    .flatMap(test => test.attachments).find(item => item?.suggestedHumanReadableName?.includes('reward-'));
+if (!entry || /[\\/]/.test(entry.exportedFileName)) throw Error('Missing named reward attachment');
+const png = fs.readFileSync(join(dir, entry.exportedFileName));
+if (!png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a','hex'))) throw Error('Invalid reward image');
+fs.writeFileSync(output, png);
+NODE
+}
 testcase() {
     local movie="" root="$tmp/base" status=0
     if [[ "$1" == Tactician ]]; then movie="$tmp/first-reward.mov"; fi
     if [[ "$2" == 2 ]]; then root="$products"; fi
     [[ "$(plutil -extract CFBundleVersion raw "$root/Debug-iphonesimulator/App.app/Info.plist")" == "$2" ]]
+    configure_test "$root"/*.xctestrun
     mark "Run $1"
     # A filtered test that ran zero cases must never look like a passing run.
-    MVM_MOVIE="$movie" MVM_PHONE="$udid" NSUnbufferedIO=YES node "$bounded" 780 xcodebuild test-without-building \
+    MVM_MOVIE="$movie" MVM_REWARD="$tmp/$1-fallback.png" MVM_PHONE="$udid" NSUnbufferedIO=YES node "$bounded" 1440 xcodebuild test-without-building \
         -xctestrun "$root"/*.xctestrun -destination "$dst" -parallel-testing-enabled NO \
+        -collect-test-diagnostics never \
         "-only-testing:OpeningTests/OpeningTests/test$1" -resultBundlePath "$tmp/$1.xcresult" 2>&1 | tee "$tmp/$1.log" || status=$?
     { grep -F MVM_CURRENT_STEP "$tmp/$1.log" || true; tail -n 35 "$tmp/$1.log"; } | cut -c 1-400 | tail -n 100 > "$evidence/$1.txt"
     if [[ -n "$movie" && -s "$movie" ]]; then
         mark "Compress simulator evidence"
-        node "$bounded" 180 /usr/bin/avconvert --source "$movie" --preset Preset640x480 --output "$evidence/first-reward.mov"
-        test -s "$evidence/first-reward.mov"
+        if node "$bounded" 150 /usr/bin/avconvert --source "$movie" --preset Preset640x480 --output "$tmp/review.mov" && [[ -s "$tmp/review.mov" ]]; then
+            mv "$tmp/review.mov" "$evidence/tutorial.mov"
+        else
+            mark "Keep original recording because conversion did not finish"
+            mv "$movie" "$evidence/tutorial.mov"
+        fi
+    fi
+    if [[ "$1" != ClaimAfterUpdate ]] && grep -Fq MVM_CAPTURE_REWARD "$tmp/$1.log"; then
+        if ! reward_screen "$1"; then
+            mark "Use simulator reward screenshot"
+            test -s "$tmp/$1-fallback.png"
+            cp "$tmp/$1-fallback.png" "$evidence/$1-reward.png"
+        fi
     fi
     if ((status)); then return "$status"; fi
     grep -E 'Executed [1-9][0-9]* tests?, with 0 failures|Test [Cc]ase .*passed' "$tmp/$1.log" >> "$evidence/summary.txt"
+    if [[ "$1" != ClaimAfterUpdate ]]; then test -s "$evidence/$1-reward.png"; fi
 }
 clean_install() {
     if xcrun simctl get_app_container "$udid" "$appID" app >/dev/null 2>&1; then
@@ -65,22 +123,33 @@ check_save() {
     data=$(xcrun simctl get_app_container "$udid" "$appID" data)
     node ios-shell/simulator/verify-save.mjs "$data/Library/Application Support/MagicVMachine/progress.json" "$1" "$tmp/boss.json" | tee -a "$evidence/summary.txt"
 }
-appPath="$products/Debug-iphonesimulator/App.app"
-for cls in "${classes[@]}"; do
-    clean_install
-    testcase "$cls" 1
-done
-if [[ "$1" == first ]]; then exit 0; fi
-if [[ "$1" == standard ]]; then
+if [[ "$1" == upgrade ]]; then
+    appPath="$products/Debug-iphonesimulator/App.app"
     clean_install
     testcase BossFixture 1
     check_save before
+    mark "Install the higher numbered build over the settled boss offer"
     [[ "$(plutil -extract CFBundleVersion raw "$appPath/Info.plist")" == 2 ]]
     xcrun simctl install "$udid" "$appPath"
+    installed=$(xcrun simctl get_app_container "$udid" "$appID" app)
+    [[ "$(plutil -extract CFBundleVersion raw "$installed/Info.plist")" == 2 ]]
     check_save after
     testcase ClaimAfterUpdate 2
     check_save claimed
+    exit 0
 fi
+result=0
+for cls in "${classes[@]}"; do
+    clean_install
+    # Run the next independent profile even if another class failed. A
+    # subshell preserves fail-fast checks inside that individual journey.
+    set +e
+    (set -e; testcase "$cls" 1)
+    code=$?
+    set -e
+    if ((code)); then result="$code"; mark "Failed $cls ($code)"; fi
+done
+if [[ "$1" == first ]]; then exit "$result"; fi
 # Open the same, uninstrumented release binary on both models.
 clean_install
 mark "Unsigned release"
@@ -90,3 +159,4 @@ xcrun simctl launch "$udid" "$appID"
 sleep 6
 xcrun simctl io "$udid" screenshot "$evidence/launch.png"
 shasum -a 256 "$release/App" "$release/Info.plist" | tee -a "$evidence/summary.txt"
+exit "$result"

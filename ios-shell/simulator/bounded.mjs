@@ -56,17 +56,32 @@ function finalised(path) {
     finally { if (file !== undefined) closeSync(file); }
 }
 
-const { MVM_MOVIE: output, MVM_PHONE: udid } = process.env;
-let video;
-const task = start(command, args, Boolean(output));
-if (output) {
+const { MVM_MOVIE: output, MVM_PHONE: udid, MVM_REWARD: reward } = process.env;
+let video, finishing, cap, screenshot;
+function finishCapture() {
+    if (!video || finishing) return;
+    clearTimeout(cap);
+    console.log('Finalising tutorial recording');
+    finishing = stop(video, true);
+}
+const task = start(command, args, Boolean(output || reward));
+if (output || reward) {
     const lines = createInterface({ input: task.stdout });
     lines.on('line', line => {
         console.log(line);
-        // Skip installation and simulator housekeeping before XCTest launches
-        // the app. Use the test-start line on hosts that buffer Swift prints.
-        if (!video && running(task) && /MVM_START_OPENING|Test Case .*testTactician.*started/.test(line)) {
+        // Capture actual tutorial gameplay only. The reward has a separate
+        // native XCUIScreen screenshot, even if this recording ends early.
+        if (output && !video && running(task) && line.includes('MVM_CURRENT_STEP tactician opening learn')) {
             video = start('xcrun', ['simctl', 'io', udid, 'recordVideo', '--codec=h264', output]);
+            cap = setTimeout(finishCapture, 180_000);
+        }
+        if (/MVM_CURRENT_STEP tactician opening (pick|confirm|map)/.test(line)) finishCapture();
+        // A secondary capture if the result bundle cannot be exported. The
+        // test itself also attaches the screenshot before terminating.
+        if (reward && !screenshot && running(task) && line.includes('MVM_CAPTURE_REWARD')) {
+            screenshot = start('xcrun', ['simctl', 'io', udid, 'screenshot', reward]);
+            const timeLimit = setTimeout(() => void stop(screenshot), 60_000);
+            screenshot.done.then(() => clearTimeout(timeLimit));
         }
     });
 }
@@ -81,14 +96,15 @@ for (const name of ['SIGTERM', 'SIGINT']) process.once(name, () => {
 });
 const status = await task.done;
 clearTimeout(deadline);
+if (screenshot) await screenshot.done;
 process.exitCode ||= status;
 if (output && !video) {
     console.error('::error::Opening test did not signal start of recording');
     process.exitCode ||= 1;
 }
 if (video) {
-    console.log('Finalising simulator recording');
-    await stop(video, true);
+    finishCapture();
+    await finishing;
     if (!finalised(output)) {
         console.error('::error::Simulator recording did not close cleanly');
         process.exitCode ||= 1;

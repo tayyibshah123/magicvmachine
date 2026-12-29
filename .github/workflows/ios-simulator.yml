@@ -28,7 +28,7 @@ jobs:
             xcode: '26.6'
             runtime: '26.5'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 140
+    timeout-minutes: 300
     env:
       CAP_TELEMETRY_DISABLED: '1'
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
@@ -76,7 +76,7 @@ jobs:
           if-no-files-found: error
       - name: Record first iPhone opening and verify cold resume
         if: "!cancelled() && steps.debug.outcome == 'success'"
-        timeout-minutes: 24
+        timeout-minutes: 37
         run: bash ios-shell/simulator/run.sh first
       - name: Keep first opening evidence before further tests
         if: "!cancelled() && steps.debug.outcome == 'success'"
@@ -86,21 +86,39 @@ jobs:
           path: test-results/ios/
           retention-days: 3
           if-no-files-found: error
-      - name: Standard iPhone touch journeys, update and release launch
+      - name: Standard iPhone touch journeys and clean release launch
         if: "!cancelled() && steps.debug.outcome == 'success'"
-        timeout-minutes: 40
+        timeout-minutes: 58
         run: bash ios-shell/simulator/run.sh standard
-      - name: Large iPhone touch journeys and release launch
-        if: "!cancelled() && steps.debug.outcome == 'success'"
-        timeout-minutes: 35
-        run: bash ios-shell/simulator/run.sh large
-      - name: Keep only synthetic simulator evidence
+      - name: Save standard iPhone results
         if: "!cancelled() && steps.debug.outcome == 'success'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ios-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            test-results/ios/
-            !test-results/ios/first/
+          name: standard-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/ios/standard/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Install higher numbered build and verify boss reward
+        if: "!cancelled() && steps.debug.outcome == 'success'"
+        timeout-minutes: 58
+        run: bash ios-shell/simulator/run.sh upgrade
+      - name: Save update results
+        if: "!cancelled() && steps.debug.outcome == 'success'"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: upgrade-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/ios/upgrade/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Large iPhone touch journeys and release launch
+        if: "!cancelled() && steps.debug.outcome == 'success'"
+        timeout-minutes: 89
+        run: bash ios-shell/simulator/run.sh large
+      - name: Save large iPhone results
+        if: "!cancelled() && steps.debug.outcome == 'success'"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: large-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/ios/large/
           retention-days: 3
           if-no-files-found: error
