@@ -3,13 +3,18 @@
 # provisioning profile, physical device, archive, or release upload.
 set -euo pipefail
 [[ "$RUNNER_OS" == macOS && "$GITHUB_ACTIONS" == true && "$RUNNER_TEMP" == /* ]]
-case "$1" in
-    standard) classes=(Tactician Arcanist BloodStalker); model="iPhone 17" ;;
-    large)    classes=(Annihilator Sentinel Summoner); model="iPhone 18 Pro Max" ;;
+case "$IOS_RUNTIME" in
+    27.2) large="iPhone 18 Pro Max" ;;
+    26.5) large="iPhone 17 Pro Max" ;;
     *) exit 2 ;;
 esac
-evidence="$PWD/test-results/ios"
-tmp="$RUNNER_TEMP/mvm"
+case "$1" in
+    standard) classes=(Tactician Arcanist BloodStalker); model="iPhone 17" ;;
+    large)    classes=(Annihilator Sentinel Summoner); model="$large" ;;
+    *) exit 2 ;;
+esac
+evidence="$PWD/test-results/ios/$1"
+tmp="$RUNNER_TEMP/mvm/$1"
 mkdir -p "$tmp" "$evidence"
 appID=uk.co.tayyibshah.magicvmachine
 project=ios-shell/ios/App/App.xcodeproj
@@ -18,18 +23,15 @@ plutil -lint "$project/project.pbxproj" "$app/Info.plist" "$app/PrivacyInfo.xcpr
 grep -q 'CapacitorApp' ios-shell/ios/App/CapApp-SPM/Package.swift
 grep -q AppPlugin "$app/capacitor.config.json"
 test -L ios-shell/ios/App/CapApp-SPM/symlinks/capacitor-ios
-xcrun swiftc -parse-as-library -D SAVE_BRIDGE_TEST ios-shell/native/SaveBridge.swift -o "$tmp/save-tests"
-"$tmp/save-tests"
 xcrun simctl list devices available --json > "$tmp/devices.json"
 udid=$(node -e '
     const devices = require(process.argv[1]).devices;
-    const list = Object.entries(devices).filter(([id]) => id.includes(".iOS-27-")).sort().reverse();
-    for (const [runtime,phones] of list) {
-        const phone = phones.find(d => d.name === process.argv[2] && d.isAvailable);
-        if (phone) { console.error(runtime, phone.name); console.log(phone.udid); process.exit(0); }
-    }
-    throw Error("Missing requested iOS 27 device");
+    const runtime = "com.apple.CoreSimulator.SimRuntime.iOS-" + process.env.IOS_RUNTIME.replace(".", "-");
+    const phone = devices[runtime]?.find(d => d.name === process.argv[2] && d.isAvailable);
+    if (!phone) throw Error("Missing " + process.argv[2] + " on " + runtime);
+    console.log(phone.udid);
 ' "$tmp/devices.json" "$model")
+echo "iOS $IOS_RUNTIME $model" | tee "$evidence/summary.txt"
 video=""
 stop_video() {
     if [[ -n "$video" ]]; then

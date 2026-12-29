@@ -5,10 +5,31 @@ export function createFramePacing(game, trace, now = () => performance.now()) {
     let activeUntil = now() + 1500;
     let adaptive = false;
     let idle = false;
+    let titles = [];
+
+    // These two CSS loops change text layout on every display refresh.
+    // While idle, sample their original keyframes on admitted game frames
+    // only. Keep their easing, duration and glow unchanged across wakes.
+    function releaseTitles() {
+        for (const { animation } of titles) {
+            if (animation.playState === 'paused') animation.play();
+        }
+        titles = [];
+    }
 
     function setIdle(value, t, reset = false) {
         if (idle === value && !reset) return;
+        releaseTitles();
         idle = value;
+        if (idle && typeof document !== 'undefined') {
+            const title = document.querySelector('#screen-start.active h1.title, #screen-reward.active h2.neon-text-gold');
+            for (const animation of title?.getAnimations?.() || []) {
+                if (animation.playState !== 'running' || typeof animation.currentTime !== 'number' ||
+                    !['menu-title-glow', 'rewardSectorClearedPulse'].includes(animation.animationName)) continue;
+                titles.push({ animation, start: t - animation.currentTime });
+                animation.pause();
+            }
+        }
         trace.resetWindow(idle);
         game._qualityCheckFrame = game._fpsWrite = game._fpsCount = 0;
         // Admit the first paint on wake, even on a 120 Hz display.
@@ -23,6 +44,11 @@ export function createFramePacing(game, trace, now = () => performance.now()) {
     return {
         get adaptive() { return adaptive; },
         get idle() { return idle; },
+        paintTitles(t) {
+            for (const { animation, start } of titles) {
+                if (animation.playState === 'paused') animation.currentTime = Math.max(0, t - start);
+            }
+        },
         wake,
         configure(mode) {
             adaptive = mode === 'adaptive';

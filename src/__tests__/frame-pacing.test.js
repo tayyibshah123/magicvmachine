@@ -4,6 +4,32 @@ import { PerfTrace } from '../services/perf-trace.js';
 import { Game } from '../game.js';
 
 describe('iPhone frame pacing', () => {
+    it('keeps the original title glow on the idle clock and resumes it on wake', () => {
+        const title = document.createElement('h2');
+        const screen = document.createElement('section');
+        screen.id = 'screen-reward';
+        screen.className = 'active';
+        title.className = 'neon-text-gold';
+        const glow = { animationName:'rewardSectorClearedPulse', currentTime:400, playState:'running',
+            pause() { this.playState = 'paused'; }, play() { this.playState = 'running'; } };
+        const entry = {...glow, animationName:'awardEnter'};
+        title.getAnimations = () => [glow, entry];
+        screen.appendChild(title);
+        document.body.prepend(screen);
+        try {
+            const pacing = createFramePacing({}, { resetWindow:vi.fn() }, () => 0);
+            pacing.configure('adaptive');
+            pacing.interval(1500);
+            expect(glow.playState).toBe('paused');
+            expect(entry.playState).toBe('running');
+            pacing.paintTitles(1533);
+            expect(glow.currentTime).toBe(433);
+            pacing.wake(1540);
+            expect(glow.playState).toBe('running');
+            pacing.paintTitles(1600);
+            expect(glow.currentTime).toBe(433);
+        } finally { screen.remove(); }
+    });
     it('starts at 60, waits for quiet, and acknowledges a tap before its click', () => {
         let clock = 0;
         const game = {}, trace = { resetWindow: vi.fn() };

@@ -10,18 +10,29 @@ concurrency:
   cancel-in-progress: true
 jobs:
   simulator:
+    name: ${{ matrix.track }} (Xcode ${{ matrix.xcode }})
     # The standard Apple Silicon image is free for this public repository.
     # Do not run if the repo changes visibility or on paid larger runners.
     if: github.repository == 'tayyibshah123/magicvmachine' && github.event.repository.private == false
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        device: [standard, large]
-    runs-on: xcode-27
-    timeout-minutes: 35
+        include:
+          - track: iOS 27
+            runner: xcode-27
+            xcode: '27.2'
+            runtime: '27.2'
+          - track: iOS 26 compatibility
+            runner: macos-26
+            xcode: '26.6'
+            runtime: '26.5'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
     env:
       CAP_TELEMETRY_DISABLED: '1'
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+      IOS_RUNTIME: ${{ matrix.runtime }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -34,22 +45,31 @@ jobs:
         run: |
           mkdir -p test-results/ios
           test -d "$DEVELOPER_DIR"
-          xcodebuild -version | grep -Fx 'Xcode 27.2'
-          { git rev-parse HEAD; node -v; npm -v; xcodebuild -version; xcrun simctl list runtimes; } | tee test-results/ios/tools.txt
+          xcodebuild -version | grep -Fx 'Xcode ${{ matrix.xcode }}'
+          { git rev-parse HEAD; node -v; npm -v; xcodebuild -version; xcrun simctl list runtimes; xcrun simctl list devices available; } | tee test-results/ios/tools.txt
+      - name: Verify native save recovery and stale write protection
+        run: |
+          xcrun swiftc -parse-as-library -D SAVE_BRIDGE_TEST ios-shell/native/SaveBridge.swift -o "$RUNNER_TEMP/mvm-save-tests"
+          "$RUNNER_TEMP/mvm-save-tests" | tee test-results/ios/native.txt
+        shell: bash
       - name: Build and validate local game resources
+        id: bundle
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix ios-shell --ignore-scripts --no-audit --no-fund
           node scripts/build-www.mjs --ios
           node scripts/validate-ios.mjs
           npm run sync --prefix ios-shell
-      - name: Verify native saves, touch journeys and unsigned release build
-        run: bash ios-shell/simulator/run.sh ${{ matrix.device }}
+      - name: Standard iPhone touch journeys, app update and unsigned release build
+        run: bash ios-shell/simulator/run.sh standard
+      - name: Large iPhone touch journeys and unsigned release build
+        if: "!cancelled() && steps.bundle.outcome == 'success'"
+        run: bash ios-shell/simulator/run.sh large
       - name: Keep only synthetic simulator evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ios-${{ matrix.device }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ios-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/ios/
           retention-days: 3
           if-no-files-found: error

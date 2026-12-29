@@ -3,9 +3,9 @@
 import { test, expect } from '@playwright/test';
 import { openGame, playUntil, previewClass, tap, combatPicker, waitForPicker } from '../browser/game-driver.js';
 
-async function harness(page) {
+async function harness(page, initial, beforeCommit) {
     const errors = [];
-    let disk = { schema:1, revision:0, values:{} };
+    let disk = initial || { schema:1, revision:0, values:{} };
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
     await page.route('**/*', route => {
@@ -18,6 +18,7 @@ async function harness(page) {
     await page.exposeFunction('writeDisk', async text => {
         await new Promise(resolve => setTimeout(resolve, 30));
         const snap = JSON.parse(text);
+        await beforeCommit?.(snap);
         if (snap.revision !== disk.revision + 1) throw Error('Invalid revision');
         disk = snap;
         return {revision:disk.revision};
@@ -46,6 +47,37 @@ async function harness(page) {
     });
     return {errors, disk: () => disk};
 }
+
+test('Sanctuary holds Return to Menu until the purchase is durable', async ({page}) => {
+    const prefix = 'mvm-edition:progression:mvm_';
+    const xp = {tactician:0,arcanist:0,bloodstalker:0,annihilator:0,sentinel:0,summoner:0};
+    const seed = { class_progress_v1: JSON.stringify({v:1,revision:0,xp,shared:[],seen:[],run:null,wins:[]}),
+        profile_ready:'1', sparks:'19', sparks_lifetime:'19', upgrades:'[]', first_run_done:'1', breakout_done:'1',
+        onboarding_done:'1', sanctuary_seen:'1', unlocks_v1:'{"sanctuary":true}' };
+    const values = Object.fromEntries(Object.entries(seed).map(([k,v]) => [prefix+k,v]));
+    const gate = Promise.withResolvers();
+    let held = false;
+    const {errors,disk} = await harness(page, {schema:1,revision:9,values}, async next => {
+        if (next.values[prefix+'upgrades']?.includes('m_life')) {
+            held = true;
+            await gate.promise;
+        }
+    });
+    await openGame(page);
+    await tap(page, '#btn-upgrades');
+    await page.locator('.upgrade-card').filter({hasText:"Gaia's Heart"}).first().tap();
+    try {
+        await expect.poll(() => held).toBe(true);
+        await tap(page, '#btn-back-meta');
+        await expect(page.locator('#screen-meta.active')).toBeVisible();
+        expect(disk().values[prefix+'sparks']).toBe('19');
+        expect(disk().values[prefix+'upgrades']).toBe('[]');
+    } finally { gate.resolve(); }
+    await expect(page.locator('#screen-start.active')).toBeVisible();
+    expect(disk().values[prefix+'sparks']).toBe('14');
+    expect(JSON.parse(disk().values[prefix+'upgrades'])).toEqual(['m_life']);
+    expect(errors).toEqual([]);
+});
 
 async function capture(page, info, name, selectors) {
     await page.evaluate(() => document.fonts.ready);

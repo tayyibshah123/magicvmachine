@@ -6,6 +6,12 @@ import { APP_VERSION } from '../src/version.js';
 export function packageIOS(root, out) {
     const fonts = join(out, 'fonts');
     cpSync(join(root, 'ios-resources/fonts'), fonts, { recursive: true });
+    // Preserve each licence while making the packaged bytes independent
+    // of Git's Windows checkout line endings.
+    for (const file of readdirSync(fonts).filter(name => name.endsWith('-OFL.txt'))) {
+        const path = join(fonts, file);
+        writeFileSync(path, readFileSync(path, 'utf8').replaceAll('\r\n', '\n'));
+    }
     const families = { orbitron: 'Orbitron', saira: 'Saira', rajdhani: 'Rajdhani', audiowide: 'Audiowide' };
     const css = readdirSync(fonts).filter(f => f.endsWith('.woff2')).sort().map(file => {
         const [, name, weight, style] = file.match(/^(\w+)-latin-(\d+)-(\w+)\.woff2$/);

@@ -2527,7 +2527,7 @@ startDrag(e, die, el) {
     // actual audio (or a time fallback when bgm is muted/paused).
     // Auto-stops when we leave MENU so we're not running rAF in combat.
     _startMenuPulse() {
-        if (this._menuPulseRaf) return;
+        if (this._menuPulseRaf || this._menuPulseTick) return;
         // Skip the beat-pulse entirely on mid/low. The rAF tick itself is
         // cheap, but each new --title-beat value triggers a re-rasterize
         // of the title's stacked drop-shadow filter chain (3 layers),
@@ -2545,7 +2545,7 @@ startDrag(e, die, el) {
         // background pulse where most frames carry the same value.
         let lastBeat = -1;
         const tick = () => {
-            this._menuPulseRaf = requestAnimationFrame(tick);
+            if (!this._framePacing) this._menuPulseRaf = requestAnimationFrame(tick);
             if (this.currentState !== STATE.MENU) { this._stopMenuPulse(); return; }
             // Self-cancel if the perf monitor downgrades the tier mid-pulse.
             // Without this the loop kept ticking after a high → mid downgrade
@@ -2568,12 +2568,15 @@ startDrag(e, die, el) {
             lastBeat = pulse;
             const v = pulse.toFixed(3);
             titleEl.style.setProperty('--title-beat', v);
-            titleEl.style.setProperty('--title-energy', b.energy.toFixed(3));
             if (haloEl) haloEl.style.setProperty('--title-beat', v);
         };
-        this._menuPulseRaf = requestAnimationFrame(tick);
+        // Sample the same music phase at the game's display cadence on iOS.
+        // A second uncapped loop would keep repainting at 60 or 120 Hz.
+        if (this._framePacing) this._menuPulseTick = tick;
+        else this._menuPulseRaf = requestAnimationFrame(tick);
     },
     _stopMenuPulse() {
+        this._menuPulseTick = null;
         if (this._menuPulseRaf) {
             cancelAnimationFrame(this._menuPulseRaf);
             this._menuPulseRaf = null;
@@ -2657,7 +2660,10 @@ startDrag(e, die, el) {
     },
 
     changeState(newState, { firstCampaign = false, browse = false } = {}) {
-        if (((newState === STATE.MAP && !this._mapAlreadySaved) || newState === STATE.REWARD ||
+        const leavingStore = newState !== this.currentState &&
+            (this.currentState === STATE.META || this.currentState === STATE.SHOP);
+        if ((leavingStore || (newState === STATE.MAP && !this._mapAlreadySaved) || newState === STATE.REWARD ||
+            newState === STATE.MENU ||
             (newState === STATE.CHAR_SELECT && firstCampaign)) &&
             this._afterIOSWrite(() => this.changeState(newState, { firstCampaign, browse }))) return;
         this._framePacing?.wake();
@@ -27987,6 +27993,8 @@ async startTurn() {
 
         // Always collect totals. Detailed per-frame logging is opt-in.
         Perf.trace.beginFrame();
+        this._framePacing?.paintTitles(timestamp);
+        this._menuPulseTick?.();
 
         // Cosmetic timers were authored in 60Hz ticks, independent of hit-stop and slow motion.
         const visualDt = Math.max(0, Math.min(0.1, (timestamp - this.lastTime) / 1000));
