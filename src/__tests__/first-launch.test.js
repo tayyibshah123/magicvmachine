@@ -16,7 +16,10 @@ const KEY = 'mvm_first_launch_v1';
 function chooseClass(id = 'tactician') {
     expect(Game.currentState).toBe(STATE.CHAR_SELECT);
     document.querySelector(`#char-grid [data-class-id="${id}"]`).click();
-    Game.confirmCharDetail();
+    expect(document.getElementById('char-detail-overlay').classList.contains('hidden')).toBe(true);
+    const start = document.getElementById('btn-view-operator');
+    expect(start.dataset.classId).toBe(id);
+    start.click();
 }
 let backing;
 let scopeDescriptor;
@@ -144,15 +147,15 @@ describe('first-launch eligibility and durable room checkpoints', () => {
     });
 
     it('restores the actual course from its lesson checkpoint with a fresh Tactician hand', () => {
-        localStorage.setItem(KEY, JSON.stringify({ v: 1, roomIndex: 4, roomId: 'mana-and-skill' }));
+        localStorage.setItem(KEY, JSON.stringify({ v: 1, roomIndex: 1, roomId: 'shield-and-turn' }));
         expect(Game.hasFirstLaunchCheckpoint()).toBe(true);
         expect(Game.startFirstLaunchTutorial()).toBe(true);
         expect(Game.currentState).toBe(STATE.BREAKOUT);
         expect(Game.player.classId).toBe('tactician');
         expect(Game.player.mana).toBe(0);
-        expect(Game.dicePool.map(die => die.type)).toEqual(['TAC_MANA', 'TAC_MANA', 'EARTHQUAKE']);
-        expect(Breakout.getProgress()).toEqual({ v: 1, roomIndex: 4, roomId: 'mana-and-skill' });
-        expect(document.getElementById('first-launch-coach').textContent).toContain('MANA');
+        expect(Game.dicePool.map(die => die.type)).toEqual(['TAC_DEFEND']);
+        expect(Breakout.getProgress()).toEqual({ v: 1, roomIndex: 1, roomId: 'shield-and-turn' });
+        expect(document.getElementById('first-launch-coach').textContent).toContain('DEFEND');
     });
 
     it('persists only the lesson while training profile writes and runtime changes remain disposable', () => {
@@ -164,7 +167,7 @@ describe('first-launch eligibility and durable room checkpoints', () => {
         localStorage.setItem('mvm_sparks', '999');
         localStorage.setItem('mvm_achievements', '["fake-training-win"]');
         Game.runStats = { turns: 900 };
-        const progress = { v: 1, roomIndex: 2, roomId: 'optional-timing' };
+        const progress = { v: 1, roomIndex: 1, roomId: 'shield-and-turn' };
         Game._firstLaunchProgress = progress;
         Game._saveFirstLaunchLesson();
         expect(backing.getItem('mvm_sparks')).toBe('200');
@@ -177,7 +180,7 @@ describe('first-launch eligibility and durable room checkpoints', () => {
         expect(localStorage.getItem('mvm_sparks')).toBe('200');
         expect(Game._firstLaunchSession).toBeFalsy();
         expect(Game.startFirstLaunchTutorial()).toBe(true);
-        expect(Breakout.currentRoomIdx()).toBe(2);
+        expect(Breakout.currentRoomIdx()).toBe(1);
     });
 });
 
@@ -228,7 +231,7 @@ describe('course completion and replay isolation', () => {
         expect(localStorage.getItem('mvm_runs_started')).toBe('1');
     });
 
-    it.each(PLAYER_CLASSES.map(cls => cls.id))('teaches the chosen %s signature on the second coached fight', id => {
+    it.each(PLAYER_CLASSES.map(cls => cls.id))('teaches the chosen %s signature when the die is ready', id => {
         const previous = DICE_TYPES.SIGNATURE;
         try {
             Game.player.classId = id;
@@ -277,13 +280,13 @@ describe('course completion and replay isolation', () => {
 
     it('keeps the last practice room until the completion marker is durable', () => {
         const select = vi.spyOn(Game, 'selectClass');
-        localStorage.setItem(KEY, JSON.stringify({ v: 1, roomIndex: 5, roomId: 'ally-and-apply' }));
+        localStorage.setItem(KEY, JSON.stringify({ v: 1, roomIndex: 1, roomId: 'shield-and-turn' }));
         Game.startFirstLaunchTutorial();
         const fault = blockWrite(KEY);
         Breakout.onCombatWin();
         Breakout.onCombatWin();
         vi.advanceTimersByTime(500);
-        expect(Breakout.currentRoomIdx()).toBe(5);
+        expect(Breakout.currentRoomIdx()).toBe(1);
         expect(FirstLaunch.readProgress().complete).toBeUndefined();
         expect(Game._firstLaunchProgress.complete).toBeUndefined();
         expect(select).not.toHaveBeenCalled();
@@ -331,7 +334,7 @@ describe('course completion and replay isolation', () => {
     });
 
     it('resumes a saved completion after reloading before the initial campaign write', () => {
-        localStorage.setItem(KEY, JSON.stringify({ v: 1, roomIndex: 5, roomId: 'ally-and-apply', complete: true }));
+        localStorage.setItem(KEY, JSON.stringify({ v: 1, roomIndex: 1, roomId: 'shield-and-turn', complete: true }));
         const start = vi.spyOn(Breakout, 'start');
         expect(Game.startFirstLaunchTutorial()).toBe(true);
         expect(start).not.toHaveBeenCalled();

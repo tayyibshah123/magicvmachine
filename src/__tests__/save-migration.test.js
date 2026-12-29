@@ -6,6 +6,13 @@ import { describe, it, expect } from 'vitest';
 import { LEGACY_V1_SAVE, V2_SAVE, saveFixture } from './helpers/save-fixtures.js';
 
 describe('save schema migration', () => {
+    it('adds an empty XP receipt to v13 without deriving XP from previous runs', async () => {
+        const { Game } = await import('../game.js');
+        const old = saveFixture(V2_SAVE, { v: 13 });
+        expect(Game._migrateSave(old)).toEqual({ ...old, v: Game.SAVE_SCHEMA_VERSION, lastClassAward: null });
+        expect(old).not.toHaveProperty('lastClassAward');
+    });
+
     it('upgrades a v12 elite checkpoint and rejects unsupported encounter traits', async () => {
         const { Game } = await import('../game.js');
         const { SaveSync } = await import('../services/save-sync.js');
@@ -47,7 +54,7 @@ describe('save schema migration', () => {
     it('adds an empty reward receipt to v3 checkpoints without inventing a free reward', async () => {
         const { Game } = await import('../game.js');
         const source = { v: 3, sector: 2, player: { classId: 'tactician', hp: 17, maxHp: 30, relics: [] } };
-        expect(Game._migrateSave(source)).toEqual({ ...source, v: Game.SAVE_SCHEMA_VERSION, pendingReward: null, runRules: null, checkpoint: null, finale: null, completedNode: null, bankedRerollTokens: 0 });
+        expect(Game._migrateSave(source)).toEqual({ ...source, v: Game.SAVE_SCHEMA_VERSION, pendingReward: null, lastClassAward: null, runRules: null, checkpoint: null, finale: null, completedNode: null, bankedRerollTokens: 0 });
         expect(source).not.toHaveProperty('pendingReward');
     });
 

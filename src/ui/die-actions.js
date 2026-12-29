@@ -38,7 +38,7 @@ function label(game, die, target) {
     if (target === game.player) return `Your operator (${target.currentHp} HP)`;
     const list = target.isPlayerSide ? game.player.minions : game.enemy.minions;
     const index = list?.indexOf(target) ?? -1;
-    const slot = index >= 0 ? ` ${index + 1}` : '';
+    const slot = index >= 0 && !/\d+$/.test(target.name) ? ` ${index + 1}` : '';
     return `${minionDie ? 'Upgrade ' : ''}${target.name}${slot} (${target.currentHp} HP${target.shield > 0 ? `, ${target.shield} Shield` : ''})`;
 }
 
@@ -87,7 +87,9 @@ export const DieActions = {
             </div>`;
         element.querySelector('h2').textContent = upgraded?.name || data.signatureName || data.name;
         const effect = game._stagedOnboarding && lessonEffects[die.type];
-        element.querySelector('p').textContent = canPlay ? effect || upgraded?.desc || data.desc : 'Keep this die for the reroll.';
+        element.querySelector('p').textContent = canPlay ? effect
+            || game._dieCombatDescription?.(die, data, upgraded, options[0])?.replace(/^[^\n]*\n/, '').replace(/<\/?strong[^>]*>/g, '')
+            || upgraded?.desc || data.desc : 'Keep this die for the reroll.';
         const select = element.querySelector('select');
         options.forEach((target, index) => select.add(new Option(label(game, die, target), index)));
         select.hidden = element.querySelector('label').hidden = !options.length;

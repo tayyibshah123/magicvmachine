@@ -83,9 +83,11 @@ const AudioMgr = {
         this._syncSfxMaster();
         this._syncAmbient();
         if (suspended) {
+            this._clearMusicDuck();
             this.fadeMusicOut(250);
-        } else if (this.bgm) {
-            this._syncMusic({ swapDelay: 0, fadeInMs: 500 });
+        } else {
+            this.resumeContext();
+            if (this.bgm) this._syncMusic({ swapDelay: 0, fadeInMs: 500 });
         }
     },
 
@@ -102,6 +104,7 @@ const AudioMgr = {
     },
 
     resumeContext() {
+        if (this._sceneSuspended) return;
         if (this.ctx && this.ctx.state !== 'running') {
             this.ctx.resume().then(() => this._syncAmbient()).catch(() => {});
         }
@@ -237,7 +240,7 @@ const AudioMgr = {
             ],
             label: 'Synth (default)'
         },
-        lofi: { src: './music/lofi.ogg', label: 'Lofi' }
+        lofi: { src: './music/downtown-afterglow.ogg', label: 'Lofi (Downtown Afterglow)' }
     },
     currentTrack: 'synth',
     _musicSector: null,
@@ -413,14 +416,18 @@ const AudioMgr = {
 
     // Dramatic beats can lower the mix. A duck never raises a muted or quiet
     // slider, and its timeout cannot restore a departing scene's volume.
+    duckRelative(ratio, durationMs) {
+        const level = this._baseVol ?? .3;
+        if (level > 0 && !this._fadeInterval) this.duck(Math.min(this._musicTargetVolume(), level * ratio), durationMs);
+    },
     duck(toVolume = 0.12, durationMs = 1500) {
         if (!this.bgm || !this._musicMayPlay() || this._fadingOut) return;
         this._clearMusicDuck();
-        this._duckVolume = toVolume;
+        this._duckVolume = Math.min(this._musicTargetVolume(), toVolume);
         this._setBgmVolume(this._musicTargetVolume());
         this._duckTimeout = setTimeout(() => {
             this._clearMusicDuck();
-            this._setBgmVolume(this._musicTargetVolume());
+            if (this._musicMayPlay() && !this._fadingOut) this._setBgmVolume(this._musicTargetVolume());
         }, durationMs);
     },
 
@@ -457,7 +464,10 @@ const AudioMgr = {
         5: { freq: 98,   type: 'square',   filter: 260, gain: 0.018 }  // source unease
     },
 
-    startSectorAmbient(sector) {
+    // Map and shop keep the sector recording at its current position.
+    // Only the ambient layer changes level, with a short crossfade on entry.
+    startSectorAmbient(sector, mix = 1) {
+        this._ambientMix = mix;
         this._requestedAmbientSector = Number.isInteger(sector) && sector > 0 ? Math.min(5, sector) : null;
         this._syncAmbient();
     },
@@ -474,8 +484,16 @@ const AudioMgr = {
             this._stopAmbientNodes();
             return;
         }
+        const volume = profile.gain * this._ambientVolume * (this._ambientMix ?? 1);
+        const ramp = gain => {
+            const now = this.ctx.currentTime;
+            if (!gain.linearRampToValueAtTime) { gain.value = volume; return; }
+            gain.cancelScheduledValues(now);
+            gain.setValueAtTime(gain.value, now);
+            gain.linearRampToValueAtTime(volume, now + .24);
+        };
         if (this._ambientNodes && this._currentAmbientSector === sector) {
-            this._ambientNodes.gain.gain.value = profile.gain * this._ambientVolume;
+            ramp(this._ambientNodes.gain.gain);
             return;
         }
         this._stopAmbientNodes();
@@ -491,7 +509,8 @@ const AudioMgr = {
             osc.frequency.value = profile.freq;
             filter.type = 'lowpass';
             filter.frequency.value = profile.filter;
-            gain.gain.value = profile.gain * this._ambientVolume;
+            gain.gain.value = 0;
+            ramp(gain.gain);
             // Slow LFO on the filter for subtle movement
             lfo.frequency.value = 0.12;
             lfoGain.gain.value = profile.filter * 0.15;
@@ -515,6 +534,16 @@ const AudioMgr = {
         this._ambientNodes = null;
         this._currentAmbientSector = null;
         if (!nodes) return;
+        if (nodes.gain.gain.linearRampToValueAtTime && this._musicMayPlay() && this._ambientVolume) {
+            const now = this.ctx.currentTime;
+            nodes.gain.gain.cancelScheduledValues(now);
+            nodes.gain.gain.setValueAtTime(nodes.gain.gain.value, now);
+            nodes.gain.gain.linearRampToValueAtTime(0, now + .16);
+            nodes.osc.onended = () => Object.values(nodes).forEach(node => node.disconnect());
+            nodes.osc.stop(now + .17);
+            nodes.lfo.stop(now + .17);
+            return;
+        }
         try { nodes.osc.stop(); } catch (_) {}
         try { nodes.lfo.stop(); } catch (_) {}
         for (const node of Object.values(nodes)) node.disconnect();
@@ -576,9 +605,7 @@ const AudioMgr = {
     // Per-sound gain trims. Lets us dial back specific samples that ship hot
     // without re-encoding the ogg or editing every call site.
     _sfxGainTrim: {
-        mana: 0.49,  // mana.ogg fires on reroll, end-turn banner, and every
-                     //   mana-die use. Two successive 30% cuts (1 → 0.7 → 0.49)
-                     //   put it at a background level below attack/defend cues.
+        mana: .68, siren: .72, 'guard-break': .82, explosion: .85
     },
     _sfxFallback: {
         ambush: 'siren', 'guard-break': 'grid_fracture', recap: 'mana',
@@ -609,7 +636,8 @@ const AudioMgr = {
             // Effective buffer duration after playbackRate is applied — the
             // sample finishes faster when sped up, slower when slowed.
             const rate = src.playbackRate.value || 1;
-            const effectiveBufDur = buf.duration / rate;
+            const offset = Math.max(0, Math.min(opts.offset || 0, buf.duration));
+            const effectiveBufDur = (buf.duration - offset) / rate;
             const capDur = (typeof opts.duration === 'number')
                 ? Math.min(opts.duration, effectiveBufDur)
                 : effectiveBufDur;
@@ -625,7 +653,7 @@ const AudioMgr = {
 
             src.connect(gain);
             gain.connect(this._sfxMaster || this.ctx.destination);
-            src.start(0);
+            src.start(0, offset);
             if (typeof opts.duration === 'number') {
                 try { src.stop(now + capDur); } catch (_) {}
             }
@@ -647,10 +675,13 @@ const AudioMgr = {
     //   solid        → neutral (existing default)
     //   heavy        → slower / lower-pitched, a touch louder
     //   catastrophic → deepest / loudest crunch
-    playHit(tier) {
+    playHit(tier, { final = true, secondary = false, followup = false, broken = false } = {}) {
         const t = tier || 'solid';
         const mix = this._HIT_TIER_MIX[t] || this._HIT_TIER_MIX.solid;
-        return this.playSound('hit', mix);
+        const volume = mix.volume * (secondary ? .16 : broken ? .68 : followup ? .83 : 1);
+        const duration = secondary ? .105 : final ? .4 : .155;
+        return this.playSound('hit', { playbackRate: mix.playbackRate, volume, duration,
+            fadeOut: final && !secondary ? .11 : .045, bypassDedupe: true });
     },
 
     _HIT_TIER_MIX: {
@@ -683,6 +714,7 @@ const AudioMgr = {
         ambush: 150,
         'guard-break': 75,
         recap: 100,
+        'xp-count': 48, unlock: 350, retry: 160, phase: 240, upgrade: 140,
         'ui-confirm': 80,
         hit: 30,        // most frequent offender
         attack: 25,
@@ -706,30 +738,9 @@ const AudioMgr = {
             { id: 'grid_fracture', delay: 0, opts: { playbackRate: 0.65, volume: 0.85, duration: 0.48, fadeOut: 0.14 } },
             { id: 'beam', delay: 90, opts: { playbackRate: 0.8, volume: 0.3, duration: 0.5, fadeOut: 0.22 } }
         ],
-        crit_pop: [
-            { id: 'attack',     delay: 0,   opts: { volume: 0.8 } },
-            { id: 'hit',        delay: 0,   opts: { volume: 1.1 } },
-            { id: 'zap',        delay: 40,  opts: { volume: 0.6 } },
-            { id: 'explosion',  delay: 120, opts: { volume: 0.6, playbackRate: 1.2 } }
-        ],
-        die_pickup: [
-            { id: 'click',      delay: 0,   opts: { volume: 0.7 } },
-            { id: 'mana',       delay: 0,   opts: { playbackRate: 1.6, volume: 0.4 } }
-        ],
-        // ── Combat-feel stings (Roadmap #5) ─────────────────────────────
-        // Played by Game when an enemy crosses key thresholds. Each is a
-        // short layered cue so the moment registers without a wall of text.
-        low_hp_warning: [
-            // Soft alarm — fires once when an enemy drops below 25% HP.
-            { id: 'siren',      delay: 0,   opts: { playbackRate: 1.6, volume: 0.55, duration: 0.35, fadeOut: 0.2 } },
-            { id: 'mana',       delay: 80,  opts: { playbackRate: 0.7, volume: 0.5 } }
-        ],
         boss_kill: [
-            // Heavier than a regular kill — deep grid_fracture + decay siren.
-            { id: 'explosion',     delay: 0,   opts: { playbackRate: 0.65, volume: 1.2 } },
-            { id: 'grid_fracture', delay: 60,  opts: { playbackRate: 0.6,  volume: 0.95 } },
-            { id: 'siren',         delay: 220, opts: { playbackRate: 0.4,  volume: 0.7, duration: 0.7, fadeOut: 0.4 } },
-            { id: 'beam',          delay: 380, opts: { volume: 0.55 } }
+            { id: 'explosion', delay: 0, opts: { playbackRate: .88, volume: .96, duration: .96, fadeOut: .24 } },
+            { id: 'grid_fracture', delay: 70, opts: { playbackRate: .82, volume: .58, duration: .6, fadeOut: .17 } }
         ],
         execute_telegraph: [
             // Mini wind-up cue when an enemy loads a heavy strike.
@@ -739,6 +750,8 @@ const AudioMgr = {
     },
 
     playSting(stingId, baseOpts) {
+        // A sting belongs to the visible beat, including its delayed layers.
+        if (deferImpact(() => this.playSting(stingId, baseOpts))) return;
         if (!this.ctx || !this._sfxMayPlay() || this.sfxVolume === 0) return;
         const seq = this.STING_REGISTRY[stingId];
         if (!seq || !seq.length) return;
@@ -748,12 +761,30 @@ const AudioMgr = {
             if (step.delay > 0) {
                 const play = () => { try { this.playSound(step.id, opts); } catch (_) {} };
                 const game = typeof window !== 'undefined' ? window.Game : null;
-                if (game?.setTimer) game.setTimer(play, step.delay);
+                if (game?._activeCombatPresentation) {
+                    game._scheduleCombatPresentation(game._activeCombatPresentation, play, game._combatDelay(step.delay));
+                } else if (game?.setTimer) game.setTimer(play, step.delay);
                 else setTimeout(play, step.delay);
             } else {
                 try { this.playSound(step.id, opts); } catch (_) {}
             }
         }
+    },
+
+    // Distinct, short edits from the local bank. Longer tails are reserved
+    // for a permanent unlock or the boss ending. Every cue has a synth fallback.
+    _edits: {
+        latch: { sample: 'chains', volume: .83, duration: .48, fadeOut: .1 },
+        reroll: { sample: 'print', playbackRate: 1.22, volume: .75, duration: .29, fadeOut: .08 },
+        phase: { sample: 'ui-confirm', playbackRate: .75, volume: .49, duration: .2, fadeOut: .055 },
+        'xp-count': { sample: 'ticking', volume: .6, playbackRate: 1.24 },
+        unlock: { sample: 'upgrade', volume: .93 },
+        upgrade: { sample: 'buy', playbackRate: 1.1, volume: .8 },
+        victory: { sample: 'recap', volume: .8, duration: .51, fadeOut: .1 },
+        defeat: { sample: 'grid_fracture', playbackRate: .75, volume: .55, duration: .64, fadeOut: .26 },
+        retry: { sample: 'overclock', playbackRate: 1.22, volume: .65, duration: .39, fadeOut: .2 },
+        explosion: { sample: 'explosion', duration: .41, fadeOut: .14 },
+        heartbeat: { sample: 'heartbeat', volume: .55 }
     },
 
     playSound(type, opts = {}) {
@@ -781,6 +812,12 @@ const AudioMgr = {
         if (this.ctx.state !== 'running') {
             this.resumeContext();
             if (this.ctx.state !== 'running') return;
+        }
+
+        const edit = this._edits[type];
+        if (edit) {
+            type = edit.sample;
+            opts = { ...edit, ...opts };
         }
 
         // Sample path: if this id has a file, prefer it. Kick off the load

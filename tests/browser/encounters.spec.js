@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures.js';
+import { test, expect, storagePrefix } from './fixtures.js';
 import { readFile } from 'node:fs/promises';
 import { CAMPAIGN_SCHEMA_VERSION } from '../../src/services/save-sync.js';
 import { makeRunRules } from '../../src/services/run-rules.js';
@@ -9,18 +9,18 @@ const savedRun = JSON.stringify({ ...JSON.parse(campaign), v: CAMPAIGN_SCHEMA_VE
 
 for (const query of ['encounter=guard-line-v1', 'drill=hive-v1', 'drill=archivist-v1']) {
   test('retired ' + query + ' link resumes the original campaign', async ({ page }) => {
-    await page.addInitScript(savedRun => {
+    await page.addInitScript(({ savedRun, prefix }) => {
       if (!sessionStorage.getItem('mvm_qa_retired_link_seeded')) {
         sessionStorage.setItem('mvm_qa_retired_link_seeded', '1');
-        localStorage.setItem('mvm_campaign_state_v1', 'adopted');
-        localStorage.setItem('mvm_save_v1__A', savedRun);
-        localStorage.setItem('mvm_sparks', '39');
-        localStorage.setItem('mvm_sparks_lifetime', '39');
-        localStorage.setItem('mvm_frag_to_spark_migrated', '1');
+        localStorage.setItem(prefix + 'mvm_campaign_state_v1', 'adopted');
+        localStorage.setItem(prefix + 'mvm_save_v1__A', savedRun);
+        localStorage.setItem(prefix + 'mvm_sparks', '39');
+        localStorage.setItem(prefix + 'mvm_sparks_lifetime', '39');
+        localStorage.setItem(prefix + 'mvm_frag_to_spark_migrated', '1');
       }
-    }, savedRun);
+    }, { savedRun, prefix: storagePrefix });
     const readSave = () => page.evaluate(() => {
-      const { local } = window.__MVM_NATIVE_STORAGE__;
+      const local = localStorage;
       return { raw: local.getItem('mvm_save_v1__A'), sparks: local.getItem('mvm_sparks'), hp: Game.player.currentHp };
     });
     await page.goto('/');
@@ -44,7 +44,7 @@ for (const width of [360, 390]) {
     await page.goto(width === 360 ? '/?encounter=unknown-v99' : '/?drill=hive-v1');
     await expect(page).toHaveURL(/\/$/);
     await page.getByRole('button', { name: 'Learn to play' }).tap();
-    await expect(page.locator('#first-launch-coach')).toContainText('LESSON 1 OF 6');
+    await expect(page.locator('#first-launch-coach')).toContainText('LESSON 1 OF 2');
     await page.evaluate(() => Game.saveAndReturn());
     const menu = page.locator('#screen-start');
     await expect(menu).toHaveCSS('opacity', '1');
@@ -74,10 +74,10 @@ for (const width of [360, 390]) {
     await page.getByRole('button', { name: 'Close settings' }).tap();
     await tutorial.tap();
     const picker = page.getByRole('dialog', { name: 'Replay the tutorial' });
-    await expect(picker.locator('button:not(.practice-cancel)')).toHaveCount(6);
-    const lesson = width === 360 ? 1 : 5;
+    await expect(picker.locator('button:not(.practice-cancel)')).toHaveCount(2);
+    const lesson = width === 360 ? 1 : 2;
     await picker.getByRole('button', {name: new RegExp('^' + lesson + '\\s')}).tap();
-    await expect(page.locator('#first-launch-coach')).toContainText('LESSON ' + lesson + ' OF 6');
+    await expect(page.locator('#first-launch-coach')).toContainText('LESSON ' + lesson + ' OF 2');
     await expect(page.locator('#btn-settings')).toBeHidden();
     const exit = page.locator('.first-launch-exit');
     await expect(exit).toHaveCSS('opacity', '1');
@@ -96,7 +96,7 @@ test('touch selection in the first lesson keeps every other action gated', async
   await page.addInitScript(() => localStorage.setItem('mvm_settings_v1', JSON.stringify({ selectAndApply: true })));
   await page.goto('/');
   await page.getByRole('button', { name: 'Learn to play' }).tap();
-  await expect(page.locator('#first-launch-coach')).toContainText('You can also tap the die');
+  await expect(page.locator('#first-launch-coach')).toContainText('Tap ATTACK, then Apply.');
   const die = page.locator('#dice-container [data-die-id="0"]');
   await die.tap();
   const action = page.locator('#die-action-dialog');
@@ -122,5 +122,5 @@ test('touch selection in the first lesson keeps every other action gated', async
   expect(await page.evaluate(() => Game.dicePool[0].used)).toBe(false);
   await die.tap();
   await action.getByRole('button', { name: 'Apply' }).tap();
-  await expect(page.locator('#first-launch-coach')).toContainText('LESSON 2 OF 6');
+  await expect(page.locator('#first-launch-coach')).toContainText('LESSON 2 OF 2');
 });

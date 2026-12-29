@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AudioMgr } from '../audio.js';
+import { ImpactTimeline } from '../effects/impact.js';
 
 let audio;
 let media;
@@ -67,7 +68,7 @@ describe('scene music', () => {
         audio.setTrack('lofi');
         audio.startMusic();
         vi.advanceTimersByTime(1000);
-        expect(media.map(track => track.src)).toEqual(['./music/loaben-menu.ogg', './music/lofi.ogg']);
+        expect(media.map(track => track.src)).toEqual(['./music/loaben-menu.ogg', './music/downtown-afterglow.ogg']);
         expect(audio.bgm.play).toHaveBeenCalledOnce();
         audio.setSectorMusic(5);
         vi.advanceTimersByTime(1000);
@@ -123,6 +124,47 @@ describe('scene music', () => {
 });
 
 describe('ambient and effects mute', () => {
+    it('waits for the visible beat before starting either part of a phase sting', () => {
+        const timeline = new ImpactTimeline({}, {});
+        audio.ctx = { state: 'running' };
+        const play = vi.spyOn(audio, 'playSound').mockImplementation(() => {});
+        const jobs = [];
+        const owner = {};
+        vi.stubGlobal('Game', { _activeCombatPresentation: owner, _combatDelay: n => n,
+            _scheduleCombatPresentation: (group, fn, delay) => jobs.push({ group, fn, delay }) });
+        timeline.settle(() => audio.playSting('boss_phase'));
+        vi.advanceTimersByTime(600);
+        expect(play).not.toHaveBeenCalled();
+        expect(jobs).toHaveLength(0);
+        timeline.claim()();
+        expect(play.mock.calls.map(([id]) => id)).toEqual(['grid_fracture']);
+        expect(jobs[0]).toMatchObject({ group: owner, delay: 90 });
+        jobs[0].fn();
+        expect(play.mock.calls.map(([id]) => id)).toEqual(['grid_fracture', 'beam']);
+    });
+
+    it('uses real local effects for every edited cue and keeps the long rise for unlocks', () => {
+        const samples = vi.spyOn(audio, '_playSfxSample').mockReturnValue(true);
+        audio.ctx = { state: 'running' };
+        audio._lastSfxAt = {};
+        audio._sfxStatus = Object.fromEntries([...audio.SFX_IDS].map(id => [id, 'loaded']));
+        for (const id of Object.keys(audio._edits)) {
+            audio.playSound(id);
+            expect(samples.mock.calls.at(-1)[0]).toBe(audio._edits[id].sample);
+        }
+        expect(samples.mock.calls.filter(([id]) => id === 'upgrade')).toHaveLength(1);
+        samples.mockClear();
+        audio.playHit('solid', { final: false });
+        audio.playHit('solid', { secondary: true });
+        audio.playHit('solid');
+        expect(samples.mock.calls.map(([, opts]) => opts.duration)).toEqual([.155, .105, .4]);
+        expect(samples.mock.calls[1][1].volume).toBeLessThan(samples.mock.calls[0][1].volume);
+        audio.toggleSFX(false);
+        audio.playSound('latch');
+        audio.playHit('solid');
+        expect(samples).toHaveBeenCalledTimes(3);
+    });
+
     it('stops node graphs during mute, boss silence and suspension, and clears departing scenes', () => {
         const makeNode = () => ({ connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(), frequency: {}, gain: {} });
         audio.ctx = { state: 'running', createOscillator: makeNode, createBiquadFilter: makeNode, createGain: makeNode };

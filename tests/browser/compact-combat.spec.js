@@ -4,7 +4,7 @@ import { dragDie, readState } from './game-driver.js';
 import { CAMPAIGN_SCHEMA_VERSION } from '../../src/services/save-sync.js';
 
 const compactPhone = { width: 320, height: 568 };
-const tutorialLessons = ['first-attack', 'shield-and-turn', 'optional-timing', 'keep-and-reroll', 'mana-and-skill', 'ally-and-apply'];
+const tutorialLessons = ['first-attack','shield-and-turn'];
 test.use({ serviceWorkers: 'block' });
 
 for (const [name, sector, type] of [['HIVE PROTOCOL', 4, 'boss'], ['Silent Observer', 5, 'combat']]) {
@@ -25,7 +25,7 @@ for (const [name, sector, type] of [['HIVE PROTOCOL', 4, 'boss'], ['Silent Obser
     }, { save, prefix: storagePrefix });
     await page.goto('/');
     await expect(page.locator('#intro-overlay')).toHaveCount(0, { timeout: 20000 });
-    await page.getByRole('button', { name: 'FIGHT', exact: true }).tap({ timeout: 15000 });
+    await expect(page.locator('.class-briefing-overlay')).toHaveCount(0);
     await page.waitForFunction(name => Game.enemy?.name === name && Game.turnCount === 1
       && !Game.inputLocked && !document.querySelector('.die-entering'), name, { timeout: 20000 });
     const status = page.locator('#boss-combat-status');
@@ -94,7 +94,7 @@ for (const [name, sector, type] of [['HIVE PROTOCOL', 4, 'boss'], ['Silent Obser
   });
 }
 
-test('all six lessons show the action without scrolling on a compact enlarged-text phone', async ({ context }, testInfo) => {
+test('both lessons show the action without scrolling on a compact enlarged-text phone', async ({ context }, testInfo) => {
   test.setTimeout(90000);
   for (const [roomIndex, roomId] of tutorialLessons.entries()) {
     const page = await context.newPage();
@@ -106,7 +106,7 @@ test('all six lessons show the action without scrolling on a compact enlarged-te
       }, { prefix: storagePrefix, roomIndex, roomId });
       await page.goto('/', { waitUntil: 'domcontentloaded' });
       const coach = page.locator('#first-launch-coach');
-      await expect(coach).toContainText(`LESSON ${roomIndex + 1} OF 6`, { timeout: 20000 });
+      await expect(coach).toContainText(`LESSON ${roomIndex + 1} OF 2`, { timeout: 20000 });
       await expect(coach).toHaveCSS('opacity', '1');
       await expect(page.locator('#btn-settings')).toBeHidden();
       await expect(page.locator('#intro-overlay')).toHaveCount(0);
@@ -130,7 +130,7 @@ test('all six lessons show the action without scrolling on a compact enlarged-te
       expect(bounds.card.top - bounds.hand.bottom).toBeGreaterThanOrEqual(12);
       expect(bounds.initialScroll).toBe(0);
       expect(bounds.header.bottom).toBeLessThan(bounds.action.top);
-      expect(bounds.detail.height).toBeGreaterThan(0);
+      expect(bounds.action.height).toBeGreaterThan(0);
       expect(bounds.detailHeight, roomId + ' explanation fits').toBeLessThanOrEqual(Math.ceil(bounds.detail.height) + 1);
       await expect(page.locator('.die-entering')).toHaveCount(0);
       const labels = await page.locator('.first-launch-die-label').evaluateAll(els => els.map(el => {
@@ -139,7 +139,7 @@ test('all six lessons show the action without scrolling on a compact enlarged-te
           gap: chip ? el.getBoundingClientRect().top - chip.getBoundingClientRect().bottom : null };
       }));
       expect(labels.length).toBeGreaterThan(0);
-      if (roomId === 'mana-and-skill') expect(labels.map(label => label.text)).toEqual(['MANA', 'MANA', 'SKILL']);
+      expect(labels.map(label => label.text)).toEqual([roomIndex === 0 ? 'ATTACK' : 'DEFEND']);
       for (const label of labels) {
         expect(label.overflow, label.text).toBeLessThanOrEqual(1);
         if (label.gap !== null) expect(label.gap).toBeGreaterThanOrEqual(2);
@@ -159,12 +159,12 @@ test('all six lessons show the action without scrolling on a compact enlarged-te
 });
 
 for (const width of [360, 390]) {
-  test('lesson 6 keeps its cue on the live hand and clears wrong drops at ' + width + 'px', async ({ page }, info) => {
+  test('the drone lesson keeps its cue on the live hand and clears wrong drops at ' + width + 'px', async ({ page }, info) => {
     test.setTimeout(90000);
     const selectAndApply = width === 390;
     await page.setViewportSize({ width, height: width === 360 ? 800 : 844 });
     await page.addInitScript(({ prefix, selectAndApply }) => {
-      localStorage.setItem(prefix + 'mvm_first_launch_v1', JSON.stringify({ v: 1, roomIndex: 5, roomId: 'ally-and-apply' }));
+      localStorage.setItem(prefix + 'mvm_first_launch_v1', JSON.stringify({ v: 1, roomIndex: 1, roomId: 'shield-and-turn' }));
       localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({
         selectAndApply, handedness: selectAndApply ? 'left' : 'right'
       }));
@@ -203,7 +203,7 @@ for (const width of [360, 390]) {
       expect(bounds.card.bottom).toBeLessThanOrEqual(bounds.shell.bottom);
       expect(bounds.hand.top - bounds.fleetBottom).toBeGreaterThanOrEqual(8);
       if (name) {
-        const id = 'lesson-6-' + name + '-' + width;
+        const id = 'lesson-2-' + name + '-' + width;
         const path = info.outputPath(id + '.png');
         await page.screenshot({ path });
         await info.attach(id, { path, contentType: 'image/png' });
@@ -221,35 +221,24 @@ for (const width of [360, 390]) {
         await dragDie(page, die.id, slot === 'minion' ? { x: 540, y: 950 } : slot === 'attack' ? 'enemy' : 'player');
       }
     };
-    await play('minion');
-    await play('attack');
-    await play('defend');
-    await check('end');
+    await check('defend','drone');
+    if (!selectAndApply) {
+      await dragDie(page,0,'enemy');
+      await expect(coach.locator('.first-launch-feedback')).toContainText(/cyan|yourself/i);
+      await expect(cue).toHaveCount(0);
+    }
+    if (selectAndApply) await play('defend');
+    else await dragDie(page,0,'player');
+    await check('end','shield');
+    await expect(coach.locator('.first-launch-feedback')).toHaveCount(0);
     await page.locator('#btn-end-turn').tap();
     await expect(page.locator('#phase-banner')).toHaveClass(/active/);
     await expect(cue).toHaveCount(0);
     await expect(page.locator('#tutorial-spotlight')).toBeHidden();
-    await expect(target('minion')).toBeVisible({ timeout: 20000 });
+    await expect(target('attack')).toBeVisible({ timeout: 20000 });
     await expect(coach).not.toHaveClass(/coach-resolving/);
     await expect(page.locator('.die-entering')).toHaveCount(0);
-    // Summon before attacking, even though both are legal in this hand.
-    if (selectAndApply) {
-      await target('minion').tap();
-      await page.locator('#die-action-dialog [data-apply]').tap();
-    } else {
-      await dragDie(page, 0, { x: 540, y: 950 });
-    }
-    await expect(coach.locator('.lesson-order')).toContainText('2 Pawns fire');
-    if (!selectAndApply) {
-      await check('attack');
-      await dragDie(page, 1, 'player');
-      await expect(coach.locator('.first-launch-feedback')).toContainText('EXIT SENTRY');
-      await expect(cue).toHaveCount(0);
-      await dragDie(page, 1, 'enemy');
-    } else await play('attack');
-    await check('defend', 'two-pawns');
-    await expect(coach.locator('.first-launch-feedback')).toHaveCount(0);
-    await expect(coach).not.toContainText('ATTACK');
+    await check('attack','counter');
     if (!selectAndApply) {
       await expect(page.locator('#btn-settings')).toBeHidden();
       await page.keyboard.press('Escape');
@@ -260,9 +249,10 @@ for (const width of [360, 390]) {
       await expect(page.locator('#modal-settings')).toBeHidden();
     }
     await page.setViewportSize(compactPhone);
-    await check('defend', 'resized');
-    await play('defend');
-    await check('end', 'hand-spent');
+    await check('attack', 'resized');
+    await play('attack');
+    await expect(page.locator('#screen-char-select.active')).toBeVisible();
+    await expect(coach).toHaveCount(0);
   });
 }
 
@@ -286,7 +276,7 @@ test('compact combat toolbar preserves Settings and boss intent touch targets', 
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('#intro-overlay')).toHaveCount(0, { timeout: 25000 });
   await expect.poll(() => page.evaluate(() => Game.enemy?.name), { timeout: 20000 }).toBe('THE COMPILER');
-  await page.getByRole('button', { name: 'FIGHT', exact: true }).tap({ timeout: 15000 });
+  await expect(page.locator('.class-briefing-overlay')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => Game.turnCount > 0 && !Game.inputLocked), { timeout: 20000 }).toBe(true);
   const touch = await context.newCDPSession(page);
   try {

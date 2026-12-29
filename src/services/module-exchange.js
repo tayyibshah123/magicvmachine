@@ -19,16 +19,16 @@ export function getExchangeSources(sourceTier, relics) {
     });
 }
 
-export function getExchangeDestinations(sourceTier, classId, relics, offerIds = null) {
+export function getExchangeDestinations(sourceTier, classId, relics, offerIds = null, manaCap) {
     if (!Object.hasOwn(EXCHANGE_RECIPES, sourceTier)) return [];
     const targetTier = EXCHANGE_RECIPES[sourceTier];
     const pool = offerIds ? offerIds.map(id => modules.get(id)) : UPGRADES_POOL;
     return pool.filter(item => isPassiveModule(item) && getRewardTier(item) === targetTier
-        && isRegularModuleEligible(item, classId, relics));
+        && isRegularModuleEligible(item, classId, relics, manaCap));
 }
 
-export function selectExchangeOffer(sourceTier, classId, relics, random) {
-    const pool = getExchangeDestinations(sourceTier, classId, relics);
+export function selectExchangeOffer(sourceTier, classId, relics, random, manaCap) {
+    const pool = getExchangeDestinations(sourceTier, classId, relics, null, manaCap);
     const choices = [];
     while (pool.length && choices.length < 2) {
         const index = Math.floor(random() * pool.length);
@@ -37,13 +37,13 @@ export function selectExchangeOffer(sourceTier, classId, relics, random) {
     return choices;
 }
 
-export function planModuleExchange(offer, sourceTier, selected, targetId, classId, relics) {
+export function planModuleExchange(offer, sourceTier, selected, targetId, classId, relics, manaCap) {
     if (!Object.hasOwn(EXCHANGE_RECIPES, sourceTier) || !Array.isArray(offer?.[sourceTier])
         || offer.used || !Array.isArray(selected) || selected.length !== EXCHANGE_COUNT) return null;
     const sources = new Set(selected);
     const eligible = new Set(getExchangeSources(sourceTier, relics).map(entry => entry.index));
     if (sources.size !== EXCHANGE_COUNT || selected.some(index => !eligible.has(index))) return null;
-    const module = getExchangeDestinations(sourceTier, classId, relics, offer[sourceTier]).find(item => item.id === targetId);
+    const module = getExchangeDestinations(sourceTier, classId, relics, offer[sourceTier], manaCap).find(item => item.id === targetId);
     if (!module) return null;
     const remaining = relics.filter((_, index) => !sources.has(index));
     return { module, relics: [...remaining, { ...module }] };

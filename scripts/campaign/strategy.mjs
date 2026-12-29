@@ -227,13 +227,14 @@ function chooseTribute(s, hand) {
 
 async function activateAbility(s, hand, { page, visible, click, short, log }) {
     const { unused, atk, nuke, sig, aoe, roughDamage, needShield, mirrorRisk } = hand;
+    const guardOnly = s.classId === 'tactician' && !(await visible('#class-ability-widget [data-action="tact-dmg"]'));
     const command =
         '#class-ability-widget [data-action="tact-' +
-        (needShield || s.realityShift ? 'shield' : 'dmg') +
+        (needShield || s.realityShift || guardOnly ? 'shield' : 'dmg') +
         '"]:enabled';
     if (s.classId === 'tactician' && (await visible(command))) {
         await click(command);
-        log('used class ability', { classId: s.classId, action: needShield || s.realityShift ? 'Command Shield' : 'Command attack',
+        log('used class ability', { classId: s.classId, action: needShield || s.realityShift || guardOnly ? 'Command Shield' : 'Command attack',
             sector: s.sector, turn: s.turn });
         await short(55);
         return true;
@@ -242,12 +243,13 @@ async function activateAbility(s, hand, { page, visible, click, short, log }) {
     const canUseGlyph =
         s.classId === 'arcanist' &&
         !s.widget?.includes('used') &&
-        (await visible(widgetSelector + ' .ca-glyph[data-idx="0"]:enabled'));
+        (await visible(widgetSelector + ' .ca-glyph[data-idx="1"]:enabled'));
     const preferIce =
         canUseGlyph && (s.realityShift || mirrorRisk || (needShield && (s.enemy?.boss || s.incoming > 9)));
     if (canUseGlyph) {
-        const glyph = preferIce || mirrorRisk || s.realityShift ? '1'
+        let glyph = preferIce || mirrorRisk || s.realityShift ? '1'
             : (!unused.length || (s.sector === 5 && s.enemy?.boss && s.hostiles.length)) ? '2' : '0';
+        if (!await visible(widgetSelector + ' .ca-glyph[data-idx="' + glyph + '"]:enabled')) glyph = '1';
         await click(widgetSelector + ' .ca-glyph[data-idx="' + glyph + '"]:enabled');
         const usedGlyph = await page.locator(widgetSelector + '.used').isVisible();
         if (usedGlyph) {

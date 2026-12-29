@@ -124,6 +124,7 @@ const inspect = (page) =>
             }
             const tributes = {};
             for (const btn of document.querySelectorAll('#class-ability-widget .ca-tribute:enabled')) {
+                if (!btn.getClientRects().length) continue;
                 const cost = Number(btn.title.match(/\((\d+) HP\)/)?.[1]);
                 const base = Number(btn.title.match(/(\d+) base damage/)?.[1]);
                 if (cost) tributes[btn.dataset.action.slice('tribute-'.length)] = {
@@ -146,6 +147,8 @@ const inspect = (page) =>
             node: g.map?.currentIdx,
             checkpoint: g._campaignCheckpoint,
             classId: player?.classId,
+            career: g._lastClassAward,
+            xp: JSON.parse(localStorage.getItem('mvm_class_progress_v1') || 'null')?.xp?.[player?.classId],
             runs: Number(localStorage.getItem('mvm_runs_started') || 0),
             sparks: g.sparks,
             meta: [...g.metaUpgrades],

@@ -7,6 +7,7 @@
 // Content is data-driven so designers can add/tweak hints without touching
 // game code.
 
+import { Progress } from './class-progress.js';
 import { STATE, DICE_TYPES } from '../constants.js';
 import { Analytics } from './analytics.js';
 
@@ -42,7 +43,7 @@ const HINTS = {
     first_shop:       { title: "SHOP",        body: "Trade Fragments for modules and heals." },
     first_reward:     { title: "REWARD",      body: "Pick one module for this run. Check its effect and synergies." },
     first_event:      { title: "EVENT",       body: "Read each choice and its cost before committing." },
-    first_rest:       { title: "REST",        body: "Choose healing, rerolls, a skill upgrade or a run module." },
+    first_rest:       { title: "REST",        body: "Recover HP, salvage 40 Fragments, upgrade a die or choose a module." },
     first_boss:       { title: "BOSS AHEAD",  body: "Check their intents. Prepare shields." },
     first_death:      { title: "DEFEAT",      body: "Fragments reset. Sparks and permanent upgrades stay banked." },
     first_ascension:  { title: "ASCENSION",   body: "Harder runs. Better rewards." },
@@ -60,14 +61,17 @@ const HINTS = {
 
     // Class-ability tutorial stubs — fire the first time each class's widget
     // becomes actionable so players learn the beat without reading a wiki.
+    learn_keep: { title: 'Keep a die', body: 'Tap a useful die to keep it. Reroll the rest.' },
+    learn_skill: { title: 'Mana', body: 'Use Mana on yourself, then play Earthquake on the enemy.' },
+    learn_ally: { title: 'Ally', body: 'Drag Ally to your side to summon or onto an ally to reinforce it.' },
     first_volley:         { title: "VOLLEY",         body: "Drag SPECIAL onto the enemy for a free attack and +1 reroll next turn." },
-    first_tactic_ready:   { title: "COMMAND TRACK READY", body: "Spend the three lights on a reroll, Shield or a stronger attack." },
+    first_tactic_ready:   { title: "COMMAND TRACK READY", body: "Tap Guard to spend three lights on 8 Shield." },
     first_overheat_yellow: { title: "OVERCLOCK",      body: "Tap Overclock for ×1.4 damage on your next damage die." },
     first_overheat_red:    { title: "VENT",           body: "Vent deals 20 base damage to all enemies and 5 to you." },
     first_blood_pool:      { title: "BLOOD POOL",     body: "Choose a tribute. Each one shows how much HP you will have left." },
     first_shield_wall:     { title: "PERFECT BLOCK",  body: "Your plates block the next attack automatically." },
     first_grove_bloom:     { title: "GROVE BLOOM",    body: "Tap a flower to summon a Spirit for free." },
-    first_arcanist_glyph:  { title: "GLYPHS",         body: "Choose one free glyph each turn. Tap Fire, Ice or Lightning." },
+    first_arcanist_glyph:  { title: "GLYPHS",         body: "Tap Ice to shield yourself and weaken the enemy. One free spell each turn." },
 
     // Jargon stubs — first time each mechanic hits the player so the
     // vocabulary is taught at point of use, not via wiki or death.
@@ -156,18 +160,21 @@ export const Hints = {
     },
 
     _screenDefersHints() {
-        return globalThis.window?.Game?.currentState === STATE.COMBAT_WIN ||
+        return [STATE.COMBAT_WIN, STATE.REWARD].includes(globalThis.window?.Game?.currentState) ||
             !!document.querySelector('#screen-rest:not(.hidden), #screen-gameover.active, #screen-module-pick:not(.hidden), #screen-event[data-event-risk]:not(.hidden), .boss-combat-status:not(:empty), #phase-banner.active:not(.compact-notice), #boss-intro:not(.hidden), .dramatic-banner, .class-briefing-overlay');
     },
 
     _place() {
         if (!this._root) return;
-        const anchor = document.querySelector('#screen-shop:not(.hidden) > .shop-header, #screen-reward:not(.hidden) > #reward-instruction');
+        // The outgoing screen can remain mounted during its fade. Never
+        // anchor a new notification in the old (now inert) destination.
+        const state = globalThis.window?.Game?.currentState;
+        const anchor = state === STATE.SHOP && document.querySelector('#screen-shop:not(.hidden) > .shop-header');
         if (anchor) {
             if (anchor.nextElementSibling !== this._root) anchor.after(this._root);
             return;
         }
-        const footer = document.querySelector('#screen-start:not(.hidden) .db-footer');
+        const footer = state === STATE.MENU && document.querySelector('#screen-start:not(.hidden) .db-footer');
         if (footer) {
             if (footer.previousElementSibling !== this._root) footer.before(this._root);
             return;
@@ -185,6 +192,9 @@ export const Hints = {
         if (id === 'first_sparks') return PLAY_SCREENS.has(state) || state === STATE.MENU
             || state === STATE.COMBAT_WIN || state === STATE.META;
         if (id.startsWith('sector_rule_')) return PLAY_SCREENS.has(state) && id === `sector_rule_${game?.sector}`;
+        if (id === 'learn_keep' || id === 'first_reroll') return game?.currentState === STATE.COMBAT && Progress.shared('reroll');
+        if (id === 'learn_skill') return game?.currentState === STATE.COMBAT && Progress.shared('mana') && !Progress.seen('skill');
+        if (id === 'learn_ally') return game?.currentState === STATE.COMBAT && Progress.shared('ally') && !Progress.seen('ally');
         if (COMBAT_HINTS.has(id)) return game?.currentState === STATE.COMBAT;
         if (id === 'first_boss') return game?.currentState === STATE.COMBAT && !!game.enemy?.isBoss;
         if (id === 'first_elite' || id.startsWith('elite_')) return game?.currentState === STATE.COMBAT && !!game.enemy?.isElite;
@@ -192,7 +202,7 @@ export const Hints = {
         if (game?.currentState !== STATE.COMBAT) return false;
         if (id === 'first_tactic_ready') return game.player?.classId === 'tactician'
             && !!document.querySelector('#class-ability-widget.ready:not(.hidden)');
-        return game._firstCampaignStage?.() === 'special-die'
+        return (Progress.active ? !Progress.seen('used-' + game.player?.classId) : game._firstCampaignStage?.() === 'special-die')
             && game.dicePool?.some(die => die.type === 'SIGNATURE' && !die.used);
     },
 
@@ -224,7 +234,7 @@ export const Hints = {
     // Call this from game code when a condition is first met.
     trigger(id) {
         if (!this._seen) this.init();
-        if (this._seen.has(id)) return;
+        if (this._seen.has(id) && !(id === 'first_volley' && Progress.active)) return;
         if (!HINTS[id]) return;
         // Suppressed teaching stays eligible for the next relevant action;
         // do not drain a backlog of obsolete combat tips onto the first map.

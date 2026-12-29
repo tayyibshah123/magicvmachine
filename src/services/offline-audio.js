@@ -1,7 +1,7 @@
 import { AudioMgr } from '../audio.js';
 
 // Rounded sizes of the complete published soundtrack, in decimal MB.
-const FORMATS = { ogg: 'About 108 MB in Ogg Vorbis.', m4a: 'About 74 MB in AAC.' };
+const FORMATS = { ogg: 'About 99 MB in Ogg Vorbis.', m4a: 'About 65 MB in AAC.' };
 
 function activatedWorker(registration) {
     return new Promise((resolve, reject) => {
@@ -131,7 +131,7 @@ export const OfflineAudio = {
             this._button.disabled = !['available', 'incomplete'].includes(state);
             this._button.hidden = state === 'bundled';
             const actions = {
-                available: partial ? 'Finish download' : 'Download soundtrack',
+                available: partial ? 'Finish download' : 'Save music for offline play',
                 downloading: 'Downloading',
                 incomplete: 'Retry download',
                 ready: 'Saved offline'

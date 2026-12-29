@@ -861,93 +861,23 @@ const LESSON_CONTINUE_DELAY_MS = 650;
 
 const STAGED_ROOMS = [
     {
-        id: 'first-attack', title: 'Attack', features: ['attack'],
-        enemy: { name: 'CELL LOCK', hp: 5, dmg: 0, shape: 'drone', radius: 90 },
+        id: 'first-attack', title: 'Break the lock', startMana: 0, features: ['attack'],
+        enemy: { name: 'CELL LOCK', hp: 5, dmg: 0, shape: 'lock', radius: 112 },
         intents: [{ type: 'shield', val: 0, label: 'IDLE' }],
         diceFn: () => ['TAC_ATTACK'],
-        sequence: [{
-            story: 'You’re the cyan figure below.',
-            action: 'Drag the ATTACK die onto the lock.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack']
-        }]
+        sequence: [
+            { action: 'Drag ATTACK onto the lock.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack'] }
+        ]
     },
     {
-        id: 'shield-and-turn', title: 'Shield and End Turn', features: ['attack', 'defend', 'endTurn'],
-        enemy: { name: 'WATCH DRONE', hp: 10, dmg: 4, shape: 'drone', radius: 85 },
+        id: 'shield-and-turn', title: 'Watch drone', startMana: 0, features: ['attack', 'defend', 'endTurn'],
+        enemy: { name: 'WATCH DRONE', hp: 5, dmg: 4, shape: 'drone', radius: 85 },
         intents: [{ type: 'attack', val: 4, label: 'STRIKE 4' }],
-        diceFn: () => ['TAC_DEFEND', 'TAC_ATTACK'],
+        diceFn: () => ['TAC_DEFEND'],
         sequence: [
-            { story: '5 Shield blocks a hit for 4.',
-                action: 'Drag DEFEND onto yourself.', spot: 'die:defend', wait: 'die_used:defend' },
-            { story: 'Drone acts › New dice',
-                action: 'Press END TURN.', spot: 'end_turn', wait: 'enemy_turn' },
-            { story: 'Each turn gives you fresh dice.',
-                action: 'Use ATTACK on the drone.',
-                spot: 'die:attack', wait: 'enemy_dies', play: ['attack', 'defend'], freeTurn: true }
-        ]
-    },
-    {
-        // Preserve the original checkpoint ID so existing saves resume this lesson.
-        id: 'optional-timing', title: 'Plan your turn', features: ['attack', 'defend', 'endTurn'],
-        enemy: { name: 'PATROL SENTRY', hp: 10, dmg: 4, shape: 'drone', radius: 85 },
-        intents: [{ type: 'attack', val: 4, label: 'STRIKE 4' }],
-        diceFn: () => ['TAC_ATTACK', 'TAC_DEFEND'],
-        sequence: [
-            { story: 'The arrow above shows 4.',
-                action: 'Expect 4 damage.', spot: 'enemy', wait: 'tap' },
-            { story: 'Your hit takes 5 of its 10 HP.',
-                action: 'Drag ATTACK onto the sentry.', spot: 'die:attack', wait: 'die_used:attack' },
-            { story: 'Block the sentry’s 4 damage.',
-                action: 'Drag DEFEND onto yourself.', spot: 'die:defend', wait: 'die_used:defend' },
-            { story: 'Your shield is ready.',
-                action: 'Press END TURN.', spot: 'end_turn', wait: 'enemy_turn' },
-            { story: 'One more hit will do it.',
-                action: 'Finish the sentry with ATTACK.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack'] }
-        ]
-    },
-    {
-        id: 'keep-and-reroll', title: 'Keep and reroll', features: ['attack', 'defend', 'endTurn', 'reroll'],
-        enemy: { name: 'JAMMED LOCK', hp: 10, dmg: 0, shape: 'drone', radius: 90 },
-        intents: [{ type: 'shield', val: 0, label: 'IDLE' }],
-        diceFn: () => ['TAC_ATTACK', 'TAC_DEFEND'], rerollTypes: ['TAC_ATTACK'],
-        sequence: [
-            { story: 'Kept dice stay when you reroll.',
-                action: 'Tap ATTACK to keep it.', spot: 'die:attack', wait: 'die_selected:attack' },
-            { story: 'Only the DEFEND die will change.',
-                action: 'Press REROLL.', spot: 'reroll', wait: 'reroll' },
-            { story: 'Kept dice can still attack.',
-                action: 'Drag both ATTACK dice onto the lock.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack'] }
-        ]
-    },
-    {
-        id: 'mana-and-skill', title: 'Mana and a paid skill',
-        features: ['attack', 'defend', 'endTurn', 'reroll', 'mana', 'skill'], startMana: 0,
-        enemy: { name: 'SEALED TERMINAL', hp: 5, dmg: 0, shape: 'tank', radius: 90 },
-        intents: [{ type: 'shield', val: 0, label: 'IDLE' }],
-        diceFn: () => ['TAC_MANA', 'TAC_MANA', 'EARTHQUAKE'],
-        sequence: [
-            { story: 'Your skill costs 2 Mana.',
-                action: 'Drag MANA onto yourself.', spot: 'die:mana', wait: 'die_used:mana' },
-            { story: 'You have 1 of 2 Mana.',
-                action: 'Use the second MANA die on yourself.', spot: 'die:mana', wait: 'die_used:mana' },
-            { story: 'Earthquake hits every foe.',
-                action: 'Drag SKILL onto the terminal.', spot: 'die:skill', wait: 'enemy_dies', play: ['earthquake'] }
-        ]
-    },
-    {
-        id: 'ally-and-apply', title: 'Your ally', features: ['attack', 'defend', 'endTurn', 'reroll', 'mana', 'skill', 'minion'],
-        enemy: { name: 'EXIT SENTRY', hp: 16, dmg: 3, shape: 'tank', radius: 90 },
-        intents: [{ type: 'attack', val: 3, label: 'STRIKE 3' }],
-        diceFn: () => ['TAC_MINION', 'TAC_ATTACK', 'TAC_DEFEND'],
-        sequence: [
-            { story: 'Your Pawn fires at turn end.',
-                action: 'Drag MINION beside you.', spot: 'die:minion', wait: 'die_used:minion' },
-            { story: 'Your Pawn can take hits too.',
-                action: 'Drag ATTACK onto the sentry.', spot: 'die:attack', wait: 'die_used:attack' },
-            { story: 'The sentry will hit for 3.',
-                action: 'Drag DEFEND onto the cyan figure.', spot: 'die:defend', wait: 'die_used:defend' },
-            { action: 'Press END TURN.', spot: 'end_turn', wait: 'enemy_turn', showOrder: true },
-            { showOrder: true,
-                wait: 'enemy_dies', play: ['attack', 'defend', 'minion'], freeTurn: true }
+            { action: 'Drag DEFEND onto yourself.', spot: 'die:defend', wait: 'die_used:defend' },
+            { action: 'Press END TURN.', spot: 'end_turn', wait: 'enemy_turn' },
+            { action: 'Drag ATTACK onto the drone.', spot: 'die:attack', wait: 'enemy_dies', play: ['attack'] }
         ]
     }
 ];
@@ -1195,7 +1125,7 @@ export const Breakout = {
         if (this._staged && typeof this._game._renderFirstLaunchLesson === 'function') {
             document.getElementById('tutorial-narration')?.classList.add('hidden');
             this._tapAdvanceArmed = false;
-            const cue = this._lessonCue(beat);
+            const cue = beat;
             this._setSpotlight(cue.spot || null);
             const room = this._room;
             const gen = this._game._combatGen;
@@ -1268,28 +1198,6 @@ export const Breakout = {
         }
     },
 
-    // Keep input rules on the scripted beat. Free play can spend dice in any
-    // order, so derive the instruction and its bracket from the same live hand.
-    _lessonCue(beat) {
-        if (beat.wait !== 'enemy_dies') return beat;
-        const game = this._game;
-        const ready = type => game.dicePool.some(die => die.type === type && !die.used);
-        if (this._room.id === 'keep-and-reroll' && game.dicePool.some(die => die.used)) {
-            return { action: 'Drag ATTACK onto the lock.', story: 'One hit left.', spot: 'die:attack' };
-        }
-        if (!beat.freeTurn) return beat;
-        const pawns = game.player.minions.filter(ally => ally.currentHp > 0).length;
-        const summon = ready('TAC_MINION') && pawns < game.player.maxMinions;
-        if (ready('TAC_ATTACK') && (!summon || pawns)) {
-            return beat.showOrder ? { action: 'Drag ATTACK onto the sentry.', spot: 'die:attack' } : beat;
-        }
-        if (summon) return { action: 'Drag MINION beside you.', spot: 'die:minion' };
-        if (ready('TAC_DEFEND')) return {
-            action: 'Drag DEFEND onto the cyan figure.', spot: 'die:defend', story: 'Block the next hit.'
-        };
-        return { action: 'Press END TURN.', spot: 'end_turn', story: 'Drone acts › New dice' };
-    },
-
     _advanceBeat() {
         if (!this._active || !this._room) return;
         this._tapAdvanceArmed = false;
@@ -1333,7 +1241,10 @@ export const Breakout = {
             const card = document.getElementById('first-launch-coach');
             card?.querySelector('.first-launch-feedback')?.remove();
             card?.classList.add(event === 'end_turn' ? 'coach-resolving' : 'coach-playing');
-            if (event === 'end_turn') return;
+            if (event === 'end_turn') {
+                if (this._room.id === 'shield-and-turn') this._game._breakoutForcedDice = ['TAC_ATTACK'];
+                return;
+            }
             // A free action can leave the current beat alive for several hands.
             // Wait for the new dice and the last frame before pointing again.
             if (beat?.wait === 'enemy_dies') {
@@ -1657,7 +1568,7 @@ export const Breakout = {
                     coach.classList.add('coach-complete');
                     coach.querySelector('.first-launch-feedback')?.remove();
                     for (const action of coach.querySelectorAll('.first-launch-action')) {
-                        action.textContent = next ? 'Next up · ' + next.title : 'Training complete.';
+                        action.textContent = next ? 'Lock open.' : 'You escaped.';
                     }
                 }
                 game.setTimer(() => {

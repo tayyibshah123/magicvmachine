@@ -70,8 +70,7 @@ function resume(roomIndex, roomId, options = {}) {
 
 describe('first-launch combat curriculum', () => {
     it.each([
-        [0, 'first-attack'], [1, 'shield-and-turn'], [2, 'optional-timing'],
-        [3, 'keep-and-reroll'], [4, 'mana-and-skill'], [5, 'ally-and-apply']
+        [0, 'first-attack'], [1, 'shield-and-turn']
     ])('resumes lesson %i from its versioned room checkpoint', (roomIndex, roomId) => {
         const progress = vi.fn();
         expect(resume(roomIndex, roomId, { onProgress: progress })).toBe(true);
@@ -123,7 +122,7 @@ describe('first-launch combat curriculum', () => {
         expect(progress).toHaveBeenCalledWith({ v: 1, roomIndex: 0, roomId: 'first-attack' });
         expect(Game.dicePool.map(die => die.type)).toEqual(['TAC_ATTACK']);
         expect(document.querySelector('.first-launch-die-label').textContent).toBe('ATTACK');
-        expect(lesson.action).toBe('Drag the ATTACK die onto the lock.');
+        expect(lesson.action).toBe('Drag ATTACK onto the lock.');
         expect(Breakout.allowsFeature('timing')).toBe(false);
         expect(Game._canSelectDie(Game.dicePool[0])).toBe(false);
         const target = Game.enemy;
@@ -136,181 +135,92 @@ describe('first-launch combat curriculum', () => {
         expect(Breakout.currentRoomIdx()).toBe(1);
     });
 
-    it('teaches real shield absorption and a new hand before combining actions', async () => {
-        resume(1, 'shield-and-turn');
-        const attack = Game.dicePool.find(die => die.type === 'TAC_ATTACK');
-        Game.useDie(attack, document.createElement('div'), Game.enemy);
-        expect(attack.used).toBe(false);
+    it('blocks the full strike and deals one decisive counterattack', async () => {
+        const complete = vi.fn();
+        const save = vi.fn();
+        resume(1, 'shield-and-turn', { onComplete: complete, onProgress: save });
+        const target = Game.enemy;
+        expect(target.currentHp).toBe(5);
+        expect(Game.dicePool.map(d => d.type)).toEqual(['TAC_DEFEND']);
         const rerolls = Game.rerolls;
+        await Game.endTurn();
+        expect(Game.turnCount).toBe(0);
         await use('TAC_DEFEND');
         expect(Game.player.shield).toBe(5);
         expect(Game.rerolls).toBe(rerolls);
-        const oldHand = Game.dicePool;
+        expect(lesson.action).toBe('Press END TURN.');
+        expect(Breakout._spotlightTarget).toBe('end_turn');
         const pending = Game.endTurn();
+        expect(Breakout._spotlightTarget).toBeNull();
+        for (let i = 0; i < 5; i++) Game.endTurn();
         await settle(10000);
         await pending;
         expect(Game.player.currentHp).toBe(30);
-        expect(Game.dicePool).not.toBe(oldHand);
-        expect(Game.startQTE).toBeUndefined();
-        expect(lesson.action).toContain('Use ATTACK');
-        await use('TAC_ATTACK');
-        expect(lesson.action).toContain('DEFEND');
-        expect(Breakout._spotlightTarget).toBe('die:defend');
-        await use('TAC_DEFEND');
-        expect(lesson.action).toBe('Press END TURN.');
-        expect(Breakout._spotlightTarget).toBe('end_turn');
-        const next = Game.endTurn();
-        expect(Breakout._spotlightTarget).toBeNull();
-        await settle(10000);
-        await next;
-        expect(lesson.action).toContain('Use ATTACK');
+        expect(Game.turnCount).toBe(1);
+        expect(Game.dicePool.map(d => d.type)).toEqual(['TAC_ATTACK']);
+        expect(lesson.action).toContain('Drag ATTACK');
         expect(Breakout._spotlightTarget).toBe('die:attack');
-    });
-
-    it('requires a real free keep before rerolling and replaces only the other die', async () => {
-        resume(3, 'keep-and-reroll');
-        const kept = Game.dicePool[0];
-        const other = Game.dicePool[1];
-        const available = Game.rerolls;
-        Game.rerollDice();
-        await settle(600);
-        expect(Game.rerolls).toBe(available);
-        expect(Breakout._beatIdx).toBe(0);
-        select(0);
-        await settle(50);
-        expect(kept.selected).toBe(true);
-        expect(Breakout._beatIdx).toBe(1);
-        Game.rerollDice();
-        expect(Breakout._beatIdx).toBe(1);
-        await settle(600);
-        expect(Game.rerolls).toBe(available - 1);
-        expect(Game.dicePool[0]).toBe(kept);
-        expect(kept).toMatchObject({ type: 'TAC_ATTACK', selected: true });
-        expect(Game.dicePool[1]).toBe(other);
-        expect(other.type).toBe('TAC_ATTACK');
-        expect(Breakout._beatIdx).toBe(2);
-        expect(Game.activeCombos).toEqual([]);
+        expect(Breakout.canEndTurn()).toBe(false);
         await use('TAC_ATTACK');
-        expect(lesson.action).toBe('Drag ATTACK onto the lock.');
-        expect(Breakout._spotlightTarget).toBe('die:attack');
+        expect(target.currentHp).toBe(0);
+        expect(complete).toHaveBeenCalledTimes(1);
+        expect(save).toHaveBeenLastCalledWith({ v: 1, roomIndex: 1, roomId: 'shield-and-turn', complete: true });
     });
 
-    it('requires two actual Mana gains and charges the paid skill once', async () => {
-        resume(4, 'mana-and-skill');
-        expect(Game.player.mana).toBe(0);
-        const skill = Game.dicePool[2];
-        Game.useDie(skill, document.createElement('div'), Game.enemy);
-        expect(skill.used).toBe(false);
-        await use('TAC_MANA');
-        expect(Game.player.mana).toBe(1);
-        expect(Breakout._beatIdx).toBe(1);
-        await use('TAC_MANA');
-        expect(Game.player.mana).toBe(2);
-        expect(Game.enemy.intelDebuff || 0).toBe(0);
-        expect(Breakout._beatIdx).toBe(2);
-        await use('EARTHQUAKE');
-        expect(Game.player.mana).toBe(0);
+    it('accepts the loop, body and keyhole while rejecting a drop on the wall', () => {
+        resume(0, 'first-attack');
+        expect(Game.enemy.shape).toBe('lock');
+        for (const [x,y] of [[0,-292],[-99,-231],[0,0],[182,136],[-181,-88]]) {
+            Game.mouseX = Game.enemy.x + x;
+            Game.mouseY = Game.enemy.y + y;
+            expect(Game.getDropTarget()).toBe(Game.enemy);
+        }
+        Game.mouseX = 80;
+        expect(Game.getDropTarget()).toBeNull();
     });
 
-    it('blocks teaching moves while settings are open and resumes the same instruction', async () => {
-        resume(3, 'keep-and-reroll');
+    it.each([[0,'first-attack'],[1,'shield-and-turn']])('keeps lesson %i gated through pauses, stray keys and repeat taps', async (index,id) => {
+        resume(index,id);
+        const die = Game.dicePool[0];
         const settings = document.getElementById('modal-settings');
         settings.classList.remove('hidden');
-        select(0);
-        expect(Game.dicePool[0].selected).toBe(false);
+        Game.useDie(die,document.createElement('div'),index ? Game.player : Game.enemy);
+        expect(die.used).toBe(false);
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         expect(settings.classList.contains('hidden')).toBe(true);
-        select(0);
-        await settle(100);
-        expect(Breakout.canReroll()).toBe(true);
-        settings.classList.remove('hidden');
-        Game.rerollDice();
-        expect(Game._rerollTimeout).toBeNull();
-        expect(Game.dicePool[0].selected).toBe(true);
-        expect(Breakout._beatIdx).toBe(1);
-    });
-
-    it('does not let repeated drops spend both Mana dice on the first instruction', async () => {
-        resume(4, 'mana-and-skill');
-        const [first, second] = Game.dicePool;
-        const tile = document.createElement('div');
-        Game.useDie(first, tile, Game.player);
-        for (let index = 0; index < 5; index++) Game.useDie(second, tile, Game.player);
-        expect(first.used).toBe(true);
-        expect(second.used).toBe(false);
-        expect(Breakout._beatIdx).toBe(0);
-        expect(Game.player.mana).toBe(1);
-        await settle(100);
-        expect(lesson.action).toContain('second MANA');
-        await use('TAC_MANA');
-        expect(Game.player.mana).toBe(2);
-    });
-
-    it.each([
-        [4, 'mana-and-skill', 'TAC_MANA'],
-        [5, 'ally-and-apply', 'TAC_MINION']
-    ])('preserves the required action in lesson %i when an unlucky reroll is attempted', async (index, id, type) => {
-        resume(index, id);
-        const dice = Game.dicePool.map(die => ({ ...die }));
-        const rerolls = Game.rerolls;
-        vi.spyOn(Math, 'random').mockReturnValue(0.999);
-        expect(Breakout.canReroll()).toBe(false);
-        Game.rerollDice();
-        await settle(600);
-        expect(Game.rerolls).toBe(rerolls);
-        expect(Game.dicePool).toEqual(dice);
-        expect(Breakout._beatIdx).toBe(0);
-        await use(type);
-        expect(Breakout._beatIdx).toBe(1);
-        expect(Game.dicePool.some(die => die.type === type && die.used)).toBe(true);
-    });
-
-    it('keeps only the directed Attack, even under repeated keys and turn presses', async () => {
-        resume(3, 'keep-and-reroll');
-        Game.restoreCombatButtons();
-        const [attack, defend] = Game.dicePool;
-        const rerolls = Game.rerolls;
-        select(1);
-        expect(defend.selected).toBe(false);
-        select(0);
-        for (let index = 0; index < 5; index++) select(0);
-        await settle(50);
-        document.getElementById('btn-end-turn').click();
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }));
-        expect(attack.selected).toBe(true);
+        const oldRerolls = Game.rerolls;
+        for (let i = 0; i < 5; i++) {
+            Game.endTurn();
+            Game.rerollDice();
+            lesson.onContinue();
+            document.dispatchEvent(new MouseEvent('pointerdown',{bubbles:true}));
+        }
+        await settle(750);
         expect(Game.turnCount).toBe(0);
-        expect(Breakout._beatIdx).toBe(1);
-        // An attempted second activation while the animation is pending cannot
-        // spend another charge, replace the committed result, or advance twice.
-        Game.rerolls++;
-        for (let index = 0; index < 5; index++) Game.rerollDice();
-        await settle(600);
-        expect(Game.rerolls).toBe(rerolls);
-        expect(Game.dicePool.map(die => die.type)).toEqual(['TAC_ATTACK', 'TAC_ATTACK']);
-        expect(Breakout._beatIdx).toBe(2);
-        await Game.endTurn();
-        expect(Game.turnCount).toBe(0);
+        expect(Game.dicePool[0]).toBe(die);
+        expect(Game.rerolls).toBe(oldRerolls);
+        expect(die.used).toBe(false);
+        expect(Breakout._beatIdx).toBe(0);
+        expect(Breakout.canSelectDie(die)).toBe(false);
+        expect(Breakout.canUseDie(die)).toBe(true);
         expect(Breakout.canReroll()).toBe(false);
-        expect(Game.dicePool.every(die => Breakout.canUseDie(die))).toBe(true);
+        expect(Breakout.canEndTurn()).toBe(false);
+        for (let i = 0; i < 5; i++) Game.useDie(die,document.createElement('div'),index ? Game.player : Game.enemy);
+        await settle(2500);
+        expect(die.used).toBe(true);
+        expect(Game.player.shield).toBe(index ? 5 : 0);
+        expect(Breakout.currentRoomIdx()).toBe(1);
+        expect(Breakout._beatIdx).toBe(index);
     });
 
     it('cancels an in-flight attack after settlement and clears its coach before restoring another flow', async () => {
-        resume(2, 'optional-timing');
-        const before = Breakout._beatIdx;
-        document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-        const oldContinue = lesson.onContinue;
-        for (let index = 0; index < 5; index++) oldContinue();
-        expect(Breakout._beatIdx).toBe(before);
-        await settle(lesson.continueDelay);
-        lesson.onContinue();
-        oldContinue();
-        expect(Breakout._beatIdx).toBe(1);
+        resume(0, 'first-attack');
         Game.useDie(Game.dicePool[0], document.createElement('div'), Game.enemy);
         expect(Game.inputLocked).toBe(true);
         const target = Game.enemy;
         Breakout.cancelStaged();
         await settle(4000);
-        expect(target.currentHp).toBe(5);
+        expect(target.currentHp).toBe(0);
         expect(Game.startQTE).toBeUndefined();
         expect(Game._stagedOnboarding).toBe(false);
         expect(Game._clearFirstLaunchLesson).toHaveBeenCalledTimes(1);
@@ -321,8 +231,7 @@ describe('first-launch combat curriculum', () => {
         [0, 'first-attack', 'TAC_ATTACK', 'player', 'CELL LOCK at the top'],
         [0, 'first-attack', 'TAC_ATTACK', null, 'CELL LOCK at the top'],
         [1, 'shield-and-turn', 'TAC_DEFEND', 'enemy', 'your cyan character at the bottom'],
-        [4, 'mana-and-skill', 'TAC_MANA', 'enemy', 'your cyan character at the bottom'],
-        [5, 'ally-and-apply', 'TAC_MINION', 'enemy', 'the open space between you and the enemy']
+        [1, 'shield-and-turn', 'TAC_DEFEND', null, 'your cyan character at the bottom']
     ])('corrects lesson %i %s %s drops on %s without consuming the die', (index, id, type, target, expected) => {
         resume(index, id);
         const feedback = Game._firstLaunchWrongDrop = vi.fn();
@@ -339,7 +248,7 @@ describe('first-launch combat curriculum', () => {
     });
 
     it('restarts a lost practice lesson at full health without letting stale actions through', async () => {
-        resume(5, 'ally-and-apply');
+        resume(1, 'shield-and-turn');
         const enemy = Game.enemy;
         Game.player.currentHp = 0;
         Game.gameOver();
@@ -349,8 +258,8 @@ describe('first-launch combat curriculum', () => {
         await settle(1150);
         expect(Game.enemy).not.toBe(enemy);
         expect(Game.player.currentHp).toBe(Game.player.maxHp);
-        expect(Breakout.currentRoomIdx()).toBe(5);
-        expect(lesson.action).toContain('Drag MINION');
+        expect(Breakout.currentRoomIdx()).toBe(1);
+        expect(lesson.action).toContain('Drag DEFEND');
     });
 
     it.each([1, 1.5, 2])('completes every real lesson at %sx pace without prompts or synthetic kills', async pace => {
@@ -380,8 +289,8 @@ describe('first-launch combat curriculum', () => {
             }
         }
         expect(complete).toHaveBeenCalledTimes(1);
-        expect(progress.map(value => value.roomIndex)).toEqual([0, 1, 2, 3, 4, 5, 5]);
-        expect(progress.at(-1)).toEqual({ v: 1, roomIndex: 5, roomId: 'ally-and-apply', complete: true });
+        expect(progress.map(value => value.roomIndex)).toEqual([0, 1, 1]);
+        expect(progress.at(-1)).toEqual({ v: 1, roomIndex: 1, roomId: 'shield-and-turn', complete: true });
         expect(Game.player.currentHp).toBeGreaterThan(0);
         expect(Game._stagedOnboarding).toBe(false);
         expect(Game._breakoutForcedDice).toBeNull();

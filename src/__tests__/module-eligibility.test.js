@@ -8,7 +8,9 @@ import { getExchangeSources, getExchangeDestinations, planModuleExchange } from 
 
 const catalog = [...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS];
 const byId = id => catalog.find(item => item.id === id);
-const passives = id => UPGRADES_POOL.filter(item => !item.instant && isRegularModuleEligible(item, id));
+// Include every possible pair, even when a third module is a prerequisite.
+const prerequisites = item => item.id === 'reflection_glass' ? [byId('hologram')] : [];
+const passives = id => UPGRADES_POOL.filter(item => !item.instant && isRegularModuleEligible(item, id, prerequisites(item)));
 const own = relics => {
     Game.player.relics = relics;
     Game.invalidateStackCache();
@@ -32,7 +34,7 @@ it('checks eligibility, stacks, previews and upgrade pools for all class-legal p
             const cap = getRegularModuleCap(first.id);
             if (cap) expect(isRegularModuleEligible(first, id, Array(cap).fill(first))).toBe(false);
             expect(isRegularModuleEligible(first, id, [{ ...first, fused: true }])).toBe(false);
-            if (isRegularModuleEligible(first, id, [first])) {
+            if (isRegularModuleEligible(first, id, [first, ...prerequisites(first)])) {
                 own([first, first]);
                 expect(Game.stackCount(first.id)).toBe(2);
                 if (Game._fuseableRelicIds.has(first.id)) recipes.add(first.id);
@@ -41,7 +43,7 @@ it('checks eligibility, stacks, previews and upgrade pools for all class-legal p
                 const pair = first.id + '+' + second.id;
                 own([first, second]);
                 const power = Game.calculateCardDamage(10, classDice.attack, Game.enemy, { peek: true });
-                if (!isRegularModuleEligible(second, id, [first]) || !isRegularModuleEligible(first, id, [second])
+                if (!isRegularModuleEligible(second, id, [first, ...prerequisites(second)]) || !isRegularModuleEligible(first, id, [second, ...prerequisites(first)])
                     || Game.stackCount(first.id) !== 1 || Game.stackCount(second.id) !== 1
                     || !Number.isFinite(power) || power < 0
                     || !Game.getRelicDescription(first, 1) || !Game.getRelicDescription(second, 1)
@@ -147,7 +149,7 @@ it('resolves all legal three-module trades including repeated inputs and class-s
                 for (let j = i; j < sources.length; j++) {
                     for (let k = j; k < sources.length; k++) {
                         const items = [sources[i], sources[j], sources[k]];
-                        if (!items.every((item, n) => isRegularModuleEligible(item, id, items.slice(0, n)))) continue;
+                        if (!items.every((item, n) => isRegularModuleEligible(item, id, [...items.slice(0, n), ...prerequisites(item)]))) continue;
                         for (const target of targets) {
                             const offer = { [tier]: [target.id], used: null };
                             const plan = planModuleExchange(offer, tier, [0, 1, 2], target.id, id, items);
@@ -162,6 +164,15 @@ it('resolves all legal three-module trades including repeated inputs and class-s
         }
     }
     expect(totals).toEqual({ common: 33800, rare: 43475 });
+});
+
+it('checks skill capacity and discounts before offering a Voodoo die', () => {
+    for (const id of ['tactician', 'sentinel', 'summoner', 'annihilator', 'bloodstalker']) {
+        expect(isRegularModuleEligible('voodoo_doll', id, [], 8)).toBe(false);
+        expect(isRegularModuleEligible('voodoo_doll', id, [], 9)).toBe(true);
+        for (const key of ['hex_fragment', 'echo_chamber', 'c_paradox'])
+            expect(isRegularModuleEligible('voodoo_doll', id, [byId(key)], 8)).toBe(true);
+    }
 });
 
 it('handles every Corrupt Gift event result for each class at zero corruption', () => {
@@ -181,6 +192,12 @@ it('handles every Corrupt Gift event result for each class at zero corruption', 
 it('excludes other classes and reroll-only offers from incompatible players and unassigned starters', () => {
     for (const { id } of PLAYER_CLASSES) {
         for (const item of UPGRADES_POOL) {
+            if (item.id === 'reflection_glass') {
+                expect(isRegularModuleEligible(item, id)).toBe(false);
+                expect(isRegularModuleEligible(item)).toBe(false);
+                expect(isRegularModuleEligible(item, id, [byId('hologram')])).toBe(true);
+                continue;
+            }
             const restricted = item.rarity === 'story' || (!!item.classLocked && item.classLocked !== id);
             const reroll = ['reroll_chip', 'gamblers_chip'].includes(item.id);
             expect(isRegularModuleEligible(item, id)).toBe(!restricted && !(id === 'annihilator' && reroll));

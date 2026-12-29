@@ -15,6 +15,12 @@
 //   ClassAbility.consumeDamageMultiplier(t)— multiplicative dmg for the current damage die
 //   ClassAbility.consumeAttackBlock()      — Sentinel: nullify the incoming enemy attack?
 
+import { Progress } from '../services/class-progress.js';
+function available(action, button) {
+    const threshold = action === 'arc-tap' ? [600, 300, 1400][Number(button?.dataset?.idx ?? state?.activeGlyph)]
+        : ({ 'tact-reroll': 600, 'tact-dmg': 1400, 'tribute-major': 600, 'tribute-grand': 1400 })[action];
+    return Progress.has(classId, threshold || 300);
+}
 import { AudioMgr } from '../audio.js';
 import { ParticleSys } from '../effects/particles.js';
 import { ICONS } from './icons.js';
@@ -95,7 +101,7 @@ function updatePose() {
     pose = Object.freeze({
         classId, mana: Game.player?.mana || 0, pips: state.pips || 0,
         heat: state.heat || 0, pool: state.bar || 0, plates: state.plates || 0, platesAt: state.platesAt || 0,
-        blooms, full, apex: full && blooms === state.plots.length,
+        blooms, full, apex: full && Progress.has('summoner', 1400) && blooms === state.plots.length,
         action: state.action || null, actionAt: state.actionAt || 0
     });
 }
@@ -163,7 +169,7 @@ export const ClassAbility = {
 
     startCombat() {
         if (!Game || !Game.player) return;
-        if (Game._stagedOnboarding) { this.endCombat(); return; }
+        if (Game._stagedOnboarding || !Progress.has(Game.player.classId, 300)) { this.endCombat(); return; }
         classId = Game.player.classId || null;
         state = _defaultState(classId);
         if (!state) { this.endCombat(); return; }
@@ -511,6 +517,7 @@ export const ClassAbility = {
     },
 
     _activate(action, el) {
+        if (!available(action, el)) return;
         const player = Game && Game.player;
         if (!state || !player || player.currentHp <= 0 || !Game.enemy || Game.enemy.currentHp <= 0
             || Game.inputLocked || Game._endTurnRunning || Game.paused || document.hidden
@@ -554,8 +561,7 @@ export const ClassAbility = {
                     // Guard the reroll badge — same DOM-swap risk as the
                     // Arcanist lightning glyph. Skipped writes recover on
                     // the next renderDiceUI tick.
-                    const _rb = document.getElementById('reroll-badge');
-                    if (_rb) _rb.innerText = Game.rerolls;
+                    Game._refreshRerolls?.();
                     ParticleSys.createFloatingText(p.x, p.y - 80, "+1 REROLL", "#00f3ff");
                 } else if (action === 'tact-shield') {
                     p.addShield(CFG.tactician.shieldGain);
@@ -633,8 +639,7 @@ export const ClassAbility = {
                 };
                 if (action === 'tribute-minor') {
                     Game.rerolls = (Game.rerolls || 0) + 1;
-                    const badge = document.getElementById('reroll-badge');
-                    if (badge) badge.innerText = Game.rerolls;
+                    Game._refreshRerolls?.();
                     ParticleSys.createFloatingText(p.x, p.y - 100, "MINOR TRIBUTE +1 REROLL", "#ff8888");
                     ParticleSys.createBloodstalkerBurst(p.x, p.y - 30);
                 } else if (action === 'tribute-major') {
@@ -674,8 +679,7 @@ export const ClassAbility = {
                     }
                     Game.gainMana(CFG.bloodstalker.grandManaGain, { silent: true });
                     Game.rerolls = (Game.rerolls || 0) + CFG.bloodstalker.grandRerolls;
-                    const badge = document.getElementById('reroll-badge');
-                    if (badge) badge.innerText = Game.rerolls;
+                    Game._refreshRerolls?.();
                     ParticleSys.createFloatingText(p.x, p.y - 100, "GRAND TRIBUTE", "#ff0044");
                     ParticleSys.createFloatingText(p.x, p.y - 130, `+${CFG.bloodstalker.grandManaGain} MANA / +${CFG.bloodstalker.grandRerolls} REROLLS`, "#ffaa44");
                     AudioMgr.playSound('explosion');
@@ -773,7 +777,7 @@ export const ClassAbility = {
                 // FULL canopy (not a 3-of-4 short cut).
                 const atMax = atAllyCap();
                 const bloomCount = (state.plots || []).filter(v => v === 2).length;
-                const isApex = !!(atMax && bloomCount >= state.plots.length);
+                const isApex = Progress.has('summoner', 1400) && !!(atMax && bloomCount >= state.plots.length);
                 if (isApex) {
                     recordAction('apex');
                     const color = '#ffd76a';
@@ -909,8 +913,7 @@ export const ClassAbility = {
         // Reroll badge can be transiently absent during DOM swaps (sector
         // intro overlay, hint dismiss, mid-rebuild) — guarded write so the
         // glyph tap doesn't throw inside an async DOM transition.
-        const rerollBadge = document.getElementById('reroll-badge');
-        if (rerollBadge) rerollBadge.innerText = Game.rerolls;
+        Game._refreshRerolls?.();
         // Yellow zigzag spark burst — distinct from fire-orange.
         ParticleSys.createSparks(p.x, p.y - 30, '#ffe040', 18);
         ParticleSys.createShockwave(p.x, p.y, '#ffe040', 28);
@@ -960,6 +963,7 @@ export const ClassAbility = {
         el.className = 'class-ability ca-' + (classId || 'none');
         el.innerHTML = this._templateFor(classId);
         for (const button of el.querySelectorAll('button[data-action]')) {
+            button.classList.toggle('progress-locked', !available(button.dataset.action, button));
             button.addEventListener('touchstart', event => { event.stopPropagation(); }, { passive: true });
             button.onclick = event => this._onClick(event, button);
             Game._bindCombatButtonTouch(button);
@@ -1117,7 +1121,7 @@ export const ClassAbility = {
         // class — e.g. a state-reset wiped `state` mid-combat, or the DOM was
         // rebuilt without re-running startCombat(). The widget is critical
         // for Bloodstalker's Blood Pool, so it must never be silently blank.
-        if (Game?._stagedOnboarding) return;
+        if (Game?._stagedOnboarding || !Progress.has(Game?.player?.classId, 300)) return;
         if ((!state || !classId) && Game && Game.player && Game.player.classId && Game.enemy) {
             classId = Game.player.classId;
             state = _defaultState(classId);
@@ -1275,7 +1279,7 @@ export const ClassAbility = {
             btn.querySelector('b').textContent = apex ? 'Apex ×2' : stage === 2 && !full ? 'Spirit' : name;
             btn.lastElementChild.textContent = apex ? 'Double ally HP and damage' : benefit;
             btn.title = apex ? 'Use all blooms to double ally HP and damage.'
-                : full ? 'Bloom every plot for Apex.' : stage === 2
+                : full ? (Progress.has('summoner', 1400) ? 'Bloom every plot for Apex.' : 'All Spirit slots are full.') : stage === 2
                     ? 'Summon a Spirit for free.' : 'Keep an ally alive to grow this plot each turn.';
             btn.setAttribute('aria-label', apex ? btn.title : `Plot ${i + 1}. ${name}. ${btn.title}`);
         });

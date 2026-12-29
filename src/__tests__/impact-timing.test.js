@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Game } from '../game.js';
 import { Minion } from '../entities/minion.js';
 import { ParticleSys } from '../effects/particles.js';
+import { ImpactTimeline, reactionPose } from '../effects/impact.js';
+import { AudioMgr } from '../audio.js';
 import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { renderFor, renderFrames } from './helpers/combat-renderer.js';
 import { paintOperator } from '../effects/facets.js';
@@ -20,6 +22,89 @@ function signature() {
 }
 
 afterEach(teardownCombatFixture);
+
+it.each([
+    ['block', 8, 6, true, false, 'guard', 0, 2],
+    ['exact block', 6, 6, true, false, 'break', 0, 0],
+    ['guard pierced', 4, 7, false, false, 'break', 3, 0],
+    ['shield bypass', 8, 7, false, true, 'hit', 7, 8],
+    ['critical', 0, 7, true, false, 'critical', 7, 0],
+    ['large ordinary', 0, 79, false, false, 'hit', 79, 0],
+    ['lethal crit and break', 7, 250, true, false, 'finish', 100, 0]
+])('presents one accurate contact for %s', (_case, shield, damage, critical, bypass, grade, loss, remaining) => {
+    const { player, enemy } = battle();
+    enemy.shield = shield;
+    const burst = vi.spyOn(Game, 'deathBurst').mockImplementation(() => {});
+    const timeline = new ImpactTimeline(player, enemy);
+    const contacts = vi.spyOn(Game, '_beginImpact');
+    timeline.settle(() => enemy.takeDamage(damage, player, false, bypass, { critical }));
+    expect(contacts).not.toHaveBeenCalled();
+    expect(timeline.view.get(enemy)).toMatchObject({ currentHp: 100, shield });
+    expect(burst).not.toHaveBeenCalled();
+    expect(AudioMgr.playHit).not.toHaveBeenCalled();
+    const reveal = timeline.claim();
+    reveal();
+    expect(contacts).toHaveBeenCalledOnce();
+    expect(enemy.shield).toBe(remaining);
+    expect(Game._lastContact).toMatchObject({ grade, hpLoss: loss, absorbed: shield - remaining });
+    expect(Game._lastContact.target).toBe(enemy);
+    expect(AudioMgr.playSound.mock.calls.filter(([id]) => id === 'guard-break')).toHaveLength(shield && !remaining ? 1 : 0);
+    expect(ParticleSys.createDamageText).toHaveBeenCalledTimes(loss ? 1 : 0);
+    if (loss) expect(ParticleSys.createDamageText.mock.calls[0].slice(2)).toEqual([loss, false, 'player', critical]);
+    expect(burst).toHaveBeenCalledTimes(loss === 100 ? 1 : 0);
+    expect(AudioMgr.playSting).not.toHaveBeenCalledWith('low_hp_warning');
+    expect(Game.shake).not.toHaveBeenCalled();
+    expect(Game.hitStop).not.toHaveBeenCalled();
+});
+
+it('assigns the main reaction to the finishing hit, keeps positions fixed and honours reduced motion', () => {
+    const { player, enemy } = battle();
+    const ally = new Minion(330, 700, 1, true);
+    player.minions = [ally];
+    const timeline = new ImpactTimeline(player, enemy);
+    const contacts = vi.spyOn(Game, '_beginImpact');
+    enemy.x = 530;
+    enemy.y = 400;
+    timeline.settle(() => {
+        player.takeDamage(3, enemy);
+        ally.takeDamage(100, enemy);
+    });
+    timeline.claim()();
+    expect(contacts.mock.calls.map(([hit]) => hit.secondary)).toEqual([true, false]);
+    expect(Game._lastContact.target).toBe(ally);
+    expect(Game.haptic).toHaveBeenCalledOnce();
+    const game = Object.create(Game);
+    game._sceneMs = Game._lastContact.at + 50;
+    const pose = reactionPose(game, ally, false);
+    expect(pose.x).toBeLessThan(0);
+    expect(pose.y).toBeGreaterThan(0);
+    expect(pose.compression).toBeGreaterThan(1.5);
+    expect(reactionPose(game, ally, true).compression).toBe(0);
+    game._sceneMs += 270;
+    expect(Math.abs(reactionPose(game, ally, false).x)).toBe(0);
+    expect(reactionPose(game, ally, false).alpha).toBeLessThan(.5);
+    expect([ally.x, ally.y]).toEqual([330, 700]);
+    game._combatGen++;
+    expect(reactionPose(game, ally, false)).toBeUndefined();
+});
+
+it('keeps the final audible tail on the last real hit even if a volley has further flights', () => {
+    const { player, enemy } = battle();
+    const timeline = new ImpactTimeline(player, enemy);
+    timeline.settle(() => {
+        enemy.takeDamage(4, player);
+        timeline.next();
+        enemy.takeDamage(150, player);
+        timeline.next();
+    });
+    const contacts = [timeline.claim(), timeline.claim(), timeline.claim()];
+    contacts[2]();
+    contacts[1]();
+    expect(AudioMgr.playHit).not.toHaveBeenCalled();
+    contacts[0]();
+    expect(AudioMgr.playHit.mock.calls.map(([, info]) => [info.followup, info.final]))
+        .toEqual([[false, false], [true, true]]);
+});
 
 // Keep the real canvas painter under test. Observe part geometry, including
 // fill colours and transforms, without snapshotting individual coordinates.

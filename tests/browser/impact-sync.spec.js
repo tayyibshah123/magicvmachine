@@ -94,7 +94,7 @@ for (const scenario of [
             if (scenario.pause) {
                 await page.waitForFunction(() => Game.paused, null, { timeout: 10000 });
                 await page.setViewportSize({ width: 360, height: 800 });
-                await tap(page, '#pause-overlay');
+                await tap(page, '#pause-overlay button');
             }
             await page.waitForFunction(() => Game.turnCount === 4 && !Game.inputLocked, null, { timeout: 15000 });
         } else {
@@ -152,7 +152,11 @@ test('a surviving drone stays under the second dart after the first destroys its
         };
         const spawn = ParticleSys._spawnFloatingText;
         ParticleSys._spawnFloatingText = function (...args) {
-            if (args[2] === '-11') trace.labels.push(args[0]);
+            // Observe every damage label in the enemy half. The surviving
+            // drone can fire back at the player before the next turn.
+            if (args[1] < (Game.enemy.y + Game.player.y) / 2 && /^-\d+$/.test(args[2])) {
+                trace.labels.push([args[0], args[2]]);
+            }
             return spawn.apply(this, args);
         };
     });
@@ -166,5 +170,7 @@ test('a surviving drone stays under the second dart after the first destroys its
     expect(trace.shots[0][0]).toBeLessThan(trace.shots[1][0]);
     expect(trace.positions.length).toBeGreaterThan(0);
     for (const position of trace.positions) expect(position).toEqual(trace.shots[1]);
-    expect(trace.labels).toEqual(trace.shots.map(([x]) => x));
+    // The left drone only had 5 HP. Its label must cap overkill while
+    // the right drone still shows the full loss of 11 at its own position.
+    expect(trace.labels).toEqual([[trace.shots[0][0], '-5'], [trace.shots[1][0], '-11']]);
 });

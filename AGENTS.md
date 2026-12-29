@@ -176,6 +176,12 @@ session re-discover them.
 
 ---
 
+14. **Keep the progression profile stable.** Use the installed progression
+    storage namespace on every update. Earlier profiles stay dormant. Update
+    the campaign receipt before crediting class XP and reconcile on resume.
+    Gate new features through Progress, including offers, hints and shortcuts.
+    The two prison lessons hand off to class choice. Never pay XP for practice.
+
 ## Versioning + ship checklist
 
 Use the shared test fixtures and seven reporting areas described in

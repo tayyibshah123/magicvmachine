@@ -1,4 +1,6 @@
-import { PLAYER_CLASSES, getSpireSector } from '../constants.js';
+import { classStanding } from './station.js';
+import { STATE, PLAYER_CLASSES, getSpireSector } from '../constants.js';
+import { Progress } from '../services/class-progress.js';
 import { SaveSync } from '../services/save-sync.js';
 import { bindPortrait } from './operator-motion.js';
 
@@ -6,12 +8,12 @@ const byId = id => document.getElementById(id);
 const setText = (id, value) => { const el = byId(id); if (el) el.textContent = value; };
 const locations = ['', 'Downtown Glass', 'Cryo Docks', 'Foundry Ravine', 'Hive Vectors', 'The Source'];
 const tooltips = {
-    tactician: 'Play dice to build Command. Spend 3 pips on a reroll, Shield or extra damage.',
-    sentinel: 'Build Shield to strengthen attacks and charge your next full block.',
-    arcanist: 'Hold Mana for stronger attacks. Choose Fire, Ice or Lightning each turn.',
-    bloodstalker: 'Turn damage into Blood Pool charges and trade HP for powerful attacks.',
-    annihilator: 'Hit harder and vent heat before the reactor overloads.',
-    summoner: 'Grow the Sacred Grove to summon Spirits and strengthen your allies.'
+    tactician: 'Roll an extra die each turn.',
+    arcanist: 'Your attacks hit harder as Mana builds.',
+    bloodstalker: 'Heal when an attack lowers enemy HP.',
+    annihilator: 'Crush enemies with heavy attacks.',
+    sentinel: 'Gain Shield each turn and hit harder with it.',
+    summoner: 'Start with two Spirits that strengthen your attacks.'
 };
 
 function decode(raw) {
@@ -104,7 +106,7 @@ export const OperatorMenu = {
             return;
         }
         setText('launch-title', summary?.place || (lesson ? 'Back to the prison' : fresh ? 'Escape the prison' : 'Welcome back'));
-        setText('launch-sub', summary?.label || (lesson ? 'Continue your last lesson.' : fresh ? 'Six short lessons to learn the dice.' : 'A cyber roguelite'));
+        setText('launch-sub', summary?.label || (lesson ? 'Continue your last lesson.' : fresh ? 'Break the lock. Escape the prison.' : 'A cyber roguelite'));
     },
 
     home(game, save, previous) {
@@ -115,7 +117,18 @@ export const OperatorMenu = {
         const fresh = !summary && (lesson || game.shouldStartFirstLaunchTutorial());
         root.classList.toggle('first-visit', fresh);
         root.classList.toggle('has-checkpoint', !!summary);
-        this.paint('menu-portrait', summary?.cls.id || previous?.id || 'tactician');
+        const cls = summary?.cls || previous;
+        this.paint('menu-portrait', cls?.id || 'tactician');
+        const xp = byId('menu-standing');
+        if (xp) {
+            xp.hidden = !cls || fresh;
+            if (!xp.hidden) classStanding(Progress, cls, xp);
+        }
+        const browse = byId('btn-browse-classes');
+        if (browse) {
+            browse.hidden = !summary;
+            browse.onclick = () => game.changeState(STATE.CHAR_SELECT, { browse: true });
+        }
         if (lesson && game.firstClassPending()) {
             setText('menu-operator', 'Training complete');
             setText('menu-location', 'Choose your class for Sector 1');
@@ -124,30 +137,71 @@ export const OperatorMenu = {
         }
         setText('menu-operator', summary?.label || (fresh ? 'Prison' : previous?.name || 'Campaign'));
         setText('menu-location', summary?.place || (fresh ? lesson ? 'Continue your lesson' : 'Start with one attack die' : 'Choose your next run'));
-        if (summary) setText('btn-start-label', 'NEW RUN');
+        if (summary) {
+            setText('btn-start-label', 'NEW RUN');
+            const place = save.pendingReward ? 'Choose an upgrade' : save.checkpoint?.enemyName || save.checkpoint?.type;
+            if (place) setText('menu-location', summary.place + ' · ' + place);
+        }
     },
 
     preview(game, cls) {
         const canvas = byId('select-portrait');
         if (!canvas) return;
+        const index = PLAYER_CLASSES.indexOf(cls);
+        const screen = byId('screen-char-select');
+        const carousel = canvas.parentElement;
+        const start = byId('btn-view-operator');
+        const replay = () => bindPortrait(canvas, cls.id, 142);
         canvas.dataset.operator = cls.id;
-        this.paint(canvas.id, cls.id);
+        replay();
         setText('operator-name', cls.name);
         setText('operator-ability', tooltips[cls.id]);
-        setText('btn-view-operator', 'Choose ' + cls.name);
-        byId('screen-char-select')?.style.setProperty('--operator', cls.color);
+        setText('operator-position', cls.name + ', ' + (index + 1) + ' of ' + PLAYER_CLASSES.length);
+        screen.style.setProperty('--operator', cls.color);
         document.querySelectorAll('#char-grid .char-card').forEach(card => {
             card.classList.toggle('selected', card.dataset.classId === cls.id);
             card.setAttribute('aria-pressed', String(card.dataset.classId === cls.id));
         });
-        byId('btn-view-operator').onclick = () => game.openCharDetail(cls);
-        for (const [id, step] of [['operator-prev', -1], ['operator-next', 1]]) {
-            const button = byId(id);
-            if (button) button.onclick = () => {
-                const idx = PLAYER_CLASSES.findIndex(c => c.id === cls.id);
-                this.preview(game, PLAYER_CLASSES[(idx + step + PLAYER_CLASSES.length) % PLAYER_CLASSES.length]);
-            };
-        }
+        const move = step => this.preview(game,
+            PLAYER_CLASSES[(index + step + PLAYER_CLASSES.length) % PLAYER_CLASSES.length]);
+        byId('operator-prev').onclick = () => move(-1);
+        byId('operator-next').onclick = () => move(1);
+        byId('btn-replay-class').onclick = replay;
+        byId('btn-class-guide').onclick = () => game.openCharDetail(cls);
+        screen.onkeydown = event => {
+            if (event.target.closest('#custom-run-modal, #difficulty-frames, #ascension-picker')) return;
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            if (!event.repeat) move(event.key === 'ArrowLeft' ? -1 : 1);
+        };
+
+        let swipe;
+        carousel.onpointerdown = e => {
+            if (!e.isPrimary || e.target.closest('button')) return;
+            swipe = { x: e.clientX, y: e.clientY, id: e.pointerId };
+            carousel.setPointerCapture?.(e.pointerId);
+        };
+        carousel.onpointercancel = () => { swipe = null; };
+        carousel.onpointerup = e => {
+            if (!swipe || swipe.id !== e.pointerId) return;
+            const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+            swipe = null;
+            if (Math.abs(dx) > Math.max(32, Math.abs(dy) * 1.4)) move(dx < 0 ? 1 : -1);
+        };
+
+        // A drag finishing on the action or a pointer held during a class
+        // change must never choose the new class.
+        start.hidden = !!game._browseClasses;
+        start.dataset.classId = cls.id;
+        start.textContent = 'Start as ' + cls.name;
+        let down;
+        start.onpointerdown = e => { down = e.isPrimary ? performance.now() : null; };
+        start.onpointercancel = () => { down = null; };
+        start.onclick = e => {
+            if ((e.detail || e.type === 'pointerup') && (down == null || performance.now() - down > 650)) return;
+            down = null;
+            if (!start.hidden && !screen.inert && canvas.dataset.operator === cls.id) game._startSelectedClass(cls);
+        };
     },
 
     wire(game) {
@@ -194,7 +248,7 @@ export const OperatorMenu = {
         const challenge = source === 'btn-challenge';
         show('Start again?', challenge ? 'Challenge' : 'New run', [
             cardFor(describe(decode(raw))),
-            element('p', 'This replaces your current campaign. You keep your Sparks and permanent upgrades.')
+            element('p', 'You lose this route, modules and Fragments. You keep class XP, learned moves, Sparks and permanent upgrades.')
         ], [{id:'btn-replace-run', label:'Replace this run', tone:'danger', run: () => {
             if (game._readSaveRaw() !== raw) return stale(game);
             game._newRunConsent = {raw};
@@ -206,7 +260,7 @@ export const OperatorMenu = {
     confirmAbandon(game) {
         const raw = game._readSaveRaw();
         show('Abandon this run?', 'Saved progress', [
-            lines(['You lose', 'Checkpoint, modules and Fragments'], ['You keep', 'Sparks and permanent upgrades'])
+            lines(['You lose', 'Checkpoint, modules and Fragments'], ['You keep', 'Class XP, learned moves, Sparks and permanent upgrades'])
         ], [{id:'btn-abandon-confirm', label:'Abandon run', tone:'danger', run: () => {
             if (game._readSaveRaw() !== raw) return stale(game);
             game.abandonRun({confirmed:true});
@@ -216,7 +270,7 @@ export const OperatorMenu = {
     confirmImport(game, blob) {
         const raw = game._readSaveRaw();
         const incoming = decode(blob?.data?.save_v1__A);
-        if (blob?.version !== 1 || !blob?.data || typeof blob.data !== 'object'
+        if (!SaveSync.canImport(blob) || blob?.version !== 1 || !blob?.data || typeof blob.data !== 'object'
             || (blob.data.save_v1__A != null && !SaveSync.isValidSave(incoming))) {
             show('Cannot import', 'Saved progress', [element('p', 'This backup is invalid or incompatible. Your progress is unchanged.')], [], 'Back');
             return;
@@ -227,6 +281,9 @@ export const OperatorMenu = {
         };
         show('Import a backup?', 'Saved progress', [
             lines(['This browser', print(decode(raw), game.sparks)], ['Backup', print(incoming, blob.data.sparks)]),
+            ...(Progress.active ? [lines(...Object.entries(Progress.parse(blob.data.class_progress_v1).xp)
+                .map(([id, xp]) => [id === 'bloodstalker' ? 'Blood Stalker' : id[0].toUpperCase() + id.slice(1),
+                    Progress.xp(id) + ' to ' + xp + ' XP']))] : []),
             element('p', 'Import replaces progress and settings in this browser. The game will reload.')
         ], [
             {id:'btn-import-backup', label:'Export current save', run: () => {

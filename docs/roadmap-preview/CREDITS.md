@@ -34,6 +34,86 @@ player can introduce a gap.
 - [Loaben by James Gargette](https://opengameart.org/content/loaben).
 - [Pondering the Cosmos by Ruskerdax](https://opengameart.org/content/pondering-the-cosmos).
 
+## Playback and asset record for v1.15
+
+The game ships seven music tracks and 30 effects. Each has an Ogg Vorbis
+and an AAC M4A version for browser playback. Native packages use AAC. The
+worker installs both small effect formats. Music streams on demand, with
+an optional in-game cache for one codec. This is for offline gameplay only.
+There is no standalone music export, link to a raw recording, soundtrack
+sale or Content ID claim.
+
+### Music by Karl Casey @ White Bat Audio
+
+The retained project masters `music/synth1.ogg`, `music/synth2.ogg`,
+`music/synth3.ogg` and `music/synth4.ogg` are the four local parts of
+*2 Hour Synthwave MIX - L.A. Sunset // Royalty Free Copyright Safe Music*
+(White Bat Audio, 2024, as identified in their embedded tags). They
+remain unchanged, including the existing AAC compatibility encodes.
+The game uses them as background music for Sectors 1 to 4. Settings
+credits the artist using the wording above. See the [licence agreement](https://whitebataudio.com/pages/license-agreement)
+and [game distribution guidance](https://whitebataudio.com/pages/faq).
+Contact the artist before a major release. No recording was used as
+input to a music model. No new third-party recordings were downloaded.
+
+### Original music and effects for Magic v Machine
+
+Downtown Afterglow replaces the prior Lofi recording. The saved selector
+key stays `lofi`. The project created the following original audio with
+OpenAI Sound for this game. Use of generated output is covered by the
+account's [OpenAI terms](https://openai.com/policies/terms-of-use/).
+The in-game credit names the track and tool. The source WAVs and generation
+state stay outside the public bundle.
+
+* `music/downtown-afterglow` uses the first 16 seconds of the original
+  `downtown-afterglow.wav` study at -3.6 dB and its original continuation
+  `music-159s-2054a0d081f7.wav` at -1.6 dB. Join with a 1.9 second
+  crossfade, then overlap the ends by four seconds for the loop. The
+  resulting track is 169.1 seconds, 48 kHz stereo, Vorbis quality 4 or
+  128 kbps AAC.
+* The four Kenney cues, menu music and Sector 5 music retain the CC0
+  edits and credits above. The following 26 effects replace all remaining
+  legacy samples because their individual source licences could not be
+  verified. No [Sonniss bundle](https://sonniss.com/gdc-bundle-license/)
+  recordings are included in this bank.
+
+The original source reels were M (`mvm-impact-study.wav`),
+E (`music-18s-0379d726cab1.wav`), F (`music-18s-aee9194241b1.wav`),
+W (`music-16s-a3d0c2e898c3.wav`) and S (`music-14s-7866c4c8f847.wav`).
+Each `sfx/` edit uses the source range and playback rate below, a 45 Hz
+high-pass, a 15,800 Hz low-pass, 2 ms fade-in, the listed fade-out and
+peak normalisation before encoding. All are 48 kHz mono, Vorbis quality 5
+or 96 kbps AAC.
+
+| Effect | Reel | Seconds | Rate | Peak dBFS | Fade ms |
+| --- | --- | --- | --- | --- | --- |
+| `attack` | M | 1.54 to 1.993 | 1.32 | -15 | 80 |
+| `beam` | E | 3.973 to 4.85 | 0.86 | -13 | 185 |
+| `buy` | F | 1.996 to 2.19 | 0.87 | -15 | 39 |
+| `chains` | F | 7.995 to 8.51 | 0.81 | -13 | 88 |
+| `click` | M | 0.119 to 0.217 | 1 | -16 | 23 |
+| `dart` | E | 0.01 to 0.22 | 1.01 | -13 | 32 |
+| `defend` | F | 5.995 to 6.35 | 0.72 | -15 | 114 |
+| `digital_sever` | E | 15.88 to 16.27 | 0.89 | -12 | 64 |
+| `earthquake` | W | 6.07 to 7.57 | 0.98 | -10 | 155 |
+| `explosion` | W | 1.984 to 2.86 | 0.96 | -10 | 190 |
+| `glitch_attack` | E | 5.995 to 6.69 | 1.46 | -14 | 84 |
+| `grid_fracture` | W | 3.985 to 4.38 | 0.61 | -12 | 96 |
+| `heartbeat` | S | 2.016 to 2.56 | 0.98 | -10 | 110 |
+| `hex_barrier` | S | 5.61 to 6.88 | 1.52 | -15 | 140 |
+| `hit` | M | 2.015 to 2.365 | 0.94 | -9 | 110 |
+| `laser` | E | 2 to 2.55 | 1.21 | -15 | 124 |
+| `mana` | S | 11.983 to 12.49 | 1.12 | -13 | 122 |
+| `meteor` | W | 9.985 to 10.85 | 0.64 | -10 | 180 |
+| `orbital_strike` | W | 9.985 to 10.97 | 0.97 | -12 | 160 |
+| `overclock` | E | 9.967 to 11.26 | 1.29 | -16 | 121 |
+| `print` | E | 13.997 to 14.46 | 0.97 | -13 | 68 |
+| `siren` | S | 0 to 0.59 | 0.85 | -16 | 65 |
+| `snap` | F | 3.99 to 4.2 | 1.12 | -14 | 36 |
+| `ticking` | F | 14.05 to 14.17 | 1.24 | -17 | 29 |
+| `upgrade` | M | 6.42 to 7.9 | 1.47 | -14 | 211 |
+| `zap` | E | 6.17 to 6.7 | 0.8 | -12 | 137 |
+
 ## Visual files
 
 | Preview | Original | Suggested use |

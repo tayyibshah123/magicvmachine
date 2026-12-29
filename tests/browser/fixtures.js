@@ -3,7 +3,7 @@ import { APP_EDITION } from '../../src/version.js';
 import { captureBrowserErrors } from '../helpers/browser-errors.js';
 
 export const edition = APP_EDITION;
-export const storagePrefix = edition === 'guided' ? 'mvm-edition:guided:' : '';
+export const storagePrefix = edition === 'guided' ? 'mvm-edition:guided:' : 'mvm-edition:progression:';
 
 export const test = base.extend({
   browserErrors: [async ({ page, context }, use, testInfo) => {

@@ -236,6 +236,8 @@ describe('combat turn input', () => {
             expect(Game.inputLocked).toBe(true);
             expect(Game.paused).toBe(true);
             overlay.dispatchEvent(new Event('touchstart', { bubbles: true }));
+            expect(Game.paused).toBe(true);
+            overlay.querySelector('button').click();
             expect(Game.paused).toBe(false);
             expect(Game.inputLocked).toBe(true);
             finish();
@@ -423,6 +425,19 @@ describe('Archivist turn clock', () => {
 
         expect(Game._archivistTimerBudget).toBe(30000);
     });
+});
+
+it('keeps the original Core Guard number when picking a target', () => {
+    const attack = {id:0, type:'TAC_ATTACK', used:false};
+    Game.dicePool = [attack];
+    Game.enemy.minions = [new Minion(70, 25, 1, false, 3), new Minion(140, 25, 2, false, 3)];
+    Game.renderDiceUI();
+    const source = document.querySelector('#dice-container [data-die-id="0"]');
+    expect(DieActions.open(Game, attack, source)).toBe(true);
+    const options = document.querySelectorAll('#die-action-target option');
+    expect(options[1].textContent).toMatch(/^Core Guard 1 \(/);
+    expect(options[2].textContent).toMatch(/^Core Guard 2 \(/);
+    DieActions.close();
 });
 
 describe('Archivist hand lock', () => {

@@ -328,6 +328,8 @@ describe('rendered combat presentation completion', () => {
             expect(Game.winCombat).not.toHaveBeenCalled();
             expect(performance.now() - smash.startMs).toBe(travel);
             document.getElementById('pause-overlay').dispatchEvent(new Event('touchstart', { bubbles: true }));
+            expect(Game.paused).toBe(true);
+            document.querySelector('#pause-overlay button').click();
             expect(Game.paused).toBe(false);
             await renderFor(2500);
             await action;

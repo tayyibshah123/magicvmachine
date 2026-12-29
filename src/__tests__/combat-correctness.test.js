@@ -242,7 +242,9 @@ describe('attack previews and lethal attribution', () => {
             expect(element.classList.contains('die-relentless')).toBe(tripleRounds[index]);
             const tooltip = Game._dieCombatDescription(die, DICE_TYPES[die.type], null, Game.enemy);
             expect(tooltip.includes('Your next Attack deals triple damage.')).toBe(tripleRounds[index]);
-            expect(document.querySelector('.die-relentless.die-sealed, .die-relentless.used, .die-relentless[data-slot="defend"]')).toBeNull();
+            // The pin prevents rerolling, it does not prevent using the attack.
+            expect(document.querySelector('.die-sealed').classList.contains('die-relentless')).toBe(tripleRounds[index]);
+            expect(document.querySelector('.die-relentless.used, .die-relentless[data-slot="defend"], .die-relentless.die-archived')).toBeNull();
             const hp = Game.enemy.currentHp;
             const action = Game.useDie(die, element, Game.enemy);
             await vi.advanceTimersByTimeAsync(0);

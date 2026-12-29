@@ -237,6 +237,8 @@ test('an existing diagnostics decline stays off until Settings changes it', asyn
         await page.locator('#btn-map-settings').tap();
         await expect(page.locator('#settings-tab-dev')).toBeHidden();
         await page.locator('#settings-tab-gameplay').tap();
+        const help = page.locator('#settings-troubleshooting');
+        if (!await help.evaluate(panel => panel.open)) await help.locator('summary').tap();
         await expect(checked).toBeVisible();
     };
     await openSettings();
@@ -291,7 +293,7 @@ test('default local diagnostics keep the first map and title menu unobstructed',
     await testInfo.attach('map-without-consent-overlay', { body: await page.screenshot(), contentType: 'image/png' });
     await page.touchscreen.tap(position.x + position.width / 2, position.y + position.height / 2);
     await expect(page.locator('#hud')).toBeVisible();
-    await page.locator('#cb-dismiss').tap();
+    await expect(page.locator('.class-briefing-overlay.active')).toHaveCount(0);
     expect(await page.evaluate(() => window.MVMConsent.read())).toBe(true);
 
     await page.evaluate(() => Game.saveAndReturn());
@@ -340,4 +342,36 @@ test('the retired Guided link opens the campaign and clears only its old worker 
     await expect(page.locator('#intro-overlay')).toBeVisible();
     expect((await context.request.get(guided + 'main.js')).status()).toBe(404);
     expect(await (await context.request.get(guided)).text()).toContain('content="0; url=../"');
+});
+
+test('upgrade starts fresh once, preserves preferences and keeps new progress offline', async ({ page, context }) => {
+    await setRevision(page, '');
+    await page.addInitScript(old => {
+        if (location.origin === 'null' || localStorage.getItem('mvm_qa_legacy_seeded')) return;
+        for (const [key, value] of Object.entries(old)) localStorage.setItem(key, value);
+        localStorage.setItem('mvm_settings_v1', JSON.stringify({ music:false, reducedMotion:true, oldProfile:true }));
+        localStorage.setItem('mvm_qa_legacy_seeded', '1');
+    }, profile);
+    await page.goto('/');
+    await waitForGame(page);
+    await waitForInstalledWorker(page);
+    await expect(page.locator('#btn-intro-continue')).toBeVisible();
+    const result = await page.evaluate(async () => {
+        const { Progress } = await import('/src/services/class-progress.js');
+        const old = window.__MVM_NATIVE_STORAGE__.local;
+        const settings = JSON.parse(localStorage.getItem('mvm_settings_v1'));
+        const start = [localStorage.getItem('mvm_save_v1__A'), Progress.xp('sentinel')];
+        Progress.commit(Progress.plan({ player:{classId:'sentinel'}, runStartedAt:10, sector:1, map:{currentIdx:1} }, 'elite'));
+        return [start, old.getItem('mvm_save_v1__A'), settings.music, settings.reducedMotion, !!settings.oldProfile];
+    });
+    expect(result).toEqual([[null,0], profile.mvm_save_v1__A, false, true, false]);
+    await context.setOffline(true);
+    try {
+        await page.reload();
+        await waitForGame(page);
+        expect(await page.evaluate(async () => {
+            const { Progress } = await import('/src/services/class-progress.js');
+            return [Progress.xp('sentinel'), Progress.shared('reroll'), Progress.shared('mana')];
+        })).toEqual([150, true, false]);
+    } finally { await context.setOffline(false); }
 });

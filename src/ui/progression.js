@@ -118,12 +118,14 @@ export function showStockSections(grid, inventory, canTrade) {
     if (!nav) return;
     const buttons = Array.from(nav.querySelectorAll('[data-stock]'));
     const trade = document.getElementById('shop-exchange-actions');
+    const hack = document.getElementById('btn-hack-shop');
     const stock = new Set(inventory.map(item => item.type === 'upgrade' ? 'upgrade' : 'item'));
     const select = key => {
         for (const button of buttons) {
             button.setAttribute('aria-pressed', String(key === button.dataset.stock));
         }
-        if (trade) trade.hidden = !canTrade || !['all', 'trade'].includes(key);
+        if (trade) trade.hidden = !canTrade || key !== 'trade';
+        if (hack) hack.hidden = key !== 'trade';
         for (const item of grid.children) {
             item.classList.toggle('stock-filtered', key !== 'all' && key !== (item.dataset.shelf || 'trade'));
         }
@@ -132,23 +134,19 @@ export function showStockSections(grid, inventory, canTrade) {
     };
     for (const button of buttons) {
         const key = button.dataset.stock;
-        button.hidden = key === 'trade' ? !canTrade && !grid.querySelector(':scope > :not([data-shelf])')
+        button.hidden = key === 'trade' ? !hack && !canTrade && !grid.querySelector(':scope > :not([data-shelf])')
             : key !== 'all' && !stock.has(key);
         button.onclick = () => select(key);
     }
-    nav.hidden = buttons.filter(button => !button.hidden).length < 3;
+    nav.hidden = buttons.filter(button => !button.hidden).length < 2;
     const previous = buttons.find(button => !button.hidden && button.dataset.stock === grid.dataset.section);
     select(!nav.hidden && previous ? previous.dataset.stock : 'all');
 }
 
+import { recovery } from './station.js';
+
 export function healthPreview(player, fraction) {
-    const { currentHp, maxHp } = player;
-    const amount = Math.floor(maxHp * fraction);
-    const reduced = player.hasEffect?.('constrict');
-    const after = player.hasEffect?.('reality_shift') && amount > 0
-        ? Math.max(0, currentHp - amount)
-        : Math.min(maxHp, currentHp + (reduced ? Math.floor(amount * reduced.val) : amount));
-    return `${currentHp} → ${after} / ${maxHp} HP`;
+    return recovery(player, fraction).text;
 }
 
 // Values deliberately exclude temporary effects such as the opening-turn

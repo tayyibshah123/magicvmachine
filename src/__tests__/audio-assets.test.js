@@ -293,7 +293,7 @@ describe('page-to-worker music readiness acknowledgement', () => {
         worker.dispatchEvent(new Event('statechange'));
         expect((await startup).state).toBe('available');
         expect((await OfflineAudio.download()).state).toBe('incomplete');
-        expect(OfflineAudio.status.missing).toEqual([origin + '/music/lofi.ogg']);
+        expect(OfflineAudio.status.missing).toEqual([origin + '/music/downtown-afterglow.ogg']);
         expect((await OfflineAudio.download()).state).toBe('ready');
         expect(attempts).toBe(2);
     });

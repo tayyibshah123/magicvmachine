@@ -5,6 +5,7 @@ import { Game } from '../game.js';
 import { Enemy } from '../entities/enemy.js';
 import { Minion } from '../entities/minion.js';
 import { STATE } from '../constants.js';
+import { Progress } from '../services/class-progress.js';
 
 function makeEnemy(hp = 40) {
     return new Enemy({ name: 'Secondary Effect Test', hp, dmg: 5, sector: 1 }, 0);
@@ -24,6 +25,119 @@ beforeEach(() => {
 
 afterEach(teardownCombatFixture);
 
+describe('ally casualties across damaging actions', () => {
+    function setXp(classId, xp) {
+        vi.spyOn(Progress, 'has').mockImplementation((id, threshold) => id === classId && xp >= threshold);
+    }
+
+    it.each([999, 1000])('settles both bots before the sweep and reveals counters only on contact at %i XP', async xp => {
+        installCanvasContext();
+        const player = createCombatPlayer('annihilator');
+        setXp(player.classId, xp);
+        player.minions = [new Minion(210, 800, 1, true), new Minion(870, 800, 2, true)];
+        player.minions[1].upgrade();
+        const action = Game._resolveEnemyAreaStrike({ type: 'aoe_sweep', val: 20 });
+        const hp = xp === 1000 ? 15 : 40;
+        expect([player.minions.length, Game.deadMinionsThisTurn, Game.enemy.currentHp]).toEqual([0, 2, hp]);
+        expect(Game._visibleVitals(player).minions).toHaveLength(2);
+        await renderFor(500, 60);
+        expect(Game._visibleVitals(player).minions).toHaveLength(0);
+        expect(Game._visibleVitals(Game.enemy).currentHp).toBe(40);
+        await renderFor(800, 60);
+        expect(Game.effects.filter(e => e.type === 'bomb_missile').map(e => e.sx))
+            .toEqual(xp === 1000 ? [210, 870] : []);
+        expect(Game._visibleVitals(Game.enemy).currentHp).toBe(40);
+        await renderFor(1500, 60);
+        expect(await action).toBe(true);
+        expect(Game._visibleVitals(Game.enemy).currentHp).toBe(hp);
+        expect(Game.inputLocked).toBe(false);
+    });
+
+    it('finishes both counter missiles on a lethal first hit without applying damage twice', async () => {
+        installCanvasContext();
+        const player = createCombatPlayer('annihilator');
+        player.minions = [new Minion(210, 800, 1, true), new Minion(870, 800, 2, true)];
+        Game.enemy.currentHp = 8;
+        const damage = vi.spyOn(Game.enemy, 'takeDamage');
+        const action = Game._resolveEnemyAreaStrike({ type: 'aoe_sweep', val: 20 });
+        expect(Game.enemy.currentHp).toBe(0);
+        await renderFor(1300, 60);
+        expect(Game.effects.filter(e => e.type === 'bomb_missile')).toHaveLength(2);
+        expect(Game.winCombat).not.toHaveBeenCalled();
+        await renderFor(1600, 60);
+        expect(await action).toBe(false);
+        expect(damage).toHaveBeenCalledOnce();
+        expect(Game.winCombat).toHaveBeenCalledOnce();
+    });
+
+    it.each(['heat', 'void'])('waits for a lethal %s counter before victory and skips the next hand', async kind => {
+        installCanvasContext();
+        const player = createCombatPlayer('annihilator');
+        setXp(player.classId, 1000);
+        player.minions = [new Minion(230, 800, 1, true)];
+        Game.enemy.currentHp = 8;
+        if (kind === 'heat') {
+            Game._activeSectorMech = { playerHeatDmg: 2 };
+            player.shield = player.minions[0].shield = 5;
+        } else {
+            Game.enemy.name = 'NULL_POINTER';
+            Game.enemy.voidPullCount = 1;
+        }
+        const turn = kind === 'heat' ? Game.endTurn() : Game.startTurn();
+        await renderFor(100, 60);
+        expect([player.currentHp, player.minions.length, Game.enemy.currentHp]).toEqual([98, 0, 0]);
+        expect(Game._visibleVitals(Game.enemy).currentHp).toBe(8);
+        expect(Game.effects.filter(e => e.type === 'bomb_missile')).toHaveLength(1);
+        expect(Game.winCombat).not.toHaveBeenCalled();
+        await renderFor(2000, 60);
+        await turn;
+        expect(Game.winCombat).toHaveBeenCalledOnce();
+        expect(Game.rollDice).not.toHaveBeenCalled();
+        expect(Game._combatActionDepth).toBe(0);
+    });
+
+    it.each([999, 1000])('applies Spirit revival at %i XP before reporting heat casualties', async xp => {
+        const player = createCombatPlayer('summoner');
+        setXp(player.classId, xp);
+        vi.spyOn(Math, 'random').mockReturnValue(0.1);
+        const spirit = new Minion(320, 800, 1, true);
+        player.minions = [spirit];
+        const action = Game._resolvePartyHazard('heat', 3);
+        await vi.runAllTimersAsync();
+        expect(await action).toBe(true);
+        expect([spirit.currentHp, player.minions.length, Game.deadMinionsThisTurn])
+            .toEqual(xp === 1000 ? [1, 1, 0] : [0, 0, 1]);
+    });
+
+    it.each([999, 1000])('counts a Wisp and Shard Reactor once after heat at %i XP', async xp => {
+        const player = createCombatPlayer('arcanist');
+        setXp(player.classId, xp);
+        player.mana = 0;
+        player.addRelic({ id: 'shard_reactor' });
+        player.minions = [new Minion(210, 800, 1, true)];
+        await Game._resolvePartyHazard('heat', 3);
+        await Game.startTurn();
+        expect(Game.deadMinionsThisTurn).toBe(0);
+        // Flux Regen and Shard Reactor give one each, plus the unlocked Wisp.
+        expect(player.mana).toBe(xp === 1000 ? 3 : 2);
+        await Game.startTurn();
+        expect(player.mana).toBe(xp === 1000 ? 4 : 3);
+    });
+
+    it('counts exactly one lost Pawn from Pull of Void, preserving the shielded ally', async () => {
+        const player = Game.player;
+        Game.enemy.name = 'NULL_POINTER';
+        Game.enemy.voidPullCount = 1;
+        player.minions = [new Minion(210, 800, 1, true), new Minion(870, 800, 2, true)];
+        player.minions[1].shield = 2;
+        const turn = Game.startTurn();
+        await vi.runAllTimersAsync();
+        await turn;
+        expect(player.minions).toHaveLength(1);
+        expect([player.minions[0].currentHp, player.minions[0].shield, Game.rerolls, Game.deadMinionsThisTurn])
+            .toEqual([2, 0, 3, 0]);
+    });
+});
 
 describe('Bomb Bot settled damage', () => {
     async function renderMissile() {

@@ -69,7 +69,7 @@ test('one Meteor launches after a single drag and fully lands before victory', a
     expect(result.flights).toHaveLength(1);
     expect(result.flights[0]).toMatchObject({ locked: true, enemyHpAtLaunch: 0,
         retired: true, reachedTarget: true });
-    expect(result.terminal.state).toBe(STATE.COMBAT_WIN);
+    expect(result.terminal.state).toBe(STATE.REWARD);
 });
 
 test('Unstable Core can fail before Starfall launches and leave the next die playable', async ({ page }, testInfo) => {
@@ -151,7 +151,7 @@ test('native touch completes all three early-lethal Starfall impacts from one dr
         expect(flight.reachedTarget).toBe(true);
     }
     expect(result.firstDeathMeteors).toBeLessThan(3);
-    expect(result.terminal.state).toBe(STATE.COMBAT_WIN);
+    expect(result.terminal.state).toBe(STATE.REWARD);
     expect(result.terminal.effects).not.toContain('orbital_strike');
     expect(result.terminal.groups).toBe(0);
 });
@@ -223,8 +223,8 @@ test('a simulated lifecycle pause holds a lethal dart until a native resume touc
     const paused = await page.evaluate(() => ({ paused: Game.paused, state: Game.currentState,
         progress: Game.effects.find(effect => effect.type === 'nature_dart')?.progress }));
     expect(paused).toEqual({ paused: true, state: STATE.COMBAT, progress });
-    await tap(page, '#pause-overlay');
-    await expect.poll(async () => (await combatState(page)).state).toBe(STATE.COMBAT_WIN);
+    await tap(page, '#pause-overlay button');
+    await expect.poll(async () => (await combatState(page)).state).toBe(STATE.REWARD);
     expect((await combatState(page)).effects).not.toContain('nature_dart');
 });
 

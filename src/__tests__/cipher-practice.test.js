@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Game } from '../game.js';
 import { STATE } from '../constants.js';
+import { SaveSync } from '../services/save-sync.js';
 import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 
 const markup = readFileSync('index.html', 'utf8');
@@ -11,13 +12,31 @@ beforeEach(() => {
     document.getElementById('intro-overlay')?.remove();
     Object.assign(Game, { currentState: STATE.INTEL, encryptedFiles: 2, sparks: 100, unlockedLore: [], _customDisableLore: false });
     vi.spyOn(Game, 'sleep').mockResolvedValue();
-    vi.spyOn(Game, 'grantSparks').mockImplementation(amount => { Game.sparks += amount; });
+    localStorage.setItem('mvm_sparks', '100');
+    vi.spyOn(Game, 'grantSparks');
     vi.spyOn(Game, '_showLoreUnlockPopup').mockImplementation(() => {});
     vi.spyOn(Game, '_checkHiddenLoreTriggers').mockImplementation(() => {});
 });
 afterEach(teardownCombatFixture);
 
 describe('Cipher informed choice and free practice', () => {
+    it('replays the interrupted sequence on a deliberate resume without adding a move or mistake', async () => {
+        Game.startHexBreach({ practice: true });
+        await vi.advanceTimersByTimeAsync(1000);
+        const sequence = [...Game.hex.sequence];
+        expect(sequence.length).toBeGreaterThan(0);
+        const lives = Game.hex.lives;
+        Game._suspendScene();
+        Game._showPauseOverlay();
+        Game.handleHexInput((sequence[0] + 1) % 9);
+        expect(Game.hex.acceptingInput).toBe(false);
+        document.querySelector('#pause-overlay button').click();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(Game.hex.sequence).toEqual(sequence);
+        expect(Game.hex.lives).toBe(lives);
+        expect(Game.hex.acceptingInput).toBe(true);
+        expect(Game.sleep).toHaveBeenCalledWith(expect.any(Number), { unscaled: true });
+    });
     it('explains the complete stakes before the first paid sequence and cancel spends nothing', () => {
         Game.startHexBreach();
         expect(Game.currentState).toBe(STATE.INTEL);
@@ -71,6 +90,22 @@ describe('Cipher informed choice and free practice', () => {
         Game.failHexBreach();
         expect(Game.encryptedFiles).toBe(0);
         expect(Game.sparks).toBe(108);
+        expect(JSON.parse(localStorage.getItem('mvm_lore'))).toEqual([0]);
+        expect(localStorage.getItem('mvm_sparks')).toBe('108');
+        expect(localStorage.getItem('mvm_encrypted')).toBe('0');
+    });
+
+    it('retries the same paid result before revealing the lore', () => {
+        const write = vi.spyOn(SaveSync, 'writeWallet').mockReturnValueOnce(false);
+        Game.startHexBreach({ confirmed: true });
+        Game.winHexBreach();
+        expect(Game._showLoreUnlockPopup).not.toHaveBeenCalled();
+        expect(localStorage.getItem('mvm_sparks')).toBe('100');
+        expect(Game._retrySave()).toBe(true);
+        expect(write.mock.calls[0]).toEqual(write.mock.calls[1]);
+        expect(Game._showLoreUnlockPopup).toHaveBeenCalledTimes(1);
+        expect(localStorage.getItem('mvm_sparks')).toBe('108');
+        expect(localStorage.getItem('mvm_encrypted')).toBe('1');
         expect(JSON.parse(localStorage.getItem('mvm_lore'))).toEqual([0]);
     });
 

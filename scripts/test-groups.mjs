@@ -5,7 +5,7 @@ export const TEST_GROUPS = {
   decisions: { label: 'Dice and enemy decisions', files: ['dice', 'boss-intent', 'dice-selection', 'reward-rarity', 'module-eligibility', 'bloodstalker-strategy'] },
   actions: { label: 'Actions and turns', files: ['combat-lifecycle', 'settled-combat-actions', 'settled-secondary-effects', 'widget-combat-actions'] },
   timing: { label: 'Timing and presentation', files: ['combat-control-status', 'presentation-completion', 'impact-timing', 'sleep-pause'] },
-  saves: { label: 'Saves and progression', files: ['combat-recovery', 'save-migration', 'save-storage', 'save-transactions', 'run-rules', 'run-mode-regressions', 'run-mode-persistence', 'streak', 'achievement-progress', 'build-achievements', 'combat-achievements'] },
+  saves: { label: 'Saves and progression', files: ['combat-recovery', 'save-migration', 'class-progress', 'save-storage', 'save-transactions', 'run-rules', 'run-mode-regressions', 'run-mode-persistence', 'streak', 'achievement-progress', 'build-achievements', 'combat-achievements'] },
   platform: { label: 'Browser and mobile behaviour', files: ['gesture', 'native-back', 'null-deref-guards', 'service-worker-lifecycle', 'edition-storage', 'ux-learning', 'cipher-practice', 'staged-onboarding', 'first-launch'] },
   services: { label: 'Supporting services', files: ['analytics', 'consent', 'sector-music', 'audio-assets', 'matchup-hints', 'share'] }
 };

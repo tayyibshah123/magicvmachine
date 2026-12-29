@@ -11,16 +11,16 @@ async function expectFirstClassChoice(page, testInfo) {
   const classes = await screen.locator('.char-card').evaluateAll(cards => cards.map(card => card.dataset.classId));
   expect([...classes].sort()).toEqual(['annihilator', 'arcanist', 'bloodstalker', 'sentinel', 'summoner', 'tactician']);
   await captureActions(page, testInfo, 'first-class-choice-' + page.viewportSize().width,
-    [...classes.map(id => `#char-grid .char-card[data-class-id="${id}"]`), '#btn-back-char', '#btn-view-operator'],
+    [...classes.map(id => `#char-grid .char-card[data-class-id="${id}"]`), '#btn-view-operator', '#btn-back-char', '#btn-replay-class', '#btn-class-guide'],
     { minGap: 5 });
   expect(await recoverySave(page)).toBeNull();
   expect(await page.evaluate(() => ({
     lesson: JSON.parse(localStorage.getItem('mvm_first_launch_v1')),
     runs: Number(localStorage.getItem('mvm_runs_started'))
-  }))).toMatchObject({ lesson: { roomIndex: 5, complete: true }, runs: 0 });
+  }))).toMatchObject({ lesson: { roomIndex: 1, complete: true }, runs: 0 });
 }
 
-test('fresh profile learns the first three campaign fights through touch controls and reloads', async ({ page }, testInfo) => {
+test('fresh profile learns the first four campaign fights through touch controls and reloads', async ({ page }, testInfo) => {
   test.setTimeout(15 * 60 * 1000);
   const events = [];
   try {
@@ -28,11 +28,11 @@ test('fresh profile learns the first three campaign fights through touch control
     const choice = await playUntil(page, s => !s.breakout && [s.states.CHAR_SELECT, s.states.MAP].includes(s.state),
       { timeout: 600000, events });
     expect(choice.state).toBe(choice.states.CHAR_SELECT);
-    expect([...new Set(events.filter(s => s.breakout && s.room < 6).map(s => s.room))].sort())
-      .toEqual([0, 1, 2, 3, 4, 5]);
+    expect([...new Set(events.filter(s => s.breakout && s.room < 2).map(s => s.room))].sort())
+      .toEqual([0, 1]);
     await expectFirstClassChoice(page, testInfo);
     await previewClass(page, 'tactician');
-    await tap(page, '#btn-char-detail-confirm');
+    await tap(page, '#btn-view-operator');
     await expect(page.locator('#screen-map.active')).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('mvm_breakout_done'))).toBe('1');
     const firstMap = await readState(page);
@@ -76,15 +76,29 @@ test('fresh profile learns the first three campaign fights through touch control
     await expect(page.locator('#btn-settings')).toBeVisible();
     const combatNode = opening.mapCurrentIdx;
     await expect(labeledDice).toHaveCount(opening.dice.length);
-    expect(opening.dice.map(die => die.type).every(type => type.startsWith('TAC_') || type === 'EARTHQUAKE')).toBe(true);
+    expect(opening.dice).toHaveLength(6);
+    expect(opening.dice.every(die => ['TAC_ATTACK','TAC_DEFEND'].includes(die.type))).toBe(true);
+    expect(opening.dice.some(die => die.type === 'TAC_ATTACK')).toBe(true);
+    await expect(page.locator('#btn-reroll')).toBeHidden();
+    await expect(page.locator('.class-briefing-overlay.active')).toHaveCount(0);
     await playUntil(page, rewardScreen, options);
     const rewardNames = page.locator('#reward-options .reward-name');
     await expect(rewardNames).toHaveCount(3);
     const names = await rewardNames.allTextContents();
     expect([...names].sort()).toEqual(['Hull Plating', 'Nano-Shield', 'Stim Pack']);
-    await expect(page.locator('#reward-instruction')).toHaveText('Choose an upgrade for this run');
+    await expect(page.locator('#reward-instruction')).toHaveText('Choose one for this run');
+    await expect(page.locator('.earned-loot')).toContainText('+100 XP');
+    await expect(page.locator('#class-award')).toContainText('Volley');
+    const xpReceipt = await page.locator('.earned-loot').textContent();
+    const offerTop = () => page.locator('.reward-card').first().evaluate(el => el.offsetTop);
+    const beforeWatch = await offerTop();
+    await tap(page,'#class-award .watch-move');
+    await expect(page.locator('#class-award .move-sample')).toBeVisible();
+    expect(await offerTop()).toEqual(beforeWatch);
     await page.reload();
     await expect(rewardNames).toHaveText(names);
+    await expect(page.locator('.earned-loot')).toHaveText(xpReceipt);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_class_progress_v1')).xp.tactician)).toBe(100);
     await expect(page.locator('#intro-overlay')).toHaveCount(0);
     await waitForPicker(page, combatPicker, names.length);
     const nanoShield = page.locator('.reward-card').filter({ hasText: 'Nano-Shield' });
@@ -102,6 +116,7 @@ test('fresh profile learns the first three campaign fights through touch control
     await expect(page.locator('.die[aria-label="SPECIAL, Volley"]')).toBeVisible();
     expect(await page.evaluate(() => Game.player.shield)).toBe(5);
     await page.reload();
+    await page.waitForFunction(() => window.Game?.canvas && !document.querySelector('#intro-overlay'));
     await playUntil(page, openingHand, options);
     expect((await readState(page)).mapCurrentIdx).toBe(second.mapCurrentIdx);
     await expect(hint).toHaveText('VOLLEY');
@@ -113,17 +128,23 @@ test('fresh profile learns the first three campaign fights through touch control
     await dragDie(page, volley.id, 'enemy');
     expect((await readState(page)).dice.find(die => die.id === volley.id).used).toBe(true);
     await playUntil(page, rewardScreen, options);
-    await expect(page.locator('#reward-instruction')).toHaveText('Choose a module');
+    await expect(page.locator('#reward-instruction')).toHaveText('Choose one for this run');
     await tap(page, '.reward-card');
 
     const third = await playUntil(page, openingHand, options);
     await expect(labeledDice).toHaveCount(third.dice.length);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_class_progress_v1')).xp.tactician)).toBe(200);
+    await expect(page.locator('#class-ability-widget [data-action="tact-shield"]')).toBeHidden();
+    await playUntil(page, rewardScreen, options);
+    await expect(page.locator('#class-award')).toContainText('Guard');
+    await tap(page, '.reward-card');
+    await playUntil(page, openingHand, options);
     const commandShield = page.locator('#class-ability-widget [data-action="tact-shield"]');
     await playUntil(page, s => s.state === s.states.COMBAT && !s.locked && !s.unexpectedPrompt
       && !s.running && !s.depth && !s.paused
       && commandShield.isEnabled(), options);
     await expect(hint).toHaveText('COMMAND TRACK READY');
-    await expect(page.locator('.hint-toast.open .hint-toast-body')).toContainText('reroll, Shield or a stronger attack');
+    await expect(page.locator('.hint-toast.open .hint-toast-body')).toContainText('Shield');
     await page.setViewportSize({ width: 360, height: 844 });
     await captureLesson('command-track-360', commandShield);
     const beforeCommand = await page.evaluate(() => Game.player.shield);
@@ -165,14 +186,14 @@ for (const width of [360, 390]) {
     await page.mouse.move(player.x, player.y);
     await expect(page.locator('#tooltip')).toBeHidden();
     expect(await page.evaluate(() => Game.dicePool[0].used)).toBeFalsy();
-    await playUntil(page, s => s.breakout && s.room === 1 && s.dice.length === 2, { timeout: 25000 });
+    await playUntil(page, s => s.breakout && s.room === 1 && s.dice.length === 1 && s.dice[0].type === 'TAC_DEFEND', { timeout: 25000 });
     await page.reload();
     await expect(page.locator('#intro-overlay')).toHaveCount(0);
     await expect(page.locator('#first-launch-coach')).toContainText('DEFEND');
     await expect(page.locator('#screen-start')).toBeHidden();
     const resumed = await readState(page);
     expect(resumed.room).toBe(1);
-    expect(resumed.dice.map(die => die.type)).toEqual(['TAC_DEFEND', 'TAC_ATTACK']);
+    expect(resumed.dice.map(die => die.type)).toEqual(['TAC_DEFEND']);
     expect(resumed.dice.every(die => !die.used)).toBe(true);
     const defend = '#dice-container .die[data-slot="defend"]';
     await expectTutorialSpotlight(page, testInfo, defend, 'shield-after-refresh-' + width);
@@ -261,74 +282,29 @@ for (const width of [360, 390]) {
     const phasePath = testInfo.outputPath('lesson-phase-' + width + '.png');
     await page.screenshot({ path: phasePath });
     await testInfo.attach('lesson-phase-' + width, { path: phasePath, contentType: 'image/png' });
-    await expect(coach).toContainText('Use ATTACK on the drone');
+    await expect(coach).toContainText('Drag ATTACK onto the drone');
     expect(await page.evaluate(() => window.__endTurnCalls)).toBe(1);
   });
 }
 
-test('the lesson ring follows rerolled dice and the second available Mana die', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 360, height: 800 });
-  await page.addInitScript(checkpoints => {
-    const roomId = new URL(location.href).searchParams.get('qa-lesson');
-    if (!Object.hasOwn(checkpoints, roomId)) return;
-    localStorage.setItem('mvm_first_launch_v1', JSON.stringify({ v: 1, roomIndex: checkpoints[roomId], roomId }));
-  }, { 'keep-and-reroll': 3, 'mana-and-skill': 4 });
-  await page.goto('/?qa-lesson=keep-and-reroll');
-  await expect(page.locator('#intro-overlay')).toHaveCount(0);
-  const attack = '#dice-container .die[data-slot="attack"]:not(.used)';
-  await expectTutorialSpotlight(page, testInfo, attack);
-  await tap(page, attack);
-  await expectTutorialSpotlight(page, testInfo, '#btn-reroll', 'reroll-highlight-360');
-  await tap(page, '#btn-reroll');
-  await expect(page.locator(attack)).toHaveCount(2);
-  await expectTutorialSpotlight(page, testInfo, attack, 'attack-after-reroll-360');
-
-  await page.goto('/?qa-lesson=mana-and-skill');
-  await expect(page.locator('#intro-overlay')).toHaveCount(0);
-  const mana = '#dice-container .die[data-slot="mana"]:not(.used)';
-  await expectTutorialSpotlight(page, testInfo, mana, 'first-mana-highlight-360');
-  const first = (await readState(page)).dice.find(die => die.slot === 'mana');
-  await dragDie(page, first.id, 'player');
-  await expect(page.locator(mana)).toHaveCount(1);
-  await expectTutorialSpotlight(page, testInfo, mana, 'second-mana-highlight-360');
-});
-
-test('a lethal Lesson 4 attack survives an immediate native reload into the Mana lesson', async ({ page }, testInfo) => {
-  test.setTimeout(60000);
-  await page.addInitScript(prefix => {
-    const seeded = prefix + 'mvm_browser_lesson4_seeded';
-    if (sessionStorage.getItem(seeded)) return;
-    sessionStorage.setItem(seeded, '1');
-    localStorage.setItem(prefix + 'mvm_first_launch_v1',
-      JSON.stringify({ v: 1, roomIndex: 3, roomId: 'keep-and-reroll' }));
-  }, storagePrefix);
-  await page.goto('/');
-  await expect(page.locator('#first-launch-coach')).toContainText('Keep and reroll');
-  const attack = '#dice-container .die[data-slot="attack"]:not(.used)';
-  const defend = '#dice-container .die[data-slot="defend"]:not(.used)';
-  await expect(page.locator(defend)).toHaveAttribute('aria-disabled', 'true');
-  await page.keyboard.press('2');
-  const defendTile = await page.locator(defend).boundingBox();
-  await page.touchscreen.tap(defendTile.x + defendTile.width / 2, defendTile.y + defendTile.height / 2);
-  await page.keyboard.press('r');
-  await page.keyboard.press('Space');
-  expect((await readState(page)).dice.every(die => !die.used && !die.selected)).toBe(true);
-  await expect(page.locator('#first-launch-coach')).toContainText('Tap ATTACK to keep it');
-  await expect(page.locator(attack)).not.toHaveClass(/die-entering/);
-  await tap(page, attack);
-  await expect(page.locator('#first-launch-coach')).toContainText('Press REROLL');
-  await page.keyboard.press('1');
-  await page.keyboard.press('Space');
-  expect((await readState(page)).dice[0].selected).toBe(true);
-  await tap(page, '#btn-reroll');
-  await expect(page.locator(attack)).toHaveCount(2);
-  await expect(page.locator('#first-launch-coach')).toContainText('Drag both ATTACK');
-
-  const first = (await readState(page)).dice.find(die => !die.used);
-  await dragDie(page, first.id, 'enemy');
-  await expect.poll(() => page.evaluate(() => ({
-    hp: Game.enemy.currentHp, locked: Game.inputLocked, timing: !!Game.qte?.active
-  })), { timeout: 18000 }).toEqual({ hp: 5, locked: false, timing: false });
+for (const room of ['first-attack','shield-and-turn']) {
+  test('a lethal ' + room + ' survives a native reload before contact', async ({ page }, testInfo) => {
+    test.setTimeout(50000);
+    const drone = room === 'shield-and-turn';
+    await recoveryProfile(page, { first_launch_v1: JSON.stringify({v:1, roomIndex: Number(drone), roomId:room}) });
+    await resumeProfile(page);
+    if (drone) {
+      await dragDie(page, 0, 'player');
+      await expectTutorialSpotlight(page, testInfo, '#btn-end-turn');
+      await tap(page, '#btn-end-turn');
+      await expect(page.locator('#first-launch-coach')).toContainText('Drag ATTACK');
+    }
+    const attack = '#dice-container .die[data-slot="attack"]:not(.used)';
+    await expectTutorialSpotlight(page, testInfo, attack);
+    await page.keyboard.press('2');
+    await page.keyboard.press('r');
+    await page.keyboard.press('Space');
+    expect((await readState(page)).dice.every(d => !d.used && !d.selected)).toBe(true);
   const observed = [];
   await page.exposeFunction('__reportLethalLesson', value => observed.push(value));
   await page.evaluate(() => {
@@ -337,7 +313,7 @@ test('a lethal Lesson 4 attack survives an immediate native reload into the Mana
         const toast = document.getElementById('achievement-toast');
         const death = {
           enemy: Game.enemy.name, hp: Game.enemy.currentHp, actionDepth: Game._combatActionDepth,
-          effects: Game.effects.map(effect => effect.type),
+          visibleHp: Game._visibleVitals(Game.enemy).currentHp,
           checkpoint: JSON.parse(localStorage.getItem('mvm_first_launch_v1')),
           achievementVisible: !!toast && !toast.classList.contains('hidden')
         };
@@ -351,88 +327,98 @@ test('a lethal Lesson 4 attack survives an immediate native reload into the Mana
     requestAnimationFrame(observe);
   });
   const loaded = page.waitForEvent('load', { timeout: 20000 });
-  const second = (await readState(page)).dice.find(die => !die.used);
-  await dragDie(page, second.id, 'enemy');
+  await dragDie(page, 0, drone ? 'enemy' : { x:540, y:255 });
   await loaded;
-  await expect(page.locator('#first-launch-coach')).toContainText('Mana and a paid skill');
   expect(observed).toHaveLength(1);
   expect(observed[0]).toMatchObject({
-    enemy: 'JAMMED LOCK', hp: 0, achievementVisible: false,
-    checkpoint: { v: 1, roomIndex: 4, roomId: 'mana-and-skill' }
+    enemy: drone ? 'WATCH DRONE' : 'CELL LOCK', hp:0, visibleHp:5, achievementVisible:false,
+    checkpoint: { v:1, roomIndex:1, roomId:'shield-and-turn', ...(drone ? {complete:true} : {}) }
   });
   expect(observed[0].actionDepth).toBeGreaterThan(0);
-  expect(observed[0].effects.length).toBeGreaterThan(0);
   await expect(page.locator('#achievement-toast:not(.hidden)')).toHaveCount(0);
-  const resumed = await readState(page);
-  expect(resumed.room).toBe(4);
-  expect(resumed.enemyHp).toBe(5);
-  expect(resumed.mana).toBe(0);
-  expect(resumed.dice.map(die => die.type)).toEqual(['TAC_MANA', 'TAC_MANA', 'EARTHQUAKE']);
-  const mana = resumed.dice.find(die => die.slot === 'mana');
-  await expect(page.locator('#dice-container .die[data-die-id="' + mana.id + '"]')).not.toHaveClass(/die-entering/);
-  await dragDie(page, mana.id, 'player');
-  await expect.poll(() => page.evaluate(id => ({
-    used: Game.dicePool.find(die => die.id === id).used, mana: Game.player.mana
-  }), mana.id)).toEqual({ used: true, mana: 1 });
-  await testInfo.attach('lethal-lesson-reload', { body: JSON.stringify({ observed, resumed }, null, 2),
-    contentType: 'application/json' });
-});
+  if (drone) await expectFirstClassChoice(page,testInfo);
+  else {
+    await expect(page.locator('#first-launch-coach')).toContainText('Drag DEFEND');
+    const state = await readState(page);
+    expect(state.room).toBe(1);
+    expect(state.enemyHp).toBe(5);
+    expect(state.dice.map(d=>d.type)).toEqual(['TAC_DEFEND']);
+    await expectTutorialSpotlight(page,testInfo,'#dice-container .die[data-slot="defend"]');
+  }
+  });
+}
 
-test('turn planning lesson keeps Continue reachable with large text on a short phone', async ({ page }, testInfo) => {
-  test.setTimeout(75000);
-  await page.setViewportSize({ width: 320, height: 568 });
-  await page.addInitScript(() => {
-    localStorage.setItem('mvm_first_launch_v1', JSON.stringify({ v: 1, roomIndex: 2, roomId: 'optional-timing' }));
-    localStorage.setItem('mvm_settings_v1', JSON.stringify({ v: 1, textScale: 140 }));
+for (const width of [320,360,390,736]) {
+  test('class carousel wraps, separates controls and resists accidental starts at ' + width + 'px', async ({page}, testInfo) => {
+    await page.setViewportSize({width,height:width === 320 ? 568 : width === 736 ? 1024 : 844});
+    await recoveryProfile(page, { first_launch_v1:JSON.stringify({v:1, roomIndex:1, roomId:'shield-and-turn', complete:true}),
+      settings_v1:JSON.stringify({textScale: width===320 ? 140 : 100}) });
+    await resumeProfile(page);
+    await expectFirstClassChoice(page,testInfo);
+    const portrait = page.locator('#select-portrait');
+    const start = page.locator('#btn-view-operator');
+    const before = await page.evaluate(() => localStorage.getItem('mvm_class_progress_v1'));
+    await expect(start).toHaveText('Start as Tactician');
+    await tap(page,'#operator-prev');
+    await expect(start).toHaveText('Start as Summoner');
+    await page.locator('#operator-prev').press('ArrowRight');
+    await expect(start).toHaveText('Start as Tactician');
+    const box = await portrait.boundingBox();
+    const x = box.x + box.width/2, y = box.y + box.height/2;
+    const touch = await page.context().newCDPSession(page);
+    const gesture = async (sx,sy,dx,dy,hold = 0) => {
+      const send = (type, touchPoints) => touch.send('Input.dispatchTouchEvent',{type,touchPoints});
+      await send('touchStart',[{x:sx,y:sy}]);
+      if (hold) await page.waitForTimeout(hold);
+      if (dx || dy) await send('touchMove',[{x:sx+dx,y:sy+dy}]);
+      await send('touchEnd',[]);
+    };
+    await gesture(x,y,-65,5);
+    await expect(start).toHaveText('Start as Arcanist');
+    await gesture(x,y,4,-35);
+    await gesture(x,y,18,2);
+    await expect(start).toHaveText('Start as Arcanist');
+    await start.scrollIntoViewIfNeeded();
+    const b = await start.boundingBox();
+    await gesture(b.x+b.width/2,b.y+b.height/2,0,0,720);
+    await touch.detach();
+    await expect(start).toBeVisible();
+    let anchor;
+    for (const id of ['arcanist','bloodstalker','annihilator','sentinel','summoner','tactician']) {
+      await expect(portrait).toHaveAttribute('data-operator',id);
+      const bounds = await page.evaluate(() => {
+        const box = id => document.getElementById(id).getBoundingClientRect().toJSON();
+        return {name:box('operator-name'), description:box('operator-ability'), start:box('btn-view-operator')};
+      });
+      expect(bounds.start.top - bounds.description.bottom).toBeGreaterThanOrEqual(4);
+      if (anchor != null) expect(Math.abs(anchor-bounds.start.top)).toBeLessThanOrEqual(1);
+      anchor = bounds.start.top;
+      await testInfo.attach(id + '-controls', {body:JSON.stringify(bounds), contentType:'application/json'});
+      await tap(page,'#operator-next');
+    }
+    await tap(page,'#btn-replay-class');
+    for (let i=0;i<5;i++) await tap(page,'#operator-prev');
+    await expect(page.locator('#char-detail-overlay')).toBeHidden();
+    expect(await recoverySave(page)).toBeNull();
+    expect(await page.evaluate(() => localStorage.getItem('mvm_class_progress_v1'))).toBe(before);
+    await tap(page,'#btn-class-guide');
+    await expect(page.locator('#char-detail-overlay')).toContainText('0 lifetime XP');
+    await expect(page.locator('.class-milestone .watch-move')).toHaveCount(0);
+    await tap(page,'#btn-char-detail-back');
+    await expect(start).toBeVisible();
+    await page.reload();
+    await expect(start).toHaveText('Start as Tactician');
+    expect(await recoverySave(page)).toBeNull();
   });
-  await page.goto('/');
-  await expect(page.locator('#intro-overlay')).toHaveCount(0);
-  await expect(page.locator('#first-launch-coach h2')).toContainText(/plan your turn/i);
-  const timing = await readState(page);
-  const enemy = { x: timing.rect.x + timing.enemy.x * timing.rect.width / 1080,
-    y: timing.rect.y + timing.enemy.y * timing.rect.height / 1920 };
-  await expect.poll(() => page.locator('#tutorial-spotlight').evaluate((ring, enemy) => {
-    if (ring.classList.contains('hidden')) return Infinity;
-    const r = ring.getBoundingClientRect();
-    return Math.hypot(enemy.x - r.x - r.width / 2, enemy.y - r.y - r.height / 2);
-  }, enemy), { message: 'The turn planning highlight centres on the sentry' }).toBeLessThanOrEqual(3);
-  const geometry = await page.locator('#first-launch-continue').evaluate(button => {
-    const coach = button.closest('#first-launch-coach');
-    const story = coach.querySelector('.first-launch-story');
-    const instructions = coach.querySelector('.first-launch-instructions');
-    const target = button.getBoundingClientRect().toJSON();
-    const card = coach.getBoundingClientRect().toJSON();
-    const reach = document.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2);
-    return { target, card, reachable: button === reach || button.contains(reach),
-      overflow: instructions.scrollHeight - instructions.clientHeight,
-      textRatio: parseFloat(getComputedStyle(story).fontSize) / parseFloat(getComputedStyle(document.documentElement).fontSize) };
-  });
-  expect(geometry.textRatio).toBeCloseTo(1.4, 2);
-  expect(geometry.overflow).toBeLessThanOrEqual(1);
-  expect(Math.min(geometry.target.width, geometry.target.height)).toBeGreaterThanOrEqual(44);
-  expect(geometry.target.bottom).toBeLessThanOrEqual(Math.min(geometry.card.bottom, 568));
-  for (let index = 0; index < 5; index++) await page.touchscreen.tap(enemy.x + index, enemy.y);
-  await page.keyboard.press('r');
-  await page.keyboard.press('Space');
-  await expect(page.locator('#first-launch-coach')).toContainText('The arrow above');
-  expect((await readState(page)).dice.every(die => !die.used && !die.selected)).toBe(true);
-  await expect(page.locator('#btn-settings')).toBeHidden();
-  const settings = await page.locator('.top-bar').evaluate(bar => {
-    const box = bar.getBoundingClientRect();
-    return { x: box.right - 32, y: box.top + box.height / 2 };
-  });
-  const path = testInfo.outputPath('turn-planning-large-text-320.png');
-  await page.screenshot({ path });
-  await testInfo.attach('turn-planning-large-text-320', { path, contentType: 'image/png' });
-  await testInfo.attach('turn-planning-large-text-320-bounds', { body: JSON.stringify({ ...geometry, settings }), contentType: 'application/json' });
+}
+
+test('the shield lesson cannot skip a beat through repeated taps on a short phone', async ({page},testInfo) => {
+  await page.setViewportSize({width:320,height:568});
+  await recoveryProfile(page, { first_launch_v1: JSON.stringify({v:1,roomIndex:1,roomId:'shield-and-turn'}),
+    settings_v1: JSON.stringify({textScale:140}) });
+  await resumeProfile(page);
+  await expectTutorialSpotlight(page,testInfo,'#dice-container .die[data-slot="defend"]');
   const oldCoach = await page.locator('#first-launch-coach').elementHandle();
-  const next = page.locator('#first-launch-continue');
-  await expect(next).toBeEnabled();
-  await expect.poll(() => next.evaluate(button => {
-    const r = button.getBoundingClientRect();
-    return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-  })).toBe(true);
-  await next.focus();
   await page.evaluate(old => {
     window.__qaCoachFadeOverlap = false;
     const expires = performance.now() + 1200;
@@ -444,21 +430,17 @@ test('turn planning lesson keeps Continue reachable with large text on a short p
     };
     requestAnimationFrame(check);
   }, oldCoach);
-  await page.keyboard.press('Space');
-  for (let index = 0; index < 4; index++) {
-    await page.touchscreen.tap(geometry.target.x + geometry.target.width / 2, geometry.target.y + geometry.target.height / 2);
-  }
-  await expect(page.locator('#first-launch-coach')).toContainText('Drag ATTACK');
-  const afterContinue = await readState(page);
-  expect({ wait: afterContinue.wait, turn: afterContinue.turn, hp: afterContinue.enemyHp })
-    .toEqual({ wait: 'die_used:attack', turn: 0, hp: 10 });
+  await dragDie(page,0,'player');
+  const rect = await page.locator('#dice-container .die').boundingBox();
+  for (let i=0;i<5;i++) await page.touchscreen.tap(rect.x+rect.width/2,rect.y+rect.height/2);
+  await expect(page.locator('#first-launch-coach')).toContainText('Press END TURN');
+  const current = await readState(page);
+  expect({wait:current.wait,turn:current.turn,hp:current.enemyHp}).toEqual({wait:'enemy_turn',turn:0,hp:5});
   expect(await oldCoach.evaluate(old => old.isConnected ? old.matches('[inert][aria-hidden="true"]:not([id])') : true)).toBe(true);
   await expect(page.locator('.first-launch-coach.coach-leaving')).toHaveCount(0);
   expect(await page.evaluate(() => window.__qaCoachFadeOverlap)).toBe(false);
-  await expectTutorialSpotlight(page, testInfo, '#dice-container .die[data-slot="attack"]');
-  await page.touchscreen.tap(settings.x, settings.y);
-  await expect(page.locator('#modal-settings')).toBeHidden();
-  await expect(page.locator('#first-launch-coach')).toContainText('Drag ATTACK');
+  await expectTutorialSpotlight(page,testInfo,'#btn-end-turn');
+  await expect(page.locator('#btn-settings')).toBeHidden();
   await page.keyboard.press('Escape');
   await expect(page.locator('#modal-settings')).toBeVisible();
   await tap(page, '.settings-tab[data-tab="display"]');
@@ -630,18 +612,19 @@ test.describe('save recovery', () => {
   test('the first class choice survives reload and a failed map write before the first fight', async ({ page }, testInfo) => {
     test.setTimeout(120000);
     await page.setViewportSize({ width: 360, height: 800 });
-    await recoveryProfile(page, { first_launch_v1: JSON.stringify({ v: 1, roomIndex: 5, roomId: 'ally-and-apply' }) });
+    await recoveryProfile(page, { first_launch_v1: JSON.stringify({ v: 1, roomIndex: 1, roomId: 'shield-and-turn' }) });
     await resumeProfile(page);
-    await expect(page.locator('#first-launch-coach')).toContainText('LESSON 6 OF 6');
+    await expect(page.locator('#first-launch-coach')).toContainText('LESSON 2 OF 2');
     await playUntil(page, s => !s.breakout && s.state === s.states.CHAR_SELECT, { timeout: 60000 });
     await previewClass(page, 'sentinel');
+    await tap(page, '#btn-class-guide');
     await tap(page, '#btn-char-detail-back');
     expect(await recoverySave(page)).toBeNull();
     await page.reload();
     await expectFirstClassChoice(page, testInfo);
     await previewClass(page, 'bloodstalker');
     await blockWrite(page, 'save_v1__A');
-    await tap(page, '#btn-char-detail-confirm');
+    await tap(page, '#btn-view-operator');
     await expect(page.locator('#save-recovery[open]')).toBeVisible();
     expect(await recoverySave(page)).toBeNull();
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_first_launch_v1')).complete)).toBe(true);
@@ -652,14 +635,13 @@ test.describe('save recovery', () => {
       opening: { pending: false, won: false, losses: 0 }, runRules: { difficulty: 'operator', ascension: 0 } });
     expect(await page.evaluate(() => localStorage.getItem('mvm_first_launch_v1'))).toBeNull();
     await page.getByRole('button', { name: /^Enter Combat$/i }).tap();
-    await expect(page.locator('.class-briefing-overlay.active .cb-title')).toHaveText('BLOODSTALKER');
-    await page.locator('#cb-dismiss').tap();
+    await expect(page.locator('.class-briefing-overlay.active')).toHaveCount(0);
     const checkHand = async () => {
       await page.waitForFunction(() => window.Game?.turnCount === 1 && Game.dicePool.length > 0 && !Game.inputLocked);
       const opening = await readState(page);
       expect(opening).toMatchObject({ classId: 'bloodstalker', state: opening.states.COMBAT, breakout: false });
       expect(opening.dice.some(d => d.type.startsWith('BLD_'))).toBe(true);
-      expect(opening.dice.every(d => !d.used && (d.type.startsWith('BLD_') || d.type === 'EARTHQUAKE'))).toBe(true);
+      expect(opening.dice.every(d => !d.used && ['BLD_ATTACK', 'BLD_DEFEND'].includes(d.type))).toBe(true);
       expect(await page.evaluate(() => Game.enemy.name)).toBe('Sentry Drone');
       expect(await page.evaluate(() => localStorage.getItem('mvm_runs_started'))).toBe('1');
       return opening.mapCurrentIdx;
@@ -781,7 +763,7 @@ test.describe('save recovery', () => {
         showedAward: !!host?.textContent,
         duplicate: !!(host?.classList.contains('active') && fragments?.classList.contains('active')
           && getComputedStyle(fragments).visibility !== 'hidden'),
-        remaining: host?.classList.contains('active')
+        remaining: host?.classList.contains('active') && getComputedStyle(host).visibility !== 'hidden'
           ? document.querySelector('#reward-title').getBoundingClientRect().top - host.getBoundingClientRect().bottom
           : null
       };
@@ -857,25 +839,39 @@ for (const width of [360, 390]) {
       const screen = document.getElementById('screen-char-select');
       return Number(getComputedStyle(screen).opacity) >= 0.99;
     });
-    const operators = await page.locator('#screen-char-select .char-card, #difficulty-frames .diff-frame').evaluateAll(cards =>
-      cards.map(card => {
-        const label = card.querySelector('.char-name, .diff-frame-name');
-        const labelBounds = document.createRange();
-        labelBounds.selectNodeContents(label);
-        const { left, right } = card.getBoundingClientRect();
-        const rect = card.getBoundingClientRect();
-        return { name: label.textContent, left, right, height: rect.height,
-          labelLeft: labelBounds.getBoundingClientRect().left, labelRight: labelBounds.getBoundingClientRect().right,
-          reachable: card.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) };
-      }));
-    expect(operators).toHaveLength(9);
-    for (const card of operators) {
+    const operators = [];
+    const markers = page.locator('#char-grid .char-card');
+    await expect(markers).toHaveCount(6);
+    for (const button of await markers.all()) {
+      await button.tap();
+      const label = await button.getAttribute('aria-label');
+      await expect(page.locator('#operator-name')).toHaveText(label);
+      await expect(page.locator('#btn-view-operator')).toHaveText('Start as ' + label);
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+    }
+    await markers.first().tap();
+    const levels = page.locator('#difficulty-frames .diff-frame');
+    await expect(levels).toHaveCount(3);
+    for (const button of [...await markers.all(), ...await levels.all()]) {
+      await button.scrollIntoViewIfNeeded();
+      const card = await button.evaluate(el => {
+        const box = el.getBoundingClientRect(), label = el.querySelector('.diff-frame-name');
+        const rect = label?.getBoundingClientRect();
+        return { name: el.getAttribute('aria-label') || label?.textContent, left: box.left, right: box.right,
+          height: box.height, width: box.width, labelLeft:rect?.left, labelRight:rect?.right,
+          reachable: el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) };
+      });
+      expect(card.name).toBeTruthy();
       expect(card.left).toBeGreaterThanOrEqual(0);
       expect(card.right).toBeLessThanOrEqual(width);
-      expect(card.labelLeft).toBeGreaterThan(card.left);
-      expect(card.labelRight).toBeLessThan(card.right);
+      if (card.labelLeft != null) {
+        expect(card.labelLeft).toBeGreaterThan(card.left);
+        expect(card.labelRight).toBeLessThan(card.right);
+      }
+      expect(card.width).toBeGreaterThanOrEqual(44);
       expect(card.height).toBeGreaterThanOrEqual(44);
       expect(card.reachable).toBe(true);
+      operators.push(card);
     }
     await testInfo.attach('operator-layout-' + width, { body: await page.screenshot(), contentType: 'image/png' });
     await testInfo.attach('operator-bounds-' + width, { body: JSON.stringify(operators), contentType: 'application/json' });

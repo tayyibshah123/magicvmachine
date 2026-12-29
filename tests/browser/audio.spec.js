@@ -41,14 +41,34 @@ async function enterMenu(page, path = '/') {
     await expect(page.locator('#btn-start')).toBeVisible();
 }
 
+test('the launch mute is reachable before playback and survives refresh and a silent first lesson', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.Game?.canvas);
+    const button = page.locator('#btn-intro-sound');
+    const state = () => page.evaluate(async () => {
+        const { AudioMgr } = await import('/src/audio.js');
+        return [AudioMgr.musicEnabled, AudioMgr.sfxEnabled, !!AudioMgr.bgm, AudioMgr._sfxMaster?.gain.value || 0];
+    });
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await button.tap();
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect(await state()).toEqual([false, false, false, 0]);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await page.locator('#btn-intro-continue').tap();
+    await expect(page.locator('#intro-overlay')).toHaveCount(0);
+    expect(await state()).toEqual([false, false, false, 0]);
+});
+
 async function inspectActualAudio(page, extension) {
     const tracks = [];
-    for (const id of ['loaben-menu', 'synth1', 'synth2', 'synth3', 'synth4', 'pondering-sector-5', 'lofi']) {
+    for (const id of ['loaben-menu', 'synth1', 'synth2', 'synth3', 'synth4', 'pondering-sector-5', 'downtown-afterglow']) {
         await page.evaluate(async id => {
             const { AudioMgr } = await import('/src/audio.js');
             AudioMgr.musicEnabled = true;
             AudioMgr.bossSilence = false;
-            if (id === 'lofi') AudioMgr.setTrack('lofi');
+            if (id === 'downtown-afterglow') AudioMgr.setTrack('lofi');
             else {
                 AudioMgr.setTrack('synth');
                 if (id === 'loaben-menu') AudioMgr.clearSectorMusic();
@@ -88,7 +108,7 @@ async function inspectActualAudio(page, extension) {
         const { AudioMgr } = await import('/src/audio.js');
         return [...AudioMgr.SFX_IDS].every(id => AudioMgr._sfxStatus[id] === 'loaded'
             && AudioMgr._sfxBuffers[id]?.duration > 0);
-    }), { timeout: 20000, message: 'all 31 real SFX ids fetch and decode into fresh Web Audio buffers' }).toBe(true);
+    }), { timeout: 20000, message: 'all 30 real SFX ids fetch and decode into fresh Web Audio buffers' }).toBe(true);
     const sfx = await page.evaluate(async () => {
         const { AudioMgr } = await import('/src/audio.js');
         return [...AudioMgr.SFX_IDS].map(id => ({ id, src: AudioMgr._resolveTrackSrc('./sfx/' + id + '.ogg'),
@@ -138,8 +158,8 @@ test('all three zero volume settings survive a cold reload and only the latest m
     })).toMatch(/\/pondering-sector-5\.ogg$/);
 });
 
-for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceAAC: false, width: 390, size: 'About 108 MB in Ogg Vorbis.' },
-    { name: 'AAC-only codec policy', extension: '.m4a', forceAAC: true, width: 360, size: 'About 74 MB in AAC.' }]) {
+for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceAAC: false, width: 390, size: 'About 99 MB in Ogg Vorbis.' },
+    { name: 'AAC-only codec policy', extension: '.m4a', forceAAC: true, width: 360, size: 'About 65 MB in AAC.' }]) {
     test(`music plays on demand and an explicit soundtrack download survives an offline cold launch (${codec.name})`, async ({ page, context }, testInfo) => {
         await page.setViewportSize({ width: codec.width, height: 844 });
         await prepareProfile(context, codec.forceAAC);
@@ -235,7 +255,7 @@ for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceA
             offline = true;
             await enterMenu(page);
             expect(await page.evaluate(() => window.__qaAudioDocument)).not.toBe(documentId);
-            expect(await page.evaluate(prefix => localStorage.getItem(prefix + 'mvm_qa_audio_seed_count'), storagePrefix)).toBe('1');
+            expect(await page.evaluate(() => localStorage.getItem('mvm_qa_audio_seed_count'))).toBe('1');
             await expect.poll(() => page.evaluate(() => window.MVMOfflineAudio?.status.state)).toBe('ready');
             const cold = await inspectActualAudio(page, codec.extension);
             for (const cancellation of cancellations) {

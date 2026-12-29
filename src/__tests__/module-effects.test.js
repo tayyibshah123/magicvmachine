@@ -7,6 +7,7 @@ import { renderFor } from './helpers/combat-renderer.js';
 import { UPGRADES_POOL as regular, CORRUPTED_RELICS as corrupted, MODULE_FUSIONS as fusions, DICE_TYPES, DICE_UPGRADES, STATE } from '../constants.js';
 import { AudioMgr } from '../audio.js';
 import { ClassBriefing } from '../services/class-briefing.js';
+import { Progress } from '../services/class-progress.js';
 
 const catalog = [...regular, ...corrupted, ...fusions];
 const byId = (id) => catalog.find((x) => x.id === id);
@@ -308,6 +309,30 @@ it('Summoner Minion Core and Nano Forge respect 4 ally cap at combat start', asy
     expect(p.minions).toHaveLength(p.maxMinions);
     expect(p.minions.find(ally => ally.name.startsWith('Forged '))).toBeTruthy();
     expect(p.minions.reduce((sum, ally) => sum + ally.shield, 0)).toBe(10);
+});
+
+it.each([999, 1000])('applies Armoured Guardian once to each module, revival and die spawn at %i XP', async xp => {
+    vi.spyOn(Progress, 'has').mockImplementation((id, threshold) => id === 'sentinel' && xp >= threshold);
+    const p = load('sentinel', 'minion_core', 'nano_forge', 'ghost_cache');
+    await Game.startCombat('combat');
+    await vi.advanceTimersByTimeAsync(0);
+    const shield = xp === 1000 ? 10 : 0;
+    expect(p.minions.map(ally => ally.shield)).toEqual([shield + 5, shield]);
+    await Game._resolvePartyHazard('heat', 4);
+    expect(Game.deadMinionsThisTurn).toBe(2);
+    await Game.startTurn();
+    expect(p.minions).toHaveLength(1);
+    expect(p.minions[0]).toMatchObject({ currentHp: 1, shield });
+    await play('SEN_MINION', p, true);
+    expect(p.minions[1].shield).toBe(shield + 10);
+});
+
+it('does not grant a Sentinel Bait Drone the class Guardian bonus', async () => {
+    const p = load('sentinel', 'bait_drone', 'nano_forge');
+    await Game.startCombat('combat');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(p.minions[0]).toMatchObject({ isDecoy: true, shield: 0 });
+    expect(p.minions[1].shield).toBe(10);
 });
 
 it('Annihilator consumes the bank once and earns a reroll with its first damaging die each turn', async () => {

@@ -28,6 +28,12 @@ export async function openGame(page, { returning = false } = {}) {
       sessionStorage.setItem('mvm_browser_returning_seeded', '1');
       localStorage.setItem(prefix + 'mvm_onboarding_done', '1');
       localStorage.setItem(prefix + 'mvm_first_run_done', '1');
+      if (!localStorage.getItem(prefix + 'mvm_class_progress_v1')) {
+        const ids = ['tactician', 'summoner', 'arcanist', 'annihilator', 'bloodstalker', 'sentinel'];
+        localStorage.setItem(prefix + 'mvm_class_progress_v1', JSON.stringify({ v:1, revision:1, run:null,
+          xp:Object.fromEntries(ids.map(id => [id, 1400])), shared:['reroll','mana','ally','combo'],
+          seen:['skill','ally', ...ids.map(id => 'used-' + id)], wins:[] }));
+      }
       localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
     }, storagePrefix);
   }
@@ -105,8 +111,9 @@ export async function previewClass(page, classId) {
   await expect(page.locator('#screen-char-select')).toHaveClass(/active/);
   const card = page.locator(`#char-grid .char-card[data-class-id="${classId}"]`);
   await card.tap();
-  await expect(page.locator('#char-detail-overlay')).toHaveAttribute('data-selected', classId);
-  await expect(page.locator('#btn-char-detail-confirm')).toBeVisible();
+  await expect(page.locator('#char-detail-overlay')).toBeHidden();
+  await expect(page.locator('#btn-view-operator')).toHaveAttribute('data-class-id', classId);
+  await expect(card).toHaveAttribute('aria-pressed', 'true');
 }
 
 export async function playUntil(page, predicate, { timeout = 360000, events = [] } = {}) {
@@ -141,7 +148,7 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       };
       return {
         onboarding: visible('#onb-name'),
-        confirm: visible('#btn-char-detail-confirm'), banner: visible('.class-briefing-overlay.active #cb-dismiss'),
+        confirm: visible('#screen-char-select.active #btn-view-operator'), banner: visible('.class-briefing-overlay.active #cb-dismiss'),
         rest: visible('#screen-rest.active'),
         pause: visible('#pause-overlay.active'), recap: visible('.combat-recap.active [data-action="skip"]')
       };
@@ -153,17 +160,13 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       continue;
     }
     if (ui.confirm) {
-      await tap(page, '#btn-char-detail-confirm');
-      await page.locator('#btn-char-detail-confirm').waitFor({ state: 'hidden' });
+      await tap(page, '#screen-char-select.active #btn-view-operator');
+      await page.locator('#screen-char-select.active #btn-view-operator').waitFor({ state: 'hidden' });
       continue;
     }
     if (s.state === s.states.GAMEOVER) throw new Error('Journey unexpectedly ended in GAMEOVER');
-    if (ui.banner) {
-      await tap(page, '#cb-dismiss');
-      await page.locator('.class-briefing-overlay').waitFor({ state: 'detached' });
-      continue;
-    }
-    if (ui.pause) { await tap(page, '#pause-overlay.active'); continue; }
+    if (ui.banner) throw new Error('Unexpected class briefing');
+    if (ui.pause) { await tap(page, '#pause-overlay.active button'); continue; }
     if (s.state === s.states.STORY) {
       await tap(page, '#screen-story :is(#sb-btn-next, #sb-btn-begin):visible');
       continue;
@@ -186,8 +189,13 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       await tap(page, '.reward-card'); continue;
     }
     if (ui.rest) {
-      await tap(page, '#btn-rest-sleep');
+      await tap(page, await page.locator('#btn-rest-sleep').isEnabled() ? '#btn-rest-sleep' : '#btn-rest-meditate');
       await page.locator('#screen-rest').waitFor({ state: 'hidden' });
+      continue;
+    }
+    if (s.state === s.states.SHOP) {
+      await tap(page, '#btn-leave-shop');
+      await page.locator('#screen-shop').waitFor({ state:'hidden' });
       continue;
     }
     if (s.state === s.states.EVENT) {
@@ -216,14 +224,15 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
     }
     if (s.state === s.states.MAP) {
       let node;
-      for (const type of ['combat', 'rest', 'event', 'boss']) {
+      for (const type of ['combat', 'rest', 'shop', 'event', 'elite', 'boss']) {
         const candidates = page.locator('.map-node-abs.available[data-type="' + type + '"]');
         if (await candidates.count()) { node = candidates.first(); break; }
       }
-      if (!node) throw new Error('No available combat, rest, event or boss route');
+      if (!node) throw new Error('No available combat, shop, rest, event, elite or boss route');
       const box = await node.boundingBox();
       if (!box) throw new Error('Available map node has no native touch target');
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      if (await page.locator('#route-confirm-confirm').isVisible()) await tap(page, '#route-confirm-confirm');
       await page.waitForTimeout(150); continue;
     }
     if (![s.states.COMBAT, s.states.BREAKOUT].includes(s.state)) { await page.waitForTimeout(50); continue; }

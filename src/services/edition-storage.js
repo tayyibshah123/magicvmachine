@@ -117,7 +117,7 @@ export function installEditionStorage(win, edition = APP_EDITION) {
         beginPractice: options => beginPracticeStorage(win.localStorage, win.sessionStorage, options)
     } });
     const label = () => {
-        if (edition === 'stable') return;
+        if (edition === 'stable' || edition === 'progression') return;
         const stamp = win.document.querySelector('.db-version');
         if (stamp && !win.document.getElementById('edition-label')) {
             const badge = win.document.createElement('span');
@@ -134,7 +134,30 @@ export function installEditionStorage(win, edition = APP_EDITION) {
 }
 
 if (typeof window !== 'undefined') {
-    installEditionStorage(window);
+    const native = installEditionStorage(window, APP_EDITION === 'stable' ? 'progression' : APP_EDITION);
+    // The namespace is permanent across releases. No game records cross this boundary.
+    if (APP_EDITION === 'stable' && !readGauntletPreset(window.location.href)) {
+        try {
+            const store = window.localStorage;
+            if (!store.getItem('mvm_class_progress_v1') && !store.getItem('mvm_profile_ready')) {
+                for (const key of ['mvm_settings_v1', 'mvm_music_track', 'mvm_perf_override', 'mvm_perf_tier', 'mvm_analytics_consent']) {
+                    if (store.getItem(key) !== null) continue;
+                    let value = native.local.getItem(key);
+                    if (value === null) continue;
+                    if (key === 'mvm_settings_v1') {
+                        let settings;
+                        try { settings = JSON.parse(value); } catch { continue; }
+                        if (!settings || typeof settings !== 'object') continue;
+                        const keep = ['music','sfx','musicVol','musicTrack','sfxVol','ambientVol','textScale','reducedMotion',
+                            'fastPhaseBanners','highContrast','dyslexicFont','colorblind','dmgSize','tutorialHints','haptics',
+                            'assistOn','reducedGlow','largeTouch','selectAndApply','perfTier','showFps','combatPace','handedness'];
+                        value = JSON.stringify(Object.fromEntries(keep.filter(k => Object.hasOwn(settings, k)).map(k => [k, settings[k]])));
+                    }
+                    store.setItem(key, value);
+                }
+            }
+        } catch { window.__MVM_STORAGE_ERROR__ = true; }
+    }
     // Retired encounter and drill links now open the same campaign without a second navigation.
     const url = new URL(window.location.href);
     if (url.searchParams.has('encounter') || url.searchParams.has('drill')) {

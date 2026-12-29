@@ -503,7 +503,7 @@ const ParticleSys = {
         // Source attribution — legibility in 3-enemy combat. Catastrophic
         // keeps its gold flash because that's a readable "big moment"
         // regardless of source.
-        if (sourceKind && tier !== 'catastrophic') {
+        if (!isCrit && sourceKind && tier !== 'catastrophic') {
             if (sourceKind === 'player') color = '#ffffff';        // your hits: neutral white
             else if (sourceKind === 'minion') color = '#6fe8ff';    // ally hits: cyan
             else if (sourceKind === 'enemy') color = tier === 'chip' ? '#ff7777' : '#ff3333';
@@ -530,7 +530,7 @@ const ParticleSys = {
         fontSize = Math.round(fontSize * scale);
         // Damage numbers must land on the same frame as the hit VFX —
         // bypass the status-text stagger queue so they stay tied to impact.
-        this.createFloatingText(x, y - 60, "-" + amount, color, { fontSize, vy, life: 1.6, immediate: true });
+        this.createFloatingText(x, y - 60, (isCrit ? "CRIT -" : "-") + amount, color, { fontSize, vy, life: 1.6, immediate: true });
         return tier;
     },
 

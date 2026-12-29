@@ -7,6 +7,12 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
     async function startRequestedClass({ afterTutorial = false } = {}) {
         if (afterTutorial) {
             await page.locator('#screen-char-select.active .char-card').first().waitFor();
+            await wait(() => {
+                const button = document.getElementById('btn-view-operator');
+                return button?.offsetHeight && getComputedStyle(button).visibility === 'visible'
+                    && Number(getComputedStyle(button).opacity) >= .95;
+            });
+            await short(350);
             await screenshot('choose-first-class');
         } else {
             await click('#btn-start');
@@ -19,8 +25,11 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
             await click(`.diff-frame[data-tier="operator"]`);
         }
         await click(`.char-card[data-class-id="${requestedClass}"]`);
-        await page.locator(`#char-detail-overlay[data-selected="${requestedClass}"]`).waitFor();
-        await click('#btn-char-detail-confirm');
+        await page.locator('#btn-view-operator[data-class-id="' + requestedClass + '"]').waitFor();
+        if (await visible('#char-detail-overlay')) throw new Error('Class guide opened during selection');
+        await short(450);
+        await screenshot('selected-' + requestedClass);
+        await click('#btn-view-operator');
         await wait(
             (expected) =>
                 Game.player?.classId === expected &&

@@ -147,6 +147,7 @@
                  desktop. Decorative layers are kept minimal so the brand
                  moment is clean, not cluttered. -->
             <div id="intro-overlay" class="intro-v2">
+                <button type="button" id="btn-intro-sound" aria-label="Sound" aria-pressed="true">Sound on</button>
                 <!-- Layered backgrounds — all use container-percent dimensions
                      so they track the container box identically across sizes. -->
                 <div class="introv2-bg"></div>
@@ -165,7 +166,7 @@
                         </h1>
                         </div>
                     <canvas class="op-portrait" id="launch-portrait" width="640" height="500" aria-hidden="true"></canvas>
-                    <div class="launch-info"><strong id="launch-title">Escape the prison</strong><span id="launch-sub">Six short lessons to learn the dice.</span></div>
+                    <div class="launch-info"><strong id="launch-title">Escape the prison</strong><span id="launch-sub">Break the lock. Escape the prison.</span></div>
                     <button id="btn-intro-continue" class="btn primary" type="button">Learn to play</button>
                 </div>
 
@@ -225,7 +226,11 @@
         <div class="victory-grade-ring" id="victory-grade-ring">
             <span id="victory-grade">S</span>
         </div>
-        <div id="victory-stats" class="victory-stats"></div>
+        <p id="victory-loot"></p>
+        <div id="victory-standing" class="class-standing"></div>
+        <details class="run-details"><summary>Run details</summary>
+            <div id="victory-stats" class="victory-stats"></div>
+        </details>
     </div>
     <div class="victory-actions">
         <button id="btn-share-victory" class="btn secondary">SHARE RUN</button>
@@ -352,6 +357,7 @@
                     <!-- CONSOLE — RESUME (with Ascension + Sector + class
                          subtext) above INITIATE. -->
                     <div class="return-summary"><span id="menu-operator"></span><strong id="menu-location"></strong></div>
+                    <div id="menu-standing" class="class-standing" hidden></div>
                     <div class="db-console">
                         <button id="btn-load-save" class="db-resume hidden">
                             <div class="db-resume-meta-block">
@@ -371,6 +377,7 @@
                             <span id="btn-start-warn" class="btn-start-warn hidden">DISCARDS CURRENT RUN</span>
                             </button>
                         <button type="button" class="db-route" id="btn-modes">Modes</button>
+                        <button type="button" class="db-route" id="btn-browse-classes" hidden>View classes</button>
                     </div>
 
                     <!-- ENERGY BAR — class-color pulse sweep above the
@@ -436,16 +443,15 @@
 
             <!-- Character Select -->
             <div id="screen-char-select" class="screen hidden">
-                <div class="first-class-note">Training complete</div>
-                <h2 class="neon-text-blue">Choose an operator</h2>
-                <p class="first-class-help">Tap a class to preview its abilities before you start Sector 1.</p>
-                <div class="op-carousel">
-                    <button type="button" id="operator-prev" aria-label="Previous operator">‹</button>
-                    <canvas class="op-portrait" id="select-portrait" width="640" height="500" aria-hidden="true"></canvas>
-                    <button type="button" id="operator-next" aria-label="Next operator">›</button>
+                <h2 class="neon-text-blue">Choose your class</h2>
+                <div class="op-carousel" tabindex="0" role="group" aria-label="Class preview. Use left or right to change class.">
+                    <button type="button" id="operator-prev" aria-label="Previous class">‹</button>
+                    <canvas class="op-portrait" id="select-portrait" width="704" height="642" aria-hidden="true"></canvas>
+                    <button type="button" id="operator-next" aria-label="Next class">›</button>
                 </div>
-                <div id="operator-info" aria-live="polite"><strong id="operator-name"></strong><span id="operator-ability"></span></div>
-                <div id="char-grid" class="char-grid"></div>
+                <div id="char-grid" class="char-grid" role="group" aria-label="Preview a class"></div>
+                <div id="operator-info"><strong id="operator-name"></strong><span id="operator-ability"></span></div>
+                <span id="operator-position" class="sr-only" aria-live="polite" aria-atomic="true"></span>
                 <div class="difficulty-title">Difficulty</div>
                 <!-- Difficulty frame selector. Three lore-framed tiers
                      so new players have a visible easy-mode option
@@ -483,8 +489,10 @@
                     <button id="btn-custom-run" class="btn secondary">CONFIGURE</button>
                 </div>
                 <div class="op-actions">
-                    <button id="btn-back-char" class="btn secondary">Back</button>
-                    <button id="btn-view-operator" class="btn primary">Choose operator</button>
+                    <button id="btn-view-operator" class="btn primary">Start</button>
+                    <button id="btn-back-char" class="btn secondary">Menu</button>
+                    <button id="btn-replay-class" class="btn secondary" aria-label="Replay class demo">Replay</button>
+                    <button id="btn-class-guide" class="btn secondary">Guide</button>
                 </div>
 
                 <!-- Custom Run configuration modal -->
@@ -544,32 +552,11 @@
                                 </div>
                             </div>
                             <div class="char-detail-desc"></div>
-                            <div class="char-detail-rows">
-                                <div class="char-detail-row">
-                                    <span class="char-detail-label">Style</span>
-                                    <span class="char-detail-style char-detail-value"></span>
-                                </div>
-                                <div class="char-detail-row">
-                                    <span class="char-detail-label">Minion</span>
-                                    <span class="char-detail-minion char-detail-value"></span>
-                                </div>
-                                <div class="char-detail-row">
-                                    <span class="char-detail-label">Class Ability</span>
-                                    <span class="char-detail-ability char-detail-value"></span>
-                                </div>
-                                <div class="char-detail-row">
-                                    <span class="char-detail-label">Default Attack</span>
-                                    <span class="char-detail-attack char-detail-value"></span>
-                                </div>
-                                <div class="char-detail-row">
-                                    <span class="char-detail-label">Unique Combo</span>
-                                    <span class="char-detail-combo char-detail-value"></span>
-                                </div>
-                            </div>
+                            <div class="char-detail-rows"></div>
                         </div>
                         <div class="char-detail-actions">
                             <button id="btn-char-detail-back" class="btn secondary">BACK</button>
-                            <button id="btn-char-detail-confirm" class="btn primary">CONFIRM</button>
+                            <button id="btn-char-detail-confirm" class="btn primary">REPLAY</button>
                         </div>
                     </div>
                 </div>
@@ -641,6 +628,7 @@
                 </div>
 
                 <div class="intel-scroll" tabindex="0" aria-label="Intel archive content">
+                    <p class="currency-guide">Class XP unlocks moves automatically. Spend Sparks on permanent upgrades and Fragments during this run.</p>
                 <div class="intel-summary" aria-label="Operator record">
                     <strong id="intel-prof-name"></strong>
                     <span><b id="intel-prof-runs"></b> runs · <b id="intel-prof-kills"></b> kills</span>
@@ -725,7 +713,9 @@
                     <!-- SVG illustration injected by getEventArt() -->
                 </div>
                 <h2 id="event-title" class="event-title">SIGNAL DETECTED</h2>
-                <p id="event-desc" class="event-desc">...</p>
+                <details id="event-story"><summary>Read the story</summary>
+                    <p id="event-desc" class="event-desc"></p>
+                </details>
                 <div id="event-options" class="event-options">
                     <!-- Option cards injected by JS -->
                 </div>
@@ -784,13 +774,19 @@
             <!-- Map Screen -->
             <div id="screen-map" class="screen hidden">
                 <nav class="map-navigation" aria-label="Run navigation">
-                    <button id="btn-map-settings" class="btn secondary" type="button">SETTINGS / HELP</button>
-                    <button id="btn-map-return" class="btn secondary" type="button">SAVE AND RETURN</button>
+                    <button id="btn-map-settings" class="btn secondary" type="button">Settings</button>
+                    <button id="btn-map-return" class="btn secondary" type="button">Save and return</button>
+                    <button type="button" id="btn-route-key" class="btn secondary">Map key</button>
                 </nav>
                 <h2 class="neon-text-blue map-title"><span id="map-title-text">SECTOR MAP</span> <span id="map-sector-display" style="font-size: 0.6em; color: var(--neon-gold); margin-left: 15px;"></span></h2>
-                <div id="map-legend-top" class="map-legend-top"></div>
+                <dialog id="route-key" class="checkpoint-dialog" aria-label="Map key">
+                    <div id="map-legend-top" class="map-legend-top"></div>
+                    <form method="dialog"><button type="submit" class="btn primary">Back</button></form>
+                </dialog>
+                <div id="map-gain" role="status" hidden></div>
                 <p class="map-route-help">Choose a highlighted node to continue.</p>
                 <div id="map-nodes" class="map-container"></div>
+                <nav id="map-choices" aria-label="Open routes"></nav>
             </div>
 
             <!-- Shop Screen -->
@@ -816,7 +812,7 @@
                     <button type="button" data-stock="all" aria-pressed="true">All</button>
                     <button type="button" data-stock="item" aria-pressed="false">Items</button>
                     <button type="button" data-stock="upgrade" aria-pressed="false">Dice</button>
-                    <button type="button" data-stock="trade" aria-pressed="false">Trade</button>
+                    <button type="button" data-stock="trade" aria-pressed="false">More</button>
                 </div>
                 <div id="shop-exchange-actions" class="shop-exchange-actions" hidden>
                     <button id="btn-shop-exchange-common" type="button" class="btn primary" aria-haspopup="dialog">Trade 3 Common for 1 Epic</button>
@@ -824,14 +820,15 @@
                     <p id="shop-exchange-status" role="status" hidden></p>
                 </div>
                 <div id="shop-grid" class="shop-grid"></div>
-                <button id="btn-leave-shop" class="btn primary">EXIT SHOP</button>
+                <button id="btn-leave-shop" class="btn primary">Leave shop</button>
             </div>
 
 	<!-- Rest Screen — central player figure absorbing energy from four
 	     quadrants, each a different colour-coded recovery option. -->
             <div id="screen-rest" class="screen hidden">
                 <h2 class="neon-text-green">SYSTEM RESTORE</h2>
-                <p class="rest-sub">Select maintenance protocol:</p>
+                <p class="rest-sub">Choose one benefit for this run.</p>
+                <button type="button" class="btn secondary" id="btn-rest-more" hidden>Module and Tinker</button>
 
                 <!-- Stage: 2x2 grid of option cards with the player figure
                      overlaying the centre. Inflow particle streams radiate
@@ -844,7 +841,7 @@
                             <path d="M22 14 A8 8 0 1 1 14 4 A6 6 0 0 0 22 14 Z" fill="none" stroke="currentColor" stroke-width="1.6"/>
                             <path d="M3 5 L9 5 L3 11 L9 11" fill="none" stroke="currentColor" stroke-width="1.6"/>
                         </svg>
-                        <span class="rest-option-label">SLEEP</span>
+                        <span class="rest-option-label">Recover</span>
                         <span class="rest-option-desc">Heal 50% HP</span>
                     </button>
 
@@ -856,7 +853,7 @@
                             <path d="M5 19 Q8 14 12 14 Q16 14 19 19" fill="none" stroke="currentColor" stroke-width="1.8"/>
                             <path d="M9 17 L7 20 M15 17 L17 20" stroke="currentColor" stroke-width="1.6"/>
                         </svg>
-                        <span class="rest-option-label">SALVAGE</span>
+                        <span class="rest-option-label">Salvage</span>
                         <span class="rest-option-desc">Gain 40 Fragments</span>
                     </button>
 
@@ -881,8 +878,8 @@
                             <polygon points="12,3 19,9 15,21 9,21 5,9" fill="none" stroke="currentColor" stroke-width="1.6"/>
                             <polygon points="12,3 19,9 12,9" fill="rgba(255,255,255,0.35)"/>
                         </svg>
-                        <span class="rest-option-label">MODULE</span>
-                        <span class="rest-option-desc">Pick 1 of 3 · install</span>
+                        <span class="rest-option-label">Module</span>
+                        <span class="rest-option-desc">Choose 1 of 3</span>
                     </button>
 
                     <!-- Streams SVG — sibling of .rest-center so its 0/100
@@ -1085,11 +1082,12 @@
                         <button id="btn-defeat-quick-rules" type="button">Quick Rules</button>
                     </div>
                 </section>
+                <details class="run-details" id="loss-details"><summary>Run details</summary></details>
                 <p id="go-spark-summary" class="run-exit-help"></p>
                 <div class="currency-display neon-text-gold">Fragments lost <span id="run-fragments">0</span></div>
                 <button id="btn-defeat-sanctuary" class="btn secondary">VISIT SANCTUARY</button>
-                <button id="btn-retry-class" class="btn secondary">RETRY SAME CLASS</button>
-                <button id="btn-menu" class="btn primary">REBOOT SYSTEM</button>
+                <button id="btn-retry-class" class="btn primary">New run with this class</button>
+                <button id="btn-menu" class="btn secondary">Home</button>
                 <button id="btn-share-run" class="btn secondary" style="margin-top: 6px;">SHARE RESULT</button>
             </div>
             
@@ -1121,7 +1119,7 @@
                                 <path d="M15.5 8.5 a5 5 0 0 1 0 7"/>
                                 <path d="M18.5 5.5 a9 9 0 0 1 0 13"/>
                             </svg>
-                            <span>Audio</span>
+                            <span>Sound</span>
                         </button>
                         <button id="settings-tab-display" class="settings-tab" data-tab="display" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-display" tabindex="-1">
                             <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1137,7 +1135,7 @@
                                 <circle cx="15.5" cy="11" r="0.9" fill="currentColor"/>
                                 <circle cx="17.5" cy="12.5" r="0.9" fill="currentColor"/>
                             </svg>
-                            <span>Gameplay</span>
+                            <span>Controls</span>
                         </button>
                         <button id="settings-tab-dev" class="settings-tab" data-tab="dev" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-dev" tabindex="-1" hidden>
                             <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1168,7 +1166,7 @@
                                 <label for="sel-music-track">Music track</label>
                                 <select id="sel-music-track">
                                     <option value="synth">Synth (default)</option>
-                                    <option value="lofi">Lofi</option>
+                                    <option value="lofi">Lofi (Downtown Afterglow)</option>
                                 </select>
                             </div>
                             <div class="setting-row setting-slider">
@@ -1194,7 +1192,7 @@
                             <p id="offline-audio-size" class="setting-help" hidden></p>
                             <div class="setting-row">
                                 <button id="btn-offline-audio-download" type="button" class="btn secondary"
-                                    aria-describedby="offline-audio-size offline-audio-status" disabled>Download soundtrack</button>
+                                    aria-describedby="offline-audio-size offline-audio-status" disabled>Save music for offline play</button>
                             </div>
                             <p id="offline-audio-status" class="setting-help" role="status">Soundtrack downloads are unavailable here.</p>
                         </div>
@@ -1264,14 +1262,6 @@
                                     <option value="low">Lock — Low (save battery)</option>
                                 </select>
                             </div>
-                            <div class="setting-row">
-                                <label for="chk-show-fps">Show FPS overlay (dev)</label>
-                                <input type="checkbox" id="chk-show-fps">
-                            </div>
-                            <div class="setting-row">
-                                <label for="btn-copy-diag">Copy diag report (dev) <span class="setting-hint">(includes per-turn perf trends — paste into a bug report)</span></label>
-                                <button id="btn-copy-diag" class="btn secondary" type="button" style="font-size: 0.78rem; padding: 6px 12px;">📋 COPY DIAG</button>
-                            </div>
                             <div class="setting-row setting-select">
                                 <label for="sel-colorblind">Color-blind mode</label>
                                 <select id="sel-colorblind">
@@ -1337,8 +1327,16 @@
                                 </div>
                             </div>
                             </section>
-                            <section class="settings-pod">
-                                <h4>Local diagnostics</h4>
+                            <details id="settings-troubleshooting" class="settings-pod">
+                                <summary>Troubleshooting</summary>
+                                <div class="setting-row">
+                                    <label for="chk-show-fps">Show frame rate</label>
+                                    <input type="checkbox" id="chk-show-fps">
+                                </div>
+                                <div class="setting-row setting-action">
+                                    <label for="btn-copy-diag">Copy performance report</label>
+                                    <button id="btn-copy-diag" class="btn-inline" type="button">Copy</button>
+                                </div>
                                 <div class="setting-row setting-action">
                                 <label>Export local diagnostics (JSON)</label>
                                 <button id="btn-export-analytics" class="btn-inline btn-dev">EXPORT</button>
@@ -1347,7 +1345,7 @@
                                 <label for="chk-local-diagnostics">Local diagnostics <span class="setting-hint">(stored on this device)</span></label>
                                 <input type="checkbox" id="chk-local-diagnostics">
                             </div>
-                            </section>
+                            </details>
                         </div>
 
                         <!-- CREDITS TAB -->
@@ -1362,8 +1360,8 @@
                             <div class="credits-section">
                                 <div class="credits-heading">AUDIO</div>
                                 <div class="credits-entry">
-                                    <span class="credits-name">White Bat Audio</span>
-                                    <span class="credits-role">Synthwave background tracks</span>
+                                    <span class="credits-name">Music by Karl Casey @ White Bat Audio</span>
+                                    <span class="credits-role">L.A. Sunset, Sectors 1 to 4</span>
                                 </div>
                                 <div class="credits-entry">
                                     <span class="credits-name">Kenney</span>
@@ -1378,18 +1376,15 @@
                                     <span class="credits-role">Pondering the Cosmos, edited for Sector 5 (CC0)</span>
                                 </div>
                                 <div class="credits-entry">
-                                    <span class="credits-name">Sonniss &middot; GDC Game Audio Bundle</span>
-                                    <span class="credits-role">Sound effects (sonniss.com)</span>
+                                    <span class="credits-name">Downtown Afterglow</span>
+                                    <span class="credits-role">Original Lofi track and combat effects made with OpenAI Sound</span>
                                 </div>
                             </div>
 
                             <div class="credits-section">
                                 <div class="credits-heading">THANKS</div>
                                 <div class="credits-legal">
-                                    Audio assets used under their respective licenses.
-                                    Royalty-free samples remain the copyright of their
-                                    original creators &mdash; please support them directly
-                                    for commercial use.
+                                    Thanks to the artists and sound designers who shared their work.
                                 </div>
                             </div>
                         </div>
@@ -1430,7 +1425,7 @@
                         </div>
                         <div id="settings-abandon-actions" class="settings-run-actions" hidden>
                             <button id="btn-abandon-run" class="btn danger">ABANDON RUN</button>
-                            <p class="run-exit-help">Delete this campaign. You keep your Sparks and permanent upgrades.</p>
+                            <p class="run-exit-help">Delete this campaign. Keep class XP, Sparks and permanent upgrades.</p>
                         </div>
                             <button type="button" id="btn-stay" class="btn primary">Back to game</button>
                         </section>

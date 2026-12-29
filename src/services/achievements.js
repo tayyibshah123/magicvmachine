@@ -176,7 +176,9 @@ function _showToast(award, paid) {
         host.innerHTML = '<div class="ach-toast-line"></div><div class="ach-toast-name"></div><div class="ach-toast-desc"></div>';
         host.classList.remove('hidden');
         const batch = activeToast;
-        try { AudioMgr.playSound('upgrade'); } catch (_) {}
+        if (!window.Game?._winCombatRunning) {
+            try { AudioMgr.playSound('upgrade'); } catch (_) {}
+        }
         requestAnimationFrame(() => {
             if (batch === activeToast) host.classList.add('active');
         });

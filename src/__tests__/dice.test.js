@@ -462,3 +462,53 @@ describe('enemy minion accessor', () => {
         expect(Game._enemyMinions()).toBe(minions);
     });
 });
+
+describe('Analyse and the Pincer counter', () => {
+    it.each([false, true])('clears on formation with a playable pin (%s), awards rerolls only on completion', sealed => {
+        const refresh = vi.spyOn(Game, '_updateBossCombatStatus').mockImplementation(() => {});
+        Game.player._panopticonNullifyFirst = true;
+        Game.enemy.analyzing = true;
+        Game.dicePool = [die(0, 'TAC_ATTACK', {sealed}), die(1, 'TAC_DEFEND'), die(2, 'TAC_MANA')];
+        Game.rerolls = 0;
+        Game._detectAndApplyCombos();
+        Game._detectAndApplyCombos();
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(Game.player._panopticonNullifyFirst).toBe(false);
+        expect(Game.enemy.analyzing).toBe(false);
+        Game._onDieConsumed(Game.dicePool[0]);
+        Game._onDieConsumed(Game.dicePool[1]);
+        expect(Game.rerolls).toBe(0);
+        Game._onDieConsumed(Game.dicePool[2]);
+        Game._onDieConsumed(Game.dicePool[2]);
+        expect(Game.rerolls).toBe(2);
+    });
+
+    it.each(PLAYER_CLASSES)('keeps Analyse without a valid Pincer for $id', ({id, classDice}) => {
+        createCombatPlayer(id);
+        Game.player._panopticonNullifyFirst = true;
+        Game.dicePool = [die(0, classDice.attack), die(1, classDice.defend),
+            die(2, classDice.mana, { archived: id === 'tactician' }), die(3, 'SIGNATURE')];
+        Game._detectAndApplyCombos();
+        expect(Game.player._panopticonNullifyFirst).toBe(true);
+    });
+
+    it('refreshes prices and the enabled state after gaining a reroll', () => {
+        document.body.innerHTML = '<button id="btn-reroll"><span id="reroll-badge"></span></button>';
+        Game.rerolls = 0;
+        Game.player.rerollTokens = 0;
+        Game.dicePool = [die(1, 'TAC_ATTACK')];
+        Game._refreshRerolls();
+        const button = document.getElementById('btn-reroll');
+        expect(button.disabled).toBe(true);
+        Game.rerolls++;
+        Game._refreshRerolls();
+        expect(button.disabled).toBe(false);
+        Game.player.relics.push({id:'c_fracture'});
+        Game._refreshRerolls();
+        expect(button.getAttribute('aria-label')).toBe('Reroll for 2 HP');
+        Game.player.relics.push({id:'dice_cache'});
+        Game.freeRerollUsedThisTurn = false;
+        Game._refreshRerolls();
+        expect(button.getAttribute('aria-label')).toBe('Reroll');
+    });
+});

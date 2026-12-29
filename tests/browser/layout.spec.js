@@ -72,6 +72,55 @@ const combatModuleIds = ['retaliator', 'bait_drone', 'emergency_kit'];
 const restPicker = { screen: '#screen-module-pick', subtitle: '.module-pick-subtitle', list: '#module-pick-options' };
 const rewardFixture = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
 
+for (const width of [360, 390]) {
+  test(`hot route confirms its cost, then first Rest shows a real HP preview at ${width}px`, async ({ page }, testInfo) => {
+    const save = structuredClone(rewardFixture);
+    save.sector = 3;
+    save.player.hp = 24;
+    Object.assign(save.map.nodes[1], { type: 'rest', hot: true, layer: 1, x: 35 });
+    save.map.nodes[0].connections.push('elite');
+    save.map.nodes.push({ id: 'elite', type: 'elite', status: 'available', x: 72, y: 70, layer: 1, connections: [] });
+    await page.setViewportSize({ width, height: width === 360 ? 740 : 844 });
+    await page.addInitScript(({ prefix, save, width }) => {
+      const store = (key, value) => localStorage.setItem(prefix + 'mvm_' + key, value);
+      if (localStorage.getItem(prefix + 'mvm_save_v1__A')) return;
+      store('onboarding_done', '1');
+      store('first_run_done', '1');
+      store('settings_v1', JSON.stringify({ textScale: width === 360 ? 140 : 100 }));
+      store('save_v1__A', JSON.stringify(save));
+    }, { prefix: storagePrefix, save, width });
+    await page.goto('/');
+    const list = page.locator('#map-choices button');
+    await expect(list.first()).toContainText('24 → 19 HP');
+    await expect(list.last()).toContainText('150 XP');
+    await page.locator('#btn-route-key').tap();
+    await page.locator('#route-key button').tap();
+    const mapActions = ['#btn-map-settings', '#btn-map-return', '#btn-route-key', '#map-choices button:first-child', '#map-choices button:last-child'];
+    const map = await capture(page, testInfo, 'hot-route-' + width, ['#game-container', ...mapActions]);
+    for (const selector of mapActions) expectTapTarget(map[selector], map['#game-container']);
+    expectTextInside(map['#btn-map-settings']);
+    const dialog = page.locator('#route-confirm');
+    await list.first().tap();
+    await dialog.getByRole('button', { name: 'Back' }).tap();
+    expect(await page.evaluate(() => Game.player.currentHp)).toBe(24);
+    await list.first().tap();
+    await dialog.getByRole('button', { name: 'Enter path' }).tap();
+    await expect(page.locator('#btn-rest-sleep')).toContainText('19 → 30 / 30 HP');
+    const restActions = ['#btn-rest-sleep', '#btn-rest-meditate', '#btn-rest-more'];
+    await expect(page.locator('#btn-rest-module')).toBeHidden();
+    await expect(page.locator('#btn-rest-more')).toBeVisible();
+    await expect(page.locator('#screen-rest')).toHaveCSS('opacity', '1');
+    const rest = await capture(page, testInfo, 'first-rest-' + width, ['#game-container', ...restActions]);
+    for (const selector of restActions) expectTapTarget(rest[selector], rest['#game-container']);
+    await page.locator('#btn-rest-more').tap();
+    await expect(page.locator('#btn-rest-module')).toBeVisible();
+    await expect(page.locator('#btn-rest-tinker')).toBeVisible();
+    await page.locator('#btn-rest-sleep').tap();
+    await expect(page.locator('#screen-rest')).toBeHidden();
+    expect(await page.evaluate(() => Game.player.currentHp)).toBe(30);
+  });
+}
+
 async function openRewardCheckpoint(page, { type = 'combat', options, textScale = 100, owned = [] }) {
   const save = structuredClone(rewardFixture);
   save.v = 10;
@@ -136,21 +185,53 @@ for (const { width, height } of [{ width: 360, height: 740 }, { width: 390, heig
     await openRewardCheckpoint(page, { options: combatModuleIds });
     await waitForPicker(page, combatPicker, 3);
     await expect(page.locator('#reward-title')).toHaveText('COMBAT WON');
+    await expect(page.locator('#class-award')).toHaveCount(0);
     await captureCenteredPicker(page, testInfo, `combat-module-picker-centred-${width}`, combatPicker);
     await page.locator(`${combatPicker.list} > .reward-card`).last().tap();
     await expect(page.locator(combatPicker.screen)).toBeHidden();
     expect(await page.evaluate(() => Boolean(Game.player.hasRelic('emergency_kit')))).toBe(true);
 
     await page.getByRole('button', { name: 'Enter REST', exact: true }).tap();
+    if (await page.locator('#btn-rest-more').isVisible()) await page.locator('#btn-rest-more').tap();
     await page.locator('#btn-rest-module').tap();
     await waitForPicker(page, restPicker, 3);
     await expect(page.locator(`${restPicker.screen} > h2`)).toHaveText('INSTALL A MODULE');
+    await expect(page.locator(restPicker.list)).not.toContainText('Field Repair');
+    await expect(page.locator('#achievement-toast')).toBeHidden();
     await captureCenteredPicker(page, testInfo, `rest-module-picker-centred-${width}`, restPicker);
     await page.locator(`${restPicker.list} > .reward-card`).last().tap();
     await expect(page.locator(restPicker.screen)).toBeHidden();
+    await expect(page.locator('#map-gain')).toBeVisible();
     expect(await page.evaluate(() => Game.map.nodes.find(node => node.id === 'rest').status)).toBe('completed');
   });
 }
+
+test('a touch begun on a transparent reward cannot claim it after the fade', async ({ page }) => {
+  await openRewardCheckpoint(page, { options: combatModuleIds });
+  await waitForPicker(page, combatPicker, 3);
+  const card = page.locator('#reward-options .reward-card').first();
+  const point = await card.evaluate(el => {
+    const group = el.parentElement;
+    group.style.transition = 'none';
+    group.style.opacity = '0';
+    window.addEventListener('pointerdown', () => { window.__rewardPressed = getComputedStyle(group).opacity; }, {capture:true, once:true});
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  const touch = await page.context().newCDPSession(page);
+  try {
+    await touch.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]});
+    await page.waitForFunction(() => window.__rewardPressed === '0');
+    await card.evaluate(el => { el.parentElement.style.opacity = '1'; });
+    await touch.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+  } finally {
+    await touch.detach();
+  }
+  expect(await page.evaluate(() => Game.pendingReward?.status)).toBe('offered');
+  await card.tap();
+  await expect(page.locator('#screen-reward')).toBeHidden();
+  expect(await page.evaluate(() => Boolean(Game.player.hasRelic('retaliator')))).toBe(true);
+});
 
 const shortPickerCases = [
   { type: 'boss', options: [...combatModuleIds, 'relentless'], owned: ['manifestor'], selected: 'relentless' },
@@ -164,7 +245,10 @@ for (const { type, options, owned, selected } of shortPickerCases) {
     await page.setViewportSize({ width: 360, height: 390 });
     await openRewardCheckpoint(page, { type, options, owned, textScale: 140 });
     const picker = type === 'rest' ? restPicker : combatPicker;
-    if (type === 'rest') await page.locator('#btn-rest-module').tap();
+    if (type === 'rest' && !await page.locator('#screen-module-pick.active').isVisible()) {
+      if (await page.locator('#btn-rest-more').isVisible()) await page.locator('#btn-rest-more').tap();
+      await page.locator('#btn-rest-module').tap();
+    }
     await waitForPicker(page, picker, options.length);
 
     const [shell, panel, title, subtitle, ...cards] = pickerSelectors(picker, options.length);
@@ -363,7 +447,16 @@ test('operator selection, class details and Custom Run fit small touch screens',
       .filter(a => names.includes(a.animationName))
       .map(a => [a.animationName, a.effect.getKeyframes()]));
   });
-  for (const name of ['vfx-aurora-drift', 'vfx-grid-scroll', 'menu-heading-bar', 'vfx-rune-breath']) {
+  // The skyline replaces the separate aurora, grid and rune layers.
+  // Re-enabling any one would add a full-screen animation.
+  await expect(page.locator('#screen-char-select > .vfx-host')).toBeHidden();
+  expect(Object.keys(tracks)).toEqual(['menu-heading-bar']);
+  const portrait = page.locator('#screen-char-select canvas#select-portrait');
+  await expect(portrait).toHaveCount(1);
+  const sample = () => portrait.evaluate(canvas => Array.from(canvas.getContext('2d').getImageData(302,334,24,24).data));
+  const first = await sample();
+  await expect.poll(sample).not.toEqual(first);
+  for (const name of Object.keys(tracks)) {
     expect(tracks[name]?.some(frame => frame.transform), name).toBe(true);
     for (const frame of tracks[name]) {
       expect(Object.keys(frame)).not.toContain('width');
@@ -378,6 +471,7 @@ test('operator selection, class details and Custom Run fit small touch screens',
   expect(title[selectTitle].labelRight).toBeLessThanOrEqual(title[selectTitle].right + 1);
   await page.evaluate(() => document.documentElement.style.setProperty('--text-scale-multiplier', '1.4'));
   await page.locator('.char-card[data-class-id="bloodstalker"]').tap();
+  await page.locator('#btn-class-guide').tap();
   await expect(page.locator('#char-detail-overlay')).toHaveCSS('opacity', '1');
   const detail = await capture(page, testInfo, 'class-detail-320', ['#game-container',
     '.char-detail-content', '.char-detail-body', '.char-detail-actions', '#btn-char-detail-back', '#btn-char-detail-confirm']);
@@ -459,7 +553,7 @@ for (const width of [360, 390]) {
       };
     });
     await combat.tap();
-    await page.getByRole('button', { name: 'FIGHT', exact: true }).tap();
+    await expect(page.locator('.class-briefing-overlay')).toHaveCount(0);
     const phase = page.locator('#phase-banner');
     await expect(phase).toHaveClass(/active/);
     await expect(phase.locator('.banner-sub')).toHaveText('COMMAND LINK ESTABLISHED');

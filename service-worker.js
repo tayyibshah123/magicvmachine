@@ -6,7 +6,7 @@
 // worker context that can't import ES modules, so the version string is
 // duplicated by design. Old caches are deleted on activate.
 const CACHE_PREFIX = 'mvm-stable-shell-v';
-const CACHE_NAME = 'mvm-stable-shell-v1-14-2';
+const CACHE_NAME = 'mvm-stable-shell-v1-15-0';
 const SCOPE = new URL(self.registration.scope);
 const ACTIVE_CACHE = SCOPE.pathname + '|' + CACHE_NAME;
 const SHELL_ASSETS = [
@@ -16,6 +16,11 @@ const SHELL_ASSETS = [
     './main.js',
     './src/version.js',
     './src/services/edition-storage.js',
+    './src/services/class-progress.js',
+    './src/ui/ability-preview.js',
+    './src/ui/route-choice.js',
+    './src/ui/station.js',
+    './src/ui/prison-escape.js',
     './src/ui/die-actions.js',
     // Every stylesheet linked by index.html is required on a cold offline boot.
     './src/styles/tokens.css',
@@ -134,9 +139,9 @@ const SHELL_ASSETS = [
 // the page requests only the format selected by the real audio resolver.
 const MUSIC_ASSETS = [
     './music/synth1.ogg', './music/synth2.ogg', './music/synth3.ogg',
-    './music/synth4.ogg', './music/lofi.ogg',
+    './music/synth4.ogg', './music/downtown-afterglow.ogg',
     './music/synth1.m4a', './music/synth2.m4a', './music/synth3.m4a',
-    './music/synth4.m4a', './music/lofi.m4a',
+    './music/synth4.m4a', './music/downtown-afterglow.m4a',
     './music/loaben-menu.ogg', './music/pondering-sector-5.ogg',
     './music/loaben-menu.m4a', './music/pondering-sector-5.m4a'
 ];

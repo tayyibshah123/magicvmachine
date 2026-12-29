@@ -195,7 +195,8 @@ describe('learning eligibility and queued reading', () => {
         expect(document.querySelector('.hint-toast.open')).toBeNull();
         expect(JSON.parse(localStorage.getItem('mvm_hints_pending_v1'))).toEqual(['first_reward']);
         await vi.advanceTimersByTimeAsync(200);
-        expect(document.querySelector('.hint-toast.open .hint-toast-title').textContent).toBe('REWARD');
+        expect(document.querySelector('.hint-toast.open')).toBeNull();
+        expect(Hints._seen.has('first_reward')).toBe(false);
         expect(Hints._seen.has('first_crit')).toBe(false);
     });
 

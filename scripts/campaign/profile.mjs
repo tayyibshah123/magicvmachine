@@ -297,7 +297,7 @@ async function play({
             await recordLesson(s);
             recorder.observe(s, lastAction);
             if (s.state === 'CHAR_SELECT') {
-                if (trainingRooms.size !== 6 || attempt || s.runs || s.historyCount || s.sparks || s.meta.length)
+                if (trainingRooms.size !== 2 || attempt || s.runs || s.historyCount || s.sparks || s.meta.length)
                     throw new Error('Unexpected tutorial class selection ' + JSON.stringify(s));
                 const start = await startRequestedClass({ afterTutorial: true });
                 await beginAttempt(start);
@@ -327,7 +327,7 @@ async function play({
             }
             if (s.state === 'MAP' && !firstMap) {
                 if (
-                    trainingRooms.size !== 6 ||
+                    trainingRooms.size !== 2 ||
                     attempt !== 1 ||
                     s.classId !== requestedClass ||
                     !s.opening || s.opening.won || s.opening.losses || s.opening.pending || s.opening.interrupted ||
@@ -411,16 +411,11 @@ async function play({
             }
             if (s.consent) throw new Error('Unexpected consent overlay');
             if (s.pause) {
-                await click('#pause-overlay.active');
+                await click('#pause-overlay.active button');
                 continue;
             }
             if (await visible('.class-briefing-overlay.active #cb-dismiss')) {
-                const title = await page.locator('.class-briefing-overlay.active .cb-title').innerText();
-                if (title.replace(/\s+/g, '').toLowerCase() !== requestedClass)
-                    throw new Error('Incorrect class briefing ' + title);
-                log('class briefing', { classId: s.classId, title });
-                await click('#cb-dismiss');
-                continue;
+                throw new Error('Unexpected blocking class briefing');
             }
             if (s.state === 'ENDING') {
                 await page.locator('#ending-content').getByText('FATAL EXCEPTION').waitFor();
@@ -452,6 +447,10 @@ async function play({
                 const { sectors } = attempts.at(-1);
                 if (sectors.length !== 5 || sectors.some((row, i) => row.sector !== i + 1 || !row.boss))
                     throw new Error('Victory missing one or more sector bosses ' + JSON.stringify(sectors));
+                if (s.career?.amount !== 200 || s.career?.classId !== requestedClass
+                    || s.xp !== s.career.after || s.xp !== s.career.before + 200)
+                    throw new Error('Final boss XP was not credited ' + JSON.stringify(s.career));
+                log('earned XP', { sector:5, ...s.career });
                 log('earned victory', victory);
                 await context.storageState({ path: out + '/earned-victory-storage.json' });
                 await verifyReopen('victory');
@@ -511,7 +510,9 @@ async function play({
                 continue;
             }
             if (s.currentRest) {
-                const action = chooseRest(s);
+                let action = chooseRest(s);
+                if (['module', 'tinker'].includes(action) && await page.locator('#btn-rest-more').isVisible()) await click('#btn-rest-more');
+                if (await page.locator('#btn-rest-' + action).isDisabled()) action = 'meditate';
                 log('rest', { sector: s.sector, node: s.node, hp: s.hp, action });
                 await click('#btn-rest-' + action);
                 continue;
@@ -533,6 +534,14 @@ async function play({
                 continue;
             }
             if (s.state === 'REWARD') {
+                const amount = { combat:100, elite:150, boss:200 }[s.rewardReceipt?.encounterType];
+                if (!s.career || s.career.amount !== amount || s.xp !== s.career.after || s.xp !== s.career.before + amount
+                    || s.career.classId !== requestedClass) throw new Error('Invalid XP receipt ' + JSON.stringify(s.career));
+                log('earned XP', { sector:s.sector, ...s.career });
+                if (!s.rewardReceipt.options.length) {
+                    await click('#screen-reward .reward-continue');
+                    continue;
+                }
                 if (!firstReward) {
                     if (
                         !firstMap ||
@@ -572,6 +581,7 @@ async function play({
                 const index = s.route.filter((n) => n.type === node.type).indexOf(node);
                 const mapTarget = page.locator('.map-node-abs.available[data-type="' + node.type + '"]').nth(index);
                 await mapTarget.tap({ timeout: 14000 });
+                if (await page.locator('#route-confirm-confirm').isVisible()) await click('#route-confirm-confirm');
                 await short(260);
                 continue;
             }
@@ -621,7 +631,7 @@ async function play({
         (won || outcome === 'checkpoint') &&
         firstMap &&
         (stopAt === 'handoff' || firstFightWon) &&
-        trainingRooms.size === 6 &&
+        trainingRooms.size === 2 &&
         initialEmptyProfile &&
         !errors.length;
     const result = {

@@ -27,6 +27,8 @@ test('defeat keeps the boss portrait, friendly damage, advice and Sanctuary sepa
   expect(hp.before).toBeLessThan(hp.max);
   expect(hp.before).toBe(hp.after);
   await expect(page.locator('#screen-gameover.active')).toBeVisible();
+  await expect(page.locator('.death-cards')).toBeHidden();
+  await page.locator('#loss-details summary').tap();
   await expect(page.locator('.death-card').nth(1)).toContainText('12 on TESSERACT PRIME');
   await expect(page.locator('#go-desc')).toContainText('51 DMG');
   await expect(page.locator('#achievement-toast')).toBeHidden();
@@ -96,7 +98,7 @@ for (const width of [360, 390]) {
     await testInfo.attach(`spire-forecast-${width}-bounds`, { body: JSON.stringify(bounds), contentType: 'application/json' });
     await testInfo.attach(`spire-forecast-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
     await node.tap();
-    await tap(page, '#cb-dismiss');
+    await expect(page.locator('.class-briefing-overlay.active')).toHaveCount(0);
     await page.waitForFunction(() => Game.currentState === 3 && Game.turnCount === 1 && !Game.inputLocked, null, { timeout: 10000 });
     const encounter = await page.evaluate(() => JSON.parse(Game._readSaveRaw()).checkpoint);
     expect(encounter).toMatchObject({ nodeId: 'fight', spireModifier: 'reinforcement' });
@@ -250,12 +252,12 @@ test('mobile canvas fits the display, updates graphics quality live and preserve
   const scaled = await browser.newContext({ baseURL: testInfo.project.use.baseURL,
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   try {
-    await scaled.addInitScript(() => {
+    await scaled.addInitScript(prefix => {
       if (sessionStorage.getItem('mvm_qa_graphics_seeded')) return;
       sessionStorage.setItem('mvm_qa_graphics_seeded', '1');
-      localStorage.setItem('mvm_perf_override', 'high');
-      localStorage.setItem('mvm_perf_tier', 'mid');
-    });
+      localStorage.setItem(prefix + 'mvm_perf_override', 'high');
+      localStorage.setItem(prefix + 'mvm_perf_tier', 'mid');
+    }, storagePrefix);
     const mobile = await scaled.newPage();
     const errors = [];
     mobile.on('pageerror', error => errors.push(error.message));
@@ -282,20 +284,27 @@ test('mobile canvas fits the display, updates graphics quality live and preserve
     const resized = await observe(2, 'high');
     expect(resized.size[0]).toBeLessThan(high.size[0]);
     await expect(mobile.locator('#btn-settings')).toBeHidden();
-    await mobile.keyboard.press('Escape');
-    await tap(mobile, '.settings-tab[data-tab="display"]');
-    await mobile.locator('#sel-perf-tier').selectOption('low');
+    const chooseQuality = async (choice, tier) => {
+      await mobile.keyboard.press('Escape');
+      await tap(mobile, '.settings-tab[data-tab="display"]');
+      await mobile.locator('#sel-perf-tier').selectOption(choice);
+      // Settings freezes the last presented frame. The render budget
+      // changes immediately, and resizing takes effect on the next frame.
+      expect(await mobile.evaluate(() => Game.paused)).toBe(true);
+      expect((await canvas()).tier).toBe(tier);
+      await tap(mobile, '#btn-resume');
+    };
+    await chooseQuality('low', 'low');
     const low = await observe(1, 'low');
     expect(low.scale).toBe(0);
-    await mobile.locator('#sel-perf-tier').selectOption('auto');
+    await chooseQuality('auto', 'mid');
     const automatic = await observe(1.5, 'mid');
     expect(await mobile.evaluate(() => ({ pin: localStorage.getItem('mvm_perf_override'), automatic: localStorage.getItem('mvm_perf_tier') })))
       .toEqual({ pin: null, automatic: 'mid' });
-    await mobile.locator('#sel-perf-tier').selectOption('mid');
+    await chooseQuality('mid', 'mid');
     const mid = await observe(1.5, 'mid');
     expect(mid.scale).toBeGreaterThan(0);
     expect(mid.scale).toBeLessThan(resized.scale);
-    await tap(mobile, '#btn-resume');
     await expect.poll(() => mobile.locator('#tutorial-spotlight').isVisible()).toBe(true);
     const id = await mobile.locator('#dice-container .die').first().getAttribute('data-die-id');
     await dragDie(mobile, id, 'enemy');
@@ -303,7 +312,7 @@ test('mobile canvas fits the display, updates graphics quality live and preserve
     await mobile.reload();
     await mobile.locator('#intro-overlay').waitFor({ state: 'hidden' });
     const reloaded = await observe(1.5, 'mid');
-    await expect(mobile.locator('#first-launch-coach')).toContainText('LESSON 2 OF 6');
+    await expect(mobile.locator('#first-launch-coach')).toContainText('LESSON 2 OF 2');
     expect(errors).toEqual([]);
     await testInfo.attach('mobile-canvas-dpr-and-tiers', { body: JSON.stringify({ high, resized, low, automatic, mid, reloaded }), contentType: 'application/json' });
   } finally {
@@ -312,7 +321,7 @@ test('mobile canvas fits the display, updates graphics quality live and preserve
 });
 
 test('labelled settings and the Intel archive stay reachable at phone widths', async ({ page }, testInfo) => {
-  await page.addInitScript(() => localStorage.setItem('mvm_unlocks_v1', JSON.stringify({ intel: true })));
+  await page.addInitScript(prefix => localStorage.setItem(prefix + 'mvm_unlocks_v1', JSON.stringify({ intel: true })), storagePrefix);
   await openGame(page, { returning: true });
   const settings = page.getByRole('dialog', { name: 'System Settings' });
   const close = settings.getByRole('button', { name: 'Close settings' });
@@ -330,7 +339,7 @@ test('labelled settings and the Intel archive stay reachable at phone widths', a
     const active = settings.getByRole('tab', { selected: true });
     await expect(active).toBeFocused();
     await page.keyboard.press('Home');
-    await expect(active).toHaveText('Audio');
+    await expect(active).toHaveText('Sound');
     await page.keyboard.press('ArrowRight');
     await expect(active).toHaveText('Display');
     await expect(settings.getByRole('tabpanel', { name: 'Display' })).toBeVisible();
@@ -596,13 +605,21 @@ test('screen hints leave reward, Fabricator and Rest actions unobstructed', asyn
     Game.changeState(rewardState);
     Hints.trigger('first_sparks');
   }, { rewardState: STATE.REWARD });
-  const rewardHint = page.locator('#screen-reward > .hint-toast.open');
+  // The combined screen defers unrelated notices until a safe destination.
+  await expect(page.locator('#screen-reward .hint-toast.open')).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_hints_pending_v1')).includes('first_sparks'))).toBe(true);
+  const first = page.locator('#reward-options .reward-card').first();
+  await expect(first).toBeVisible();
+  await expect.poll(() => first.evaluate(card => {
+    const box = card.getBoundingClientRect();
+    return card.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  })).toBe(true);
+  await page.evaluate(state => Game.changeState(state), STATE.MAP);
+  const rewardHint = page.locator('.hint-toast.open');
   await expect(rewardHint.locator('.hint-toast-title')).toContainText('SPARKS');
   const separation = (screen, top, bottom) => screen.evaluate((node, [top, bottom]) => {
     return node.querySelector(bottom).getBoundingClientRect().top - node.querySelector(top).getBoundingClientRect().bottom;
   }, [top, bottom]);
-  const reward = page.locator('#screen-reward');
-  await expect.poll(() => separation(reward, '.hint-toast', '.reward-card')).toBeGreaterThanOrEqual(4);
   const dismiss = rewardHint.getByRole('button', { name: 'Dismiss hint' });
   await expect.poll(() => dismiss.evaluate(button => {
     const rect = button.getBoundingClientRect();
@@ -610,6 +627,8 @@ test('screen hints leave reward, Fabricator and Rest actions unobstructed', asyn
     const y = rect.y + rect.height / 2;
     return button.contains(document.elementFromPoint(x, y));
   })).toBe(true);
+  await expect(page.locator('#screen-map')).toHaveCSS('opacity','1');
+  await expect(rewardHint).toHaveCSS('opacity', '1');
   const closePosition = await dismiss.boundingBox();
   await page.touchscreen.tap(closePosition.x + closePosition.width / 2, closePosition.y + closePosition.height / 2);
   await expect(rewardHint).toBeHidden();
@@ -731,6 +750,11 @@ for (const { width, height, hp, roll } of [
     const investigate = event.getByRole('button', { name: /Investigate the beacon.*50% chance of an Elite ambush.*50% chance of 100 Fragments/i });
     const retreat = event.getByRole('button', { name: /Disable the signal.*No fight.*5 recoil damage/i });
     await expect(warning).toBeVisible();
+    await expect(page.locator('#event-desc')).toBeHidden();
+    await warning.tap();
+    await expect(page.locator('#event-desc')).toBeVisible();
+    await warning.tap();
+    await expect(page.locator('#event-desc')).toBeHidden();
     await expect(investigate).toHaveCSS('opacity', '1');
     await expect(retreat).toHaveCSS('opacity', '1');
     const bounds = await event.evaluate(screen => {
@@ -740,7 +764,7 @@ for (const { width, height, hp, roll } of [
         return { ...box.toJSON(), reachable: element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
           innerWidth: element.clientWidth, scrollWidth: element.scrollWidth };
       }
-      return { warning: rect('#event-desc'), risk: rect('button.event-option-risk'),
+      return { warning: rect('#event-story summary'), risk: rect('button.event-option-risk'),
         retreat: rect('button:not(.event-option-risk)'), screen: screen.getBoundingClientRect().toJSON() };
     });
     expect(bounds.risk.top - bounds.warning.bottom).toBeGreaterThanOrEqual(4);
@@ -778,7 +802,7 @@ for (const { width, height, hp, roll } of [
       expect(before).toMatchObject({ elite: true, hp, fragments: 12,
         checkpoint: { kind: 'combat', type: 'elite', nodeId: 'beacon', eventTitle: 'BROKEN BEACON' }, nodes: ['completed', 'available', 'locked'] });
       expect(before.checkpoint.enemyName).toBe(before.enemy);
-      await page.getByRole('button', { name: 'FIGHT', exact: true }).tap();
+      await expect(page.locator('.class-briefing-overlay.active')).toHaveCount(0);
       const notice = page.locator('.dramatic-banner.warning-banner').filter({ hasText: 'ELITE AMBUSH' });
       await expect(notice).toContainText(`${before.enemy} · You act first.`);
       const opening = await page.evaluate(async () => {
@@ -815,13 +839,13 @@ for (const { width, height, hp, roll } of [
 }
 
 test('reset from a live run returns to a clean first launch', async ({ page }) => {
-  await page.addInitScript(() => {
+  await page.addInitScript(prefix => {
     if (localStorage.getItem('qa_reset_seeded')) return;
     localStorage.setItem('qa_reset_seeded', '1');
-    localStorage.setItem('mvm_onboarding_done', '1');
-    localStorage.setItem('mvm_first_run_done', '1');
-    localStorage.setItem('mvm_analytics_consent', 'granted');
-  });
+    localStorage.setItem(prefix + 'mvm_onboarding_done', '1');
+    localStorage.setItem(prefix + 'mvm_first_run_done', '1');
+    localStorage.setItem(prefix + 'mvm_analytics_consent', 'granted');
+  }, storagePrefix);
   await openGame(page);
   await configureEncounter(page, { classId: 'tactician', hp: 28 });
   await page.evaluate(() => {
@@ -878,7 +902,7 @@ test('a lethal native class-widget attack settles HP before its full visual and 
   await expect.poll(() => page.evaluate(() => Game.enemy.currentHp)).toBe(0);
   expect(await page.evaluate(() => ({ state: Game.currentState,
     lightning: Game.effects.some(e => e.type === 'lightning') }))).toEqual({ state: STATE.COMBAT, lightning: true });
-  await expect.poll(() => page.evaluate(() => Game.currentState)).toBe(STATE.COMBAT_WIN);
+  await expect.poll(() => page.evaluate(() => Game.currentState)).toBe(STATE.REWARD);
   expect(await page.evaluate(() => Game.effects.some(e => e.type === 'lightning'))).toBe(false);
 });
 

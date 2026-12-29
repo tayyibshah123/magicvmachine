@@ -40,6 +40,53 @@ function readShopCheckpoint(page) {
   return page.evaluate(() => JSON.parse(Game._readSaveRaw()));
 }
 
+test('Fabricator hack previews prices and resumes a saved maze without charging or repricing twice', async ({ page }, info) => {
+  test.setTimeout(90000);
+  const save = { ...shopSave, fragments: 100, checkpoint: { ...shopSave.checkpoint,
+    shop: { stock: [{ id: 'nano_shield', type: 'item', cost: 40, purchased: false }] } } };
+  await page.addInitScript(({ prefix, save }) => {
+    if (localStorage.getItem(prefix + 'mvm_save_v1__A')) return;
+    for (const key of ['onboarding_done', 'first_run_done']) localStorage.setItem(prefix + 'mvm_' + key, '1');
+    localStorage.setItem(prefix + 'mvm_active_slot', 'A');
+    localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(save));
+  }, { prefix: storagePrefix, save });
+  await page.goto('/');
+  await page.locator('[data-stock="trade"]').tap();
+  const hack = page.locator('#btn-hack-shop'), preview = page.locator('#hack-preview');
+  await hack.tap();
+  await expect(preview).toContainText('40 Fragments now. Win 30, lose 80');
+  await preview.getByRole('button', { name: 'Back' }).tap();
+  await expect(hack).toBeEnabled();
+  await hack.tap();
+  await preview.getByRole('button', { name: 'Start hack' }).tap();
+  await expect(page.locator('#hack-maze')).toBeVisible();
+  const first = (await readShopCheckpoint(page)).checkpoint.shop.maze;
+  const dir = first.grid[1][2] ? 'right' : 'down';
+  await page.locator('.hack-dpad[data-dir="' + dir + '"]').tap();
+  const moved = (await readShopCheckpoint(page)).checkpoint.shop.maze;
+  expect(moved.r + moved.c).toBe(3);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const resume = page.getByRole('button', { name: 'Resume hack' });
+  await expect(resume).toBeVisible();
+  const restored = await page.evaluate(() => Game._shopMaze);
+  expect(restored.grid).toEqual(moved.grid);
+  expect([restored.r, restored.c]).toEqual([moved.r, moved.c]);
+  expect(restored.left).toBeLessThanOrEqual(moved.left);
+  await info.attach('hack-paused', { body: await page.screenshot(), contentType: 'image/png' });
+  expect(await page.evaluate(() => Game._shopMaze.left)).toBe(restored.left);
+  await resume.tap();
+  const wall = dir === 'right' ? 'up' : 'left';
+  await page.locator('.hack-dpad[data-dir="' + wall + '"]').tap();
+  await expect(page.locator('#hack-minigame-overlay')).toBeHidden();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('[data-stock="trade"]').tap();
+  await expect(hack).toBeDisabled();
+  const result = await readShopCheckpoint(page);
+  expect(result.fragments).toBe(100);
+  expect(result.checkpoint.shop.maze).toBeUndefined();
+  expect(result.checkpoint.shop.stock[0].cost).toBe(80);
+});
+
 for (const width of [360, 390]) {
   test(`Fabricator trade survives a reload before and after confirmation at ${width}px`, async ({ page }, testInfo) => {
     test.setTimeout(90000);
@@ -64,6 +111,7 @@ for (const width of [360, 390]) {
     const confirm = dialog.getByRole('button', { name: 'Confirm trade' });
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await expect(shop).toBeVisible();
+    await page.locator('[data-stock="trade"]').tap();
     await expect(rare).toBeEnabled();
     await common.tap();
     await expect(dialog).toBeVisible();
@@ -79,6 +127,7 @@ for (const width of [360, 390]) {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(shop).toBeVisible();
     await expect(dialog).toBeHidden();
+    await page.locator('[data-stock="trade"]').tap();
     await common.tap();
     await expect(targets).toHaveCount(2);
     expect(await targets.evaluateAll(inputs => inputs.map(input => input.value))).toEqual(choiceIds);
@@ -119,6 +168,7 @@ for (const width of [360, 390]) {
 
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(shop).toBeVisible();
+    await page.locator('[data-stock="trade"]').tap();
     await expect(page.locator('#shop-exchange-status')).toContainText(after.player.relics.at(-1).name);
     expect(await rare.isHidden() || await rare.isDisabled()).toBe(true);
     expect(await readShopCheckpoint(page)).toEqual(after);

@@ -18,15 +18,17 @@
 // — all routes go through SaveSync.write(key, data) and SaveSync.read(key).
 // This keeps cloud integration a one-day swap instead of a refactor.
 
+import { Progress } from './class-progress.js';
+import { validMaze } from '../ui/station.js';
 const PREFIX = 'mvm_';
 import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_UPGRADES, SPIRE_MODIFIERS, ELITE_AFFIXES, GLITCH_MODIFIERS } from '../constants.js';
 import { validRunRules } from './run-rules.js';
 import { validShopExchange } from './module-exchange.js';
 const RECOVERY_KEY = 'mvm_import_recovery_v1';
 const WALLET_KEY = 'mvm_wallet_pending_v1';
-const walletFields = new Set(['sparks', 'sparks_lifetime', 'upgrades', 'start_relic', 'start_receipt',
+const walletFields = new Set(['sparks', 'sparks_lifetime', 'upgrades', 'start_relic', 'start_receipt', 'encrypted', 'lore',
     'achievements_v1', 'spark_receipts_v1', 'first_loss_support_v1', 'frag_to_spark_migrated']);
-export const CAMPAIGN_SCHEMA_VERSION = 13;
+export const CAMPAIGN_SCHEMA_VERSION = 14;
 const regularRewardIds = new Set(UPGRADES_POOL.map(item => item.id));
 const rewardIds = new Set([...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS].map(item => item.id));
 const plain = value => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -60,6 +62,7 @@ function validWallet(values) {
 function validate(blob) {
     if (!plain(blob) || blob.version !== 1 || !safeSnapshot(blob.data) || !Object.keys(blob.data).length) return false;
     for (const [key, value] of Object.entries(blob.data)) {
+        if (key === 'class_progress_v1' && !Progress.parse(value)) return false;
         if (key === 'wallet_pending_v1') {
             try { if (!validWallet(JSON.parse(value))) return false; } catch (_) { return false; }
         }
@@ -96,6 +99,9 @@ function validate(blob) {
             const completed = save.completedNode;
             if (completed != null && !SaveSync.validCompletedNode(save)) return false;
             const checkpoint = save.checkpoint;
+            if (checkpoint?.shop?.maze != null && !validMaze(checkpoint.shop.maze)) return false;
+            if (save.lastClassAward != null && (!Progress.validAward(save.lastClassAward)
+                || save.player.classId !== save.lastClassAward.classId)) return false;
             const opening = save.opening;
             if (save.firedFusions != null && (!Array.isArray(save.firedFusions)
                 || save.firedFusions.some(id => !MODULE_FUSIONS.some(item => item.id === id)))) return false;
@@ -127,6 +133,8 @@ function validate(blob) {
                         : !['repair', 'hp_up', 'mana_up', 'nano_shield', 'crit_lens', 'spike_armor', 'minion_core', 'mana_syphon'].includes(item.id)))
                 || (checkpoint.shop.exchange !== undefined && !validShopExchange(checkpoint.shop.exchange)))) return false;
             const pending = save.pendingReward;
+            if (pending?.loot && (!plain(pending.loot) || ['frags', 'sparks', 'files'].some(k =>
+                !Number.isSafeInteger(pending.loot[k]) || pending.loot[k] < 0))) return false;
             if (save.runRules != null && !validRunRules(save.runRules)) return false;
             if (pending && (!plain(pending) || pending.v !== 1 || !['offered', 'committed'].includes(pending.status)
                 || pending.payoutState !== 'settled' || typeof pending.nodeId !== 'string'
@@ -298,9 +306,19 @@ export const SaveSync = {
 
     // Manual import — inverse of exportAll(). Wipes existing mvm_* keys to
     // avoid half-merges.
+    canImport(blob) {
+        if (!validate(blob)) return false;
+        if (!Progress.active) return true;
+        const career = Progress.parse(blob.data.class_progress_v1);
+        if (!career) return false;
+        const save = JSON.parse(blob.data.save_v1__A || 'null');
+        const receipt = save?.lastClassAward;
+        return (!save || save.v === CAMPAIGN_SCHEMA_VERSION) && (!receipt ||
+            (career.run === receipt.run && career.wins.includes(receipt.id) && career.xp[receipt.classId] === receipt.after));
+    },
     importAll(blob) {
         this.lastImportError = '';
-        if (!validate(blob)) { this.lastImportError = 'Invalid save file. Existing progress was not changed.'; return false; }
+        if (!Progress.current() || !this.canImport(blob)) { this.lastImportError = 'Invalid save file. Existing progress was not changed.'; return false; }
         if (!this.recoverImport()) return false;
         try {
             const before = snapshot();

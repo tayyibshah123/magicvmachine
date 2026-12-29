@@ -456,37 +456,40 @@ describe('start-turn deaths', () => {
 });
 
 describe('victory continuation ownership', () => {
-    it('does not open an old recap when another combat has already reached its victory screen', () => {
+    it('opens the earned offer immediately and never shows a recap or a delayed state transition', () => {
         Game.showCombatWin.mockRestore();
         const recap = vi.spyOn(CombatRecap, 'show').mockResolvedValue();
-        Game.showCombatWin({ frags: 15, droppedFile: false, wasBoss: false, wasElite: false, killName: 'Old enemy' });
+        const list = document.createElement('div');
+        list.id = 'reward-options';
+        document.body.appendChild(list);
+        const offer = { status: 'offered', killName: 'Old enemy', options: ['nano_shield'] };
+        Game.pendingReward = offer;
+        Game.showCombatWin();
+        expect(Game.currentState).toBe(STATE.REWARD);
         Game._combatGen++;
-        const replacementPayload = { killName: 'New enemy' };
-        Game._recapPayload = replacementPayload;
-
-        vi.advanceTimersByTime(1100);
-
+        const replacement = { killName: 'New enemy' };
+        expect(list.querySelectorAll('button.reward-card')).toHaveLength(1);
+        list.remove();
+        Game.pendingReward = replacement;
+        Game.currentState = STATE.COMBAT;
+        vi.advanceTimersByTime(4000);
         expect(recap).not.toHaveBeenCalled();
-        expect(Game.currentState).toBe(STATE.COMBAT_WIN);
-        expect(Game._recapPayload).toBe(replacementPayload);
+        expect(Game.currentState).toBe(STATE.COMBAT);
+        expect(Game.pendingReward).toBe(replacement);
+        Game.pendingReward = null;
     });
 
-    it('does not clear another combat recap or route it to rewards when an old recap closes', async () => {
+    it('waits for a saved offer before leaving combat', () => {
         Game.showCombatWin.mockRestore();
-        const closing = deferred();
-        const recap = vi.spyOn(CombatRecap, 'show').mockReturnValue(closing.promise);
-        Game.showCombatWin({ frags: 15, droppedFile: false, wasBoss: false, wasElite: false, killName: 'Old enemy' });
-        vi.advanceTimersByTime(1100);
-        expect(recap).toHaveBeenCalledTimes(1);
-        Game._combatGen++;
-        const replacementPayload = { killName: 'New enemy' };
-        Game._recapPayload = replacementPayload;
-
-        closing.resolve();
-        await Promise.resolve();
-
-        expect(Game.currentState).toBe(STATE.COMBAT_WIN);
-        expect(Game._recapPayload).toBe(replacementPayload);
+        Game.pendingReward = null;
+        Game.showCombatWin();
+        expect(Game.currentState).toBe(STATE.COMBAT);
+        Game.pendingReward = { status: 'offered', options: [] };
+        Game._saveProblem = true;
+        try {
+            Game.showCombatWin();
+            expect(Game.currentState).toBe(STATE.COMBAT);
+        } finally { Game._saveProblem = false; Game.pendingReward = null; }
     });
 
     it('does not award rewards after confirmed abandonment during a kill cinematic', async () => {
@@ -602,16 +605,20 @@ describe('browser visibility and audio integration', () => {
         expect(overlay).not.toBeNull();
         expect(overlay.classList.contains('hidden')).toBe(false);
         expect(Game.paused).toBe(true);
-        expect(AudioMgr.ctx.resume).toHaveBeenCalledTimes(1);
+        expect(AudioMgr.ctx.resume).not.toHaveBeenCalled();
         expect(AudioMgr.fadeMusicIn).not.toHaveBeenCalled();
         window.dispatchEvent(new Event('pointerdown'));
         window.dispatchEvent(new Event('keydown'));
-        expect(AudioMgr.ctx.resume).toHaveBeenCalledTimes(2);
+        expect(AudioMgr.ctx.resume).not.toHaveBeenCalled();
         const leakedTouch = vi.fn();
         document.addEventListener('touchstart', leakedTouch);
         overlay.dispatchEvent(new Event('touchstart', { bubbles: true }));
         expect(leakedTouch).not.toHaveBeenCalled();
+        expect(Game.paused).toBe(true);
+        expect(AudioMgr.fadeMusicIn).not.toHaveBeenCalled();
+        overlay.querySelector('button').click();
         expect(Game.paused).toBe(false);
+        expect(AudioMgr.ctx.resume).toHaveBeenCalledTimes(1);
         expect(AudioMgr.fadeMusicIn).toHaveBeenCalledTimes(1);
         await vi.advanceTimersByTimeAsync(300);
         expect(overlay.classList.contains('hidden')).toBe(true);
