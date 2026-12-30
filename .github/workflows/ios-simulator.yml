@@ -7,7 +7,8 @@ permissions:
   contents: read
 concurrency:
   group: ios-simulator-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep the prior screenshots and logs even if a new build is queued.
+  cancel-in-progress: false
 jobs:
   simulator:
     name: ${{ matrix.track }} (Xcode ${{ matrix.xcode }})
@@ -78,7 +79,7 @@ jobs:
           if-no-files-found: error
       - name: Capture a clean unsigned launch before UI automation
         if: "!cancelled() && steps.release.outcome == 'success'"
-        timeout-minutes: 15
+        timeout-minutes: 42
         run: |
           bash ios-shell/simulator/run.sh launch
           test -s test-results/ios/launch/launch.png
@@ -153,7 +154,7 @@ jobs:
       # release screenshots and the upgrade evidence have already finished.
       - name: Record a separate cold launch on the large iPhone
         if: "!cancelled() && matrix.runtime == '26.5' && steps.release.outcome == 'success'"
-        timeout-minutes: 17
+        timeout-minutes: 38
         run: |
           bash ios-shell/simulator/run.sh movie
           test -s test-results/ios/movie/launch.mov

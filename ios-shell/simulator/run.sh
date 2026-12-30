@@ -43,7 +43,26 @@ finish() {
 }
 trap 'code=$?; finish "$1"; exit "$code"' EXIT
 mark "Wait for $model"
-node "$bounded" 420 xcrun simctl bootstatus "$udid" -b
+# Both boot and CoreSimulator's screen service can lag behind on a cold
+# host. Continue waiting for the same boot or re-read the same display.
+# Never relaunch the game or repeat an input to recover a screenshot.
+wait_for_host() {
+    local operation="$1" limit="$2" code=0
+    shift 2
+    node "$bounded" "$limit" xcrun simctl "$@" || code=$?
+    if (( code != 124 )); then return "$code"; fi
+    mark "$operation timed out. Retry once on the same simulator."
+    node "$bounded" "$limit" xcrun simctl "$@"
+}
+capture() {
+    wait_for_host "Screen capture" 180 io "$udid" screenshot "$1"
+    test -s "$1"
+}
+wait_for_host "Boot" 420 bootstatus "$udid" -b
+if [[ "$1" == launch || "$1" == large ]]; then
+    mark "Check screen service before installing any app"
+    capture "$tmp/ready-$udid.png"
+fi
 dst="platform=iOS Simulator,id=$udid"
 configure_test() {
     # Modify documented attachment policies only on the matching UI test.
@@ -111,14 +130,15 @@ testcase() {
         -collect-test-diagnostics never \
         "-only-testing:OpeningTests/OpeningTests/test$1" -resultBundlePath "$tmp/$1.xcresult" 2>&1 | tee "$tmp/$1.log" || status=$?
     { grep -E 'MVM_CURRENT_STEP|MVM_COLD_START' "$tmp/$1.log" || true; tail -n 35 "$tmp/$1.log"; } | cut -c 1-400 | tail -n 100 > "$evidence/$1.txt"
-    # Retry once if the simulator could not assign a process to a new
-    # installation. Never retry an assertion, a started game or a claim.
+    # Retry only a failure to start the runner or obtain a process ID for
+    # a fresh install. Never retry an assertion, a started game or a claim.
     if (( status )) && [[ "$2" == 1 && "$1" != Reopen* && -z "${3:-}" ]] &&
-       grep -Fq "Application '$appID' does not have a process ID" "$tmp/$1.log" &&
-       ! grep -Fq 'MVM_CURRENT_STEP' "$tmp/$1.log"; then
-        mark "$1 did not receive a process ID. Retrying the clean install once."
-        mv "$evidence/$1.txt" "$evidence/$1-no-pid.txt"
-        mv "$tmp/$1.xcresult" "$tmp/$1-no-pid.xcresult"
+       grep -Fq -e "Application '$appID' does not have a process ID" \
+          -e 'The test runner crashed while preparing to run tests: OpeningTests-Runner at -[XCTWaiter(StallHandling) handleStalledWait:]' "$tmp/$1.log" &&
+       ! grep -Eq 'MVM_CURRENT_STEP|MVM_CAPTURE_REWARD|XCTAssert|XCTFail' "$tmp/$1.log"; then
+        mark "$1 runner setup failed before play. Retrying the clean install once."
+        mv "$evidence/$1.txt" "$evidence/$1-setup.txt"
+        mv "$tmp/$1.xcresult" "$tmp/$1-setup.xcresult"
         clean_install
         testcase "$1" "$2" retry
         return
@@ -233,7 +253,18 @@ else
     node "$bounded" 120 xcrun simctl launch "$udid" "$appID"
 fi
 sleep 16
-node "$bounded" 180 xcrun simctl io "$udid" screenshot "$evidence/launch.png"
-test -s "$evidence/launch.png"
+mark "Capture release"
+capture "$evidence/launch.png"
+status=0
+node ios-shell/simulator/check-launch.mjs "$evidence/launch.png" || status=$?
+if (( status == 2 )); then
+    mark "Waiting for the title, portrait and Learn to play in the same process"
+    mv "$evidence/launch.png" "$evidence/early.png"
+    sleep 30
+    capture "$evidence/launch.png"
+    node ios-shell/simulator/check-launch.mjs "$evidence/launch.png"
+elif (( status )); then
+    exit "$status"
+fi
 shasum -a 256 "$release/App" "$release/Info.plist" | tee -a "$evidence/summary.txt"
 exit "$result"
