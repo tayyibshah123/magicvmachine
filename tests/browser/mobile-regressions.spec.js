@@ -248,6 +248,82 @@ test('all six class controls leave every die reachable at narrow phone widths', 
   await testInfo.attach('174-phone-class-hand-layouts', { body: JSON.stringify(measurements, null, 2), contentType: 'application/json' });
 });
 
+test('spawning units preserve the camera transform and opacity for the next combatant', async ({ page }) => {
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'summoner', minions: [{}, { playerSide: false }] });
+  const failures = await page.evaluate(() => {
+    const { ctx } = Game;
+    const state = () => [ctx.globalAlpha, ...ctx.getTransform().toFloat64Array()];
+    const failures = [];
+    for (const actor of [Game.player.minions[0], Game.enemy.minions[0], Game.enemy]) {
+      for (const portrait of [false, true]) {
+        ctx.save();
+        const outer = state();
+        ctx.save();
+        ctx.translate(10, -4);
+        ctx.globalAlpha = .8;
+        const camera = state();
+        actor.spawnTimer = .65;
+        Game.drawEntity(actor, portrait, 0);
+        const drawn = state();
+        ctx.restore();
+        const restored = state();
+        ctx.restore();
+        if (camera.some((v, i) => v !== drawn[i]) || outer.some((v, i) => v !== restored[i])) {
+          failures.push({ name: actor.name, portrait, camera, drawn, restored });
+        }
+      }
+    }
+    return failures;
+  });
+  expect(failures).toEqual([]);
+});
+
+test('stable health labels redraw for visible damage, Shield, Mana and movement', async ({ page }) => {
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'summoner' });
+  const draws = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const calls = [];
+    const draw = Game._drawHealthLabel;
+    const unit = Game.player;
+    const frame = () => Game.drawHealthBar(unit, 0);
+    Object.assign(unit, { currentHp: 90, maxHp: 100, _displayHp: 90, shield: 0, mana: 2 });
+    Game.shakeTime = 0;
+    Game._drawHealthLabel = function(ctx, actor, shown, ...rest) {
+      calls.push([ctx === Game.ctx ? 'live' : 'tile', shown.currentHp, shown.shield, shown.mana]);
+      return draw.call(this, ctx, actor, shown, ...rest);
+    };
+    Game.ctx.save();
+    try {
+      frame();
+      frame();
+      unit.currentHp = 61;
+      frame();
+      unit._displayHp = 61;
+      frame();
+      frame();
+      unit.shield = 19;
+      frame();
+      unit.mana = 4;
+      frame();
+      unit.x += 5;
+      frame();
+      unit._displayHp = unit.currentHp = 8;
+      frame();
+      frame();
+      return calls;
+    } finally {
+      Game.ctx.restore();
+      Game._drawHealthLabel = draw;
+    }
+  });
+  expect(draws).toEqual([
+    ['tile', 90, 0, 2], ['live', 61, 0, 2], ['tile', 61, 0, 2], ['tile', 61, 19, 2],
+    ['tile', 61, 19, 4], ['tile', 61, 19, 4], ['live', 8, 19, 4], ['live', 8, 19, 4]
+  ]);
+});
+
 test('mobile canvas fits the display, updates graphics quality live and preserves touch targets', async ({ browser }, testInfo) => {
   const scaled = await browser.newContext({ baseURL: testInfo.project.use.baseURL,
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
