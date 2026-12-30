@@ -22,6 +22,29 @@
         const from = centre(selector);
         return from ? { step, from } : { step: 'waiting-' + step };
     }
+    // XCTest can spend several seconds preparing a tap. A hit point
+    // sampled during a stagger can land on an entirely different card.
+    // Compare two layout samples even when animations have been disabled.
+    let lastTarget;
+    function settled(selector) {
+        const el = query(selector);
+        const hit = centre(selector);
+        const prior = lastTarget;
+        lastTarget = null;
+        if (!hit || document.fonts?.status === 'loading') return null;
+        for (let node = el; node; node = node.parentElement) {
+            const style = getComputedStyle(node);
+            if (style.visibility !== 'visible' || Number(style.opacity) < .99) return null;
+            if (node.getAnimations().some(a => (a.pending || a.playState === 'running') &&
+                Number.isFinite(a.effect?.getComputedTiming().endTime))) return null;
+            if (node.classList.contains('screen')) break;
+        }
+        const { x, y, width, height } = el.getBoundingClientRect();
+        const rect = [x,y,width,height];
+        lastTarget = { el, rect };
+        if (prior?.el !== el || rect.some((n, i) => Math.abs(n - prior.rect[i]) > .5)) return null;
+        return hit;
+    }
     const check = (test, message) => { if (!test) throw Error(message); };
     function checkWidth(selector) {
         const box = query(selector)?.getBoundingClientRect();
@@ -99,10 +122,12 @@
                 return { step: 'complete', xp };
             }
             if (centre('#route-confirm-confirm')) return tap('confirm-route', '#route-confirm-confirm');
-            return tap('map', '.map-node-abs.available[data-type="combat"]');
+            const from = settled('.map-node-abs.available[data-type="combat"]');
+            return from ? { step: 'map', from } : { step: 'waiting-map' };
         }
         if (screen === STATE.REWARD) {
-            if (!centre('#screen-reward .reward-card')) return { step: 'waiting-reward' };
+            const card = '#screen-reward .reward-card';
+            if (!settled(card)) return { step: 'waiting-reward' };
             const xp = goal === 'opening' || goal === 'reopened' ? 100 : 200;
             const offer = g.pendingReward;
             check(offer?.status === 'offered' && offer.payoutState === 'settled', 'Payout missing');
@@ -127,7 +152,10 @@
                 check(offer.loot.sparks > 0 && Number(values[key + 'mvm_sparks']) === offer.loot.sparks
                     && saved.pendingReward.loot.sparks === offer.loot.sparks, 'Boss wallet disagrees with reward');
             }
-            if (goal === 'claim') return tap('claim', '#screen-reward .reward-card');
+            // Confirm the point again after the asynchronous disk read.
+            const from = settled(card);
+            if (!from) return { step: 'waiting-reward' };
+            if (goal === 'claim') return { step: 'claim', from };
             return { step: 'reward', xp, choices: offer.options.length, offer: [offer.id, ...offer.options] };
         }
         if (g.inputLocked || g._combatActionDepth || g._endTurnRunning || g._winCombatRunning ||

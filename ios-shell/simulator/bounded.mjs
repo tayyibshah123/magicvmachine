@@ -21,7 +21,14 @@ function running(child) {
 function signal(child, value) {
     if (!running(child)) return;
     try { process.kill(-child.pid, value); }
-    catch (error) { if (error.code !== 'ESRCH') throw error; }
+    catch (error) {
+        if (error.code === 'ESRCH') return;
+        if (error.code !== 'EPERM') throw error;
+        // A protected CoreSimulator helper can make a group signal fail.
+        // Only stop our own child, preserving the timeout exit code.
+        console.warn('Simulator process group unavailable, signalling the direct child');
+        if (running(child)) child.kill(value);
+    }
 }
 async function stop(child, interrupt = false) {
     if (interrupt) {
