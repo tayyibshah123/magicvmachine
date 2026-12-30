@@ -53,7 +53,7 @@ async function play(classId, goal, profile = { schema: 1, revision: 0, values: {
         assert.deepEqual(errors, []);
         assert.notEqual(step, 'error', state.reason);
         if (step === 'reward' || step === 'complete') {
-            assert.equal(state.xp, goal === 'opening' ? 100 : 200);
+            assert.equal(state.xp, ['opening','reopened'].includes(goal) ? 100 : 200);
             assert.equal(step, ['claim','restored'].includes(goal) ? 'complete' : 'reward');
             const result = await page.evaluate(() => window.profile) || profile;
             await page.close();
@@ -76,9 +76,13 @@ async function play(classId, goal, profile = { schema: 1, revision: 0, values: {
 try {
     const classes = process.argv.slice(2);
     for (const id of (classes.length ? classes.filter(id => id !== '--update-only') : ['tactician','arcanist','bloodstalker','annihilator','sentinel','summoner'])) {
-        await play(id, 'opening');
+        const saved = await play(id, 'opening');
+        const loaded = await play(id, 'reopened', saved);
+        const cards = data => JSON.parse(data.values['mvm-edition:progression:mvm_save_v1__A']).pendingReward;
+        assert.deepEqual(cards(loaded), cards(saved));
     }
     const offer = await play('tactician', 'fixture');
     const claimed = await play('tactician', 'claim', offer);
-    await play('tactician', 'restored', claimed);
+    const restored = await play('tactician', 'restored', claimed);
+    await play('tactician', 'restored', restored);
 } finally { await browser.close(); }

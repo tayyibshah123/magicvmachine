@@ -21,24 +21,30 @@ final class OpeningTests: XCTestCase {
     func testAnnihilator() throws { try play("annihilator") }
     func testSentinel() throws { try play("sentinel") }
     func testSummoner() throws { try play("summoner") }
+    func testReopenTactician() throws { try play("tactician", goal: "reopened") }
+    func testReopenArcanist() throws { try play("arcanist", goal: "reopened") }
+    func testReopenBloodStalker() throws { try play("bloodstalker", goal: "reopened") }
+    func testReopenAnnihilator() throws { try play("annihilator", goal: "reopened") }
+    func testReopenSentinel() throws { try play("sentinel", goal: "reopened") }
+    func testReopenSummoner() throws { try play("summoner", goal: "reopened") }
     func testBossFixture() throws { try play("tactician", goal: "fixture") }
     func testClaimAfterUpdate() throws {
         try play("tactician", goal: "claim")
+        if #available(iOS 27.0, *) { return }
         try play("tactician", goal: "restored")
         try play("tactician", goal: "restored")
     }
+    func testFirstRestore() throws { try play("tactician", goal: "restored") }
+    func testSecondRestore() throws { try play("tactician", goal: "restored") }
 
-    private func closeForRestart() {
+    private func finishLaunch() {
         if #available(iOS 27.0, *) {
-            // On the hosted iOS 27 runtime XCUIApplication.terminate can
-            // lose track of the process and time out looking for PID 0.
-            // Request a host-side stop and independently verify the exit.
-            XCTAssertEqual(app.state, .runningForeground)
-            print("MVM_SIMULATOR_STOP_REQUEST")
-            fflush(stdout)
-            XCTAssertTrue(app.wait(for: .notRunning, timeout: 140), "App did not stop before relaunch")
-            print("MVM_SIMULATOR_STOPPED")
-            fflush(stdout)
+            // Leave WebKit idle before the host ends this test session.
+            // Invoking terminate while XCTest owns the hosted 27 simulator
+            // can block CoreSimulator. A separate session proves cold boot.
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 30) ||
+                          app.state == .runningBackgroundSuspended || app.state == .notRunning)
         } else {
             app.terminate()
         }
@@ -51,6 +57,10 @@ final class OpeningTests: XCTestCase {
             .replacingOccurrences(of: "__CLASS__", with: classID)
             .replacingOccurrences(of: "__GOAL__", with: goal)
         app.launchEnvironment = ["MVM_SIMULATOR_PROBE": script]
+        if #available(iOS 27.0, *), ["reopened", "claim", "restored"].contains(goal) {
+            XCTAssertTrue(app.wait(for: .notRunning, timeout: 60), "App was still running before cold start")
+            print("MVM_COLD_START \(classID) \(goal)")
+        }
         app.launch()
         let status = app.staticTexts.matching(identifier: "mvm-state").firstMatch
         XCTAssertTrue(status.waitForExistence(timeout: 60), "Missing simulator observation channel")
@@ -98,12 +108,19 @@ final class OpeningTests: XCTestCase {
             if Date() >= idleLimit { break }
             if step == "error" { XCTFail(message.reason ?? "Unknown game error"); return }
             if step == "reward" || step == "complete" {
-                XCTAssertEqual(step, ["opening", "fixture"].contains(goal) ? "reward" : "complete")
-                XCTAssertEqual(message.xp, goal == "opening" ? 100 : 200)
+                XCTAssertEqual(step, ["opening", "reopened", "fixture"].contains(goal) ? "reward" : "complete")
+                XCTAssertEqual(message.xp, ["opening", "reopened"].contains(goal) ? 100 : 200)
                 if step == "reward" {
                     XCTAssertGreaterThan(message.choices ?? 0, 0)
+                    let offer = try XCTUnwrap(message.offer)
+                    XCTAssertEqual(offer.count, (message.choices ?? 0) + 1)
                     // Allow the app's existing card transition to settle.
                     Thread.sleep(forTimeInterval: 4)
+                    if goal == "reopened" {
+                        capture("reopened-\(classID)")
+                        finishLaunch()
+                        return
+                    }
                     print("MVM_CAPTURE_REWARD")
                     fflush(stdout)
                     capture("reward-\(classID)-\(goal)")
@@ -114,8 +131,12 @@ final class OpeningTests: XCTestCase {
                     }
                     if goal == "opening" {
                         XCTAssertTrue(seen.contains("attack") && seen.contains("map"))
+                        if #available(iOS 27.0, *) {
+                            finishLaunch()
+                            return
+                        }
                         // A cold relaunch must resume the actual offer.
-                        closeForRestart()
+                        finishLaunch()
                         app.launchEnvironment["MVM_SIMULATOR_PROBE"] = script.replacingOccurrences(of: "const goal = 'opening'", with: "const goal = 'reopened'")
                         app.launch()
                         XCTAssertTrue(status.waitForExistence(timeout: 60))
@@ -130,7 +151,7 @@ final class OpeningTests: XCTestCase {
                                 // Record a settled card view without the final combat effects.
                                 Thread.sleep(forTimeInterval: 4)
                                 capture("reopened-\(classID)")
-                                closeForRestart()
+                                finishLaunch()
                                 return
                             }
                             Thread.sleep(forTimeInterval: 0.3)
@@ -140,7 +161,7 @@ final class OpeningTests: XCTestCase {
                 } else if goal == "claim" {
                     XCTAssertTrue(seen.contains("claim"))
                 }
-                closeForRestart()
+                finishLaunch()
                 return
             }
             guard let points = message.from else { continue }

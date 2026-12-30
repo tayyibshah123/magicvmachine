@@ -29,7 +29,7 @@ jobs:
             xcode: '26.6'
             runtime: '26.5'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 300
+    timeout-minutes: 350
     env:
       CAP_TELEMETRY_DISABLED: '1'
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
@@ -92,7 +92,7 @@ jobs:
           if-no-files-found: error
       - name: Capture first iPhone checkpoints and verify cold resume
         if: "!cancelled() && steps.debug.outcome == 'success'"
-        timeout-minutes: 37
+        timeout-minutes: 52
         run: |
           bash ios-shell/simulator/run.sh first
           for step in wrong-target defend confirm map attack reward; do
@@ -108,7 +108,7 @@ jobs:
           if-no-files-found: error
       - name: Install higher numbered build and verify boss reward
         if: "!cancelled() && steps.debug.outcome == 'success'"
-        timeout-minutes: 58
+        timeout-minutes: 95
         run: |
           bash ios-shell/simulator/run.sh upgrade
           grep -F 'claimed Synthetic 1 HP boss, touch victory verified' test-results/ios/upgrade/summary.txt
@@ -122,7 +122,7 @@ jobs:
           if-no-files-found: error
       - name: Standard iPhone touch journeys
         if: "!cancelled() && steps.debug.outcome == 'success'"
-        timeout-minutes: 58
+        timeout-minutes: 104
         run: |
           bash ios-shell/simulator/run.sh standard
           for name in Arcanist BloodStalker; do test -s "test-results/ios/standard/$name-reward.png"; done
@@ -136,7 +136,7 @@ jobs:
           if-no-files-found: error
       - name: Large iPhone touch journeys and release launch
         if: "!cancelled() && steps.debug.outcome == 'success'"
-        timeout-minutes: 89
+        timeout-minutes: 158
         run: |
           bash ios-shell/simulator/run.sh large
           for name in Annihilator Sentinel Summoner; do test -s "test-results/ios/large/$name-reward.png"; done

@@ -83,8 +83,13 @@ function preserve(label, file) {
     if (!png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a','hex'))) throw Error('Invalid image ' + label);
     fs.writeFileSync(file, png);
 }
+const reopen = /Reopen([A-Za-z]+)-reward\.png$/.exec(output);
+if (reopen) {
+    preserve('reopened-', output.replace(reopen[0], reopen[1] + '-reopened.png'));
+    process.exit(0);
+}
 preserve('reward-', output);
-if (!output.endsWith('BossFixture-reward.png')) {
+if (process.env.IOS_RUNTIME === '26.5' && !output.endsWith('BossFixture-reward.png')) {
     preserve('reopened-', output.replace('reward.png', 'reopened.png'));
 }
 if (output.endsWith('Tactician-reward.png')) {
@@ -105,10 +110,10 @@ testcase() {
         -xctestrun "$root"/*.xctestrun -destination "$dst" -parallel-testing-enabled NO \
         -collect-test-diagnostics never \
         "-only-testing:OpeningTests/OpeningTests/test$1" -resultBundlePath "$tmp/$1.xcresult" 2>&1 | tee "$tmp/$1.log" || status=$?
-    { grep -E 'MVM_CURRENT_STEP|MVM_SIMULATOR_STOP' "$tmp/$1.log" || true; tail -n 35 "$tmp/$1.log"; } | cut -c 1-400 | tail -n 100 > "$evidence/$1.txt"
+    { grep -E 'MVM_CURRENT_STEP|MVM_COLD_START' "$tmp/$1.log" || true; tail -n 35 "$tmp/$1.log"; } | cut -c 1-400 | tail -n 100 > "$evidence/$1.txt"
     # Retry once if the simulator could not assign a process to a new
     # installation. Never retry an assertion, a started game or a claim.
-    if (( status )) && [[ "$2" == 1 && -z "${3:-}" ]] &&
+    if (( status )) && [[ "$2" == 1 && "$1" != Reopen* && -z "${3:-}" ]] &&
        grep -Fq "Application '$appID' does not have a process ID" "$tmp/$1.log" &&
        ! grep -Fq 'MVM_CURRENT_STEP' "$tmp/$1.log"; then
         mark "$1 did not receive a process ID. Retrying the clean install once."
@@ -118,7 +123,9 @@ testcase() {
         testcase "$1" "$2" retry
         return
     fi
-    if [[ "$1" != ClaimAfterUpdate ]] && grep -Fq MVM_CAPTURE_REWARD "$tmp/$1.log"; then
+    if [[ "$1" == Reopen* ]]; then
+        reward_screen "$1"
+    elif grep -Fq MVM_CAPTURE_REWARD "$tmp/$1.log"; then
         if ! reward_screen "$1"; then
             mark "Use simulator reward screenshot"
             test -s "$tmp/$1-fallback.png"
@@ -126,16 +133,34 @@ testcase() {
         fi
     fi
     if ((status)); then return "$status"; fi
-    if [[ "$IOS_RUNTIME" == 27.2 ]]; then
-        local exits=2
-        if [[ "$1" == BossFixture ]]; then exits=1; fi
-        if [[ "$1" == ClaimAfterUpdate ]]; then exits=3; fi
-        [[ $(grep -c '^MVM_SIMULATOR_STOPPED' "$tmp/$1.log") -eq "$exits" ]]
-        mark "Verified $exits complete app exits in $1"
-    fi
     grep -E 'Executed [1-9][0-9]* tests?, with 0 failures|Test [Cc]ase .*passed' "$tmp/$1.log" >> "$evidence/summary.txt"
-    if [[ "$1" != ClaimAfterUpdate ]]; then test -s "$evidence/$1-reward.png"; fi
-    if [[ "$1" != ClaimAfterUpdate && "$1" != BossFixture ]]; then test -s "$evidence/$1-reopened.png"; fi
+    if [[ "$IOS_RUNTIME" == 27.2 && ( "$1" == Reopen* || "$2" == 2 ) ]]; then
+        grep -F MVM_COLD_START "$tmp/$1.log" >> "$evidence/summary.txt"
+    fi
+    if [[ "$2" == 1 && "$1" != Reopen* ]]; then test -s "$evidence/$1-reward.png"; fi
+}
+# The next independent XCTest checks .notRunning before app.launch().
+# XCTest may already have stopped the app at the end of the prior session.
+stop_between_tests() {
+    mark "Close between test sessions"
+    if ! node "$bounded" 120 xcrun simctl terminate "$udid" "$appID"; then
+        mark "Checking for a prior exit at the next launch"
+    fi
+}
+opening_save() {
+    local data
+    data=$(xcrun simctl get_app_container "$udid" "$appID" data)
+    node ios-shell/simulator/verify-opening.mjs "$data/Library/Application Support/MagicVMachine/progress.json" "$1" "$tmp/$1-opening.json" "$2" | tee -a "$evidence/summary.txt"
+}
+opening() {
+    testcase "$1" 1
+    if [[ "$IOS_RUNTIME" == 27.2 ]]; then
+        stop_between_tests
+        opening_save "$1" before
+        testcase "Reopen$1" 1
+        opening_save "$1" after
+    fi
+    test -s "$evidence/$1-reopened.png"
 }
 clean_install() {
     if xcrun simctl get_app_container "$udid" "$appID" app >/dev/null 2>&1; then
@@ -151,6 +176,7 @@ if [[ "$1" == upgrade ]]; then
     appPath="$products/Debug-iphonesimulator/App.app"
     clean_install
     testcase BossFixture 1
+    if [[ "$IOS_RUNTIME" == 27.2 ]]; then stop_between_tests; fi
     check_save before
     mark "Install the higher numbered build over the settled boss offer"
     [[ "$(plutil -extract CFBundleVersion raw "$appPath/Info.plist")" == 2 ]]
@@ -160,6 +186,13 @@ if [[ "$1" == upgrade ]]; then
     check_save after
     testcase ClaimAfterUpdate 2
     check_save claimed
+    if [[ "$IOS_RUNTIME" == 27.2 ]]; then
+        for check in FirstRestore SecondRestore; do
+            stop_between_tests
+            testcase "$check" 2
+            check_save claimed
+        done
+    fi
     exit 0
 fi
 result=0
@@ -170,7 +203,7 @@ if [[ "$1" != launch && "$1" != movie ]]; then
         clean_install
         # Keep independent journeys running after an individual failure.
         set +e
-        (set -e; testcase "$cls" 1)
+        (set -e; opening "$cls")
         code=$?
         set -e
         if ((code)); then result="$code"; mark "Failed $cls ($code)"; fi

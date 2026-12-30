@@ -57,8 +57,6 @@ function finalised(path) {
 }
 
 const { MVM_MOVIE: output, MVM_PHONE: udid, MVM_REWARD: reward } = process.env;
-const stopRequests = [];
-const stopByHost = reward && udid && process.env.IOS_RUNTIME === '27.2';
 let video, finishing, cap, screenshot;
 function finishCapture() {
     if (!video || finishing) return;
@@ -71,13 +69,6 @@ if (output || reward) {
     const lines = createInterface({ input: task.stdout });
     lines.on('line', line => {
         console.log(line);
-        if (stopByHost && running(task) && line.trim() === 'MVM_SIMULATOR_STOP_REQUEST') {
-            // Only close the test application on this job's disposable
-            // simulator. XCTest independently waits for .notRunning.
-            const close = start('xcrun', ['simctl', 'terminate', udid, 'uk.co.tayyibshah.magicvmachine']);
-            const limit = setTimeout(() => void stop(close), 120_000);
-            stopRequests.push(close.done.finally(() => clearTimeout(limit)));
-        }
         // Video capture and UI automation compete for limited simulator
         // resources. Only record the uninstrumented release boot.
         if (output && !video && running(task) && line === 'MVM_RECORD_LAUNCH') {
@@ -86,7 +77,7 @@ if (output || reward) {
         }
         // A secondary capture if the result bundle cannot be exported. The
         // test itself also attaches the screenshot before terminating.
-        if (reward && !stopByHost && !screenshot && running(task) && line.includes('MVM_CAPTURE_REWARD')) {
+        if (reward && process.env.IOS_RUNTIME === '26.5' && !screenshot && running(task) && line.includes('MVM_CAPTURE_REWARD')) {
             screenshot = start('xcrun', ['simctl', 'io', udid, 'screenshot', reward]);
             const timeLimit = setTimeout(() => void stop(screenshot), 60_000);
             screenshot.done.then(() => clearTimeout(timeLimit));
@@ -106,10 +97,6 @@ const status = await task.done;
 clearTimeout(deadline);
 if (screenshot) await screenshot.done;
 process.exitCode ||= status;
-if (stopByHost && (!stopRequests.length || (await Promise.all(stopRequests)).some(code => code !== 0))) {
-    console.error('::error::Missing or failed simulator termination');
-    process.exitCode ||= 1;
-}
 if (output && !video) {
     console.error('::error::Release did not signal start of recording');
     process.exitCode ||= 1;

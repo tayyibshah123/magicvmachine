@@ -119,7 +119,9 @@
             const key = 'mvm-edition:progression:';
             const profile = JSON.parse(values[key + 'mvm_class_progress_v1']);
             const saved = JSON.parse(values[key + g._saveKey()]);
-            check(saved.pendingReward.id === offer.id && profile.xp[requested] === xp && profile.wins.length === 1,
+            check(saved.pendingReward.id === offer.id &&
+                JSON.stringify(saved.pendingReward.options) === JSON.stringify(offer.options) &&
+                profile.xp[requested] === xp && profile.wins.length === 1,
                 'Native save does not match the reward');
             if (xp === 200) {
                 check(offer.loot.sparks > 0 && Number(values[key + 'mvm_sparks']) === offer.loot.sparks
