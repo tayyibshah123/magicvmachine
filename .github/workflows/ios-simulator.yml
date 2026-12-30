@@ -16,7 +16,9 @@ jobs:
     if: github.repository == 'tayyibshah123/magicvmachine' && github.event.repository.private == false
     strategy:
       fail-fast: false
-      max-parallel: 2
+      # Standard Mac slots may queue out after 15 minutes while another
+      # simulator is busy. Allocate one runner at a time, newest OS first.
+      max-parallel: 1
       matrix:
         include:
           - track: iOS 27
@@ -78,7 +80,10 @@ jobs:
       - name: Capture a clean unsigned launch before UI automation
         if: "!cancelled() && steps.release.outcome == 'success'"
         timeout-minutes: 15
-        run: bash ios-shell/simulator/run.sh launch
+        run: |
+          bash ios-shell/simulator/run.sh launch
+          test -s test-results/ios/launch/launch.png
+          test -s test-results/ios/launch/launch.mov
       - name: Save the release screenshot separately
         if: "!cancelled() && steps.release.outcome == 'success'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -87,10 +92,14 @@ jobs:
           path: test-results/ios/launch/
           retention-days: 3
           if-no-files-found: error
-      - name: Record first iPhone opening and verify cold resume
+      - name: Capture first iPhone checkpoints and verify cold resume
         if: "!cancelled() && steps.debug.outcome == 'success'"
         timeout-minutes: 37
-        run: bash ios-shell/simulator/run.sh first
+        run: |
+          bash ios-shell/simulator/run.sh first
+          for step in wrong-target defend confirm map attack reward; do
+            test -s "test-results/ios/first/Tactician-$step.png"
+          done
       - name: Keep first opening evidence before further tests
         if: "!cancelled() && steps.debug.outcome == 'success'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -102,7 +111,9 @@ jobs:
       - name: Install higher numbered build and verify boss reward
         if: "!cancelled() && steps.debug.outcome == 'success'"
         timeout-minutes: 58
-        run: bash ios-shell/simulator/run.sh upgrade
+        run: |
+          bash ios-shell/simulator/run.sh upgrade
+          grep -F 'claimed Synthetic 1 HP boss, touch victory verified' test-results/ios/upgrade/summary.txt
       - name: Save update results
         if: "!cancelled() && steps.debug.outcome == 'success'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -114,7 +125,9 @@ jobs:
       - name: Standard iPhone touch journeys
         if: "!cancelled() && steps.debug.outcome == 'success'"
         timeout-minutes: 58
-        run: bash ios-shell/simulator/run.sh standard
+        run: |
+          bash ios-shell/simulator/run.sh standard
+          for name in Arcanist BloodStalker; do test -s "test-results/ios/standard/$name-reward.png"; done
       - name: Save standard iPhone results
         if: "!cancelled() && steps.debug.outcome == 'success'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -126,7 +139,10 @@ jobs:
       - name: Large iPhone touch journeys and release launch
         if: "!cancelled() && steps.debug.outcome == 'success'"
         timeout-minutes: 89
-        run: bash ios-shell/simulator/run.sh large
+        run: |
+          bash ios-shell/simulator/run.sh large
+          for name in Annihilator Sentinel Summoner; do test -s "test-results/ios/large/$name-reward.png"; done
+          test -s test-results/ios/large/launch.png
       - name: Save large iPhone results
         if: "!cancelled() && steps.debug.outcome == 'success'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

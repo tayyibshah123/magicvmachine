@@ -61,7 +61,7 @@ let video, finishing, cap, screenshot;
 function finishCapture() {
     if (!video || finishing) return;
     clearTimeout(cap);
-    console.log('Finalising tutorial recording');
+    console.log('Finalising cold launch recording');
     finishing = stop(video, true);
 }
 const task = start(command, args, Boolean(output || reward));
@@ -69,13 +69,12 @@ if (output || reward) {
     const lines = createInterface({ input: task.stdout });
     lines.on('line', line => {
         console.log(line);
-        // Capture actual tutorial gameplay only. The reward has a separate
-        // native XCUIScreen screenshot, even if this recording ends early.
-        if (output && !video && running(task) && line.includes('MVM_CURRENT_STEP tactician opening learn')) {
+        // Video capture and UI automation compete for limited simulator
+        // resources. Only record the uninstrumented release boot.
+        if (output && !video && running(task) && line === 'MVM_RECORD_LAUNCH') {
             video = start('xcrun', ['simctl', 'io', udid, 'recordVideo', '--codec=h264', output]);
-            cap = setTimeout(finishCapture, 180_000);
+            cap = setTimeout(finishCapture, 80_000);
         }
-        if (/MVM_CURRENT_STEP tactician opening (pick|confirm|map)/.test(line)) finishCapture();
         // A secondary capture if the result bundle cannot be exported. The
         // test itself also attaches the screenshot before terminating.
         if (reward && !screenshot && running(task) && line.includes('MVM_CAPTURE_REWARD')) {
@@ -99,7 +98,7 @@ clearTimeout(deadline);
 if (screenshot) await screenshot.done;
 process.exitCode ||= status;
 if (output && !video) {
-    console.error('::error::Opening test did not signal start of recording');
+    console.error('::error::Release did not signal start of recording');
     process.exitCode ||= 1;
 }
 if (video) {

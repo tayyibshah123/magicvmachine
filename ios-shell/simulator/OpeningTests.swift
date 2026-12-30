@@ -51,10 +51,20 @@ final class OpeningTests: XCTestCase {
             XCTAssertTrue(points.allSatisfy { $0 > 0 && $0 < 1 })
             return origin.withOffset(CGVector(dx: points[0] * screen.width, dy: points[1] * screen.height))
         }
-        while Date() < deadline && Date() < idleLimit {
+        func capture(_ name: String) {
+            let shot = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation,
+                                     uniformTypeIdentifier: "public.png")
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        while Date() < deadline {
             Thread.sleep(forTimeInterval: 0.25)
             let message = try JSONDecoder().decode(Message.self, from: Data(status.label.utf8))
-            guard let step = message.step else { continue }
+            guard let step = message.step else {
+                if Date() >= idleLimit { break }
+                continue
+            }
             if previousStep != step {
                 print("MVM_CURRENT_STEP \(classID) \(goal) \(step)")
                 fflush(stdout)
@@ -68,23 +78,20 @@ final class OpeningTests: XCTestCase {
                     idleLimit = Date().addingTimeInterval(180)
                 }
             }
+            // A slow gesture may already have advanced to the next step.
+            // Check for new progress before declaring the app unresponsive.
+            if Date() >= idleLimit { break }
             if step == "error" { XCTFail(message.reason ?? "Unknown game error"); return }
             if step == "reward" || step == "complete" {
                 XCTAssertEqual(step, ["opening", "fixture"].contains(goal) ? "reward" : "complete")
                 XCTAssertEqual(message.xp, goal == "opening" ? 100 : 200)
                 if step == "reward" {
                     XCTAssertGreaterThan(message.choices ?? 0, 0)
-                    // Keep only this explicit screenshot, instead of XCTest
-                    // recording all the idle time between every UI action.
                     // Allow the app's existing card transition to settle.
-                    Thread.sleep(forTimeInterval: 1)
+                    Thread.sleep(forTimeInterval: 4)
                     print("MVM_CAPTURE_REWARD")
                     fflush(stdout)
-                    let shot = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation,
-                                             uniformTypeIdentifier: "public.png")
-                    shot.name = "reward-\(classID)-\(goal)"
-                    shot.lifetime = .keepAlways
-                    add(shot)
+                    capture("reward-\(classID)-\(goal)")
                     Thread.sleep(forTimeInterval: 2)
                     XCTAssertTrue(Set(["learn", "wrong-target", "retry-lock", "defend", "tutorial-end-turn", "drone", "confirm"]).isSubset(of: seen))
                     if goal == "fixture" {
@@ -105,6 +112,9 @@ final class OpeningTests: XCTestCase {
                                 XCTAssertEqual(resumed.xp, 100)
                                 XCTAssertEqual(resumed.choices, message.choices)
                                 XCTAssertEqual(resumed.offer, message.offer)
+                                // Record a settled card view without the final combat effects.
+                                Thread.sleep(forTimeInterval: 4)
+                                capture("reopened-\(classID)")
                                 return
                             }
                             Thread.sleep(forTimeInterval: 0.3)
@@ -117,7 +127,10 @@ final class OpeningTests: XCTestCase {
                 return
             }
             guard let points = message.from else { continue }
-            seen.insert(step)
+            if seen.insert(step).inserted, classID == "tactician", goal == "opening",
+               ["wrong-target", "defend", "confirm", "map", "attack"].contains(step) {
+                capture("checkpoint-\(step)")
+            }
             let source = coordinate(points)
             if let target = message.to {
                 source.press(forDuration: 0.08, thenDragTo: coordinate(target))

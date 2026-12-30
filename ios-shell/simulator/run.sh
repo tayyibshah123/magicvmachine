@@ -9,10 +9,10 @@ case "$IOS_RUNTIME" in
     *) exit 2 ;;
 esac
 case "$1" in
-    launch)   classes=(); model="iPhone 17" ;;
+    launch)   model="iPhone 17" ;;
     first)    classes=(Tactician); model="iPhone 17" ;;
     standard) classes=(Arcanist BloodStalker); model="iPhone 17" ;;
-    upgrade)  classes=(); model="iPhone 17" ;;
+    upgrade)  model="iPhone 17" ;;
     large)    classes=(Annihilator Sentinel Summoner); model="$large" ;;
     *) exit 2 ;;
 esac
@@ -40,7 +40,7 @@ finish() {
         node "$bounded" 60 xcrun simctl shutdown "$udid" || true
     fi
 }
-trap 'finish "$1"' EXIT
+trap 'code=$?; finish "$1"; exit "$code"' EXIT
 mark "Wait for $model"
 node "$bounded" 420 xcrun simctl bootstatus "$udid" -b
 dst="platform=iOS Simulator,id=$udid"
@@ -69,41 +69,42 @@ PY
 reward_screen() {
     local path="$tmp/attachments-$1"
     node "$bounded" 90 xcrun xcresulttool export attachments --path "$tmp/$1.xcresult" --output-path "$path" || return 1
-    # Preserve just our named attachment. Never upload system diagnostics,
+    # Preserve just our named attachments. Never upload system diagnostics,
     # general app data, or any other files from the test result bundle.
     node --input-type=commonjs - "$path" "$evidence/$1-reward.png" <<'NODE'
 const fs = require('node:fs'), join = require('node:path').join;
 const [dir, output] = process.argv.slice(2);
-const entry = JSON.parse(fs.readFileSync(join(dir, 'manifest.json')))
-    .flatMap(test => test.attachments).find(item => item?.suggestedHumanReadableName?.includes('reward-'));
-if (!entry || /[\\/]/.test(entry.exportedFileName)) throw Error('Missing named reward attachment');
-const png = fs.readFileSync(join(dir, entry.exportedFileName));
-if (!png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a','hex'))) throw Error('Invalid reward image');
-fs.writeFileSync(output, png);
+const attachments = JSON.parse(fs.readFileSync(join(dir, 'manifest.json'))).flatMap(test => test.attachments);
+function preserve(label, file) {
+    const entry = attachments.find(item => item?.suggestedHumanReadableName?.includes(label));
+    if (!entry || /[\\/]/.test(entry.exportedFileName)) throw Error('Missing named attachment ' + label);
+    const png = fs.readFileSync(join(dir, entry.exportedFileName));
+    if (!png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a','hex'))) throw Error('Invalid image ' + label);
+    fs.writeFileSync(file, png);
+}
+preserve('reward-', output);
+if (!output.endsWith('BossFixture-reward.png')) {
+    preserve('reopened-', output.replace('reward.png', 'reopened.png'));
+}
+if (output.endsWith('Tactician-reward.png')) {
+    for (const step of ['wrong-target', 'defend', 'confirm', 'map', 'attack']) {
+        preserve('checkpoint-' + step, output.replace('reward.png', step + '.png'));
+    }
+}
 NODE
 }
 testcase() {
-    local movie="" root="$tmp/base" status=0
-    if [[ "$1" == Tactician ]]; then movie="$tmp/first-reward.mov"; fi
+    local root="$tmp/base" status=0
     if [[ "$2" == 2 ]]; then root="$products"; fi
     [[ "$(plutil -extract CFBundleVersion raw "$root/Debug-iphonesimulator/App.app/Info.plist")" == "$2" ]]
     configure_test "$root"/*.xctestrun
     mark "Run $1"
     # A filtered test that ran zero cases must never look like a passing run.
-    MVM_MOVIE="$movie" MVM_REWARD="$tmp/$1-fallback.png" MVM_PHONE="$udid" NSUnbufferedIO=YES node "$bounded" 1440 xcodebuild test-without-building \
+    MVM_REWARD="$tmp/$1-fallback.png" MVM_PHONE="$udid" NSUnbufferedIO=YES node "$bounded" 1440 xcodebuild test-without-building \
         -xctestrun "$root"/*.xctestrun -destination "$dst" -parallel-testing-enabled NO \
         -collect-test-diagnostics never \
         "-only-testing:OpeningTests/OpeningTests/test$1" -resultBundlePath "$tmp/$1.xcresult" 2>&1 | tee "$tmp/$1.log" || status=$?
     { grep -F MVM_CURRENT_STEP "$tmp/$1.log" || true; tail -n 35 "$tmp/$1.log"; } | cut -c 1-400 | tail -n 100 > "$evidence/$1.txt"
-    if [[ -n "$movie" && -s "$movie" ]]; then
-        mark "Compress simulator evidence"
-        if node "$bounded" 150 /usr/bin/avconvert --source "$movie" --preset Preset640x480 --output "$tmp/review.mov" && [[ -s "$tmp/review.mov" ]]; then
-            mv "$tmp/review.mov" "$evidence/tutorial.mov"
-        else
-            mark "Keep original recording because conversion did not finish"
-            mv "$movie" "$evidence/tutorial.mov"
-        fi
-    fi
     if [[ "$1" != ClaimAfterUpdate ]] && grep -Fq MVM_CAPTURE_REWARD "$tmp/$1.log"; then
         if ! reward_screen "$1"; then
             mark "Use simulator reward screenshot"
@@ -114,6 +115,7 @@ testcase() {
     if ((status)); then return "$status"; fi
     grep -E 'Executed [1-9][0-9]* tests?, with 0 failures|Test [Cc]ase .*passed' "$tmp/$1.log" >> "$evidence/summary.txt"
     if [[ "$1" != ClaimAfterUpdate ]]; then test -s "$evidence/$1-reward.png"; fi
+    if [[ "$1" != ClaimAfterUpdate && "$1" != BossFixture ]]; then test -s "$evidence/$1-reopened.png"; fi
 }
 clean_install() {
     if xcrun simctl get_app_container "$udid" "$appID" app >/dev/null 2>&1; then
@@ -141,23 +143,42 @@ if [[ "$1" == upgrade ]]; then
     exit 0
 fi
 result=0
-for cls in "${classes[@]}"; do
-    clean_install
-    # Run the next independent profile even if another class failed. A
-    # subshell preserves fail-fast checks inside that individual journey.
-    set +e
-    (set -e; testcase "$cls" 1)
-    code=$?
-    set -e
-    if ((code)); then result="$code"; mark "Failed $cls ($code)"; fi
-done
+# The system Bash on older images treats an empty array as an unset variable.
+# The launch check does not use a test class or an instrumented application.
+if [[ "$1" != launch ]]; then
+    for cls in "${classes[@]}"; do
+        clean_install
+        # Keep independent journeys running after an individual failure.
+        set +e
+        (set -e; testcase "$cls" 1)
+        code=$?
+        set -e
+        if ((code)); then result="$code"; mark "Failed $cls ($code)"; fi
+    done
+fi
 if [[ "$1" == first || "$1" == standard ]]; then exit "$result"; fi
 # Open the same, uninstrumented release binary on both models.
 clean_install
 mark "Unsigned release"
 release="$products/Release-iphonesimulator/App.app"
 node "$bounded" 120 xcrun simctl install "$udid" "$release"
-node "$bounded" 120 xcrun simctl launch "$udid" "$appID"
+if [[ "$1" == launch ]]; then
+    movie="$tmp/launch.mov"
+    MVM_MOVIE="$movie" MVM_PHONE="$udid" node "$bounded" 150 bash -e -c '
+        echo MVM_RECORD_LAUNCH
+        sleep 2
+        xcrun simctl launch "$1" "$2"
+        sleep 35
+    ' mvm "$udid" "$appID"
+    if node "$bounded" 150 /usr/bin/avconvert --source "$movie" --preset Preset640x480 --output "$tmp/review.mov" && [[ -s "$tmp/review.mov" ]]; then
+        mv "$tmp/review.mov" "$evidence/launch.mov"
+    else
+        mark "Keep original recording because conversion did not finish"
+        mv "$movie" "$evidence/launch.mov"
+    fi
+else
+    node "$bounded" 120 xcrun simctl launch "$udid" "$appID"
+fi
 sleep 16
 node "$bounded" 90 xcrun simctl io "$udid" screenshot "$evidence/launch.png"
 test -s "$evidence/launch.png"

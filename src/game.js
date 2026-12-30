@@ -11042,6 +11042,18 @@ triggerSystemCrash() {
                 return true;
             }
 
+            return this._resumeSavedMap(adoptedRunRules || raw.v !== this.SAVE_SCHEMA_VERSION || data.completedNode === undefined);
+        } catch (e) {
+            console.error("Save file corrupted", e);
+            return this._showSaveProblem('This checkpoint could not be opened. Your progress has been kept. Reload to try again.');
+        }
+    },
+
+    _resumeSavedMap(normalise) {
+        // Restoring XP can queue a write. Defer the whole transition together
+        // so opening the map cannot invalidate a separately queued node entry.
+        if (this._afterIOSWrite(() => this._resumeSavedMap(normalise))) return true;
+        try {
             this._showSavedMap();
             if (this._restoredMap) {
                 this._restoredMap = false;
@@ -11054,17 +11066,14 @@ triggerSystemCrash() {
                 this._resumeEnemyName = checkpoint.enemyName || null;
                 if (checkpoint.kind === 'combat') this.startCombat(checkpoint.type, { eventTitle: checkpoint.eventTitle });
                 else this._enterNodeInstance(node, checkpoint);
-            } else if (adoptedRunRules || raw.v !== this.SAVE_SCHEMA_VERSION || data.completedNode === undefined) {
-                // Normalise an older or sparse map once, while it is open.
-                // A redirect or pagehide must not be the first write which
-                // adds today's defaults and changes the tab's saved identity.
+            } else if (normalise) {
+                // Save current defaults before a redirect or pagehide.
                 this.saveGame();
             }
-
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH/2, CONFIG.CANVAS_HEIGHT/2, "SYSTEM RESTORED", COLORS.GOLD);
             return true;
-        } catch (e) {
-            console.error("Save file corrupted", e);
+        } catch (error) {
+            console.error('Map restoration failed', error);
             return this._showSaveProblem('This checkpoint could not be opened. Your progress has been kept. Reload to try again.');
         }
     },

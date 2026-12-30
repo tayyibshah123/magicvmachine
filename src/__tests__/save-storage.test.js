@@ -538,6 +538,42 @@ describe('current save round trip', () => {
         expect(traverse).not.toHaveBeenCalled();
     });
 
+    it.each(['shop', 'rest'])('reopens the %s checkpoint after a delayed iPhone save acknowledgement', async nodeType => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.map.nodes[1].type = nodeType;
+        Game.visitNode(Game.map.nodes[1]);
+        const saved = JSON.parse(Game._readSaveRaw());
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        const game = fresh.Game;
+        const enter = vi.spyOn(game, '_enterNodeInstance');
+        const before = game.currentState;
+        let pending = true;
+        const waiting = [];
+        window.__MVM_IOS_STORAGE__ = {
+            defer(fn) {
+                if (pending) waiting.push(fn);
+                return pending;
+            }
+        };
+        try {
+            expect(game.loadGame()).toBe(true);
+            expect(game.currentState).toBe(before);
+            pending = false;
+            for (const resume of waiting) resume();
+            if (nodeType === 'shop') expect(game.currentState).toBe(STATE.SHOP);
+            else expect(document.querySelector('#screen-rest.active')).not.toBeNull();
+            expect(enter).toHaveBeenCalledTimes(1);
+            expect(game.techFragments).toBe(saved.fragments);
+            expect(game._campaignCheckpoint.nodeId).toBe(saved.checkpoint.nodeId);
+            if (nodeType === 'shop') {
+                expect(JSON.parse(game._readSaveRaw()).checkpoint.shop).toEqual(saved.checkpoint.shop);
+            }
+        } finally { delete window.__MVM_IOS_STORAGE__; }
+    });
+
     it('keeps required modules in the shop even when a previous offer can still be opened', () => {
         const { Game, STATE, UPGRADES_POOL } = active;
         const ids = ['hologram', 'reflection_glass', 'reckless_drive', 'crit_lens', 'stim_pack', 'static_capacitor'];
