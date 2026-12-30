@@ -2,6 +2,7 @@
 // No raw profile or gameplay events are uploaded with the CI evidence.
 import { readFileSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { getRewardTier } from '../../src/services/reward-rarity.js';
 
 const [path, phase, evidence] = process.argv.slice(2);
 const record = JSON.parse(readFileSync(path, 'utf8'));
@@ -41,22 +42,23 @@ if (phase === 'claimed') {
     assert.equal(offer, null);
     assert.equal(save.fragments, previous.fragments);
     assert.deepEqual(receipts, previous.receipts);
-    assert.deepEqual(achievements.filter(item => item !== 'FIRST_RELIC'), previous.achievements);
     assert(save.map.nodes.some(n => n.status === 'available'));
-    // The fresh fixture has no relics. The first permanent module earns
-    // FIRST_RELIC once. An instant stat upgrade earns no achievement.
+    // A legendary first pickup earns both achievements. A stat upgrade
+    // grants neither. Check the complete list and exact wallet each time.
     const selected = previous.offer.options[0];
     const instant = { hull_plating: 10, reinforced_shell: 20, mana_battery: 0 };
     if (Object.hasOwn(instant, selected)) {
         assert.equal(player.maxHp, previous.player.maxHp + instant[selected]);
         assert.equal(player.mana, previous.player.mana + Number(selected === 'mana_battery'));
         assert.deepEqual(player.relics, []);
-        assert(!achievements.includes('FIRST_RELIC'));
+        assert.deepEqual(achievements, previous.achievements);
         assert.equal(wallet, previous.wallet);
     } else {
         assert.deepEqual(player.relics.map(item => item.id), [selected]);
-        assert.equal(achievements.filter(item => item === 'FIRST_RELIC').length, 1);
-        assert.equal(wallet, previous.wallet + 1);
+        const legendary = getRewardTier(selected) === 'legendary';
+        const earned = legendary ? ['RELIC_LEGENDARY', 'FIRST_RELIC'] : ['FIRST_RELIC'];
+        assert.deepEqual(achievements, [...previous.achievements, ...earned]);
+        assert.equal(wallet, previous.wallet + 1 + (legendary ? 3 : 0));
     }
 } else {
     assert.equal(save.sector, 1);

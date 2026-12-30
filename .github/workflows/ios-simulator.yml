@@ -10,15 +10,17 @@ concurrency:
   cancel-in-progress: true
 jobs:
   simulator:
-    name: ${{ matrix.track }} (Xcode ${{ matrix.xcode }})
+    name: ${{ matrix.track }} / ${{ matrix.size }} (Xcode ${{ matrix.xcode }})
     # Use standard public runners. The Intel host has more RAM for WebKit.
     # Do not run if the repo changes visibility or on paid larger runners.
     if: github.repository == 'tayyibshah123/magicvmachine' && github.event.repository.private == false
     strategy:
       fail-fast: false
-      # Run the independent hosts in parallel. An unavailable host must
-      # not prevent checks or evidence collection on the other runtime.
+      # Give each device a fresh simulator host. A disconnected runner
+      # cannot lose the other model or force every journey to run again.
       matrix:
+        size: [large, standard]
+        runtime: ['27.2', '26.5']
         include:
           - track: iOS 27
             runner: xcode-27
@@ -84,18 +86,18 @@ jobs:
         timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: compile-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: compile-${{ matrix.runtime }}-${{ matrix.size }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/ios/
           retention-days: 3
           if-no-files-found: error
       - name: Capture a clean unsigned launch before UI automation
-        if: "!cancelled() && steps.release.outcome == 'success'"
-        timeout-minutes: 42
+        if: "!cancelled() && matrix.size == 'standard' && steps.release.outcome == 'success'"
+        timeout-minutes: 46
         run: |
           bash ios-shell/simulator/run.sh launch
           test -s test-results/ios/launch/launch.png
       - name: Save the release screenshot separately
-        if: "!cancelled() && steps.release.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'standard' && steps.release.outcome == 'success'"
         timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -104,7 +106,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
       - name: Capture first iPhone checkpoints and verify cold resume
-        if: "!cancelled() && steps.debug.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'standard' && steps.debug.outcome == 'success'"
         timeout-minutes: 52
         run: |
           bash ios-shell/simulator/run.sh first
@@ -112,7 +114,7 @@ jobs:
             test -s "test-results/ios/first/Tactician-$step.png"
           done
       - name: Keep first opening evidence before further tests
-        if: "!cancelled() && steps.debug.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'standard' && steps.debug.outcome == 'success'"
         timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -121,13 +123,13 @@ jobs:
           retention-days: 3
           if-no-files-found: error
       - name: Install higher numbered build and verify boss reward
-        if: "!cancelled() && steps.debug.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'standard' && steps.debug.outcome == 'success'"
         timeout-minutes: 95
         run: |
           bash ios-shell/simulator/run.sh upgrade
           grep -F 'claimed Synthetic 1 HP boss, touch victory verified' test-results/ios/upgrade/summary.txt
       - name: Save update results
-        if: "!cancelled() && steps.debug.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'standard' && steps.debug.outcome == 'success'"
         timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -136,13 +138,13 @@ jobs:
           retention-days: 3
           if-no-files-found: error
       - name: Standard iPhone touch journeys
-        if: "!cancelled() && steps.debug.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'standard' && steps.debug.outcome == 'success'"
         timeout-minutes: 104
         run: |
           bash ios-shell/simulator/run.sh standard
           for name in Arcanist BloodStalker; do test -s "test-results/ios/standard/$name-reward.png"; done
       - name: Save standard iPhone results
-        if: "!cancelled() && steps.debug.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'standard' && steps.debug.outcome == 'success'"
         timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -151,14 +153,14 @@ jobs:
           retention-days: 3
           if-no-files-found: error
       - name: Large iPhone touch journeys and release launch
-        if: "!cancelled() && steps.debug.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'large' && steps.debug.outcome == 'success'"
         timeout-minutes: 158
         run: |
           bash ios-shell/simulator/run.sh large
           for name in Annihilator Sentinel Summoner; do test -s "test-results/ios/large/$name-reward.png"; done
           test -s test-results/ios/large/launch.png
       - name: Save large iPhone results
-        if: "!cancelled() && steps.debug.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'large' && steps.debug.outcome == 'success'"
         timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -166,17 +168,17 @@ jobs:
           path: test-results/ios/large/
           retention-days: 3
           if-no-files-found: error
-      # Only the higher-memory host records video. All touch tests, both
-      # release screenshots and the upgrade evidence have already finished.
+      # Record after all touch tests on this host, independently of the
+      # other models. Recording during gestures can stall CoreSimulator.
       - name: Record a separate cold launch on the large iPhone
-        if: "!cancelled() && matrix.runtime == '26.5' && steps.release.outcome == 'success'"
-        timeout-minutes: 38
+        if: "!cancelled() && matrix.size == 'large' && matrix.runtime == '26.5' && steps.release.outcome == 'success'"
+        timeout-minutes: 42
         run: |
           bash ios-shell/simulator/run.sh movie
           test -s test-results/ios/movie/launch.mov
           test -s test-results/ios/movie/launch.png
       - name: Save the launch recording
-        if: "!cancelled() && matrix.runtime == '26.5' && steps.release.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'large' && matrix.runtime == '26.5' && steps.release.outcome == 'success'"
         timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

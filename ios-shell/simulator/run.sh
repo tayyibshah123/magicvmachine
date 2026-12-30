@@ -234,7 +234,8 @@ if [[ "$1" == first || "$1" == standard ]]; then exit "$result"; fi
 clean_install
 mark "Unsigned release"
 release="$products/Release-iphonesimulator/App.app"
-node "$bounded" 120 xcrun simctl install "$udid" "$release"
+node "$bounded" 360 xcrun simctl install "$udid" "$release"
+mark "Installed unsigned release"
 if [[ "$1" == movie ]]; then
     movie="$tmp/launch.mov"
     MVM_MOVIE="$movie" MVM_PHONE="$udid" node "$bounded" 150 bash -e -c '

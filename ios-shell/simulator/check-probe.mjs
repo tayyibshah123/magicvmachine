@@ -1,7 +1,9 @@
 // Check the simulator touch script against the packaged game from Windows.
 // This mock exercises input and the JS save contract, never Swift or iOS.
-import { readFile } from 'node:fs/promises';
-import { extname, resolve } from 'node:path';
+import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { extname, resolve, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
@@ -82,7 +84,34 @@ try {
         assert.deepEqual(cards(loaded), cards(saved));
     }
     const offer = await play('tactician', 'fixture');
-    const claimed = await play('tactician', 'claim', offer);
-    const restored = await play('tactician', 'restored', claimed);
-    await play('tactician', 'restored', restored);
+    // Exercise the actual claim and the same verifier used on the Mac.
+    // Only the desktop mock swaps the first card. Simulator runs always
+    // keep the original offer, including the order of the three options.
+    const dir = await mkdtemp(join(tmpdir(), 'mvm-claims-'));
+    const verify = async (save, phase) => {
+        const path = join(dir, 'profile.json');
+        await writeFile(path, JSON.stringify({ ...save, checksum: 'mock-js-only' }));
+        execFileSync(process.execPath, [fileURLToPath(new URL('./verify-save.mjs', import.meta.url)),
+            path, phase, join(dir, 'before.json')], { stdio: 'inherit', windowsHide: true });
+    };
+    try {
+        for (const first of [null, 'static_field', 'nano_shield', 'mana_battery', 'hull_plating', 'reinforced_shell']) {
+            const test = structuredClone(offer);
+            const key = 'mvm-edition:progression:mvm_save_v1__A';
+            const save = JSON.parse(test.values[key]);
+            const options = save.pendingReward.options;
+            if (first) {
+                save.pendingReward.options = [first, ...options.filter(id => id !== first)].slice(0, options.length);
+                test.values[key] = JSON.stringify(save);
+            }
+            console.log('Testing claim', first ?? 'original offer');
+            await verify(test, 'before');
+            let result = await play('tactician', 'claim', test);
+            await verify(result, 'claimed');
+            for (let i = 0; i < 2; i++) {
+                result = await play('tactician', 'restored', result);
+                await verify(result, 'claimed');
+            }
+        }
+    } finally { await rm(dir, { recursive: true, force: true }); }
 } finally { await browser.close(); }
