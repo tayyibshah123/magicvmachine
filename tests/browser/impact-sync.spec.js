@@ -3,6 +3,42 @@ import { openGame, configureEncounter, dragDie, tap } from './game-driver.js';
 
 // Watch the canvas calls made by the real renderer. Reading the game's
 // presentation state alone would miss a number or bar using settled HP early.
+async function watchHealthLabels(page) {
+    // Install before the encounter can paint its first reusable label. Record
+    // only the pixels' source operations, never infer displayed HP from state.
+    await page.evaluate(() => {
+        const tiles = window.__labelTiles = new WeakMap();
+        const paint = Game._drawHealthLabel;
+        Game._drawHealthLabel = function (ctx, ...args) {
+            const { drawImage, fillText, fillRect } = ctx;
+            let width;
+            const label = { shield: 0 };
+            ctx.fillRect = function (x, y, w, h) {
+                width ??= w;
+                if (label.hp === undefined) label.fraction = w / width;
+                return fillRect.call(this, x, y, w, h);
+            };
+            ctx.drawImage = function (...call) {
+                for (const [key, sprite] of Game._hpTextCache) {
+                    if (call[0] === sprite) label.hp = Number(key.split('|')[1]);
+                }
+                return drawImage.apply(this, call);
+            };
+            ctx.fillText = function (...call) {
+                if (this.textAlign === 'left' && Number.isFinite(+call[0])) label.shield = +call[0];
+                return fillText.apply(this, call);
+            };
+            try {
+                paint.call(this, ctx, ...args);
+                if (ctx !== this.ctx) tiles.set(ctx.canvas, label);
+                else if (window.__liveBar) window.__liveBar.label = label;
+            } finally {
+                Object.assign(ctx, { drawImage, fillText, fillRect });
+            }
+        };
+    });
+}
+
 async function watchImpacts(page, scenario) {
     await page.evaluate(async ({ side, flight, shield, pause, double }) => {
         const { ParticleSys } = await import('/src/effects/particles.js');
@@ -34,34 +70,28 @@ async function watchImpacts(page, scenario) {
         Game.drawHealthBar = function (entity, dt) {
             if (entity !== target) return drawBar.call(this, entity, dt);
             const ctx = this.ctx;
-            const { drawImage, fillText, fillRect } = ctx;
+            const { drawImage } = ctx;
             const active = this.effects.filter(e => e.type === flight);
             const frame = { active: active.length, contacts: seen.size - active.length,
                 settled: target.currentHp, settledShield: target.shield, shield: 0,
                 labels: trace.labels.length, sounds: trace.sounds,
                 wall: this.effects.some(e => e.type === 'shield_wall'), locked: this.inputLocked };
-            let width;
-            ctx.fillRect = function (x, y, w, h) {
-                // Background, optional lagging damage strip, then the live fill.
-                width ??= w;
-                if (frame.hp === undefined) frame.fill = Math.round(target.maxHp * w / width);
-                return fillRect.call(this, x, y, w, h);
-            };
+            window.__liveBar = frame;
             ctx.drawImage = function (...args) {
-                for (const [key, sprite] of Game._hpTextCache) {
-                    if (args[0] === sprite) frame.hp = Number(key.split('|')[1]);
-                }
+                // A reused tile counts only if actually drawn on this frame.
+                const tile = window.__labelTiles.get(args[0]);
+                if (tile) frame.label = tile;
                 return drawImage.apply(this, args);
-            };
-            ctx.fillText = function (...args) {
-                if (this.textAlign === 'left' && Number.isFinite(+args[0])) frame.shield = +args[0];
-                return fillText.apply(this, args);
             };
             try {
                 drawBar.call(this, entity, dt);
             } finally {
-                Object.assign(ctx, { drawImage, fillText, fillRect });
+                ctx.drawImage = drawImage;
+                window.__liveBar = null;
             }
+            frame.hp = frame.label?.hp;
+            frame.shield = frame.label?.shield;
+            frame.fill = Math.round(target.maxHp * frame.label?.fraction);
             trace.frames.push(frame);
             if (pause && active.length === 2 && !trace.paused) {
                 trace.paused = true;
@@ -87,10 +117,11 @@ for (const scenario of [
 ]) {
     test('HP, damage text and hit audio change on contact when ' + scenario.title, async ({ page }, testInfo) => {
         await openGame(page, { returning: true });
+        await watchHealthLabels(page);
         await configureEncounter(page, { enemyHp: 100, ...scenario.encounter });
         await watchImpacts(page, scenario);
         if (scenario.endTurn) {
-            await tap(page, '#btn-end-turn');
+            await page.locator('#btn-end-turn').tap();
             if (scenario.pause) {
                 await page.waitForFunction(() => Game.paused, null, { timeout: 10000 });
                 await page.setViewportSize({ width: 360, height: 800 });
