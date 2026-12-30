@@ -10,6 +10,7 @@ case "$IOS_RUNTIME" in
 esac
 case "$1" in
     launch)   model="iPhone 17" ;;
+    movie)    model="$large" ;;
     first)    classes=(Tactician); model="iPhone 17" ;;
     standard) classes=(Arcanist BloodStalker); model="iPhone 17" ;;
     upgrade)  model="iPhone 17" ;;
@@ -36,7 +37,7 @@ mark() {
 bounded=ios-shell/simulator/bounded.mjs
 finish() {
     # Keep the iPhone 17 booted for its launch, opening, update and class runs.
-    if [[ "$1" == standard || "$1" == large ]]; then
+    if [[ "$1" == standard || "$1" == movie || ( "$1" == large && "$IOS_RUNTIME" != 26.5 ) ]]; then
         node "$bounded" 60 xcrun simctl shutdown "$udid" || true
     fi
 }
@@ -145,7 +146,7 @@ fi
 result=0
 # The system Bash on older images treats an empty array as an unset variable.
 # The launch check does not use a test class or an instrumented application.
-if [[ "$1" != launch ]]; then
+if [[ "$1" != launch && "$1" != movie ]]; then
     for cls in "${classes[@]}"; do
         clean_install
         # Keep independent journeys running after an individual failure.
@@ -162,7 +163,7 @@ clean_install
 mark "Unsigned release"
 release="$products/Release-iphonesimulator/App.app"
 node "$bounded" 120 xcrun simctl install "$udid" "$release"
-if [[ "$1" == launch ]]; then
+if [[ "$1" == movie ]]; then
     movie="$tmp/launch.mov"
     MVM_MOVIE="$movie" MVM_PHONE="$udid" node "$bounded" 150 bash -e -c '
         echo MVM_RECORD_LAUNCH
