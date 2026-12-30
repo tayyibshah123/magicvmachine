@@ -278,6 +278,13 @@ export const Achievements = {
             if (SYNERGIES.every(s => ledger.ids.includes(s.id))) this.unlock('SYNERGY_ALL');
         }
         if (stats.collectedLegendary) this.unlock('RELIC_LEGENDARY');
+        // Reward announcements wait for the native write. Include inventory
+        // milestones in that same revision, and reconcile interrupted older
+        // claims on load. unlock() also guards against a second announcement.
+        const relics = array(game.player?.relics);
+        if (relics.length) this.unlock('FIRST_RELIC');
+        if (relics.length >= 10) this.unlock('RELIC_10');
+        if (relics.filter(item => item?.rarity === 'corrupted').length >= 3) this.unlock('CORRUPTED_3');
         if (count(stats.shopPurchases) >= 5) this.unlock('VISIT_SHOP_5');
         if (count(stats.restVisits) >= 3) this.unlock('VISIT_REST_3');
         if (game.techFragments >= 10000) this.unlock('FRAGMENTS_10K');

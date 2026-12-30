@@ -179,6 +179,29 @@ describe('durable build discoveries', () => {
         Game.currentState = STATE.MAP;
         Game.map.currentIdx = 'start';
     });
+    it('settles module milestones with the checkpoint even if the pick animation never finishes', () => {
+        const later = [];
+        const hold = effect => later.push(effect);
+        Game.player.addRelic(byId('nano_shield'), hold);
+        expect(Game.saveGame('stale campaign')).toBe(false);
+        expect(earned('FIRST_RELIC')).toBe(false);
+        expect(Game.saveGame()).toBe(true);
+        expect(earned('FIRST_RELIC')).toBe(true);
+        expect(Game.sparks).toBe(1);
+        for (let i = 0; i < 6; i++) Game.player.addRelic(byId('nano_shield'), hold);
+        for (const relic of CORRUPTED_RELICS.slice(0, 3)) Game.player.addRelic(relic, hold);
+        expect(Game.saveGame()).toBe(true);
+        expect(earned('RELIC_10')).toBe(true);
+        expect(earned('CORRUPTED_3')).toBe(true);
+        expect(Game.sparks).toBe(6);
+        // A normal announcement and a later reload must not pay twice.
+        later.forEach(effect => effect());
+        Achievements.checkCampaignProgress(Game);
+        expect(Game.saveGame()).toBe(true);
+        expect(Game.sparks).toBe(6);
+        expect(Game.sparksLifetime).toBe(6);
+    });
+
     it('uses canonical module rarity only on the owning player and after a durable save', () => {
         const preview = new Player(PLAYER_CLASSES[0]);
         preview.addRelic(byId('second_life'), () => {});
