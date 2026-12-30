@@ -105,7 +105,19 @@ testcase() {
         -xctestrun "$root"/*.xctestrun -destination "$dst" -parallel-testing-enabled NO \
         -collect-test-diagnostics never \
         "-only-testing:OpeningTests/OpeningTests/test$1" -resultBundlePath "$tmp/$1.xcresult" 2>&1 | tee "$tmp/$1.log" || status=$?
-    { grep -F MVM_CURRENT_STEP "$tmp/$1.log" || true; tail -n 35 "$tmp/$1.log"; } | cut -c 1-400 | tail -n 100 > "$evidence/$1.txt"
+    { grep -E 'MVM_CURRENT_STEP|MVM_SIMULATOR_STOP' "$tmp/$1.log" || true; tail -n 35 "$tmp/$1.log"; } | cut -c 1-400 | tail -n 100 > "$evidence/$1.txt"
+    # Retry once if the simulator could not assign a process to a new
+    # installation. Never retry an assertion, a started game or a claim.
+    if (( status )) && [[ "$2" == 1 && -z "${3:-}" ]] &&
+       grep -Fq "Application '$appID' does not have a process ID" "$tmp/$1.log" &&
+       ! grep -Fq 'MVM_CURRENT_STEP' "$tmp/$1.log"; then
+        mark "$1 did not receive a process ID. Retrying the clean install once."
+        mv "$evidence/$1.txt" "$evidence/$1-no-pid.txt"
+        mv "$tmp/$1.xcresult" "$tmp/$1-no-pid.xcresult"
+        clean_install
+        testcase "$1" "$2" retry
+        return
+    fi
     if [[ "$1" != ClaimAfterUpdate ]] && grep -Fq MVM_CAPTURE_REWARD "$tmp/$1.log"; then
         if ! reward_screen "$1"; then
             mark "Use simulator reward screenshot"
@@ -114,6 +126,13 @@ testcase() {
         fi
     fi
     if ((status)); then return "$status"; fi
+    if [[ "$IOS_RUNTIME" == 27.2 ]]; then
+        local exits=2
+        if [[ "$1" == BossFixture ]]; then exits=1; fi
+        if [[ "$1" == ClaimAfterUpdate ]]; then exits=3; fi
+        [[ $(grep -c '^MVM_SIMULATOR_STOPPED' "$tmp/$1.log") -eq "$exits" ]]
+        mark "Verified $exits complete app exits in $1"
+    fi
     grep -E 'Executed [1-9][0-9]* tests?, with 0 failures|Test [Cc]ase .*passed' "$tmp/$1.log" >> "$evidence/summary.txt"
     if [[ "$1" != ClaimAfterUpdate ]]; then test -s "$evidence/$1-reward.png"; fi
     if [[ "$1" != ClaimAfterUpdate && "$1" != BossFixture ]]; then test -s "$evidence/$1-reopened.png"; fi
@@ -181,7 +200,7 @@ else
     node "$bounded" 120 xcrun simctl launch "$udid" "$appID"
 fi
 sleep 16
-node "$bounded" 90 xcrun simctl io "$udid" screenshot "$evidence/launch.png"
+node "$bounded" 180 xcrun simctl io "$udid" screenshot "$evidence/launch.png"
 test -s "$evidence/launch.png"
 shasum -a 256 "$release/App" "$release/Info.plist" | tee -a "$evidence/summary.txt"
 exit "$result"

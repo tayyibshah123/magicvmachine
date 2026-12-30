@@ -28,6 +28,22 @@ final class OpeningTests: XCTestCase {
         try play("tactician", goal: "restored")
     }
 
+    private func closeForRestart() {
+        if #available(iOS 27.0, *) {
+            // On the hosted iOS 27 runtime XCUIApplication.terminate can
+            // lose track of the process and time out looking for PID 0.
+            // Request a host-side stop and independently verify the exit.
+            XCTAssertEqual(app.state, .runningForeground)
+            print("MVM_SIMULATOR_STOP_REQUEST")
+            fflush(stdout)
+            XCTAssertTrue(app.wait(for: .notRunning, timeout: 140), "App did not stop before relaunch")
+            print("MVM_SIMULATOR_STOPPED")
+            fflush(stdout)
+        } else {
+            app.terminate()
+        }
+    }
+
     private func play(_ classID: String, goal: String = "opening") throws {
         continueAfterFailure = false
         let url = try XCTUnwrap(Bundle(for: OpeningTests.self).url(forResource: "probe", withExtension: "js"))
@@ -36,7 +52,6 @@ final class OpeningTests: XCTestCase {
             .replacingOccurrences(of: "__GOAL__", with: goal)
         app.launchEnvironment = ["MVM_SIMULATOR_PROBE": script]
         app.launch()
-        defer { app.terminate() }
         let status = app.staticTexts.matching(identifier: "mvm-state").firstMatch
         XCTAssertTrue(status.waitForExistence(timeout: 60), "Missing simulator observation channel")
         let origin = app.coordinate(withNormalizedOffset: .zero)
@@ -100,7 +115,7 @@ final class OpeningTests: XCTestCase {
                     if goal == "opening" {
                         XCTAssertTrue(seen.contains("attack") && seen.contains("map"))
                         // A cold relaunch must resume the actual offer.
-                        app.terminate()
+                        closeForRestart()
                         app.launchEnvironment["MVM_SIMULATOR_PROBE"] = script.replacingOccurrences(of: "const goal = 'opening'", with: "const goal = 'reopened'")
                         app.launch()
                         XCTAssertTrue(status.waitForExistence(timeout: 60))
@@ -115,6 +130,7 @@ final class OpeningTests: XCTestCase {
                                 // Record a settled card view without the final combat effects.
                                 Thread.sleep(forTimeInterval: 4)
                                 capture("reopened-\(classID)")
+                                closeForRestart()
                                 return
                             }
                             Thread.sleep(forTimeInterval: 0.3)
@@ -124,6 +140,7 @@ final class OpeningTests: XCTestCase {
                 } else if goal == "claim" {
                     XCTAssertTrue(seen.contains("claim"))
                 }
+                closeForRestart()
                 return
             }
             guard let points = message.from else { continue }
