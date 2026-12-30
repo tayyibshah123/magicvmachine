@@ -2759,7 +2759,10 @@ startDrag(e, die, el) {
         setTimeout(() => {
             if (this._screenTransitionGen !== transition) return;
             for (const el of screens) {
-                if (!el.classList.contains('active') && !el.classList.contains('hidden')) el.classList.add('hidden');
+                // A slow first frame can leave the incoming screen preparing
+                // past cleanup. Hiding it cancels pending controls like Watch.
+                if (!el.classList.contains('active') && !el.classList.contains('screen-preparing')
+                    && !el.classList.contains('hidden')) el.classList.add('hidden');
             }
         }, 500);
         // Defensive null-guards on chrome elements — every state change
@@ -2899,13 +2902,9 @@ startDrag(e, die, el) {
                 });
                 requestAnimationFrame(show);
             });
-            // Last-resort fallback for rAFs that don't fire within the
-            // hidden-race window (heavy throttling). Idempotent — adding an
-            // already-present class is a no-op. Anything later than ~600ms
-            // is past the 500ms hidden timer, so we MUST also strip .hidden.
-            setTimeout(() => {
-                show();
-            }, 600);
+            // A throttled browser may miss either frame. show() checks the
+            // transition and does nothing if this screen is already active.
+            setTimeout(show, 600);
         };
 
         switch(newState) {

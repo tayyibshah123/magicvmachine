@@ -6,6 +6,7 @@ import { Hints } from '../services/hints.js';
 import { Unlocks } from '../services/unlocks.js';
 import { Breakout } from '../services/breakout.js';
 import { Analytics } from '../services/analytics.js';
+import { renderClassReward } from '../ui/ability-preview.js';
 import { STATE } from '../constants.js';
 import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 
@@ -293,6 +294,36 @@ function openDrill(classId = 'tactician', room = 0) {
 }
 
 describe('outcome-aware Breakout instructions', () => {
+    it('keeps Watch available if the first reward frame lands between cleanup and the fallback', () => {
+        const frames = [];
+        vi.stubGlobal('requestAnimationFrame', fn => frames.push(fn));
+        const nextFrame = () => frames.splice(0).forEach(fn => fn(performance.now()));
+        const old = document.getElementById('screen-start');
+        old.classList.remove('hidden');
+        old.classList.add('active');
+        vi.spyOn(Game, 'generateRewards').mockImplementation(() => {
+            renderClassReward({ options: ['nano_shield'] }, {
+                classId: 'tactician', before: 0, after: 100, amount: 100,
+                unlocks: [{ name: 'Volley', xp: 100 }]
+            });
+        });
+        Game.changeState(STATE.REWARD);
+        const screen = document.getElementById('screen-reward');
+        const watch = screen.querySelector('.watch-move');
+        screen.style.opacity = '1';
+        screen.querySelector('#class-award').style.opacity = '1';
+        vi.advanceTimersByTime(550);
+        nextFrame();
+        expect(old.classList.contains('hidden')).toBe(true);
+        expect(watch.disabled).toBe(true);
+        vi.advanceTimersByTime(50);
+        expect(screen.classList.contains('active')).toBe(true);
+        nextFrame();
+        expect(watch.disabled).toBe(false);
+        watch.click();
+        expect(watch.textContent).toBe('Close');
+    });
+
     it.each([['combat', 'COMBAT WON'], ['elite', 'ELITE DEFEATED'], ['boss', 'SECTOR CLEARED']])('labels a %s reward by its actual encounter', (type, title) => {
         Game.map = { currentIdx: 'fight', nodes: [{ id: 'fight', type, status: 'available', connections: [] }] };
         vi.spyOn(Game, 'generateRewards').mockImplementation(() => {});
