@@ -144,9 +144,11 @@ function showClassDemo({ctx:g, id, elapsed}, low) {
          g.restore()
        }
        if(i===0){
+         // Centre the starting five, then make room as the bonus die appears.
+         const bonus=e(.8,1.18);
          positions(6,j=>{
-           const appear=e(j<5?.12+j*.08:.8,j<5?.34+j*.08:1.18),isExtra=j===5;
-           const x=160+(j-2.5)*31,y=51-(1-appear)*11;
+           const isExtra=j===5,appear=isExtra?bonus:e(.12+j*.08,.34+j*.08);
+           const x=160+(j-2-.5*bonus)*31,y=51-(1-appear)*11;
            g.save();g.globalAlpha*=appear;
            local(x,y,(1-appear)*1.1,()=>{
              if(isExtra)fog(0,0,25,26,col,.9);

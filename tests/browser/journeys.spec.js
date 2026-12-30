@@ -359,6 +359,26 @@ for (const width of [320,360,390,736]) {
     const start = page.locator('#btn-view-operator');
     const before = await page.evaluate(() => localStorage.getItem('mvm_class_progress_v1'));
     await expect(start).toHaveText('Start as Tactician');
+    // Sample the real demo at both rests. A centred canvas can still draw
+    // the starting five off-centre if a sixth slot is reserved too early.
+    const diceRows = await portrait.evaluate(async canvas => {
+      const { tickPortraits } = await import('/src/ui/operator-motion.js');
+      document.querySelector('#btn-replay-class').click();
+      return [700, 600].map(delta => {
+        tickPortraits(delta, false, false);
+        const y = Math.round(canvas.height * 51 / 292);
+        const row = canvas.getContext('2d').getImageData(0, y, canvas.width, 1).data;
+        const spans = [];
+        for (let x = 0; x < canvas.width; x++) {
+          if (row[4 * x + 3] < 230) continue; // exclude the bonus die's glow
+          if (spans.at(-1)?.end === x) spans.at(-1).end++;
+          else spans.push({ start: x, end: x + 1 });
+        }
+        return { dice: spans.length, offset: (spans[0]?.start + spans.at(-1)?.end - canvas.width) / 2 };
+      });
+    });
+    expect(diceRows.map(row => row.dice)).toEqual([5, 6]);
+    for (const row of diceRows) expect(Math.abs(row.offset)).toBeLessThanOrEqual(1);
     await tap(page,'#operator-prev');
     await expect(start).toHaveText('Start as Summoner');
     await page.locator('#operator-prev').press('ArrowRight');
@@ -388,8 +408,13 @@ for (const width of [320,360,390,736]) {
       await expect(portrait).toHaveAttribute('data-operator',id);
       const bounds = await page.evaluate(() => {
         const box = id => document.getElementById(id).getBoundingClientRect().toJSON();
-        return {name:box('operator-name'), description:box('operator-ability'), start:box('btn-view-operator')};
+        return {name:box('operator-name'), description:box('operator-ability'), start:box('btn-view-operator'),
+          frame:box('game-container'), dots:box('char-grid'), preview:box('select-portrait')};
       });
+      const centre = rect => rect.left + rect.width / 2;
+      for (const control of ['start', 'dots', 'preview']) {
+        expect(Math.abs(centre(bounds[control]) - centre(bounds.frame)), id + ' ' + control).toBeLessThanOrEqual(1);
+      }
       expect(bounds.start.top - bounds.description.bottom).toBeGreaterThanOrEqual(4);
       if (anchor != null) expect(Math.abs(anchor-bounds.start.top)).toBeLessThanOrEqual(1);
       anchor = bounds.start.top;

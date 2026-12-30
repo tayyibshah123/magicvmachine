@@ -238,12 +238,27 @@ node "$bounded" 360 xcrun simctl install "$udid" "$release"
 mark "Installed unsigned release"
 if [[ "$1" == movie ]]; then
     movie="$tmp/launch.mov"
-    MVM_MOVIE="$movie" MVM_PHONE="$udid" node "$bounded" 150 bash -e -c '
+    # Busy hosts sometimes spend the entire fixed recording on SpringBoard.
+    # Keep recording the same process until a screenshot actually shows the
+    # title, operator and Learn to play, then retain a few seconds of motion.
+    MVM_MOVIE="$movie" MVM_PHONE="$udid" node "$bounded" 360 bash -e -c '
         echo MVM_RECORD_LAUNCH
         sleep 2
         xcrun simctl launch "$1" "$2"
-        sleep 35
-    ' mvm "$udid" "$appID"
+        sleep 15
+        for attempt in 1 2 3 4; do
+            frame="$3/recording-$attempt.png"
+            if node "$4" 55 xcrun simctl io "$1" screenshot "$frame" &&
+                node ios-shell/simulator/check-launch.mjs "$frame"; then
+                echo "Recorded launch reached Learn to play"
+                sleep 8
+                exit 0
+            fi
+            sleep 10
+        done
+        echo "Could not verify a painted launch while recording" >&2
+        exit 1
+    ' mvm "$udid" "$appID" "$tmp" "$bounded"
     if node "$bounded" 150 /usr/bin/avconvert --source "$movie" --preset Preset640x480 --output "$tmp/review.mov" && [[ -s "$tmp/review.mov" ]]; then
         mv "$tmp/review.mov" "$evidence/launch.mov"
     else

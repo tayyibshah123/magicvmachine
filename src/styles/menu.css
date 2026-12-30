@@ -1954,6 +1954,7 @@ body:not(.perf-low) .reward-card .reward-rarity:is(.rarity-red,.rarity-legendary
 #game-container #screen-char-select #char-grid {
     display: grid !important;
     width: min(100%,352px);
+    align-self: center;
     gap: 5px !important;
     grid-template-columns: repeat(6,minmax(0,1fr)) !important;
     grid-template-rows: 44px !important;
@@ -2014,6 +2015,7 @@ body:not(.perf-low) .reward-card .reward-rarity:is(.rarity-red,.rarity-legendary
 #game-container #screen-char-select .op-actions .btn { min-height:44px; font-size:clamp(15px,4.5cqw,24px) !important; }
 #game-container #screen-char-select .op-actions #btn-view-operator {
     grid-column: 1/-1;
+    justify-self: center;
     min-height: max(50px,8cqh);
     background:var(--class-light) !important;
     border:0;

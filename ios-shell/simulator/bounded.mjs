@@ -80,7 +80,9 @@ if (output || reward) {
         // resources. Only record the uninstrumented release boot.
         if (output && !video && running(task) && line === 'MVM_RECORD_LAUNCH') {
             video = start('xcrun', ['simctl', 'io', udid, 'recordVideo', '--codec=h264', output]);
-            cap = setTimeout(finishCapture, 80_000);
+            // The task polls the original release process for its first
+            // complete paint. Never stop early and certify a later still.
+            cap = setTimeout(finishCapture, Number(seconds) * 1000);
         }
         // A secondary capture if the result bundle cannot be exported. The
         // test itself also attaches the screenshot before terminating.
