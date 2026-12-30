@@ -3,7 +3,7 @@
 // launch storyboard or an early WebKit paint before the portrait arrives.
 // Only for the pinned simulator models and the default visual theme.
 import { readFileSync } from 'node:fs';
-import { PNG } from 'playwright-core/lib/utilsBundle';
+import { PNG } from 'pngjs';
 
 const { width, height, data } = PNG.sync.read(readFileSync(process.argv[2]));
 if (width < 320 || width >= height) throw Error('Expected a portrait phone capture');

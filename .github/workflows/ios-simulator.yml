@@ -56,7 +56,18 @@ jobs:
       - name: Build and validate local game resources
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npm ci --prefix ios-shell --ignore-scripts --no-audit --no-fund
+          # npm can report success after skipping the optional platform
+          # binary needed for the icon. Reinstall from the same lock once
+          # if the runner cannot load it. Never replace the icon or skip sync.
+          (
+            cd ios-shell
+            npm ci --include=optional --ignore-scripts --no-audit --no-fund
+            if ! node -e "require('@resvg/resvg-js')"; then
+              echo "::warning::Missing platform renderer. Rechecking the pinned packages."
+              npm ci --include=optional --prefer-online --ignore-scripts --no-audit --no-fund
+              node -e "require('@resvg/resvg-js')"
+            fi
+          )
           node scripts/build-www.mjs --ios
           node scripts/validate-ios.mjs
           npm run sync --prefix ios-shell
