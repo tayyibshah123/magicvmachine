@@ -592,6 +592,45 @@ test('Fabricator keeps six item prices inside their cards at 140% text', async (
   await expect(page.locator('#btn-leave-shop')).toBeInViewport();
 });
 
+test('a settling reward never transfers a touch to the next card', async ({ page }) => {
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'tactician', hp: 100 });
+  await page.evaluate(state => Game.changeState(state), STATE.REWARD);
+  const cards = page.locator('#reward-options .reward-card');
+  await expect(cards.nth(1)).toBeVisible();
+  const client = await page.context().newCDPSession(page);
+  const press = async (onCard) => {
+    // Freeze just the translation, so the input sequence is reproducible
+    // even when the browser is busy. Keep the real touch and generated click.
+    const point = await cards.evaluateAll(async (cards, onCard) => {
+      const list = cards[0].parentElement;
+      await Promise.all([list, list.closest('.screen'), ...cards].flatMap(el =>
+        el.getAnimations().filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).map(a => a.finished.catch(() => {}))));
+      const [a,b] = cards.map(c => c.getBoundingClientRect());
+      const x = b.x + b.width/2, y = b.y + b.height/2;
+      list.style.transition = 'none';
+      list.style.transform = 'translateY(' + (onCard ? y - a.y - a.height/2 : y - a.y + 60) + 'px)';
+      window.rewardPress = [];
+      for (const type of ['pointerdown','pointerup','click']) {
+        window.addEventListener(type, e => window.rewardPress.push([type, cards.indexOf(e.target.closest('.reward-card'))]), { once:true, capture:true });
+      }
+      return {x,y};
+    },onCard);
+    await client.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[point]});
+    await page.evaluate(() => { document.querySelector('#reward-options').style.transform = 'none'; });
+    await client.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    await expect.poll(() => page.evaluate(() => window.rewardPress.length)).toBe(3);
+    const events = await page.evaluate(() => window.rewardPress);
+    expect(events[0]).toEqual(['pointerdown', onCard ? 0 : -1]);
+    expect(events[2]).toEqual(['click',1]);
+    expect(await page.evaluate(() => Game.pendingReward?.status)).toBe('offered');
+  };
+  await press(true);
+  await press(false);
+  await cards.first().tap();
+  await expect(page.locator('#screen-map.active')).toBeVisible();
+});
+
 test('screen hints leave reward, Fabricator and Rest actions unobstructed', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 588 });
   await page.addInitScript(prefix => {

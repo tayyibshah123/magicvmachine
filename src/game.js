@@ -616,9 +616,26 @@ const Game = {
         // a physical press begun on a transparent layer, including its later
         // release and compatibility click. Keyboard and scripted actions work.
         let blockedPress = false;
+        let rewardPress = null;
         const guardReveal = event => {
-            if (!event.isTrusted || (event.type === 'click' ? !event.detail : !event.isPrimary)) return;
-            if (event.type === 'pointerdown') blockedPress = false;
+            if (!event.isTrusted || (event.type === 'click' && !event.detail)) return;
+            // On touch, the browser can retarget the compatibility click
+            // after a moving card has slipped under a stationary finger.
+            // Bind each physical choice to the original button in this offer.
+            const card = event.target.closest?.('.reward-card');
+            if (event.type === 'pointerdown') {
+                rewardPress = card && event.isPrimary ? { card, id: event.pointerId } : null;
+                blockedPress = false;
+            } else if (event.type === 'pointercancel') {
+                rewardPress = null;
+                return;
+            } else if (event.type === 'pointerup') {
+                if (rewardPress && rewardPress.id === event.pointerId) rewardPress.released = true;
+            } else if (event.type === 'click') {
+                if (card && (!rewardPress?.released || card !== rewardPress.card)) blockedPress = true;
+                rewardPress = null;
+            }
+            if (event.type !== 'click' && !event.isPrimary) return;
             const screen = event.target.closest?.('.screen');
             if (!screen) return;
             if (event.type === 'pointerdown' || event.type === 'click') {
@@ -634,7 +651,7 @@ const Game = {
                 event.stopImmediatePropagation();
             }
         };
-        for (const type of ['pointerdown', 'pointerup', 'click']) d.addEventListener(type, guardReveal, true);
+        for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'click']) d.addEventListener(type, guardReveal, true);
         
         const attachButtonEvent = (id, callback) => {
             const btn = d.getElementById(id);
