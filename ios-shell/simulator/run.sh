@@ -9,6 +9,7 @@ case "$IOS_RUNTIME" in
     *) exit 2 ;;
 esac
 case "$1" in
+    launch)   classes=(); model="iPhone 17" ;;
     first)    classes=(Tactician); model="iPhone 17" ;;
     standard) classes=(Arcanist BloodStalker); model="iPhone 17" ;;
     upgrade)  classes=(); model="iPhone 17" ;;
@@ -34,8 +35,8 @@ mark() {
 }
 bounded=ios-shell/simulator/bounded.mjs
 finish() {
-    # Keep the iPhone 17 booted across the three consecutive workflow steps.
-    if [[ "$1" == upgrade || "$1" == large ]]; then
+    # Keep the iPhone 17 booted for its launch, opening, update and class runs.
+    if [[ "$1" == standard || "$1" == large ]]; then
         node "$bounded" 60 xcrun simctl shutdown "$udid" || true
     fi
 }
@@ -55,6 +56,7 @@ plan = plistlib.loads(path.read_bytes())
 def update(value):
     if isinstance(value, dict):
         if 'OpeningTests.xctest' in str(value.get('TestBundlePath', '')):
+            value['PreferredScreenCaptureFormat'] = 'screenshots'
             value['SystemAttachmentLifetime'] = 'keepNever'
             value['UserAttachmentLifetime'] = 'keepAlways'
             return True
@@ -149,14 +151,15 @@ for cls in "${classes[@]}"; do
     set -e
     if ((code)); then result="$code"; mark "Failed $cls ($code)"; fi
 done
-if [[ "$1" == first ]]; then exit "$result"; fi
+if [[ "$1" == first || "$1" == standard ]]; then exit "$result"; fi
 # Open the same, uninstrumented release binary on both models.
 clean_install
 mark "Unsigned release"
 release="$products/Release-iphonesimulator/App.app"
-xcrun simctl install "$udid" "$release"
-xcrun simctl launch "$udid" "$appID"
-sleep 6
-xcrun simctl io "$udid" screenshot "$evidence/launch.png"
+node "$bounded" 120 xcrun simctl install "$udid" "$release"
+node "$bounded" 120 xcrun simctl launch "$udid" "$appID"
+sleep 16
+node "$bounded" 90 xcrun simctl io "$udid" screenshot "$evidence/launch.png"
+test -s "$evidence/launch.png"
 shasum -a 256 "$release/App" "$release/Info.plist" | tee -a "$evidence/summary.txt"
 exit "$result"

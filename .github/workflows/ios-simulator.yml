@@ -11,7 +11,7 @@ concurrency:
 jobs:
   simulator:
     name: ${{ matrix.track }} (Xcode ${{ matrix.xcode }})
-    # The standard Apple Silicon image is free for this public repository.
+    # Use standard public runners. The Intel host has more RAM for WebKit.
     # Do not run if the repo changes visibility or on paid larger runners.
     if: github.repository == 'tayyibshah123/magicvmachine' && github.event.repository.private == false
     strategy:
@@ -24,7 +24,7 @@ jobs:
             xcode: '27.2'
             runtime: '27.2'
           - track: iOS 26 compatibility
-            runner: macos-26
+            runner: macos-26-intel
             xcode: '26.6'
             runtime: '26.5'
     runs-on: ${{ matrix.runner }}
@@ -64,6 +64,7 @@ jobs:
         timeout-minutes: 24
         run: bash ios-shell/simulator/build.sh debug
       - name: Compile one unsigned simulator release
+        id: release
         timeout-minutes: 13
         run: bash ios-shell/simulator/build.sh release
       - name: Keep build diagnostics
@@ -72,6 +73,18 @@ jobs:
         with:
           name: compile-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/ios/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Capture a clean unsigned launch before UI automation
+        if: "!cancelled() && steps.release.outcome == 'success'"
+        timeout-minutes: 15
+        run: bash ios-shell/simulator/run.sh launch
+      - name: Save the release screenshot separately
+        if: "!cancelled() && steps.release.outcome == 'success'"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: launch-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/ios/launch/
           retention-days: 3
           if-no-files-found: error
       - name: Record first iPhone opening and verify cold resume
@@ -83,19 +96,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: opening-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: test-results/ios/
-          retention-days: 3
-          if-no-files-found: error
-      - name: Standard iPhone touch journeys and clean release launch
-        if: "!cancelled() && steps.debug.outcome == 'success'"
-        timeout-minutes: 58
-        run: bash ios-shell/simulator/run.sh standard
-      - name: Save standard iPhone results
-        if: "!cancelled() && steps.debug.outcome == 'success'"
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: standard-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: test-results/ios/standard/
+          path: test-results/ios/first/
           retention-days: 3
           if-no-files-found: error
       - name: Install higher numbered build and verify boss reward
@@ -108,6 +109,18 @@ jobs:
         with:
           name: upgrade-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/ios/upgrade/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Standard iPhone touch journeys
+        if: "!cancelled() && steps.debug.outcome == 'success'"
+        timeout-minutes: 58
+        run: bash ios-shell/simulator/run.sh standard
+      - name: Save standard iPhone results
+        if: "!cancelled() && steps.debug.outcome == 'success'"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: standard-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/ios/standard/
           retention-days: 3
           if-no-files-found: error
       - name: Large iPhone touch journeys and release launch

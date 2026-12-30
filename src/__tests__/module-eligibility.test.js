@@ -142,7 +142,9 @@ it('resolves all legal three-module trades including repeated inputs and class-s
     const totals = { common: 0, rare: 0 };
     for (const { id } of PLAYER_CLASSES) {
         for (const tier of Object.keys(totals)) {
-            const sources = getExchangeSources(tier, passives(id)).map(entry => entry.item);
+            // The catalogue is not a single inventory. Hologram can be
+            // traded when the player has not installed Reflection Glass.
+            const sources = passives(id).filter(item => getExchangeSources(tier, [item]).length);
             const targets = getExchangeDestinations(tier, id, []);
             // Nondecreasing indices visit each unordered triple, including duplicates, once.
             for (let i = 0; i < sources.length; i++) {
@@ -164,6 +166,23 @@ it('resolves all legal three-module trades including repeated inputs and class-s
         }
     }
     expect(totals).toEqual({ common: 33800, rare: 43475 });
+});
+
+it('preserves installed modules and purchased die upgrades when trading their last prerequisite', () => {
+    const offer = { rare: ['second_life'], used: null };
+    for (const [key, dependent, upgrade] of [['hologram', 'reflection_glass'], ['reckless_drive', null, 'RECKLESS_CHARGE']]) {
+        const items = [key, 'crit_lens', 'stim_pack'].map(byId);
+        const plan = (selected, upgrades) => planModuleExchange(offer, 'rare', selected, 'second_life', 'tactician', items, 8, upgrades);
+        expect(plan([0, 1, 2], [])?.module.id).toBe('second_life');
+        if (dependent) items.push(byId(dependent));
+        const upgrades = upgrade ? [upgrade] : [];
+        expect(getExchangeSources('rare', items, upgrades).map(row => row.index)).toEqual([1, 2]);
+        expect(plan([0, 1, 2], upgrades)).toBeNull();
+        items.push(byId(key));
+        const spare = items.length - 1;
+        expect(getExchangeSources('rare', items, upgrades).map(row => row.index)).toEqual([1, 2, spare]);
+        expect(plan([1, 2, spare], upgrades)?.relics.filter(item => item.id === key)).toHaveLength(1);
+    }
 });
 
 it('checks skill capacity and discounts before offering a Voodoo die', () => {

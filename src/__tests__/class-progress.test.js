@@ -61,6 +61,38 @@ describe('one career across six independent classes', () => {
             }
         }
     });
+    it.each([
+        ['tactician', 100, ['TAC_DEFEND', 'TAC_ATTACK'], /reroll/i],
+        ['bloodstalker', 300, ['BLD_DEFEND'], /Blood Pool/i],
+        ['annihilator', 300, ['ANH_ATTACK', 'ANH_MANA'], /\bHeat\b/i],
+        ['annihilator', 1000, ['ANH_MINION'], /DMG on death/i],
+        ['summoner', 1000, ['SUM_MINION'], /Revive/i],
+        ['sentinel', 1000, ['SEN_MINION'], /Shield on spawn/i]
+    ])('%s shop stock respects class unlocks at %i XP', async (id, xp, keys, bonus) => {
+        const { Game } = await import('../game.js');
+        const { Player } = await import('../entities/player.js');
+        const { DICE_UPGRADES } = await import('../constants.js');
+        const grid = document.createElement('div');
+        grid.id = 'shop-grid';
+        document.body.append(grid);
+        for (let n = 1; n < xp / 100; n++) earn(id, n);
+        Game.player = new Player(PLAYER_CLASSES.find(c => c.id === id));
+        Game.player.classId = id;
+        Game.techFragments = 1000;
+        Game.generateShop({ stock: keys.map(key => ({ type: 'upgrade', key, cost: 150 })) });
+        for (const learned of [false, true]) {
+            if (learned) earn(id, xp / 100);
+            Game.renderShop();
+            const offers = Array.from(grid.querySelectorAll('.shop-item:enabled'));
+            expect(offers).toHaveLength(keys.length);
+            for (const [i, key] of keys.entries()) {
+                const desc = offers[i].querySelector('.shop-desc').textContent;
+                const gain = offers[i].querySelector('.shop-gain').textContent;
+                expect(bonus.test(desc + ' ' + gain)).toBe(learned);
+                if (learned) expect(desc).toBe(DICE_UPGRADES[key].desc);
+            }
+        }
+    });
     it('does not offer modules and dice that require locked actions', () => {
         for (const id of ['mana_battery', 'minion_core', 'reroll_chip'])
             expect(isRegularModuleEligible(id, 'tactician')).toBe(false);

@@ -11897,7 +11897,7 @@ triggerSystemCrash() {
     _openModuleExchange(sourceTier) {
         if (!this._canExchangeModules() || this._shopExchange?.used) return false;
         const { classId, relics } = this.player;
-        const sources = getExchangeSources(sourceTier, relics);
+        const sources = getExchangeSources(sourceTier, relics, this.player.diceUpgrades);
         if (sources.length < EXCHANGE_COUNT) return false;
         let baseline = this._readSaveRaw();
         const stored = JSON.parse(baseline);
@@ -11930,7 +11930,7 @@ triggerSystemCrash() {
         const saved = JSON.parse(baseline);
         if (JSON.stringify(this.player.relics) !== JSON.stringify(saved.player.relics)) return false;
         const plan = planModuleExchange(this._shopExchange, sourceTier, selected, targetId,
-            this.player.classId, originalRelics, this._manaCap());
+            this.player.classId, originalRelics, this._manaCap(), this.player.diceUpgrades);
         if (!plan) return false;
 
         const previous = { _shopExchange: this._shopExchange, runStats: this.runStats,
@@ -12003,7 +12003,8 @@ triggerSystemCrash() {
             button.classList.toggle('unaffordable', button.disabled);
             button.dataset.shelf = upgrade ? 'upgrade' : 'item';
             const sourceDie = upgrade ? (DICE_TYPES[item.key]?.name || item.key) : null;
-            const gain = upgrade && DICE_UPGRADES[item.key]?.gain;
+            const gain = upgrade && this._dieProgressText(item.key, DICE_UPGRADES[item.key]?.gain || '');
+            const description = upgrade ? this._dieProgressText(item.key, item.desc) : item.desc;
             const repair = item.id === 'repair' && healthPreview(this.player, 0.3);
             button.innerHTML = `
                 ${item.isDiscount ? '<span class="discount-badge">-40%</span>' : ''}
@@ -12013,7 +12014,7 @@ triggerSystemCrash() {
                     <span class="${upgrade ? 'neon-text-gold' : 'neon-text-blue'} shop-title">${item.name}</span>
                     ${sourceDie ? `<span class="shop-upgrades-line">UPGRADES · <b>${sourceDie}</b></span>` : ''}
                     ${gain ? `<strong class="shop-gain">${gain}</strong>` : ''}
-                    <span class="shop-desc">${item.desc}</span>
+                    <span class="shop-desc">${description}</span>
                     ${repair ? `<strong class="shop-gain">${repair}</strong>` : ''}
                     ${available && !shortfall ? `<span class="shop-balance">${this.techFragments - item.cost} Fragments left${repair ? ' after repair' : ''}</span>` : ''}
                 </span>
@@ -12042,6 +12043,7 @@ triggerSystemCrash() {
         // Fusion panel: if any relic has 2+ un-fused copies, offer FUSE for 40 frags.
         this.renderFusionPanel(grid);
         ModuleExchangePanel.renderButtons({
+            diceUpgrades: this.player?.diceUpgrades,
             manaCap: this._manaCap(),
             available: this._canExchangeModules(),
             offer: this._shopExchange,
@@ -17711,15 +17713,26 @@ async startTurn() {
         return { effectiveCost: usesEchoChamber ? 0 : price - discount, usesEchoChamber, paradoxFree, discount };
     },
 
+    // Shop cards and combat help share the same unlocks, including restored stock.
+    _dieProgressText(type, desc = '') {
+        if (type.startsWith('TAC_') && !Progress.shared('reroll')) {
+            desc = desc.replace(' and 1 extra reroll', '').replace(/Gain \d+ Reroll and /gi, 'Gain ')
+                .replace(/(?:Gain )?\+?\d+ (extra )?reroll[^.]*\./ig, '');
+        }
+        if (type.startsWith('ANH_') && !Progress.has('annihilator', 300)) {
+            desc = desc.replace(/, \+\d+ Heat$/, '').replace(/\+\d+ Heat\.|If Heat > 50, \+1 extra Mana\./ig, '');
+        }
+        if (type === 'BLD_DEFEND' && !Progress.has('bloodstalker', 300)) desc = desc.replace(/(?:Any )?overflow feeds the Blood Pool\./i, '');
+        if (DICE_TYPES[type]?.slot === 'minion' && !Progress.has(this.player.classId, 1000))
+            desc = desc.replace(', 30% Revive', '').replace(', 15 Shield on spawn', '').replace(', 15 DMG on death', '');
+        return desc.trim();
+    },
+
     _dieCombatDescription(die, data, upgrade, target) {
         const label = data.isSignature ? (data.signatureName || 'ATTACK') : (data.name || die.type);
         let desc = upgrade ? `<strong>${upgrade.name}</strong>\n${upgrade.desc}` : `<strong>${label}</strong>\n${data.desc}`;
         const type = die.type;
-        if (!Progress.shared('reroll') && type.startsWith('TAC_')) desc = desc.replace(/Gain \d+ Reroll and /gi, 'Gain ').replace(/(?:Gain )?\+?\d+ (extra )?reroll[^.]*\./ig, '');
-        if (!Progress.has('annihilator',300) && type.startsWith('ANH_')) desc = desc.replace(/\+\d+ Heat\.|If Heat > 50, \+1 extra Mana\./ig, '');
-        if (type === 'BLD_DEFEND' && !Progress.has('bloodstalker',300)) desc = desc.replace(/(?:Any )?overflow feeds the Blood Pool\./i, '');
-        if (!Progress.has(this.player.classId, 1000) && data.slot === 'minion')
-            desc = desc.replace(', 30% Revive', '').replace(', 15 Shield on spawn', '').replace(', 15 DMG on death', '');
+        desc = this._dieProgressText(type, desc);
         if (type === 'BLD_MANA' && this.player.currentHp <= 1) desc = desc.replace('Pay 1 HP.', 'No HP lost at 1 HP.');
         const { effectiveCost } = this._dieCost(data);
         if (effectiveCost !== data.cost) desc += `\nCost this play: ${effectiveCost} Mana.`;

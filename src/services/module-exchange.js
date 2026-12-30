@@ -12,10 +12,24 @@ function isPassiveModule(item) {
     return !!item && !item.instant && item.id !== 'gamblers_chip';
 }
 
-export function getExchangeSources(sourceTier, relics) {
+// Keep one copy of each module needed by another installed upgrade.
+// Extra copies from events remain tradeable. A fused copy cannot be traded.
+export function reservedSources(relics, diceUpgrades = []) {
+    const keep = new Map();
+    function reserve(id, reason) {
+        const index = relics.findIndex(r => r.id === id);
+        if (index !== -1 && !relics.some(r => r.id === id && r.fused)) keep.set(index, reason);
+    }
+    if (relics.some(r => r.id === 'reflection_glass')) reserve('hologram', 'Reflection Glass needs Hologram.');
+    if (diceUpgrades.includes('RECKLESS_CHARGE')) reserve('reckless_drive', 'Vicious Charge needs Reckless Drive.');
+    return keep;
+}
+
+export function getExchangeSources(sourceTier, relics, diceUpgrades) {
+    const keep = reservedSources(relics, diceUpgrades);
     return relics.flatMap((relic, index) => {
         const item = modules.get(relic.id);
-        return isPassiveModule(item) && !relic.fused && getRewardTier(item) === sourceTier ? [{ item, index }] : [];
+        return isPassiveModule(item) && !relic.fused && !keep.has(index) && getRewardTier(item) === sourceTier ? [{ item, index }] : [];
     });
 }
 
@@ -37,11 +51,11 @@ export function selectExchangeOffer(sourceTier, classId, relics, random, manaCap
     return choices;
 }
 
-export function planModuleExchange(offer, sourceTier, selected, targetId, classId, relics, manaCap) {
+export function planModuleExchange(offer, sourceTier, selected, targetId, classId, relics, manaCap, diceUpgrades) {
     if (!Object.hasOwn(EXCHANGE_RECIPES, sourceTier) || !Array.isArray(offer?.[sourceTier])
         || offer.used || !Array.isArray(selected) || selected.length !== EXCHANGE_COUNT) return null;
     const sources = new Set(selected);
-    const eligible = new Set(getExchangeSources(sourceTier, relics).map(entry => entry.index));
+    const eligible = new Set(getExchangeSources(sourceTier, relics, diceUpgrades).map(entry => entry.index));
     if (sources.size !== EXCHANGE_COUNT || selected.some(index => !eligible.has(index))) return null;
     const module = getExchangeDestinations(sourceTier, classId, relics, offer[sourceTier], manaCap).find(item => item.id === targetId);
     if (!module) return null;

@@ -1,6 +1,6 @@
 import { MODULE_FUSIONS } from '../constants.js';
 import { EXCHANGE_COUNT, EXCHANGE_RECIPES, getExchangeDestinations,
-    getExchangeModule, getExchangeSources } from '../services/module-exchange.js';
+    getExchangeModule, getExchangeSources, reservedSources } from '../services/module-exchange.js';
 
 const byId = id => document.getElementById(id);
 const titleCase = text => text[0].toUpperCase() + text.slice(1);
@@ -27,18 +27,18 @@ function choiceRow(type, value, item, extra = '') {
 }
 
 export const ModuleExchangePanel = {
-    renderButtons({ available, offer, relics, classId, manaCap, open }) {
+    renderButtons({ available, offer, relics, diceUpgrades, classId, manaCap, open }) {
         const actions = byId('shop-exchange-actions');
         if (!actions) return;
         actions.hidden = !available;
         if (!available) return;
         const status = byId('shop-exchange-status');
         const result = getExchangeModule(offer?.used);
-        status.hidden = !result;
-        status.textContent = result ? `Traded for ${result.name}` : '';
+        status.textContent = result ? `Traded for ${result.name}` : [...reservedSources(relics, diceUpgrades).values()].join(' ');
+        status.hidden = !status.textContent;
         for (const [sourceTier, targetTier] of Object.entries(EXCHANGE_RECIPES)) {
             const button = byId(`btn-shop-exchange-${sourceTier}`);
-            const count = getExchangeSources(sourceTier, relics).length;
+            const count = getExchangeSources(sourceTier, relics, diceUpgrades).length;
             const destinations = getExchangeDestinations(sourceTier, classId, relics, offer?.[sourceTier], manaCap);
             button.hidden = !!result;
             button.disabled = count < EXCHANGE_COUNT || !destinations.length || !!result;

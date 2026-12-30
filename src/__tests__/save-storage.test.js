@@ -538,6 +538,33 @@ describe('current save round trip', () => {
         expect(traverse).not.toHaveBeenCalled();
     });
 
+    it('keeps required modules in the shop even when a previous offer can still be opened', () => {
+        const { Game, STATE, UPGRADES_POOL } = active;
+        const ids = ['hologram', 'reflection_glass', 'reckless_drive', 'crit_lens', 'stim_pack', 'static_capacitor'];
+        Game.player.relics = ids.map(id => ({ ...UPGRADES_POOL.find(module => module.id === id) }));
+        Game.player.diceUpgrades = ['RECKLESS_CHARGE'];
+        Game.invalidateStackCache();
+        Game.currentState = STATE.MAP;
+        Game.map.nodes[1].type = 'shop';
+        Game.visitNode(Game.map.nodes[1]);
+        Game._shopExchange = { used: null, rare: ['second_life'] };
+        expect(Game.saveGame()).toBe(true);
+        Game.renderShop();
+        const note = document.getElementById('shop-exchange-status');
+        expect(note.hidden).toBe(false);
+        expect(note.textContent).toContain('Reflection Glass needs Hologram');
+        expect(note.textContent).toContain('Vicious Charge needs Reckless Drive');
+        expect(Game._openModuleExchange('rare')).toBe(true);
+        expect([...document.querySelectorAll('#shop-exchange-sources input')].map(input => +input.value)).toEqual([3, 4, 5]);
+        const before = Game._readSaveRaw();
+        for (const index of [0, 2]) {
+            expect(Game._commitModuleExchange('rare', [index, 3, 4], 'second_life', Game.player.relics, before)).toBe(false);
+            expect(Game._readSaveRaw()).toBe(before);
+        }
+        document.getElementById('btn-shop-exchange-cancel').click();
+        expect(Game._shopExchange.used).toBeNull();
+    });
+
     it('saves a Rare exchange atomically and restores its consumed receipt', async () => {
         const { Game, STATE, UPGRADES_POOL } = active;
         const pick = id => ({ ...UPGRADES_POOL.find(module => module.id === id) });
