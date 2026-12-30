@@ -7,8 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: ios-simulator-${{ github.ref }}
-  # Keep the prior screenshots and logs even if a new build is queued.
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   simulator:
     name: ${{ matrix.track }} (Xcode ${{ matrix.xcode }})
@@ -71,6 +70,7 @@ jobs:
         run: bash ios-shell/simulator/build.sh release
       - name: Keep build diagnostics
         if: always()
+        timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: compile-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -85,6 +85,7 @@ jobs:
           test -s test-results/ios/launch/launch.png
       - name: Save the release screenshot separately
         if: "!cancelled() && steps.release.outcome == 'success'"
+        timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: launch-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -101,6 +102,7 @@ jobs:
           done
       - name: Keep first opening evidence before further tests
         if: "!cancelled() && steps.debug.outcome == 'success'"
+        timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: opening-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -115,6 +117,7 @@ jobs:
           grep -F 'claimed Synthetic 1 HP boss, touch victory verified' test-results/ios/upgrade/summary.txt
       - name: Save update results
         if: "!cancelled() && steps.debug.outcome == 'success'"
+        timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: upgrade-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -129,6 +132,7 @@ jobs:
           for name in Arcanist BloodStalker; do test -s "test-results/ios/standard/$name-reward.png"; done
       - name: Save standard iPhone results
         if: "!cancelled() && steps.debug.outcome == 'success'"
+        timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: standard-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -144,6 +148,7 @@ jobs:
           test -s test-results/ios/large/launch.png
       - name: Save large iPhone results
         if: "!cancelled() && steps.debug.outcome == 'success'"
+        timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: large-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -161,6 +166,7 @@ jobs:
           test -s test-results/ios/movie/launch.png
       - name: Save the launch recording
         if: "!cancelled() && matrix.runtime == '26.5' && steps.release.outcome == 'success'"
+        timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: movie-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
