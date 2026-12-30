@@ -242,6 +242,9 @@ if [[ "$1" == movie ]]; then
     # Keep recording the same process until a screenshot actually shows the
     # title, operator and Learn to play, then retain a few seconds of motion.
     MVM_MOVIE="$movie" MVM_PHONE="$udid" node "$bounded" 360 bash -e -c '
+        # Only the parent owns the recorder. Nested screenshot timeouts
+        # must not expect their own recording start signal.
+        unset MVM_MOVIE MVM_PHONE
         echo MVM_RECORD_LAUNCH
         sleep 2
         xcrun simctl launch "$1" "$2"
