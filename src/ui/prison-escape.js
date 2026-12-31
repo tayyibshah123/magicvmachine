@@ -241,17 +241,6 @@ export function drawEscape(game, width, height, onOpen) {
         }
         paint('drone');
         ctx.restore();
-        if (!dead && game.turnCount === 0) {
-            ctx.fillStyle = '#2d0e24';
-            ctx.strokeStyle = '#fe5470';
-            ctx.fillRect(-46,-75,92,25); ctx.strokeRect(-46,-75,92,25);
-            ctx.fillStyle = '#fff0de';
-            ctx.font = 'bold 13px Rajdhani, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText('STRIKE 4',0,-58);
-            ctx.setLineDash([7,5]);
-            ctx.beginPath(); ctx.moveTo(0,33); ctx.lineTo(0,119); ctx.stroke();
-        }
         ctx.restore();
     }
     if (!dead && game.dragState?.active && game.dragState.hoverTarget === enemy) {

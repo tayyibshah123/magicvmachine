@@ -211,8 +211,8 @@ describe('production boss intent selection', () => {
     });
 });
 
-describe('combat explanation UI', () => {
-    it('uses the queued moves and keeps explicit hidden numbers out of the panel and canvas tooltip', () => {
+describe('combat rules and accessible status', () => {
+    it('uses queued moves and conceals hidden damage in detailed move descriptions', () => {
         const { enemy, player } = Game;
         enemy.name = 'TESSERACT PRIME';
         enemy.dimensionActive = true;
@@ -225,9 +225,9 @@ describe('combat explanation UI', () => {
         expect(explanation.target).toContain('redirect');
         Game._customHideIntentNumbers = true;
         try {
-            const tooltip = Game.describeIntent(intent, enemy, 1, 1);
-            expect(tooltip).not.toContain('13 damage');
-            expect(tooltip).not.toContain('16 raw');
+            const description = Game.describeIntent(intent, enemy, 1, 1);
+            expect(description).not.toContain('13 damage');
+            expect(description).not.toContain('16 raw');
         } finally {
             Game._customHideIntentNumbers = false;
         }
@@ -287,52 +287,52 @@ describe('combat explanation UI', () => {
 
     it('leaves an unrecorded final hit unassigned and offers the relevant boss advice', () => {
         const lesson = defeatDebrief({ killer: 'THE ARCHIVIST', enemyName: 'THE ARCHIVIST' });
-        expect(lesson.detail).toContain('no recorded final hit');
+        expect(lesson.detail).toBe('Your HP reached zero.');
         expect(lesson.detail).not.toContain('ARCHIVIST');
         expect(lesson.response).toContain('Hold healing and attacks during Reality Shift.');
     });
 });
 
-describe('enemy intent positioning', () => {
-    it('picks each move from a single row without overlapping value or badge targets', () => {
-        const { enemy } = Game;
-        enemy.nextIntents = [{ type: 'attack', val: 10 }, { type: 'shield', val: 20 }, { type: 'heal', val: 25 }];
+describe('enemy intent presentation', () => {
+    const mount = () => {
+        const preview = document.createElement('div');
+        preview.id = 'intent-preview';
+        document.getElementById('game-container').append(preview);
+        Game._syncIntentPreview();
+        return preview;
+    };
+
+    it('shows simultaneous damage, Shield and healing once each, without the old canvas badges', () => {
+        const { enemy, player } = Game;
+        enemy.currentHp = 55;
+        enemy.nextIntents = [{ type: 'attack', val: 10, target: player },
+            { type: 'shield', val: 20 }, { type: 'heal', val: 25 }];
         const context = installCanvasContext();
         context.fillRect = vi.fn();
         Game.drawEntity(enemy);
         const badges = context.fillRect.mock.calls.filter(([, , width, height]) => width === 50 && height === 50);
-        expect(badges).toHaveLength(3);
-        for (let i = 1; i < badges.length; i++) {
-            expect(Math.abs(badges[i][1] - badges[0][1])).toBeLessThanOrEqual(10);
-            expect(badges[i][0]).toBeGreaterThan(badges[i - 1][0] + 50);
-            const boxes = enemy.nextIntents.map((intent, j) => Game._enemyIntentHitRect(enemy, badges.length, j, intent));
-            expect(boxes[i].left).toBeGreaterThan(boxes[i - 1].right);
-        }
-
-        const bounds = Game.getEnemyIntentBounds(enemy);
-        const tooltip = vi.spyOn(TooltipMgr, 'show');
-        for (const [index, [x, y, width, height]] of badges.entries()) {
-            Game.mouseX = enemy.x + x + width / 2;
-            Game.mouseY = enemy.y + y + height / 2;
-            expect(Game.mouseX).toBeGreaterThan(bounds.left);
-            expect(Game.mouseX).toBeLessThan(bounds.left + bounds.width);
-            expect(Game.mouseY).toBeGreaterThan(bounds.top);
-            expect(Game.mouseY).toBeLessThan(bounds.top + bounds.height);
-            Game.handleCanvasHover(0, 0);
-            expect(tooltip.mock.lastCall[0]).toContain('Action ' + (index + 1) + ' of 3');
-        }
+        expect(badges).toHaveLength(0);
+        const preview = mount();
+        Game._syncIntentPreview();
+        expect(preview.querySelectorAll('.intent-hit')).toHaveLength(1);
+        expect(preview.querySelector('.intent-hit[data-target="player"]').textContent).toBe('6');
+        expect([...preview.querySelectorAll('.intent-support')].map(node => node.textContent).sort())
+            .toEqual(['+20', '+25']);
+        expect(preview.querySelector('button,[tabindex="0"]')).toBeNull();
     });
 
-    it('positions the legacy badge and leaves other entities inspectable', () => {
+    it('uses the legacy move, removes hidden values from accessible text and preserves minion details', () => {
         const { enemy } = Game;
         enemy.nextIntent = { type: 'attack', val: 10 };
-        const bounds = Game.getEnemyIntentBounds(enemy);
-        const tooltip = vi.spyOn(TooltipMgr, 'show');
-        Game.mouseX = enemy.x;
-        Game.mouseY = bounds.top + bounds.height / 2;
-        Game.handleCanvasHover(0, 0);
-        expect(tooltip.mock.lastCall[0]).toContain('Strikes for <strong>6 damage');
+        const preview = mount();
+        expect(preview.querySelector('.intent-hit[data-target="player"]').textContent).toBe('6');
+        expect(preview.getAttribute('aria-label')).toContain('6');
+        Game._customHideIntentNumbers = true;
+        Game._syncIntentPreview();
+        expect(preview.querySelector('.intent-hit').textContent).toBe('?');
+        expect(preview.getAttribute('aria-label')).not.toMatch(/\b(6|10)\b/);
 
+        const tooltip = vi.spyOn(TooltipMgr, 'show');
         const minion = new Minion(enemy.x + 150, enemy.y + 100, 0, false);
         enemy.minions.push(minion);
         Game.mouseX = minion.x;
@@ -342,6 +342,7 @@ describe('enemy intent positioning', () => {
         expect(tooltip.mock.lastCall[0]).toContain('Atk:');
 
         enemy.currentHp = 0;
-        expect(Game.getEnemyIntentBounds(enemy)).toBeNull();
+        Game._syncIntentPreview();
+        expect(preview.querySelector('.intent-hit')).toBeNull();
     });
 });

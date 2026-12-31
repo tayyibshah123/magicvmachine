@@ -2353,89 +2353,28 @@ body[data-transition-dir] .screen.active {
 }
 .sector-mech-pill:empty { display: none; }
 
-.boss-combat-status {
-    position: absolute;
-    top: 39%;
-    left: 50%;
-    transform: translateX(-50%);
-    width: max-content;
-    max-width: calc(100% - 32px);
-    padding: 4px 9px;
-    border: 1px solid rgba(255, 215, 106, 0.65);
-    border-radius: 6px;
-    background: #120e1c;
-    color: #ffe29f;
-    font: 600 var(--text-sm)/1.16 var(--font-main);
-    text-align: center;
-    opacity: 1;
-    transition: opacity 160ms ease;
-    pointer-events: none;
-}
-.boss-combat-status:empty { opacity: 0; }
-.boss-combat-status small { display: block; font-size: 0.8em; }
-body.reality-shift-active .boss-combat-status {
-    border-color: #d693ff;
-    color: #f3d6ff;
-}
-body.reduced-motion .boss-combat-status { transition: none; }
+#intent-preview { position:absolute; inset:0; pointer-events:none; }
+#intent-preview svg { width:100%; height:100%; display:block; overflow:hidden; animation:hud-fade-in .14s ease-out; }
+#intent-preview text { fill:#f8fbff; text-anchor:middle; font-family:var(--font-main); font-weight:700; }
+#intent-preview .intent-hit text { font-family:Orbitron,sans-serif; font-weight:900; }
+.intent-note, .intent-support { color:#ffcf71; }
+#intent-preview [data-kind="void"], #intent-preview [data-kind="shift"] { color:#de98ff; }
+#intent-preview [data-kind="shield"], #intent-preview [data-kind="frost"] { color:#74e6ff; }
+#intent-preview [data-kind="heal"] { color:#80ffbb; }
+#intent-preview rect { fill:#0c1025; stroke:currentColor; stroke-width:3; }
+#intent-preview path { fill:none; stroke:currentColor; stroke-width:5; stroke-linejoin:round; stroke-linecap:round; }
+#intent-preview .intent-hit rect { fill:#230c20; stroke:#ff6782; stroke-width:3.5; }
+#intent-preview .intent-route { stroke:#ff627d; stroke-width:4.5; }
+#intent-preview .intent-tip { stroke:#ffabb6; fill:#ff5877; stroke-width:2; animation:intent-point 1.65s ease-in-out infinite; }
+@keyframes hud-fade-in { from { opacity:0; } to { opacity:1; } }
+@keyframes intent-point { 50% { transform:translateY(5px); } }
+body.reduced-motion #intent-preview :is(svg,.intent-tip) { animation:none; }
+@media (prefers-reduced-motion:reduce) { #intent-preview :is(svg,.intent-tip) { animation:none; } }
+body.high-contrast #intent-preview rect { fill:#000; stroke:#fff; }
+body.high-contrast #intent-preview .intent-route { stroke:#ffdf54; }
+body.high-contrast #intent-preview .intent-tip { fill:#ffdf54; stroke:#000; }
 
-.enemy-move-trigger {
-    position: absolute;
-    top: min(calc(64px + env(safe-area-inset-top, 0px)), 18%);
-    right: 8px;
-    min-height: 44px;
-    max-width: 48%;
-    padding: 5px 9px;
-    border: 1px solid #6bacc6;
-    border-radius: 6px;
-    background: #10152a;
-    color: #ddf5ff;
-    font: 600 var(--text-sm)/1.15 var(--font-main);
-    overflow-wrap: anywhere;
-    pointer-events: auto;
-}
-
-.enemy-move-dialog {
-    width: calc(100% - 24px);
-    max-width: 410px;
-    position: fixed;
-    inset: 0;
-    height: auto;
-    height: max-content;
-    max-height: min(calc(100dvh - 28px), 740px);
-    margin: auto;
-    padding: 0;
-    border: 1px solid #6bacc6;
-    border-radius: 12px;
-    background: #0c1222;
-    color: #f0f7ff;
-    font: 400 calc(.9rem * var(--text-scale-multiplier, 1))/1.4 var(--font-main);
-    overflow: hidden;
-}
-
-.enemy-move-dialog::backdrop { background: rgba(3, 5, 14, 0.75); }
-.enemy-move-dialog[open] { animation: enemy-move-fade 160ms ease both; }
-@keyframes enemy-move-fade { from { opacity: 0; } to { opacity: 1; } }
-body.reduced-motion .enemy-move-dialog[open] { animation: none; }
-
-.enemy-move-card {
-    display: flex;
-    flex-direction: column;
-    max-height: min(calc(100dvh - 30px), 738px);
-}
-
-.enemy-move-card :is(header, footer) {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 12px;
-}
-
-.enemy-move-card header { justify-content: space-between; border-bottom: 1px solid #435b72; }
-.enemy-move-card footer { border-top: 1px solid #435b72; }
-.enemy-move-card h2 { margin: 0; font-size: 1.2em; overflow-wrap: anywhere; }
-.enemy-move-card button, .death-coach-actions button {
+.death-coach-actions button {
     min-height: 44px;
     min-width: 44px;
     padding: 5px 10px;
@@ -2447,19 +2386,7 @@ body.reduced-motion .enemy-move-dialog[open] { animation: none; }
     cursor: pointer;
 }
 
-.enemy-move-card button:focus-visible, .death-coach-actions button:focus-visible,
-.enemy-move-trigger:focus-visible { outline: 2px solid #e7f2ff; outline-offset: 2px; }
-.enemy-move-summary { min-height: 0; padding: 12px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
-.enemy-move-summary ol { display: grid; gap: 10px; padding-inline-start: 1.5em; margin: 0; }
-.enemy-move-summary li { padding: 7px; border: 1px solid #405470; border-radius: 6px; }
-.enemy-move-summary li::marker { font-weight: 700; }
-.enemy-move-summary h3 { margin: 0 0 4px; font-size: 1em; }
-.enemy-move-summary p { margin: 0 0 6px; overflow-wrap: anywhere; }
-.enemy-move-summary li p:last-child { margin-bottom: 0; }
-
-@media (prefers-reduced-motion: reduce) {
-    .enemy-move-dialog[open] { animation: none; }
-}
+.death-coach-actions button:focus-visible { outline: 2px solid #e7f2ff; outline-offset: 2px; }
 
 /* Disabled button state (works for both .disabled class and [disabled] attr) */
 .btn.disabled,
@@ -3027,6 +2954,7 @@ h2 {
 /* Leave the gaps to the canvas and keep stacked status pills from shifting
    the tap targets down over the enemy. */
 .top-bar .resources { min-width: 0; }
+.top-bar #btn-loadout { margin-left: auto; margin-right: 4px; }
 .sector-turn-group {
     display: flex;
     flex-direction: column;
@@ -6522,7 +6450,7 @@ body.reduced-motion .hack-title { animation: none; }
     font: 400 calc(.9rem * var(--text-scale-multiplier, 1))/1.4 var(--font-main);
 }
 .shop-exchange-dialog::backdrop { background: rgba(3, 5, 14, .75); }
-.shop-exchange-dialog[open] { animation: enemy-move-fade 160ms ease both; }
+.shop-exchange-dialog[open] { animation: hud-fade-in 160ms ease both; }
 .shop-exchange-dialog form {
     box-sizing: border-box;
     display: flex;
@@ -8390,8 +8318,7 @@ body.perf-low .breakout-storyboard .sb-hex-pupil {
  * material is hidden behind it. */
 body.first-launch-active:not(.first-launch-end-turn) #btn-end-turn,
 body.first-launch-active:not(.first-launch-reroll) .reroll-wrapper,
-body.first-launch-active #btn-loadout,
-body.first-launch-active #btn-combat-log { display: none; }
+body.first-launch-active #btn-loadout { display: none; }
 body.first-launch-active #btn-abandon-run,
 body.first-launch-active #btn-abandon-run + .run-exit-help,
 body.first-launch-active #reset-progress-row,
@@ -10189,20 +10116,6 @@ body.reduced-motion #phase-banner.routine-phase { transition: none; }
 #phase-banner.routine-phase.compact-notice .banner-text { font-size: var(--text-sm); }
 #phase-banner.routine-phase.compact-notice .banner-sub { display: none; }
 
-@media (max-width: 600px) {
-    /* Leave separate space for the transient notice and the live inspect control. */
-    #game-container:has(#btn-inspect-enemy-move:not(.hidden)) #phase-banner.routine-phase.compact-notice {
-        top: min(calc(74px + env(safe-area-inset-top, 0px)), 18%);
-        left: 8px;
-        max-width: calc(58% - 24px);
-        transform: none;
-    }
-    #game-container:has(#btn-inspect-enemy-move:not(.hidden)) #phase-banner.routine-phase.compact-notice .banner-text {
-        font-size: min(var(--text-sm), 4.1cqw);
-    }
-    .enemy-move-trigger { max-width: calc(42% - 8px); }
-}
-
 /* Keep the turn label in the tutorial's unused footer, below the coaching
    card and the dice. The guide remains readable during the whole turn. */
 body.first-launch-active #phase-banner {
@@ -10682,8 +10595,7 @@ body.reduced-motion.first-launch-active #phase-banner { transition: none; }
     color: var(--text-muted);
     text-transform: uppercase;
 }
-/* Post-combat highlight stat — one interesting moment pulled from the
-   CombatLog. Read as a "what you did" callout, styled like a chip. */
+/* Post-combat highlight. */
 .combat-win-highlight {
     display: inline-block;
     margin-top: 10px;
@@ -13713,7 +13625,7 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
 #game-container:has(:is(#screen-rest.active, #screen-module-pick.active, #screen-event.active[data-event-risk])) > .hint-toast {
     visibility: hidden;
 }
-#game-container:has(#loadout-modal:not(.hidden)) :is(.achievement-toast, #btn-inspect-enemy-move) {
+#game-container:has(#loadout-modal:not(.hidden)) .achievement-toast {
     opacity: 0;
     visibility: hidden;
 }
@@ -13773,117 +13685,6 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
 body.reduced-motion .hint-toast {
     transition: opacity 120ms linear;
 }
-
-/* =========================================
-   COMBAT LOG PANEL
-   ========================================= */
-.combat-log-overlay {
-    position: absolute;
-    inset: 0;
-    z-index: 1200;
-    display: flex;
-    justify-content: flex-end;
-    align-items: flex-start;
-    padding: 70px 12px 12px;
-    background: rgba(0, 0, 0, 0.35);
-    backdrop-filter: blur(3px);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 180ms ease-out;
-}
-.combat-log-overlay.open {
-    opacity: 1;
-    pointer-events: auto;
-}
-.combat-log-overlay.hidden {
-    display: none;
-}
-.combat-log-panel {
-    background: linear-gradient(180deg, rgba(6,10,24,0.95), rgba(2,5,18,0.98));
-    border: 1px solid rgba(0, 243, 255, 0.55);
-    box-shadow: 0 0 24px rgba(0, 243, 255, 0.25);
-    border-radius: 10px;
-    width: 100%;
-    max-width: 420px;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    font-family: 'Rajdhani', sans-serif;
-}
-.combat-log-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 14px;
-    border-bottom: 1px solid rgba(0, 243, 255, 0.25);
-}
-.combat-log-title {
-    color: #00f3ff;
-    font-family: 'Orbitron', monospace;
-    letter-spacing: 0.2em;
-    font-size: 0.9rem;
-}
-.combat-log-close {
-    background: transparent;
-    border: none;
-    color: #fff;
-    font-size: 1.6rem;
-    line-height: 1;
-    flex: 0 0 44px;
-    width: 44px;
-    height: 44px;
-    cursor: pointer;
-}
-.combat-log-filters {
-    display: flex;
-    gap: 6px;
-    padding: 8px 10px;
-    border-bottom: 1px solid rgba(0, 243, 255, 0.15);
-}
-.combat-log-filters button {
-    flex: 1;
-    background: rgba(0, 243, 255, 0.08);
-    border: 1px solid rgba(0, 243, 255, 0.2);
-    color: #ccc;
-    font-family: 'Orbitron', monospace;
-    font-size: 0.7rem;
-    letter-spacing: 0.1em;
-    padding: 6px 4px;
-    border-radius: 4px;
-    cursor: pointer;
-}
-.combat-log-filters button.active {
-    background: rgba(0, 243, 255, 0.25);
-    border-color: #00f3ff;
-    color: #fff;
-}
-.combat-log-list {
-    max-height: 60cqh;
-    overflow-y: auto;
-    padding: 8px 12px 14px;
-    font-size: 0.95rem;
-    color: #ddd;
-}
-.combat-log-entry {
-    padding: 6px 0;
-    border-bottom: 1px dashed rgba(255, 255, 255, 0.08);
-    line-height: 1.35;
-}
-.combat-log-entry:last-child {
-    border-bottom: none;
-}
-.combat-log-empty {
-    color: #777;
-    text-align: center;
-    padding: 20px 0;
-}
-.log-dmg    { color: #ff5566; }
-.log-heal   { color: #00ff99; }
-.log-shield { color: #00f3ff; }
-.log-effect { color: #bc13fe; }
-.log-death  { color: #ff99aa; }
-.log-phase  { color: #ffd700; }
-.log-note   { color: #aaa; }
 
 /* =========================================
    PROGRESSIVE UNLOCK GATING
@@ -14029,8 +13830,7 @@ body.high-contrast .bottom-controls {
    are softened in normal mode via opacity; high-contrast bumps them
    to full alpha so the icon pills don't fade out against a black bg. */
 body.high-contrast .relic-icon-wrap,
-body.high-contrast .effect-icon-wrap,
-body.high-contrast .intent-tooltip-icon {
+body.high-contrast .effect-icon-wrap {
     opacity: 1 !important;
 }
 /* Focus ring — make it impossible to miss in high-contrast. */
@@ -15150,7 +14950,7 @@ body:has(#hack-minigame-overlay:not(.hidden)) #gameCanvas {
 }
 .loadout-modal.hidden { display: none; }
 body:not(.reduced-motion) .loadout-modal:not(.hidden) { animation: firstLaunchFadeIn 160ms ease-out both; }
-#game-container:has(> .loadout-modal:not(.hidden), .combat-log-overlay.open) > .hint-toast {
+#game-container:has(> .loadout-modal:not(.hidden)) > .hint-toast {
     visibility: hidden;
 }
 #game-container:has(> :is(.char-detail-overlay, .custom-run-modal, .loadout-modal):not(.hidden)) {
@@ -17413,11 +17213,6 @@ body.reduced-motion.player-critical-hp::before {
     font-size: min(.62rem, 3.25cqw);
     text-wrap: balance;
 }
-#btn-inspect-enemy-move {
-    max-width: 33%;
-    padding-inline: 4px;
-    font-size: min(var(--text-sm), 4.2cqw);
-}
 #dice-container {
     display: flex;
     flex-wrap: wrap;
@@ -17481,13 +17276,20 @@ body[data-hand="left"] .bottom-controls .control-bar #btn-end-turn { right: auto
     background-position: center;
     background-size: 12px;
 }
-/* Keep the same anchor until the hint is fully hidden. The enemy move
-   button and open class can disappear ahead of the fade. */
+/* Keep tips in the free strip below the toolbar and off damage arrows.
+   A phase notice or special move takes priority in the same strip. */
 #game-container:has(#hud:not(.hidden)) > .hint-toast {
-    top: 41%;
-    transform: translate(-50%, -50%);
+    top: max(60px, 10%);
+    padding: 2px 4px 2px 10px;
+    gap: 6px;
+    transform: translateX(-50%);
     transition-property: opacity;
 }
+#game-container:has(#hud:not(.hidden)) > .hint-toast .hint-toast-icon { display:none; }
+#game-container:has(#hud:not(.hidden)) > .hint-toast .hint-toast-title { font-size: 11px; }
+#game-container:has(#hud:not(.hidden)) > .hint-toast .hint-toast-body { font-size: 13px; }
+#game-container:has(#phase-banner.active.compact-notice, #intent-preview .intent-note, #intent-preview .intent-support) > .hint-toast,
+#game-container:has(#intent-preview .intent-note, #intent-preview .intent-support) #phase-banner.active.compact-notice,
 #game-container:has(.boss-combat-status:not(:empty), #phase-banner.active:not(.compact-notice),
     #boss-intro:not(.hidden), .dramatic-banner, #screen-combat-win.active) > .hint-toast,
 body:has(> .class-briefing-overlay) #game-container > .hint-toast {
@@ -17502,11 +17304,6 @@ body.high-contrast #reroll-badge {
     color: #000;
     box-shadow: none;
     animation: none;
-}
-.boss-combat-status {
-    top: 41%;
-    transform: translate(-50%, -50%);
-    text-wrap: balance;
 }
 .map-navigation { display: flex; gap: 8px; width: 96%; justify-content: space-between; margin-bottom: 8px; }
 .map-navigation .btn { min-height: 44px; flex: 1; padding: 8px 4px; font-size: var(--text-xs); }
@@ -17855,24 +17652,11 @@ canvas.operator-portrait, canvas.archive-portrait {
 #screen-reward .reward-desc, #screen-module-pick .reward-desc { opacity: 1; color: #e1ecf5; }
 
 /* Battle hierarchy and accessible controls. Keep warnings inside the playfield. */
-.log-turn { display:flex; justify-content:space-between; margin:6px 0; font:700 15px/1.4 var(--font-main); color:#88edff; }
-.log-turn span { color:#d5d7ed; font-weight:500; }
 .sector-turn-group[data-turn]:not([data-turn=""])::after { content:attr(data-turn); display:block; color:#d7ecff;
     text-align:center; font:700 11px/1.25 var(--font-main); letter-spacing:.14em; }
-#game-container .boss-combat-status:is([data-hazard="detonate"],[data-hazard="watch"],[data-hazard="shift"]) {
-    top:71%; bottom:auto; max-width:calc(100% - 148px); font-size:clamp(13px,3.65cqw,16px);
-    transform:translate(-50%,-50%); text-wrap:balance; z-index:4; }
-/* A seventh die can wrap at fractional container widths. Keep both rows
-   and the held-die badges free, including while a die is dragged. */
-#game-container:has(#dice-container .die-slot:nth-child(7)) .boss-combat-status[data-hazard]:not([data-hazard=""]) {
-    top:41%; max-width:calc(100% - 24px);
-}
 #btn-end-turn.detonation-risk { border-color:#ffbf70; box-shadow:0 0 13px #ff643350; }
 #btn-end-turn.detonation-risk::after { content:'!'; position:absolute; inset:-6px -1px auto auto; border-radius:50%;
    width:18px; height:18px; background:#ffd076; color:#28100a; font:bold 15px/18px var(--font-main); }
-@container gc (max-height:660px) {
-    #game-container #boss-combat-status[data-hazard]:not([data-hazard=""]) { top:41%; bottom:auto; max-width:calc(100% - 24px); transform:translate(-50%,-50%); }
-}
 #dice-container .die-slot:has(> .die.selected)::after { background-color:#ffda71; border:1px solid #5b3911; border-radius:50%; }
 /* Some mobile night themes repaint layered gradients as a solid tile.
    Keep the centre empty. Only the four small corner borders draw over the HUD. */

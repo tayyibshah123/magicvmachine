@@ -7,7 +7,7 @@ import { BOSS_DATA, DICE_TYPES, DICE_UPGRADES, PLAYER_CLASSES, STATE } from '../
 import { BossMinionRoster } from '../services/boss-minion-roster.js';
 import { ClassBriefing } from '../services/class-briefing.js';
 import { Breakout } from '../services/breakout.js';
-import { CombatLog } from '../services/combat-log.js';
+import { CombatStats } from '../services/combat-stats.js';
 import { makeRunRules } from '../services/run-rules.js';
 import { AudioMgr } from '../audio.js';
 import { createCombatPlayer, setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
@@ -302,8 +302,38 @@ describe('attack previews and lethal attribution', () => {
         await action;
     });
 
-    it('shows contact reflection on the aimed enemy and reports it as the actual lethal hit', () => {
-        CombatLog.clear();
+    it('keeps defeat highlights across long fights, isolates practice and clears them on a new fight', ({ onTestFinished }) => {
+        onTestFinished(CombatStats.capturePracticeState());
+        CombatStats.startCombat();
+        const { player, enemy } = Game;
+        enemy.takeDamage(20, player);
+        player.takeDamage(12, enemy);
+        for (let i = 0; i < 35; i++) enemy.takeDamage(1, player);
+        const resume = CombatStats.capturePracticeState();
+        CombatStats.startCombat();
+        player.takeDamage(40, enemy);
+        resume();
+        expect(CombatStats.snapshotCombat()).toMatchObject({
+            bestPartyHit: { amount: 20, targetName: enemy.name },
+            biggestBlow: { amount: 12, sourceName: enemy.name }, finalHit: null
+        });
+        player.currentHp = 3;
+        player.relics = [{ id: 'emergency_kit' }];
+        player.takeDamage(10, enemy);
+        expect(player.currentHp).toBe(30);
+        expect(CombatStats.snapshotCombat().finalHit).toBeNull();
+        player.addEffect('reality_shift', 1, 1);
+        player.heal(40);
+        expect(CombatStats.snapshotCombat().finalHit).toEqual({
+            amount: 30, sourceName: 'Reality Shift', cause: 'reality_shift'
+        });
+        CombatStats.startCombat();
+        expect(CombatStats.snapshotCombat()).toMatchObject({ bestPartyHit: null, biggestBlow: null, finalHit: null });
+    });
+
+    it('shows contact reflection on the aimed enemy and reports it as the actual lethal hit', ({ onTestFinished }) => {
+        onTestFinished(CombatStats.capturePracticeState());
+        CombatStats.startCombat();
         const screen = document.createElement('div');
         screen.id = 'screen-gameover';
         screen.innerHTML = `<div id="go-desc"></div>

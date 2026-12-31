@@ -256,7 +256,7 @@ test('each class settles its signature before the first frame and unlocks after 
     await testInfo.attach('signature-results', { body: JSON.stringify(observations), contentType: 'application/json' });
 });
 
-test('inspect predicts the same HP lost as a single blade and a shielded enemy hit', async ({ page }, testInfo) => {
+test('intent shows damage before Shield and the hit consumes Shield before HP', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await openGame(page, { returning: true });
     await configureEncounter(page, { dice: ['TAC_ATTACK', 'TAC_DEFEND'] });
@@ -280,21 +280,25 @@ test('inspect predicts the same HP lost as a single blade and a shielded enemy h
         };
         requestAnimationFrame(sample);
     });
-    await page.getByRole('button', { name: 'Inspect move' }).tap();
-    const dialog = page.getByRole('dialog', { name: 'Enemy intent' });
-    await expect(dialog.getByRole('heading', { name: '1 HP at risk · 5 Shield used' })).toBeVisible();
-    await expect(dialog).toContainText('Deals 6 damage.');
-    await expect(dialog).toHaveCSS('opacity', '1');
+    const preview = page.locator('#intent-preview');
+    const hit = preview.locator('.intent-hit[data-target="player"]');
+    await expect(hit).toBeVisible();
+    await expect(hit).toHaveText('6');
+    await expect(preview.locator('.intent-note, .intent-support')).toHaveCount(0);
+    await expect(page.locator('#btn-inspect-enemy-move, #enemy-move-dialog')).toHaveCount(0);
+    expect(await page.evaluate(() => {
+        const move = Game.enemy.nextIntents[0];
+        return Game._intentShieldSplit(move, Game._intentValue(move));
+    })).toMatchObject({ bleed: 1, shield: 5 });
     const path = testInfo.outputPath('defence-forecast-360.png');
     await page.screenshot({ path });
     await testInfo.attach('defence-forecast-360', { path, contentType: 'image/png' });
-    await dialog.getByRole('button', { name: 'Close enemy intent' }).tap();
-    await expect(dialog).toBeHidden();
     await page.waitForFunction(() => Game.inputCooldown <= 0 && !Game.inputLocked);
     await dragDie(page, 0, 'enemy');
     await page.waitForFunction(() => window.__guardEffects.length && !Game.inputLocked);
     const afterAttack = await combatState(page);
     expect(afterAttack.enemyHp).toBeLessThan(500);
+    await expect(hit).toHaveText('6');
     await tap(page, '#btn-end-turn');
     await page.waitForFunction(() => Game.turnCount === 4 && !Game.inputLocked);
     expect(await page.evaluate(() => window.__guardEffects)).toEqual([

@@ -7,8 +7,56 @@ const compactPhone = { width: 320, height: 568 };
 const tutorialLessons = ['first-attack','shield-and-turn'];
 test.use({ serviceWorkers: 'block' });
 
+// Inspect the actual screen coordinates, including letterboxing. The preview is
+// informational. A touch over it must still reach the field underneath.
+async function readPreview(page) {
+  const preview = page.locator('#intent-preview');
+  await expect(preview).toHaveAttribute('aria-label', /\S/);
+  await expect(preview.locator('.intent-hit, .intent-note, .intent-support').first()).toBeVisible();
+  await expect(page.locator('#btn-inspect-enemy-move, #enemy-move-dialog, #btn-combat-log')).toHaveCount(0);
+  const layout = await preview.evaluate(element => {
+    const rect = el => el.getBoundingClientRect().toJSON();
+    const canvas = rect(Game.canvas), sx = canvas.width / 1080, sy = canvas.height / 1920;
+    const point = (x, y) => ({ x: canvas.left + sx * x, y: canvas.top + sy * y });
+    const moves = [...element.querySelectorAll('.intent-hit, .intent-note, .intent-support')].map(move => {
+      const box = rect(move);
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      return { box, x, y, label: move.textContent, through: document.elementFromPoint(x, y) === Game.canvas };
+    });
+    const buttons = ['#btn-loadout', '#btn-settings'].map(selector => {
+      const button = document.querySelector(selector);
+      const box = rect(button);
+      return { selector, box, nativeHit: button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) };
+    });
+    const bar = rect(document.querySelector('.sector-turn-group'));
+    const bottom = Math.max(bar.bottom, ...buttons.map(b => b.box.bottom));
+    const original = [Game.mouseX, Game.mouseY];
+    const drones = Game.enemy.minions.map(m => {
+      const { x, y } = point(m.x, m.y);
+      const hp = point(m.x, m.y - m.radius - 46);
+      Game.mouseX = m.x;
+      Game.mouseY = m.y;
+      return { x, y, hp, gap: hp.y - bottom,
+        visible: document.elementFromPoint(x, y) === Game.canvas && Game.getDropTarget() === m,
+        clearOfMoves: moves.every(({box}) => x + 48*sx < box.left || x - 48*sx > box.right
+          || hp.y > box.bottom || y + m.radius*sy < box.top) };
+    });
+    [Game.mouseX, Game.mouseY] = original;
+    return { shell: rect(document.querySelector('#game-container')), canvas, bottom, moves, drones, buttons };
+  });
+  expect(layout.moves.length).toBeGreaterThan(0);
+  for (const { box, label, through } of layout.moves) {
+    expect(through, JSON.stringify({ label, box })).toBe(true);
+    expect(box.left, label).toBeGreaterThan(layout.shell.left);
+    expect(box.right, label).toBeLessThan(layout.shell.right);
+    expect(box.bottom, label).toBeLessThan(layout.shell.bottom);
+    expect(box.top - layout.bottom, label).toBeGreaterThan(4);
+  }
+  return layout;
+}
+
 for (const [name, sector, type] of [['HIVE PROTOCOL', 4, 'boss'], ['Silent Observer', 5, 'combat']]) {
-  test(name + ' shows its opening rule and responds to an inspected choice', async ({ page }, testInfo) => {
+  test(name + ' shows its opening rule and leaves the field reachable', async ({ page }, testInfo) => {
     test.setTimeout(90000);
     const save = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
     const node = save.map.nodes[1];
@@ -40,57 +88,21 @@ for (const [name, sector, type] of [['HIVE PROTOCOL', 4, 'boss'], ['Silent Obser
     for (const [width, height] of [[320, 568], [360, 800], [390, 844]]) {
       await page.setViewportSize({ width, height });
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const bounds = await status.evaluate(element => {
-        const rect = el => el.getBoundingClientRect().toJSON();
-        const canvas = rect(Game.canvas), sx = canvas.width / 1080, sy = canvas.height / 1920;
-        const point = (x, y) => ({ x: canvas.left + sx * x, y: canvas.top + sy * y });
-        const enemy = Game.enemy;
-        const bar = rect(document.querySelector('.sector-turn-group'));
-        const inspect = rect(document.querySelector('#btn-inspect-enemy-move'));
-        const moves = enemy.nextIntents.map((intent, i) => {
-          const box = Game._enemyIntentHitRect(enemy, enemy.nextIntents.length, i, intent);
-          const { x, y } = point(box.x, box.y);
-          return { ...box, reachable: document.elementFromPoint(x, y) === Game.canvas
-            && Game._enemyIntentAt(enemy, box.x, box.y)?.index === i + 1 };
-        });
-        const original = [Game.mouseX, Game.mouseY];
-        const drones = enemy.minions.map(m => {
-          const { x, y } = point(m.x, m.y);
-          const hp = point(m.x, m.y - m.radius - 46);
-          Game.mouseX = m.x;
-          Game.mouseY = m.y;
-          return { x, y, hp, gap: hp.y - (x < canvas.left + canvas.width / 2 ? bar : inspect).bottom,
-            visible: document.elementFromPoint(x, y) === Game.canvas && Game.getDropTarget() === m,
-            clearOfMoves: moves.every(b => m.x + 48 < b.left || m.x - 48 > b.right || m.y - m.radius - 46 > b.bottom) };
-        });
-        [Game.mouseX, Game.mouseY] = original;
-        return { status: rect(element), shell: rect(document.querySelector('#game-container')),
-          inspect, moves, drones, overflow: element.scrollWidth - element.clientWidth };
-      });
+      const bounds = await readPreview(page);
       const filename = 'sector-' + sector + '-warning-' + width;
       const path = testInfo.outputPath(filename + '.png');
       await page.screenshot({ path });
       await testInfo.attach(filename, { path, contentType: 'image/png' });
       await testInfo.attach(filename + '-bounds', { body: JSON.stringify(bounds), contentType: 'application/json' });
-      expect(bounds.status.left).toBeGreaterThan(bounds.shell.left);
-      expect(bounds.status.right).toBeLessThan(bounds.shell.right);
-      expect(bounds.overflow).toBeLessThanOrEqual(1);
-      expect(bounds.status.top - bounds.inspect.bottom).toBeGreaterThan(4);
-      expect(bounds.moves.length).toBeGreaterThan(0);
-      expect(bounds.moves.every(move => move.reachable)).toBe(true);
       if (type === 'boss') expect(bounds.drones).toHaveLength(5);
       for (const drone of bounds.drones) {
         expect(drone.gap, JSON.stringify(drone)).toBeGreaterThan(2);
         expect(drone.visible && drone.clearOfMoves, JSON.stringify(drone)).toBe(true);
       }
     }
-    await page.getByRole('button', { name: 'Inspect move' }).tap();
-    const details = page.locator('#enemy-move-dialog');
-    await expect(details).toBeVisible();
-    if (type === 'combat') await expect(details).toContainText('first die');
-    await details.locator('header button').tap();
-    await expect(details).toBeHidden();
-    await expect(status).toBeVisible();
+    const preview = page.locator('#intent-preview');
+    if (type === 'boss') await expect(preview.locator('.intent-hit[data-target="player"]')).toBeVisible();
+    else await expect(preview.locator('.intent-note')).toContainText(/first die/i);
   });
 }
 
@@ -110,6 +122,21 @@ test('both lessons show the action without scrolling on a compact enlarged-text 
       await expect(coach).toHaveCSS('opacity', '1');
       await expect(page.locator('#btn-settings')).toBeHidden();
       await expect(page.locator('#intro-overlay')).toHaveCount(0);
+      const incoming = page.locator('#intent-preview .intent-hit');
+      if (roomIndex === 0) {
+        await expect(incoming).toHaveCount(0);
+      } else {
+        await expect(incoming).toBeVisible();
+        await expect(incoming).toHaveText('4');
+        await expect(incoming).toHaveAttribute('data-target', 'player');
+        const gap = await incoming.evaluate(mark => {
+          const bounds = mark.getBoundingClientRect();
+          const canvas = Game.canvas.getBoundingClientRect();
+          const edge = (entity, side) => canvas.top + (entity.y + side * entity.radius) * canvas.height / 1920;
+          return Math.min(bounds.top - edge(Game.enemy, 1), edge(Game.player, -1) - bounds.bottom);
+        });
+        expect(gap).toBeGreaterThan(4);
+      }
       const bounds = await coach.evaluate(coach => {
         const rect = element => element.getBoundingClientRect().toJSON();
         const action = coach.querySelector('.first-launch-action');
@@ -221,7 +248,9 @@ for (const width of [360, 390]) {
         await dragDie(page, die.id, slot === 'minion' ? { x: 540, y: 950 } : slot === 'attack' ? 'enemy' : 'player');
       }
     };
+    const incoming = page.locator('#intent-preview .intent-hit[data-target="player"]');
     await check('defend','drone');
+    await expect(incoming).toHaveText('4');
     if (!selectAndApply) {
       await dragDie(page,0,'enemy');
       await expect(coach.locator('.first-launch-feedback')).toContainText(/cyan|yourself/i);
@@ -230,6 +259,14 @@ for (const width of [360, 390]) {
     if (selectAndApply) await play('defend');
     else await dragDie(page,0,'player');
     await check('end','shield');
+    await expect(incoming).toHaveText('4');
+    const shieldGap = await incoming.evaluate(mark => {
+      const canvas = Game.canvas.getBoundingClientRect();
+      // The prison's Shield readout is drawn on the canvas at y - 200 in 46px type.
+      const shieldTop = canvas.top + (Game.player.y - 246) * canvas.height / 1920;
+      return shieldTop - mark.getBoundingClientRect().bottom;
+    });
+    expect(shieldGap).toBeGreaterThan(1);
     await expect(coach.locator('.first-launch-feedback')).toHaveCount(0);
     await page.locator('#btn-end-turn').tap();
     await expect(page.locator('#phase-banner')).toHaveClass(/active/);
@@ -239,6 +276,7 @@ for (const width of [360, 390]) {
     await expect(coach).not.toHaveClass(/coach-resolving/);
     await expect(page.locator('.die-entering')).toHaveCount(0);
     await check('attack','counter');
+    await expect(incoming).toBeHidden();
     if (!selectAndApply) {
       await expect(page.locator('#btn-settings')).toBeHidden();
       await page.keyboard.press('Escape');
@@ -253,10 +291,11 @@ for (const width of [360, 390]) {
     await play('attack');
     await expect(page.locator('#screen-char-select.active')).toBeVisible();
     await expect(coach).toHaveCount(0);
+    await expect(page.locator('#intent-preview')).toBeHidden();
   });
 }
 
-test('compact combat toolbar preserves Settings and boss intent touch targets', async ({ page, context }, testInfo) => {
+test('compact combat toolbar keeps Settings, Quick Rules and the field reachable through intent markers', async ({ page }, testInfo) => {
   test.setTimeout(75000);
   const snapshot = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
   const node = snapshot.map.nodes[1];
@@ -278,87 +317,33 @@ test('compact combat toolbar preserves Settings and boss intent touch targets', 
   await expect.poll(() => page.evaluate(() => Game.enemy?.name), { timeout: 20000 }).toBe('THE COMPILER');
   await expect(page.locator('.class-briefing-overlay')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => Game.turnCount > 0 && !Game.inputLocked), { timeout: 20000 }).toBe(true);
-  const touch = await context.newCDPSession(page);
-  try {
-    for (const profile of [compactPhone, { width: 360, height: 640 }, { width: 390, height: 664 }]) {
-      await page.setViewportSize(profile);
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const layout = await page.evaluate(() => {
-        const rect = element => element.getBoundingClientRect().toJSON();
-        const buttons = ['#btn-loadout', '#btn-combat-log', '#btn-settings'];
-        const canvas = rect(Game.canvas);
-        const enemy = Game.enemy;
-        const count = enemy.nextIntents?.length || 0;
-        const first = Game._enemyIntentHitRect(enemy, count, 0, enemy.nextIntents?.[0] || enemy.nextIntent);
-        const x = canvas.x + first.x * canvas.width / 1080;
-        const y = canvas.y + first.y * canvas.height / 1920;
-        return { canvas, intent: { x, y, nativeHit: document.elementFromPoint(x, y) === Game.canvas },
-          toolbar: rect(document.querySelector('.top-bar')),
-          buttons: buttons.map(selector => {
-            const button = document.querySelector(selector);
-            const box = rect(button);
-            return { selector, box, nativeHit: button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) };
-          }) };
-      });
-      expect(layout.intent.nativeHit).toBe(true);
-      for (const { box, nativeHit } of layout.buttons) {
-        expect(box.width).toBeGreaterThanOrEqual(44);
-        expect(box.height).toBeGreaterThanOrEqual(44);
-        expect(box.right).toBeLessThanOrEqual(layout.canvas.right);
-        expect(nativeHit).toBe(true);
-      }
-      const { x, y } = layout.intent;
-      const tooltip = page.locator('#tooltip');
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
-      const file = testInfo.outputPath(`compiler-${profile.width}-compact.png`);
-      try {
-        await expect(tooltip).toBeVisible();
-        await expect(tooltip).toContainText(/the compiler/i);
-        expect(await page.evaluate(() => Game.enemy.showIntent)).toBe(true);
-        await page.screenshot({ path: file, timeout: 15000 });
-      } finally { await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
-      await testInfo.attach(`compiler-${profile.width}-compact`, { path: file, contentType: 'image/png' });
-      await testInfo.attach(`compiler-${profile.width}-bounds`, { body: JSON.stringify(layout), contentType: 'application/json' });
-      const inspect = page.getByRole('button', { name: 'Inspect move' });
-      await inspect.tap();
-      const intentDialog = page.getByRole('dialog', { name: 'Enemy intent' });
-      await expect(intentDialog).toBeVisible();
-      await expect(intentDialog.getByRole('heading', { name: 'THE COMPILER' })).toBeVisible();
-      await expect(intentDialog).toContainText('Current status');
-      await expect(intentDialog).toContainText('When After you end this turn.');
-      await expect(intentDialog.getByRole('button', { name: 'Close enemy intent' })).toBeFocused();
-      await expect(intentDialog).toHaveCSS('opacity', '1');
-      const intentEvidence = await intentDialog.evaluate(dialog => {
-        const rect = element => element.getBoundingClientRect().toJSON();
-        const visibleControls = [...dialog.querySelectorAll('button')];
-        return { box: rect(dialog), summary: rect(dialog.querySelector('.enemy-move-summary')),
-          controls: visibleControls.map(control => {
-            const box = rect(control);
-            return { box, reachable: control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) };
-          }) };
-      });
-      expect(intentEvidence.box.left).toBeGreaterThanOrEqual(0);
-      expect(intentEvidence.box.right).toBeLessThanOrEqual(profile.width);
-      expect(intentEvidence.box.bottom).toBeLessThanOrEqual(profile.height);
-      for (const { box, reachable } of intentEvidence.controls) {
-        expect(box.height).toBeGreaterThanOrEqual(44);
-        expect(box.width).toBeGreaterThanOrEqual(44);
-        expect(reachable).toBe(true);
-      }
-      expect(intentEvidence.controls[0].box.bottom).toBeLessThan(intentEvidence.controls[1].box.top);
-      const intentFile = testInfo.outputPath(`enemy-intent-${profile.width}.png`);
-      await page.screenshot({ path: intentFile });
-      await testInfo.attach(`enemy-intent-${profile.width}`, { path: intentFile, contentType: 'image/png' });
-      await testInfo.attach(`enemy-intent-${profile.width}-bounds`, { body: JSON.stringify(intentEvidence), contentType: 'application/json' });
-      await intentDialog.getByRole('button', { name: 'Quick Rules' }).tap();
-      await expect(intentDialog).toBeHidden();
-      await expect(page.getByRole('dialog', { name: 'QUICK RULES' })).toBeVisible();
-      await page.getByRole('button', { name: 'Close glossary' }).tap();
-      await expect(inspect).toBeFocused();
-      await page.locator('#btn-settings').tap();
-      await expect(page.locator('#modal-settings')).toBeVisible();
-      await page.locator('#btn-resume').tap();
-      await expect(page.locator('#modal-settings')).toBeHidden();
+  for (const profile of [compactPhone, { width: 360, height: 640 }, { width: 390, height: 664 }]) {
+    await page.setViewportSize(profile);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const layout = await readPreview(page);
+    for (const { box, nativeHit } of layout.buttons) {
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.right).toBeLessThanOrEqual(layout.canvas.right);
+      expect(nativeHit).toBe(true);
     }
-  } finally { await touch.detach(); }
+    await expect(page.locator('#boss-combat-status')).toContainText('Recompile');
+    const { x, y } = layout.moves[0];
+    await page.touchscreen.tap(x, y);
+    await expect(page.locator('#tooltip')).toBeHidden();
+    expect(await page.evaluate(() => Game.enemy.showIntent)).toBe(true);
+    const file = testInfo.outputPath(`compiler-${profile.width}-compact.png`);
+    await page.screenshot({ path: file, timeout: 15000 });
+    await testInfo.attach(`compiler-${profile.width}-compact`, { path: file, contentType: 'image/png' });
+    await testInfo.attach(`compiler-${profile.width}-bounds`, { body: JSON.stringify(layout), contentType: 'application/json' });
+    await page.locator('#btn-settings').tap();
+    await expect(page.locator('#modal-settings')).toBeVisible();
+    await page.locator('#btn-glossary').tap();
+    await expect(page.getByRole('dialog', { name: 'QUICK RULES' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close glossary' }).tap();
+    await expect(page.locator('#btn-glossary')).toBeFocused();
+    await page.locator('#btn-resume').tap();
+    await expect(page.locator('#modal-settings')).toBeHidden();
+    await expect(page.locator('#intent-preview')).toBeVisible();
+  }
 });

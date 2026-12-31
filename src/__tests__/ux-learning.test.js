@@ -80,23 +80,23 @@ describe('learning eligibility and queued reading', () => {
         expect(document.querySelector('.hint-toast.open .hint-toast-title').textContent).toBe('HEAL');
     });
 
-    it('hands the opening Intel strip over to the move inspector without overlapping the trigger', async () => {
+    it('replaces opening Intel with the first incoming hit, without an extra control', async () => {
         Game.currentState = STATE.COMBAT;
         Game.turnCount = 0;
         Game.enemy.name = 'Echo Phantom';
-        Game.enemy.nextIntents = [{ type: 'attack', val: 4 }];
+        Game.enemy.nextIntents = [{ type: 'attack', val: 4, target: Game.player }];
         Game._showCombatBriefing(Game.enemy);
         Game._updateBossCombatStatus();
         await vi.advanceTimersByTimeAsync(10);
-        const trigger = document.getElementById('btn-inspect-enemy-move');
-        expect(trigger.classList.contains('hidden')).toBe(true);
-        const intel = document.querySelector('#combat-briefing.active .intel-crawl-line').textContent;
+        expect(document.querySelector('#combat-briefing.active .intel-crawl-line').textContent)
+            .toBe(Game._getIntelLine(Game.enemy));
+        expect(document.querySelector('#btn-inspect-enemy-move, #enemy-move-dialog')).toBeNull();
         Game.turnCount = 1;
         Game._updateBossCombatStatus();
-        expect(trigger.classList.contains('hidden')).toBe(false);
         expect(document.getElementById('combat-briefing')).toBeNull();
-        Game._renderEnemyMoveDialog();
-        expect(document.getElementById('enemy-move-summary').textContent).toContain(intel);
+        const preview = document.getElementById('intent-preview');
+        expect(preview.querySelector('.intent-hit[data-target="player"]').textContent).toBe('2');
+        expect(preview.getAttribute('aria-label')).toContain('2');
     });
 
     it('drops retired timing hints from old saves and keeps relevant hints', () => {

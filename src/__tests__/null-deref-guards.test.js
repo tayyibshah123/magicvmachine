@@ -24,7 +24,6 @@ beforeEach(() => {
             <div id="modal-settings"></div>
             <div id="screen-event"></div>
             <div id="screen-map"></div>
-            <div id="combat-log"></div>
         </div>
     `;
 });

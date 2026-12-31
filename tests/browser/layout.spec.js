@@ -647,6 +647,8 @@ for (const width of [360, 390]) {
       Game.player.minions = [];
       Game.player.addShield(10);
       Game.enemy.nextIntents = [{ type: 'shield', val: 3 }];
+      // A simple strike leaves the notice band available for the Shield lesson.
+      Game.enemy.generateSingleIntent = () => ({ type: 'attack', val: 5, target: Game.player });
     });
     await end.tap();
     await expect(phase.locator('.banner-sub')).toHaveText('INCOMING DATA STREAM');
@@ -663,13 +665,14 @@ for (const width of [360, 390]) {
     expect(repeat['#phase-banner'].top - repeat['.top-bar'].bottom).toBeGreaterThanOrEqual(4);
     expect(repeat['#phase-banner'].height).toBeLessThan(first['#phase-banner'].height);
     if (repeat['.hint-toast'].height) {
-      expect(repeat['.hint-toast'].top - repeat['#phase-banner'].bottom).toBeGreaterThanOrEqual(0);
+      await expect(page.locator('.hint-toast')).toBeHidden();
     }
 
     const modules = page.getByRole('button', { name: 'Modules', exact: true });
     const dismissHint = page.getByRole('button', { name: 'Dismiss hint' });
     const activeHint = page.locator('.hint-toast.open');
     await expect(activeHint.locator('.hint-toast-title')).toHaveText('SHIELD DECAYS');
+    await expect(activeHint).toBeVisible();
     await expect(activeHint).toHaveCSS('opacity', '1');
     const hint = await capture(page, testInfo, `combat-hint-keeps-toolbar-clear-${width}`,
       ['#game-container', '.top-bar', '.hint-toast', '.hint-toast-body', '.hint-toast-dismiss', '#btn-loadout']);
@@ -703,12 +706,17 @@ for (const width of [360, 390]) {
     });
     for (const sample of fade) {
       expect(Math.abs(sample.top - fade[0].top)).toBeLessThan(1);
-      expect(sample.top - repeat['#phase-banner'].bottom).toBeGreaterThanOrEqual(4);
+      expect(sample.top).toBeGreaterThanOrEqual(hint['.top-bar'].bottom - 2);
+      const incoming = await page.locator('#intent-preview .intent-hit').boundingBox();
+      expect(incoming.y - sample.bottom).toBeGreaterThanOrEqual(4);
     }
     await testInfo.attach('hint-fade-' + width, { body: JSON.stringify(fade), contentType: 'application/json' });
-    const toolbar = ['#btn-loadout', '#btn-combat-log', '#btn-settings'];
-    const controls = await measure(page, ['#game-container', ...toolbar]);
+    const toolbar = ['#btn-loadout', '#btn-settings'];
+    await expect(page.locator('.top-bar > button')).toHaveCount(2);
+    await expect(page.locator('#btn-combat-log, .combat-log-overlay')).toHaveCount(0);
+    const controls = await capture(page, testInfo, `combat-toolbar-${width}`, ['#game-container', ...toolbar]);
     for (const selector of toolbar) expectTapTarget(controls[selector], controls['#game-container']);
+    expect(controls['#btn-settings'].left - controls['#btn-loadout'].right).toBeGreaterThanOrEqual(4);
     await modules.tap();
     await expect(modules).toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('#loadout-modal')).toHaveCSS('opacity', '1');
@@ -724,12 +732,6 @@ for (const width of [360, 390]) {
     await expect(page.locator('#loadout-modal')).toBeHidden();
     await expect(modules).toHaveAttribute('aria-expanded', 'false');
     await expect(modules).toBeFocused();
-    await page.locator('#btn-combat-log').tap();
-    await expect(page.locator('.combat-log-overlay')).toHaveCSS('opacity', '1');
-    const combatLog = await capture(page, testInfo, `combat-log-${width}`, ['.combat-log-panel', '.combat-log-close']);
-    expectTapTarget(combatLog['.combat-log-close'], combatLog['.combat-log-panel']);
-    await page.locator('.combat-log-close').tap();
-    await expect(page.locator('.combat-log-panel')).toBeHidden();
     await page.locator('#btn-settings').tap();
     await expect(page.locator('#btn-resume')).toBeFocused();
     await expect(dismissHint).toBeHidden();

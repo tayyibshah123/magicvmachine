@@ -6,10 +6,9 @@
 // Hooks (all wired from game.js / entity.js):
 //   startCombat()  — reset per-combat counters
 //   startTurn()    — reset per-turn counters
-//   recordDamage(amount, sourceKind, targetKind, opts)
+//   recordDamage(amount, sourceKind, targetKind)
 //                  — sourceKind: 'player' | 'minion' | 'enemy' | 'env'
 //                    targetKind: 'player' | 'minion' | 'enemy' | 'enemyMinion'
-//                    opts.tier:  damage tier from createDamageText (chip/solid/heavy/critical/catastrophic)
 //   recordCombo(name)
 //   recordBlock()              — enemy attack fully blocked
 //   recordDieUsed()
@@ -17,7 +16,7 @@
 //
 // Snapshots:
 //   snapshotTurn()   — { turn, dealt, taken, diceUsed }
-//   snapshotCombat() — { dealt, taken, biggestHit, combos, blocks, lifesteal, turns }
+//   snapshotCombat() — totals and three highlights for the defeat screen
 
 const EMPTY_TURN = () => ({
     turn: 0,
@@ -30,6 +29,9 @@ const EMPTY_COMBAT = () => ({
     dealt: 0,
     taken: 0,
     biggestHit: 0,
+    bestPartyHit: null,
+    biggestBlow: null,
+    finalHit: null,
     combos: [],          // ordered list of combo names
     blocks: 0,
     lifesteal: 0,
@@ -61,7 +63,17 @@ export const CombatStats = {
         turn = EMPTY_TURN();
         turn.turn = turnNumber || 0;
     },
-    recordDamage(amount, sourceKind, targetKind, opts) {
+    // Keep only the defeat highlights. Record the direct hit before
+    // reflections can change the source of a lethal blow.
+    recordPlayerHit(amount, sourceName, cause, lethal) {
+        if (amount > (combat.biggestBlow?.amount || 0)) combat.biggestBlow = { amount, sourceName };
+        combat.finalHit = lethal ? { amount, sourceName, cause } : null;
+    },
+    clearFinalHit() { combat.finalHit = null; },
+    recordPartyHit(amount, targetName) {
+        if (amount > (combat.bestPartyHit?.amount || 0)) combat.bestPartyHit = { amount, targetName };
+    },
+    recordDamage(amount, sourceKind, targetKind) {
         if (!amount || amount <= 0) return;
         // Outgoing — player or player-side minion damaging an enemy /
         // enemy-side minion. Bucketed into both dealt and biggestHit so

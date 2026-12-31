@@ -2,7 +2,7 @@
 // unit, routing and real-renderer cases within that area.
 export const TEST_GROUPS = {
   health: { label: 'Health and mechanics', files: ['damage-flow', 'self-destruct', 'support-action-deaths', 'combat-correctness', 'target-damage', 'module-effects'] },
-  decisions: { label: 'Dice and enemy decisions', files: ['dice', 'boss-intent', 'dice-selection', 'reward-rarity', 'module-eligibility', 'bloodstalker-strategy'] },
+  decisions: { label: 'Dice and enemy decisions', files: ['dice', 'boss-intent', 'intent-preview', 'dice-selection', 'reward-rarity', 'module-eligibility', 'bloodstalker-strategy'] },
   actions: { label: 'Actions and turns', files: ['combat-lifecycle', 'settled-combat-actions', 'settled-secondary-effects', 'widget-combat-actions'] },
   timing: { label: 'Timing and presentation', files: ['combat-control-status', 'presentation-completion', 'impact-timing', 'sleep-pause'] },
   saves: { label: 'Saves and progression', files: ['combat-recovery', 'save-migration', 'class-progress', 'save-storage', 'save-transactions', 'run-rules', 'run-mode-regressions', 'run-mode-persistence', 'streak', 'achievement-progress', 'build-achievements', 'combat-achievements'] },

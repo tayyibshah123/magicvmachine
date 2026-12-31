@@ -11,8 +11,8 @@ test('defeat keeps the boss portrait, friendly damage, advice and Sanctuary sepa
   await configureEncounter(page, { classId: 'summoner', enemyName: 'TESSERACT PRIME', hp: 51,
     minions: [{ hp: 100 }] });
   const hp = await page.evaluate(async () => {
-    const { CombatLog } = await import('/src/services/combat-log.js');
-    CombatLog.clear();
+    const { CombatStats } = await import('/src/services/combat-stats.js');
+    CombatStats.startCombat();
     Game.sector = 5;
     Game.runStats = { turns: 3, kills: 1, damageTaken: 0, synergies: [], totalDamage: 0 };
     const boss = Game.enemy;
@@ -520,8 +520,11 @@ test('Self-destruct stays clear of the hand and turn controls after resizing', a
     Game.enemy.tryArmSelfDestruct();
     Game._updateBossCombatStatus();
   });
-  const warning = page.locator('#boss-combat-status[data-hazard="detonate"]');
-  await expect(warning).toContainText('Self-destruct');
+  await expect(page.locator('#boss-combat-status[data-hazard="detonate"]')).toContainText('Self-destruct');
+  const warning = page.locator('#intent-preview .intent-note').filter({ hasText: /blast.*next turn/i });
+  await expect(warning).toBeVisible();
+  await expect(page.locator('#intent-preview .intent-hit[data-target="player"]')).toHaveText('166');
+  await expect(page.locator('#btn-end-turn')).toHaveAccessibleName(/Self-destruct on your next turn/i);
   const results = [];
   for (const hand of [6, 7, 8, 9, 10]) {
     await page.evaluate(n => {
@@ -531,19 +534,27 @@ test('Self-destruct stays clear of the hand and turn controls after resizing', a
     await page.waitForFunction(() => !document.querySelector('.die-entering'));
     for (const [width, height] of [[320,568], [360,640], [360,800], [390,844], [430,932]]) {
       await page.setViewportSize({ width, height });
-      const result = await warning.evaluate(async label => {
+      const result = await warning.evaluate(async () => {
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const box = label.getBoundingClientRect();
+        const root = document.querySelector('#intent-preview');
+        const boxes = [root.querySelector('.intent-note'), root.querySelector('.intent-hit')].map(el => el.getBoundingClientRect());
+        const frame = document.querySelector('#game-container').getBoundingClientRect();
         const controls = [...document.querySelectorAll('#dice-container .die, #btn-end-turn, #btn-reroll')];
-        return { bounds: box.toJSON(), controls: controls.map(control => {
+        return { bounds: boxes.map(b => b.toJSON()), frame: frame.toJSON(), controls: controls.map(control => {
           const r = control.getBoundingClientRect();
-          const gap = Math.max(r.left-box.right, box.left-r.right, r.top-box.bottom, box.top-r.bottom);
+          const gap = Math.min(...boxes.map(box => Math.max(r.left-box.right, box.left-r.right, r.top-box.bottom, box.top-r.bottom)));
           const hit = document.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
           return {gap, reachable: control.contains(hit)};
         }) };
       });
       results.push({ hand, width, height, ...result });
       expect(result.controls).toHaveLength(hand + 2);
+      for (const box of result.bounds) {
+        expect(box.width).toBeGreaterThan(0);
+        expect(box.height).toBeGreaterThan(0);
+        expect(box.left).toBeGreaterThan(result.frame.left);
+        expect(box.right).toBeLessThan(result.frame.right);
+      }
       expect(result.controls.every(c => c.gap >= 3 && c.reachable), JSON.stringify(results.at(-1))).toBe(true);
       if (height >= 800 && width <= 390 && [6, 7, 9].includes(hand)) {
         const name = 'detonator-' + width + '-' + hand;
@@ -898,12 +909,17 @@ for (const { width, height, hp, roll } of [
         const { affixes, glitchMod } = Game.enemy;
         const names = affixes.map(name => name === glitchMod?.id ? glitchMod.name : name);
         const entries = ParticleSys._recentFloatingTexts.filter(item => /^(ELITE|⚠)/.test(item.text));
-        const intent = Game._enemyIntentHitRect(Game.enemy, 1, 0, { type: 'attack', val: 1 });
-        return { names, labels: entries.map(item => item.text), y: entries[0]?.y, intent };
+        const canvas = Game.canvas.getBoundingClientRect();
+        const hpTop = Game.enemy.y - Game.enemy.radius - 46;
+        const visibleTops = [...document.querySelectorAll('#intent-preview .intent-note, #intent-preview .intent-support')]
+          .map(node => node.getBoundingClientRect()).filter(box => box.height > 0)
+          .map(box => (box.top - canvas.top) * 1920 / canvas.height);
+        return { names, labels: entries.map(item => item.text), y: entries[0]?.y, firstLabel: Math.min(hpTop, ...visibleTops) };
       });
       expect(opening.names.length).toBeGreaterThan(0);
       expect(opening.labels).toEqual([['ELITE', ...opening.names].join(' · ')]);
-      expect(opening.y).toBeLessThanOrEqual(opening.intent.top - 12);
+      expect(opening.y).toBeLessThanOrEqual(opening.firstLabel - 12);
+      await expect(notice).not.toContainText(/inspect/i);
       await expect(page.locator('.hint-toast.open .hint-toast-title').filter({ hasText: /^EVENT$/ })).toHaveCount(0);
       expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_hints_pending_v1') || '[]'))).not.toContain('first_event');
       const openingScreenshot = testInfo.outputPath(`elite-ambush-opening-${width}.png`);
