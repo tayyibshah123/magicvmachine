@@ -897,10 +897,7 @@ class Entity {
             Game.runStats.damageTaken = (Game.runStats.damageTaken || 0) + actualDmg;
         }
 
-        // Day 4 — combat-scoped stats for the per-turn digest + per-combat
-        // recap. Source/target kind is derived from instance type so the
-        // tracker doesn't need attribution beyond what takeDamage already
-        // has access to. Run-stats above keep their own scope.
+        // Record combat totals separately from run stats.
         if (actualDmg > 0) {
             let _srcKind = null;
             if (source instanceof Player) _srcKind = 'player';
@@ -943,14 +940,7 @@ class Entity {
                 window.Achievements.unlock('FIRST_KILL');
             }
         }
-        // Per-turn stats for end-of-turn summary. Old gate
-        // (`source instanceof Player && killedTargetIsHostile`) only
-        // counted damage on the killing blow — every non-fatal hit was
-        // unrecorded, so the summary read +0 DMG on turns the player
-        // poured 60+ damage into a boss without finishing it. Now
-        // counts ALL player-side outgoing damage (player + player-side
-        // minions) against ALL hostile targets (Enemy + enemy-side
-        // minions), regardless of whether the hit killed.
+        // Count all player-side hits on hostiles, including nonlethal and minion hits.
         if (Game.turnStats) {
             if (this instanceof Player && actualDmg > 0) Game.turnStats.dmgTaken += actualDmg;
             const sourceIsPlayerSide = (source instanceof Player) ||
@@ -1065,10 +1055,6 @@ class Entity {
                 if (this === Game.player && this.classId === 'bloodstalker') ClassAbility.refreshTributes();
                 Hints.trigger('first_heal');
             });
-            // Per-turn heal accumulator for the end-of-turn summary so
-            // healing-build runs see their recovery beat called out
-            // alongside damage. Was tracked-but-never-written — dead
-            // field on turnStats until now.
             if (Game.turnStats) Game.turnStats.healed += restored;
             // v1.9.36 — clear the CRITICAL HP state once HP recovers
             // above 25% (small hysteresis above the 20% trigger so a
@@ -1132,10 +1118,7 @@ class Entity {
         // startShield trait) doesn't pre-charge the glyph widget on combat open.
         if (!silent && this instanceof Player && amount > 0) {
             ClassAbility.onEvent('shield_gained', { amount });
-            // Per-turn shield accumulator for the end-of-turn summary so
-            // shield-build runs see their plate stack called out
-            // alongside damage / heal. `silent` writes are skipped
-            // because they're combat-start setup, not a turn beat.
+            // Silent combat setup does not count towards Shield gained this turn.
             if (Game && Game.turnStats) {
                 Game.turnStats.shieldGained = (Game.turnStats.shieldGained || 0) + amount;
             }

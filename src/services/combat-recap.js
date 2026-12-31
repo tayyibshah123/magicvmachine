@@ -24,11 +24,8 @@ function reducedMotion() {
 // Quick-wins audit: combat-recap was firing on every combat-end on
 // every device. The full panel build + slide-in animation costs
 // 8-12ms per frame on Snapdragon-7 class hardware, which spikes the
-// post-combat slowdown players reported. Gate matches the
-// turn-digest pattern (src/services/turn-digest.js): on perf-low
-// devices we skip the panel entirely. The end-of-combat reward
-// screen renders right after, so the player isn't deprived of any
-// information by the skip.
+// post-combat slowdown players reported. On perf-low devices we skip
+// the panel and show the rewards immediately.
 function perfLow() {
     return typeof document !== 'undefined'
         && document.body

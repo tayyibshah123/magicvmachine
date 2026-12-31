@@ -5,6 +5,7 @@ import { Minion } from '../entities/minion.js';
 import { STATE } from '../constants.js';
 import { ParticleSys } from '../effects/particles.js';
 import { Hints } from '../services/hints.js';
+import { CombatStats } from '../services/combat-stats.js';
 import { DieActions } from '../ui/die-actions.js';
 import { bindPortrait, outcomePortrait, tickPortraits } from '../ui/operator-motion.js';
 import { mountSectorLight, paintBackdrop, tickSectorLights } from '../effects/facets.js';
@@ -136,7 +137,6 @@ async function advance(ms) {
 
 function stubTurnPresentation() {
     vi.spyOn(Game, 'sleep').mockResolvedValue();
-    vi.spyOn(Game, 'showTurnSummary').mockImplementation(() => {});
     vi.spyOn(Game, 'updateHUD').mockImplementation(() => {});
     vi.spyOn(Game, 'startTurn').mockImplementation(() => {});
     return vi.spyOn(Game, '_recoverFromCombatError').mockImplementation(() => {});
@@ -278,6 +278,24 @@ describe('combat turn input', () => {
         expect(stop).not.toHaveBeenCalled();
         expect(Game._endTurnRunning).toBe(false);
         expect(Game.showPhaseBanner).not.toHaveBeenCalled();
+    });
+
+    it('changes phases once without either turn recap after a busy turn', async ({ onTestFinished }) => {
+        const recover = stubTurnPresentation();
+        onTestFinished(CombatStats.capturePracticeState());
+        CombatStats.startTurn(Game.turnCount);
+        CombatStats.recordDieUsed();
+        Game.turnStats = { dmgDealt: 68, shieldGained: 5, rerollsUsed: 2 };
+        Game.enemy.nextIntents = [{ type: 'charge', val: 0 }];
+
+        await Game.endTurn();
+
+        expect(recover).not.toHaveBeenCalled();
+        expect(Game.showPhaseBanner).toHaveBeenCalledWith('ENEMY ACTS', expect.any(String), expect.any(Object));
+        expect(Game.startTurn).toHaveBeenCalledOnce();
+        expect(Game._endTurnRunning).toBe(false);
+        expect(CombatStats.snapshotTurn().diceUsed).toBe(1);
+        expect(document.querySelectorAll('#turn-summary-popup, .turn-digest')).toHaveLength(0);
     });
 
     it('restores the input lock if a presentation fails', async () => {

@@ -285,7 +285,7 @@ test('compact combat toolbar preserves Settings and boss intent touch targets', 
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const layout = await page.evaluate(() => {
         const rect = element => element.getBoundingClientRect().toJSON();
-        const buttons = ['#btn-relics', '#btn-loadout', '#btn-combat-log', '#btn-settings'];
+        const buttons = ['#btn-loadout', '#btn-combat-log', '#btn-settings'];
         const canvas = rect(Game.canvas);
         const enemy = Game.enemy;
         const count = enemy.nextIntents?.length || 0;

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
-import { combatPicker, waitForPicker } from './game-driver.js';
+import { combatPicker, waitForPicker, openGame, configureEncounter } from './game-driver.js';
 import { UPGRADES_POOL } from '../../src/constants.js';
 
 const menuActions = [
@@ -512,6 +512,78 @@ test('operator selection, class details and Custom Run fit small touch screens',
   await expect(page.locator('#custom-run-modal')).toBeHidden();
 });
 
+test('Modules opens directly to installed effects and keeps long lists accessible', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { upgrades: ['TAC_ATTACK'] });
+  const trigger = page.getByRole('button', { name: 'Modules', exact: true });
+  const panel = page.getByRole('dialog', { name: 'MODULES' });
+  const body = page.locator('#loadout-body');
+  const close = panel.getByRole('button', { name: 'Close modules' });
+  await page.evaluate(() => {
+    Game.player.relics = [];
+    Game.invalidateStackCache();
+    Game.activePacts.add('ruin');
+  });
+  await trigger.tap();
+  await expect(panel.locator('.loadout-empty')).toBeVisible();
+  await expect(panel.getByRole('button')).toHaveCount(1);
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await page.evaluate(() => {
+    Game.player.relics = [{ id: 'echo_round' }];
+    Game.invalidateStackCache();
+  });
+  await trigger.tap();
+  await expect(panel).toHaveCSS('opacity', '1');
+  await expect(panel.locator('dt')).toHaveText('Echo Round');
+  await expect(panel.locator('dd')).toHaveText('Every third Attack die in a turn hits another random enemy for half damage.');
+  await expect(panel.locator('.loadout-empty')).toBeHidden();
+  await expect(panel).not.toContainText(/operator|dice composition|active modifiers|skill upgrades/i);
+  await capture(page, testInfo, 'modules-echo-round-360', ['#game-container', '.loadout-panel', '#relic-list dd', '#btn-loadout-close']);
+  await page.locator('#loadout-backdrop').tap({ position: { x: 16, y: 16 } });
+  await expect(panel).toBeHidden();
+  const before = await page.evaluate(() => {
+    document.documentElement.style.setProperty('--text-scale-multiplier', '1.4');
+    Game.player.relics.push(
+      { id: 'nano_shield', fused: true, desc: 'Start with 80 Shield.' },
+      { id: 'kinetic_battery' }, { id: 'kinetic_battery' },
+      ...['firewall','tacticians_eye','fusion_toxic_coil','crit_lens','thorn_mail','kindling',
+        'c_unstable_core','venom_edge','last_stand','spike_armor','spark_battery'].map(id => ({ id }))
+    );
+    Game.invalidateStackCache();
+    return [Game.rerolls, Game.turnCount, Game.dicePool[0].selected];
+  });
+  await trigger.tap();
+  await expect(panel).toHaveCSS('opacity', '1');
+  await expect(panel.locator('[data-module="nano_shield"] dd')).toHaveText('Start each fight with 20 Shield.');
+  await expect(panel.locator('[data-module="kinetic_battery"] dd')).toContainText('5 shields gained grants +2');
+  await expect(panel.locator('[data-module="fusion_toxic_coil"] dd')).toContainText('Poison');
+  await expect(panel).not.toContainText('Effect unavailable.');
+  await page.keyboard.press('Tab');
+  await expect(body).toBeFocused();
+  await page.keyboard.press('r');
+  await page.keyboard.press('1');
+  expect(await page.evaluate(() => [Game.rerolls, Game.turnCount, Game.dicePool[0].selected])).toEqual(before);
+  const first = await capture(page, testInfo, 'modules-large-text-360',
+    ['#game-container', '.loadout-panel', '#loadout-body', '#btn-loadout-close']);
+  expectInside(first['.loadout-panel'], first['#game-container'], 8);
+  expect(first['#loadout-body'].scrollWidth).toBeLessThanOrEqual(first['#loadout-body'].clientWidth);
+  await swipeUp(page, first['#loadout-body']);
+  await expect.poll(() => body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await panel.locator('dd').last().scrollIntoViewIfNeeded();
+  const last = await measure(page, ['.loadout-panel', '#loadout-body', '[data-module="spark_battery"] dd', '#btn-loadout-close']);
+  expectInside(last['[data-module="spark_battery"] dd'], last['#loadout-body']);
+  expectTapTarget(last['#btn-loadout-close'], last['.loadout-panel']);
+  await close.tap();
+  await trigger.tap();
+  expect(await body.evaluate(el => el.scrollTop)).toBe(0);
+  expect(await page.evaluate(() => Game.handleBackPress())).toBe(true);
+  await expect(panel).toBeHidden();
+});
+
 for (const width of [360, 390]) {
   test(`combat phase text and built-in panels fit a ${width}px touch screen`, async ({ page }, testInfo) => {
     test.setTimeout(75000);
@@ -600,9 +672,9 @@ for (const width of [360, 390]) {
     await expect(activeHint.locator('.hint-toast-title')).toHaveText('SHIELD DECAYS');
     await expect(activeHint).toHaveCSS('opacity', '1');
     const hint = await capture(page, testInfo, `combat-hint-keeps-toolbar-clear-${width}`,
-      ['#game-container', '.top-bar', '.hint-toast', '.hint-toast-body', '.hint-toast-dismiss', '#btn-relics']);
+      ['#game-container', '.top-bar', '.hint-toast', '.hint-toast-body', '.hint-toast-dismiss', '#btn-loadout']);
     expectTapTarget(hint['.hint-toast-dismiss'], hint['.hint-toast']);
-    expectTapTarget(hint['#btn-relics'], hint['#game-container']);
+    expectTapTarget(hint['#btn-loadout'], hint['#game-container']);
     expect(hint['.hint-toast'].top).toBeGreaterThanOrEqual(hint['.top-bar'].bottom - 2);
     // Exercise the real closing style without consuming the player's hint
     // or depending on which combo was rolled on this particular run.
@@ -634,20 +706,15 @@ for (const width of [360, 390]) {
       expect(sample.top - repeat['#phase-banner'].bottom).toBeGreaterThanOrEqual(4);
     }
     await testInfo.attach('hint-fade-' + width, { body: JSON.stringify(fade), contentType: 'application/json' });
+    const toolbar = ['#btn-loadout', '#btn-combat-log', '#btn-settings'];
+    const controls = await measure(page, ['#game-container', ...toolbar]);
+    for (const selector of toolbar) expectTapTarget(controls[selector], controls['#game-container']);
     await modules.tap();
     await expect(modules).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.locator('#relic-dropdown')).toHaveCSS('opacity', '1');
+    await expect(page.locator('#loadout-modal')).toHaveCSS('opacity', '1');
     await expect(dismissHint).toBeHidden();
-    const toolbar = ['#btn-relics', '#btn-loadout', '#btn-combat-log', '#btn-settings'];
-    const dropdown = await capture(page, testInfo, `combat-modules-dropdown-${width}`,
-      ['#game-container', '.top-bar', '#relic-dropdown', ...toolbar]);
-    expectInside(dropdown['#relic-dropdown'], dropdown['#game-container'], 6);
-    expect(dropdown['#relic-dropdown'].top).toBeGreaterThanOrEqual(dropdown['.top-bar'].bottom - 2);
-    for (const selector of toolbar) expectTapTarget(dropdown[selector], dropdown['#game-container']);
-    await modules.tap();
-    await expect(modules).toHaveAttribute('aria-expanded', 'false');
-    await page.locator('#btn-loadout').tap();
-    await expect(page.locator('.loadout-panel')).toHaveCSS('opacity', '1');
+    await expect(page.locator('#relic-list dt')).toHaveCount(3);
+    await expect(page.locator('[data-module="thorn_mail"] dd')).toHaveText('Gain 2 Shield for each Attack die you play.');
     const loadout = await capture(page, testInfo, `combat-loadout-${width}`,
       ['#game-container', '.loadout-panel', '.loadout-body', '.loadout-header', '#btn-loadout-close']);
     expectInside(loadout['.loadout-panel'], loadout['#game-container'], 8);
@@ -655,6 +722,8 @@ for (const width of [360, 390]) {
     expect(loadout['.loadout-body'].top).toBeGreaterThanOrEqual(loadout['.loadout-header'].bottom);
     await page.locator('#btn-loadout-close').tap();
     await expect(page.locator('#loadout-modal')).toBeHidden();
+    await expect(modules).toHaveAttribute('aria-expanded', 'false');
+    await expect(modules).toBeFocused();
     await page.locator('#btn-combat-log').tap();
     await expect(page.locator('.combat-log-overlay')).toHaveCSS('opacity', '1');
     const combatLog = await capture(page, testInfo, `combat-log-${width}`, ['.combat-log-panel', '.combat-log-close']);
