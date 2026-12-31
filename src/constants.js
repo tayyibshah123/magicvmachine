@@ -181,7 +181,7 @@ const TUTORIAL_NARRATION = [
     { story: "Modules are your magic.", action: "Tap to continue." },
     { story: "Study your target.", action: "Tap the enemy." },
     { story: "Strike first.", action: "Drag the ATTACK module onto the enemy." },
-    { story: "Your attack has landed.", action: "Read the next move above the enemy." },
+    { story: "Your attack has landed.", action: "Check the red arrow for incoming damage." },
     { story: "Brace yourself.", action: "Drag the SHIELD module onto yourself." },
     { story: "Cycle complete.", action: "Tap END TURN (⏭)." },
     { story: "Your Shield absorbs incoming damage first.", action: "Check your remaining HP." },
@@ -216,7 +216,7 @@ const TUTORIAL_PAGES = [
     },
     {
         title: "PLAN YOUR TURN",
-        content: "<p>Look above the enemy to see the next attack. Use Defend before you end the turn.</p>" +
+        content: "<p>Red arrows show who will be hit and for how much. Use Defend before you end the turn.</p>" +
                  "<p>Shield absorbs incoming damage first. A fully blocked attack earns Momentum and 5 Fragments.</p>" +
                  "<div class='tut-tip'>Attacks resolve on their own. Wait for every hit before choosing the next die.</div>"
     },

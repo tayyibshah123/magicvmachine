@@ -65,7 +65,7 @@ const HINTS = {
     learn_skill: { title: 'Mana', body: 'Use Mana on yourself, then play Earthquake on the enemy.' },
     learn_ally: { title: 'Ally', body: 'Drag Ally to your side to summon or onto an ally to reinforce it.' },
     first_volley:         { title: "VOLLEY",         body: "Drag SPECIAL onto the enemy for a free attack and +1 reroll next turn." },
-    first_tactic_ready:   { title: "COMMAND TRACK READY", body: "Tap Guard to spend three lights on 8 Shield." },
+    first_tactic_ready:   { title: "COMMAND TRACK READY", body: "Tap Guard for 8 Shield." },
     first_overheat_yellow: { title: "OVERCLOCK",      body: "Tap Overclock for ×1.4 damage on your next damage die." },
     first_overheat_red:    { title: "VENT",           body: "Vent deals 20 base damage to all enemies and 5 to you." },
     first_blood_pool:      { title: "BLOOD POOL",     body: "Choose a tribute. Each one shows how much HP you will have left." },
@@ -159,8 +159,12 @@ export const Hints = {
             && !document.getElementById('onboarding-overlay');
     },
 
-    _screenDefersHints() {
+    _screenDefersHints(id = this._activeId || this._queue[0]) {
+        // Guard has its own space between the turn controls. A persistent
+        // enemy warning must not block the first chance to learn it.
+        const besideControls = id === 'first_tactic_ready' && document.querySelector('#hud .bottom-controls');
         return [STATE.COMBAT_WIN, STATE.REWARD].includes(globalThis.window?.Game?.currentState) ||
+            (!besideControls && !!document.querySelector('#intent-preview .intent-note, #intent-preview .intent-support')) ||
             !!document.querySelector('#screen-rest:not(.hidden), #screen-gameover.active, #screen-module-pick:not(.hidden), #screen-event[data-event-risk]:not(.hidden), .boss-combat-status:not(:empty), #phase-banner.active:not(.compact-notice), #boss-intro:not(.hidden), .dramatic-banner, .class-briefing-overlay');
     },
 
@@ -169,6 +173,14 @@ export const Hints = {
         // The outgoing screen can remain mounted during its fade. Never
         // anchor a new notification in the old (now inert) destination.
         const state = globalThis.window?.Game?.currentState;
+        if (state === STATE.COMBAT && (this._activeId === 'first_tactic_ready'
+            || (this._closing && this._root.parentElement?.classList.contains('bottom-controls')))) {
+            const controls = document.querySelector('#hud .bottom-controls');
+            if (controls) {
+                if (this._root.parentElement !== controls) controls.appendChild(this._root);
+                return;
+            }
+        }
         const anchor = state === STATE.SHOP && document.querySelector('#screen-shop:not(.hidden) > .shop-header');
         if (anchor) {
             if (anchor.nextElementSibling !== this._root) anchor.after(this._root);
@@ -227,7 +239,8 @@ export const Hints = {
             this._persistPending();
         }
         const canShow = this._canShow() && !this._screenDefersHints();
-        if (this._active && !this._closing && !canShow) this._dismiss(false);
+        const guardReady = this._queue.includes('first_tactic_ready') && this._activeId !== 'first_volley';
+        if (this._active && !this._closing && (!canShow || guardReady)) this._dismiss(false);
         else if (!this._active && canShow) this._showNext();
     },
 
@@ -333,7 +346,11 @@ export const Hints = {
         if (id && acknowledged) {
             this._seen.add(id);
             writeSeen(this._seen);
-        } else if (id && this._appliesHere(id) && !this._queue.includes(id)) this._queue.unshift(id);
+        } else if (id && this._appliesHere(id) && !this._queue.includes(id)) {
+            // Keep interrupted tips unread, behind the time-sensitive Guard lesson.
+            const guard = this._queue.indexOf('first_tactic_ready');
+            this._queue.splice(guard + 1, 0, id);
+        }
         this._activeId = null;
         this._persistPending();
         this._root.classList.remove('open');

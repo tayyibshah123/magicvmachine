@@ -198,7 +198,9 @@
             <div id="tooltip" class="tooltip hidden"></div>
 
             <!-- NEW: Tutorial Spotlight Ring -->
-            <div id="tutorial-spotlight" class="hidden"></div>
+            <div id="tutorial-spotlight" class="hidden" aria-hidden="true">
+                <i></i><i></i><i></i><i></i>
+            </div>
 
 	<!-- NEW: Ending Cinematic Screen -->
 <div id="screen-ending" class="screen hidden">
@@ -731,24 +733,12 @@
                             <div id="sector-mech-pill" class="sector-mech-pill" aria-hidden="true"></div>
                         </div>
                     </div>
-                    <!-- Relic/Upgrade Dropdown -->
-                    <div id="relic-menu-wrapper">
-                        <button id="btn-relics" class="btn-icon btn-modules-toggle" aria-label="Modules" aria-controls="relic-dropdown" aria-expanded="false"><svg viewBox="0 0 24 24" class="game-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="13" y="3" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="3" y="13" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="13" y="13" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/></svg><span class="btn-modules-label">MODULES</span><svg viewBox="0 0 24 24" class="game-icon btn-modules-chevron" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9 L12 16 L19 9"/></svg></button>
-                        <div id="relic-dropdown" class="relic-dropdown hidden">
-                            <h3 class="neon-text-blue">MODULES</h3>
-                            <div id="relic-list" class="relic-grid"></div>
-                        </div>
-                    </div>
-
-                    <button id="btn-loadout" class="btn-icon" aria-label="Loadout summary" title="Loadout. Relics, dice, ascension, pacts"><svg viewBox="0 0 24 24" class="game-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3 L19 3 L19 21 L5 21 Z" fill="currentColor" fill-opacity="0.14"/><path d="M9 3 L9 6 L15 6 L15 3"/><path d="M8 11 L16 11 M8 14 L16 14 M8 17 L13 17"/></svg></button>
-
-                    <button id="btn-combat-log" class="btn-icon" aria-label="Combat Log"><svg viewBox="0 0 24 24" class="game-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4 L19 4 L19 20 L5 20 Z" fill="currentColor" fill-opacity="0.12"/><path d="M8 8 L16 8 M8 12 L16 12 M8 16 L13 16"/></svg></button>
+                    <button id="btn-loadout" type="button" class="btn-icon" aria-label="Modules" title="Modules" aria-controls="loadout-modal" aria-expanded="false" aria-haspopup="dialog"><svg viewBox="0 0 24 24" class="game-icon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="13" y="3" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="3" y="13" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect x="13" y="13" width="8" height="8" rx="1.2" fill="currentColor" fill-opacity="0.22"/></svg></button>
                     <button id="btn-settings" class="btn-icon" aria-label="Settings"><svg viewBox="0 0 24 24" class="game-icon" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 L20 7 L20 17 L12 21.5 L4 17 L4 7 Z" fill="currentColor" fill-opacity="0.14"/><circle cx="12" cy="12" r="4.5" fill="none"/><path d="M12 5.5 L12 7.5 M12 16.5 L12 18.5 M5.5 12 L7.5 12 M16.5 12 L18.5 12 M7.6 7.6 L9 9 M15 15 L16.4 16.4 M16.4 7.6 L15 9 M7.6 16.4 L9 15" stroke-width="1.4"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg></button>
                 </div>
                 
-                <div id="boss-combat-status" class="boss-combat-status" role="status" aria-live="polite"></div>
-                <button id="btn-inspect-enemy-move" class="enemy-move-trigger hidden" type="button"
-                    aria-haspopup="dialog" aria-controls="enemy-move-dialog" aria-expanded="false">Inspect move</button>
+                <div id="boss-combat-status" class="boss-combat-status visually-hidden" role="status" aria-live="polite"></div>
+                <div id="intent-preview" role="img" aria-live="polite" aria-atomic="true" hidden></div>
 
                 <!-- Bottom Area: Dice & Controls -->
                 <div class="bottom-controls">
@@ -939,17 +929,17 @@
                 <div id="module-pick-options" class="card-container"></div>
             </div>
 
-            <!-- LOADOUT modal (audit F8) — full mid-run summary. Toggled via
-                 the loadout icon in the combat top-bar. Dismissed by tapping
-                 the close button or anywhere on the dim backdrop. -->
             <div id="loadout-modal" class="loadout-modal hidden" role="dialog" aria-modal="true" aria-labelledby="loadout-title">
                 <div class="loadout-backdrop" id="loadout-backdrop"></div>
                 <div class="loadout-panel glass-panel">
                     <div class="loadout-header">
-                        <h2 id="loadout-title" class="neon-text-blue">LOADOUT</h2>
-                        <button id="btn-loadout-close" class="btn-icon" aria-label="Close loadout">✕</button>
+                        <h2 id="loadout-title" class="neon-text-blue">MODULES</h2>
+                        <button id="btn-loadout-close" class="btn-icon" aria-label="Close modules">✕</button>
                     </div>
-                    <div id="loadout-body" class="loadout-body"></div>
+                    <div id="loadout-body" class="loadout-body" tabindex="0" role="region" aria-label="Module effects">
+                        <dl id="relic-list"></dl>
+                        <p class="loadout-empty">No modules installed yet.</p>
+                    </div>
                 </div>
             </div>
 
@@ -1092,17 +1082,6 @@
             </div>
             
         </div>
-
-            <dialog id="enemy-move-dialog" class="enemy-move-dialog" aria-label="Enemy intent">
-                <div class="enemy-move-card">
-                    <header>
-                        <h2 id="enemy-move-title">Enemy intent</h2>
-                        <button id="btn-enemy-move-close" type="button" aria-label="Close enemy intent" autofocus>×</button>
-                    </header>
-                    <div id="enemy-move-summary" class="enemy-move-summary" aria-live="polite"></div>
-                    <footer><button id="btn-enemy-move-rules" type="button">Quick Rules</button></footer>
-                </div>
-            </dialog>
 
             <!-- Settings overlays the game shell outside its animated screens. -->
             <div id="modal-settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">

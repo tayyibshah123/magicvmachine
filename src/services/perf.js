@@ -109,6 +109,7 @@ function runFrameProbe(durationMs = 900) {
 export const Perf = {
     tier: 'high',
     caps: CAPS.high,
+    pinned: false,
 
     detect() {
         // Honour explicit user override first. localStorage may throw on
@@ -116,7 +117,8 @@ export const Perf = {
         // failure as "no override set" so the tier-detection path runs.
         let override = null;
         try { override = localStorage.getItem(KEY_OVERRIDE); } catch (_) {}
-        if (Object.hasOwn(CAPS, override)) {
+        this.pinned = Object.hasOwn(CAPS, override);
+        if (this.pinned) {
             this.setTier(override, { remember: false });
             return;
         }
@@ -128,6 +130,7 @@ export const Perf = {
         // hitting way under 60fps. Avoids tier-up on a laggy cold start.
         setTimeout(() => {
             runFrameProbe().then(fps => {
+                if (this.pinned) return;
                 try { if (Object.hasOwn(CAPS, localStorage.getItem(KEY_OVERRIDE))) return; } catch (_) {}
                 if (fps < 30 && this.tier !== 'low') {
                     this.setTier('low');
@@ -179,6 +182,7 @@ export const Perf = {
         }
         if (!Object.hasOwn(CAPS, tier)) return;
         try { localStorage.setItem(KEY_OVERRIDE, tier); } catch (_) {}
+        this.pinned = true;
         this.stopMonitor();
         this.setTier(tier, { remember: false });
     },

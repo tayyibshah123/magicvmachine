@@ -20,7 +20,7 @@ import { getEventArt, getOptionIcon } from './ui/event-art.js';
 import { getClassEmblemSvg } from './ui/class-emblems.js';
 import { CombatMetrics } from './services/combat-metrics.js';
 import { ClassAbility } from './ui/class-ability.js';
-import { ICONS, iconImage, drawIcon, preloadCombatIcons } from './ui/icons.js';
+import { ICONS, moduleIcon, iconImage, drawIcon, preloadCombatIcons } from './ui/icons.js';
 import { drawIntentIcon, drawEffectIcon, blitEffectIcon } from './ui/canvas-icons.js';
 import { Ascension, ASCENSION_TWISTS } from './services/ascension.js';
 import { Challenge, Archive } from './services/dailies.js';
@@ -30,7 +30,7 @@ import { BossMinionRoster } from './services/boss-minion-roster.js';
 import { Hints } from './services/hints.js';
 import { Palette } from './services/palette.js';
 import { Analytics } from './services/analytics.js';
-import { CombatLog } from './services/combat-log.js';
+import { syncIntentArrows } from './ui/intent-arrows.js';
 import { areaDamageToAlly, isDirectAttack, intentValue, inspectEnemyMove, defeatDebrief } from './services/intent-inspection.js';
 import { EXCHANGE_COUNT, getExchangeDestinations, getExchangeSources, planModuleExchange, selectExchangeOffer } from './services/module-exchange.js';
 import { ModuleExchangePanel } from './ui/module-exchange.js';
@@ -53,7 +53,6 @@ import { FirstLaunch, FIRST_CAMPAIGN_REWARDS, OPENING_FIGHTS } from './services/
 import { Perf } from './services/perf.js';
 import { FpsHud } from './services/fps-hud.js';
 import { CombatStats } from './services/combat-stats.js';
-import { TurnDigest } from './services/turn-digest.js';
 import { CombatRecap } from './services/combat-recap.js';
 import { ClassVfx } from './services/class-vfx.js';
 import { Cosmetics } from './services/cosmetics.js';
@@ -102,6 +101,127 @@ const PACTS = [
         minionTurnTimer: 1
     }
 ];
+
+// A Spirit's petals rotate together. Its core stays fixed and each firefly
+// moves independently. Keep the original vector path for fades and previews.
+function drawSpiritPetals(ctx, color, tier, glowScale = 1) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.2;
+    if (tier === 'high') {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 8 * glowScale;
+    }
+    const count = tier === 'low' ? 3 : 6;
+    for (let i = 0; i < count; i++) {
+        ctx.save();
+        ctx.rotate(i * (Math.PI * 2 / count));
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(6, -10, 0, -18);
+        ctx.quadraticCurveTo(-6, -10, 0, 0);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+    }
+}
+
+function drawSpiritCore(ctx, tier, glowScale = 1) {
+    if (tier !== 'low') {
+        ctx.shadowColor = COLORS.GOLD;
+        ctx.shadowBlur = (tier === 'mid' ? 8 : 14) * glowScale;
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, 7, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+function drawSpiritFirefly(ctx, x, y, color, glowScale) {
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 8 * glowScale;
+    ctx.beginPath();
+    ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+// One bounded atlas. Glow radius is measured in backing pixels by Canvas,
+// independently of the 1.5x minion transform. Match _syncCanvasSize at each DPR.
+let spiritAtlas;
+function spiritSprites(color, petals, core) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (spiritAtlas?.color === color && spiritAtlas.dpr === dpr
+        && spiritAtlas.gold === COLORS.GOLD && spiritAtlas.green === COLORS.NATURE_LIGHT) {
+        return spiritAtlas.canvas;
+    }
+    const canvas = document.createElement('canvas');
+    const resolution = 3;
+    canvas.width = 160 * resolution;
+    canvas.height = 64 * resolution;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const glow = resolution / (1.5 * dpr);
+    ctx.scale(resolution, resolution);
+    ctx.lineJoin = ctx.lineCap = 'round';
+    ctx.translate(32, 32);
+    ctx.fillStyle = petals;
+    drawSpiritPetals(ctx, color, 'high', glow);
+    ctx.translate(64, 0);
+    ctx.fillStyle = core;
+    drawSpiritCore(ctx, 'high', glow);
+    drawSpiritFirefly(ctx, 48, -16, COLORS.GOLD, glow);
+    drawSpiritFirefly(ctx, 48, 16, COLORS.NATURE_LIGHT, glow);
+    spiritAtlas = { color, dpr, gold: COLORS.GOLD, green: COLORS.NATURE_LIGHT, canvas };
+    return canvas;
+}
+
+// One backing-resolution tile per live unit. Repaint on visible changes.
+// Draw damage lag, critical pulses and special route
+// overlays live. Status icons, label reservations and momentum always tick.
+const labelTiles = new WeakMap();
+function drawStableLabel(game, entity, visible, x, y, width, height, hero, showMana, pct, lagPct) {
+    const {ctx, canvas} = game;
+    if (!canvas?.width || !canvas.height || ctx.canvas !== canvas || ctx.globalAlpha !== 1 || game.shakeTime ||
+        game.archiveMode || game._endlessActive || Perf.tier !== 'high' ||
+        (hero && pct < .15) || lagPct > pct + .001 ||
+        !Number.isFinite(pct) || pct > 1 || visible.shield >= 1000 || visible.mana >= 1000 ||
+        (entity instanceof Minion && entity.name?.includes('Bomb')) ||
+        document.fonts?.status === 'loading') return false;
+    const sx = canvas.width / CONFIG.CANVAS_WIDTH;
+    const sy = canvas.height / CONFIG.CANVAS_HEIGHT;
+    const glow = game._canvasShadowScale;
+    const fill = hero || entity.isPlayerSide ? COLORS.NATURE_LIGHT : COLORS.MECH_LIGHT;
+    let label = labelTiles.get(entity);
+    if (!label || label.x !== x || label.y !== y || label.pct !== pct ||
+        label.hp !== visible.currentHp || label.mana !== visible.mana || label.shield !== visible.shield ||
+        label.showMana !== showMana || label.palette !== Palette.mode ||
+        label.sx !== sx || label.sy !== sy || label.glow !== glow || label.fill !== fill ||
+        label.manaColor !== COLORS.MANA || label.shieldColor !== COLORS.SHIELD) {
+        // Include mana and shield icons, the HP number and glow spill. Blit
+        // at an integral backing-pixel origin to avoid resampling the text.
+        const padding = hero ? 160 : 80;
+        const left = Math.floor((x - padding) * sx);
+        const top = Math.floor((y - 34) * sy);
+        const tile = label?.tile || document.createElement('canvas');
+        tile.width = Math.ceil((width + padding + (visible.shield > 0 ? 220 : 80)) * sx) + 1;
+        tile.height = Math.ceil((height + 72) * sy);
+        const oc = tile.getContext('2d');
+        if (!oc) return false;
+        oc.setTransform(sx, 0, 0, sy, -left, -top);
+        oc.lineJoin = oc.lineCap = 'round';
+        oc.imageSmoothingQuality = 'high';
+        // Reuse the main context's shadow conversion for this backing size.
+        const descriptor = Object.getOwnPropertyDescriptor(ctx, 'shadowBlur');
+        if (!descriptor?.set) return false;
+        Object.defineProperty(oc, 'shadowBlur', descriptor);
+        game._drawHealthLabel(oc, entity, visible, x, y, width, height, hero, showMana, pct, lagPct);
+        label = { x, y, pct, hp: visible.currentHp, mana: visible.mana, shield: visible.shield, palette: Palette.mode,
+            showMana, sx, sy, glow, fill, manaColor: COLORS.MANA, shieldColor: COLORS.SHIELD, left, top, tile };
+        labelTiles.set(entity, label);
+    }
+    const {tile, left, top} = label;
+    ctx.drawImage(tile, left / sx, top / sy, tile.width / sx, tile.height / sy);
+    return true;
+}
 
 const Game = {
     canvas: null, ctx: null, lastTime: 0, currentState: STATE.BOOT,
@@ -295,6 +415,8 @@ const Game = {
         const markCanvasSizeDirty = () => { this._canvasSizeDirty = true; };
         const syncRenderBudget = () => {
             ParticleSys.quality = Perf.particleQuality();
+            this.qualityShakeScale = ParticleSys.quality < 0.6 ? 0.5 : ParticleSys.quality < 0.85 ? 0.8 : 1;
+            this._fpsCount = this._fpsWrite = this._qualityCheckFrame = 0;
             if (Perf.tier === 'low') ParticleSys.maxParticles = 128;
             else if (Perf.tier === 'mid') ParticleSys.maxParticles = 220;
             else ParticleSys.maxParticles = 384;
@@ -676,17 +798,6 @@ const Game = {
         // class definitions mid-run without abandoning combat.
         attachButtonEvent('btn-glossary', () => this._openGlossary());
         attachButtonEvent('btn-glossary-close', () => this._closeGlossary());
-        const intentDialog = d.getElementById('enemy-move-dialog');
-        const intentTrigger = d.getElementById('btn-inspect-enemy-move');
-        intentTrigger?.addEventListener('click', () => this._openEnemyMoveDialog());
-        d.getElementById('btn-enemy-move-close')?.addEventListener('click', () => this._closeEnemyMoveDialog());
-        d.getElementById('btn-enemy-move-rules')?.addEventListener('click', () => {
-            this._closeEnemyMoveDialog(false);
-            this._openGlossary(this._intentRulesTab, intentTrigger);
-        });
-        intentDialog?.addEventListener('click', event => {
-            if (event.target === intentDialog) this._closeEnemyMoveDialog();
-        });
         attachButtonEvent('btn-cipher-practice', () => this.startHexBreach({ practice: true }));
         attachButtonEvent('btn-hex-exit', () => this.changeState(STATE.INTEL));
         if (!Game._origRandom) Game._origRandom = Math.random;
@@ -850,7 +961,6 @@ const Game = {
         attachButtonEvent('btn-defeat-sanctuary', () => {
             if (this.currentState === STATE.GAMEOVER) this.changeState(STATE.META);
         });
-        attachButtonEvent('btn-combat-log', () => CombatLog.toggle());
         attachButtonEvent('btn-share-run', event => {
             Share.shareRun(this._resultShareSummary?.win === false
                 ? this._resultShareSummary : this._buildShareSummary({ win: false }), { returnFocus: event.currentTarget });
@@ -1152,8 +1262,17 @@ const Game = {
         attachButtonEvent('btn-leave-shop', () => this.leaveShop());
         attachButtonEvent('btn-loadout', () => this.openLoadout());
         attachButtonEvent('btn-loadout-close', () => this.closeLoadout());
-        const _loadoutBackdrop = d.getElementById('loadout-backdrop');
-        if (_loadoutBackdrop) _loadoutBackdrop.addEventListener('click', () => this.closeLoadout());
+        this._bindCombatButtonTouch(d.getElementById('btn-loadout'));
+        this._bindCombatButtonTouch(d.getElementById('btn-loadout-close'));
+        d.getElementById('loadout-backdrop')?.addEventListener('click', () => this.closeLoadout());
+        d.getElementById('loadout-modal')?.addEventListener('keydown', event => {
+            if (event.key !== 'Tab') return;
+            event.preventDefault();
+            const body = d.getElementById('loadout-body');
+            const close = d.getElementById('btn-loadout-close');
+            const target = d.activeElement === close && body.scrollHeight > body.clientHeight ? body : close;
+            target.focus({ preventScroll: true });
+        });
         attachButtonEvent('btn-rest-sleep', () => this.handleRest('sleep'));
         attachButtonEvent('btn-rest-meditate', () => this.handleRest('salvage'));
         attachButtonEvent('btn-rest-tinker', () => this.handleRest('tinker'));
@@ -1199,38 +1318,7 @@ const Game = {
             this._continueFinaleEndless();
         });
 
-        const relicBtn = d.getElementById('btn-relics');
-        if (relicBtn) {
-            this._bindCombatButtonTouch(relicBtn);
-            // passive: true — handler only stopPropagation, no preventDefault.
-            // Audit 2026-05 sweep matching attachButtonEvent behaviour.
-            relicBtn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
-            relicBtn.onclick = (e) => {
-                e.stopPropagation();
-                relicBtn.blur();
-                TooltipMgr.hide();
-                AudioMgr.playSound('click');
-                const el = d.getElementById('relic-dropdown');
-                if (el.classList.contains('hidden')) {
-                    el.classList.remove('hidden');
-                    el.classList.add('active');
-                    relicBtn.classList.add('open');
-                    relicBtn.setAttribute('aria-expanded', 'true');
-                } else {
-                    el.classList.add('hidden');
-                    el.classList.remove('active');
-                    relicBtn.classList.remove('open');
-                    relicBtn.setAttribute('aria-expanded', 'false');
-                }
-            };
-        }
-
-        const dismissModules = e => {
-            if (!e.target.closest?.('#relic-menu-wrapper')) this._closeModuleList();
-        };
-        d.addEventListener('pointerdown', dismissModules, true);
-        window.addEventListener('click', (e) => {
-            dismissModules(e);
+        window.addEventListener('click', () => {
             if (this.currentState === STATE.TUTORIAL_COMBAT) {
                 if (this.tutorialStep === 0) {
                     AudioMgr.playSound('click');
@@ -1282,8 +1370,7 @@ const Game = {
             this.handleCanvasHover(e.clientX, e.clientY);
         });
 
-        // Mobile long-press → tooltip on canvas-rendered targets (enemy
-        // intents, status icons under HP bars, etc.). Mouse-hover fires
+        // Long-press inspects health and status effects. Mouse-hover fires
         // handleCanvasHover from mousemove; on mobile there's no
         // mousemove without a button, so the tooltip path was unreachable
         // for thumb players. 500ms hold without movement triggers the
@@ -1363,23 +1450,6 @@ const Game = {
                     return;
                 }
              }
-
-             if ((this.currentState === STATE.COMBAT || this.currentState === STATE.TUTORIAL_COMBAT || this.currentState === STATE.BREAKOUT) && this.enemy && this.enemy.currentHp > 0) {
-                const _edx = this.mouseX - this.enemy.x, _edy = this.mouseY - this.enemy.y;
-                const _er = this.enemy.radius;
-                if (_edx * _edx + _edy * _edy < _er * _er
-                    && !this._enemyIntentAt(this.enemy, this.mouseX, this.mouseY)) {
-                    this.enemy.showIntent = !this.enemy.showIntent;
-                    if (this.enemy.showIntent) {
-                        ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 120, "INTENT REVEALED", COLORS.MANA);
-                        AudioMgr.playSound('click');
-                        if (this.currentState === STATE.TUTORIAL_COMBAT && (this.tutorialStep === 2 || this.tutorialStep === 4)) {
-                            this.tutorialStep++;
-                            this.updateTutorialStep();
-                        }
-                    }
-                }
-            }
         };
 
         this.canvas.addEventListener('mousedown', handleInteraction);
@@ -1757,12 +1827,7 @@ const Game = {
         if (picker) picker.style.display = (tier === 'ascendant') ? '' : 'none';
     },
 
-    // Friendly display name for a die type id. Looks up DICE_TYPES first
-    // (covers class dice like BLD_MANA → "Blood Price", and skill dice like
-    // METEOR → "Meteor"). Falls back to a humanised version of the raw id
-    // (BLD_ATTACK → "Bld Attack") rather than dumping the underscored
-    // uppercase string at the player. Used by Loadout, Combat Log, and
-    // anywhere else internal die identifiers risk leaking to the UI.
+    // Use the display name on dice controls, with a readable fallback for unknown dice.
     _friendlyDieName(typeId) {
         if (!typeId) return '';
         if (typeof DICE_TYPES !== 'undefined' && DICE_TYPES[typeId] && DICE_TYPES[typeId].name) {
@@ -1903,84 +1968,9 @@ const Game = {
         }
     },
 
-    _enemyIntentPosition(radius, count, index) {
-        if (!count) return { x: 0, y: -radius - 88 };
-        // Numbered moves need 85 canvas pixels vertically. Keep normal
-        // patterns in one row with a distinct touch region for each move.
-        const columns = Math.min(5, count);
-        const row = Math.floor(index / columns);
-        const columnsInRow = Math.min(columns, count - row * columns);
-        return {
-            x: (index % columns - (columnsInRow - 1) / 2) * 80,
-            y: -105 - radius - (Math.ceil(count / columns) - row - 1) * 96
-        };
-    },
-
-    _enemyIntentHitRect(entity, count, index, intent) {
-        const offset = this._enemyIntentPosition(entity.radius, count, index);
-        const x = entity.x + offset.x;
-        const y = entity.y + offset.y;
-        const value = this._intentValue(intent);
-        const showValue = value > 0 && !this._customHideIntentNumbers;
-        const halfWidth = Math.max(25, showValue ? String(value).length * 10 : 0);
-        // Include the number and enough slack for the slight icon bob.
-        const top = y - (count && showValue ? 55 : 30);
-        const bottom = y + (!count && showValue ? 68 : 30);
-        return { x, y, left: x - halfWidth, top, right: x + halfWidth, bottom };
-    },
-
-    getEnemyIntentBounds(entity = this.enemy) {
-        if (!entity || entity.currentHp <= 0 || !Breakout.allowsFeature('endTurn')) return null;
-        const count = entity.nextIntents?.length || 0;
-        const intents = count ? entity.nextIntents : [entity.nextIntent];
-        let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-        for (const [index, intent] of intents.entries()) {
-            if (!intent) continue;
-            const box = this._enemyIntentHitRect(entity, count, index, intent);
-            left = Math.min(left, box.left);
-            right = Math.max(right, box.right);
-            top = Math.min(top, box.top);
-            bottom = Math.max(bottom, box.bottom);
-        }
-        return Number.isFinite(left) ? { left, top, width: right - left, height: bottom - top } : null;
-    },
-
-    _enemyIntentAt(enemy, x, y) {
-        if (enemy.showIntent === false || !Breakout.allowsFeature('endTurn')) return null;
-        const count = enemy.nextIntents?.length || 0;
-        const intents = count ? enemy.nextIntents : [enemy.nextIntent];
-        let closest = -1;
-        let distance = Infinity;
-        for (const [index, intent] of intents.entries()) {
-            if (!intent) continue;
-            const box = this._enemyIntentHitRect(enemy, count, index, intent);
-            if (x < box.left || x > box.right || y < box.top || y > box.bottom) continue;
-            const fromCentre = (x - box.x) ** 2 + (y - box.y) ** 2;
-            if (fromCentre < distance) {
-                closest = index;
-                distance = fromCentre;
-            }
-        }
-        return closest === -1 ? null : { intent: intents[closest], index: closest + 1, total: intents.length };
-    },
-
     handleCanvasHover(screenX, screenY) {
         if(this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT && this.currentState !== STATE.BREAKOUT) { TooltipMgr.hide(); return; }
         if (this.dragState.active || this._combatActionDepth > 0) { TooltipMgr.hide(); return; }
-
-        // Touch holds and mouse hover both use the same positions as the badges.
-        const enemy = this.enemy;
-        if (enemy && enemy.currentHp > 0) {
-            const hit = this._enemyIntentAt(enemy, this.mouseX, this.mouseY);
-            if (hit) {
-                TooltipMgr.show(this.describeIntent(hit.intent, enemy, hit.index, hit.total), screenX, screenY);
-                if (this.currentHoverEntity !== 'intent') {
-                    this.currentHoverEntity = 'intent';
-                    AudioMgr.playSound('click');
-                }
-                return;
-            }
-        }
 
         // Effect icon hit-test — mirrors the drawHealthBar effect bar geometry.
         // Day 6 — bar slimmed to 22px and y shifted by +4 to preserve its
@@ -2086,41 +2076,6 @@ const Game = {
                     });
                 }
 
-                if(ent instanceof Enemy) {
-                    txt += "\n(Tap or click to change target focus. Hold to inspect.)";
-                    
-                    if (ent.nextIntents && ent.nextIntents.length > 0) {
-                        txt += `\n\n--- INTENTS ---`;
-                        ent.nextIntents.forEach((intent, i) => {
-                            let typeName = this._friendlyIntentName(intent.type);
-                            let desc = "";
-                            if (intent.type === 'analyse') desc = " (Nullifies next turn's first die)";
-                            else if (intent.type === 'reality_overwrite') desc = " (Alters physics)";
-                            else if (intent.type === 'purge_attack') desc = " (Massive Dmg)";
-                            else if (intent.type === 'charge') desc = " (Preparing Ult)";
-
-                            // FIX: Strict check for effectiveVal
-                            let val = this._intentValue(intent);
-
-                            txt += `\n${i+1}. ${typeName}`;
-                            if (val > 0) txt += ` (${val})`;
-                            txt += desc;
-
-                            if (intent.secondary) {
-                                const secId = intent.secondary.id || intent.secondary.type;
-                                const secName = this._friendlyIntentName(secId);
-                                txt += ` + ${secName}`;
-                            }
-                        });
-                    }
-                    else if(ent.nextIntent) {
-                        const i = ent.nextIntent;
-                        const val = this._intentValue(i);
-                        txt += `\n\nIntent: ${this._friendlyIntentName(i.type)}`;
-                        if(val > 0) txt += ` (${val})`;
-                    }
-                }
-                
                 if(ent instanceof Minion) {
                     const rawAtk = ent.dmg || 0;
                     const effAtk = ent.isPlayerSide
@@ -2658,7 +2613,7 @@ startDrag(e, die, el) {
         const prev = this.currentState;
         if (newState !== prev) {
             DieActions.close(false);
-            this._closeModuleList();
+            this.closeLoadout(false);
         }
         if (prev === STATE.SHOP && newState !== prev) ModuleExchangePanel.close();
         // Drain combat-scoped tracked timers when leaving combat so a long
@@ -2673,7 +2628,6 @@ startDrag(e, die, el) {
         if (prev === STATE.COMBAT && newState !== STATE.COMBAT) {
             AudioMgr.stopSectorAmbient();
             this._clearCompactPhaseNotice();
-            TurnDigest.dismiss();
             // A warning can still be fading when the player wins or leaves.
             // Its timer may resolve, but it must not cover the next screen.
             document.querySelectorAll('.dramatic-banner, .dramatic-tint').forEach(node => node.remove());
@@ -2745,7 +2699,6 @@ startDrag(e, die, el) {
         }
 
         TooltipMgr.hide();
-        this._closeEnemyMoveDialog(false);
         // Drag-state reset on state change. If a drag is mid-flight when
         // the screen swaps (state change fired by a relic, achievement
         // popup, gameOver, etc.), the surviving window pointermove /
@@ -4832,7 +4785,8 @@ startDrag(e, die, el) {
         }
 
         if (relic.id === 'minion_core') {
-            return `Start combat with up to ${count} extra ${count === 1 ? 'ally' : 'allies'}, each with 5 Shield. At the ally limit, give that Shield to an existing ally.`;
+            if (count === 1) return 'Start with an extra ally with 5 Shield. If your team is full, an ally gains 5 Shield instead.';
+            return `Start combat with up to ${count} extra allies, each with 5 Shield. At the ally limit, give that Shield to an existing ally.`;
         }
 
         if (relic.id === 'solar_battery') {
@@ -4967,86 +4921,48 @@ startDrag(e, die, el) {
         if (relic.id === 'titan_module') return `Multiply damage by 1.25 per stack (×${Math.pow(1.25, count).toFixed(2)} total).`;
         if (relic.id === 'crit_lens') return `${Math.min(100, 15 * count)}% chance to deal double damage.`;
         if (relic.id === 'hologram') return '15% chance to dodge an attack completely.';
+        if (relic.id === 'nano_shield') return `Start each fight with ${5 * count} Shield.`;
+        if (relic.id === 'shield_gen') return `Gain ${5 * count} Shield each turn.`;
+        if (relic.id === 'celestial_sync') return `Your first damaging die each turn heals ${3 * count} HP.`;
+        if (relic.id === 'kindling') return `Bleed and Poison deal ${count} extra damage per tick.`;
+        // Duplicate pickups can include unique effects. Their fixed percentages,
+        // costs and thresholds do not multiply when the player owns extra copies.
+        if (getRegularModuleCap(relic.id) === 1 || /^(c_|fusion_)/.test(relic.id)
+            || ['nano_forge', 'phalanx_drive', 'munitions_belt'].includes(relic.id)) return relic.desc;
         return (relic.desc || '').replace(/(\d+)/g, (match) => {
             return parseInt(match) * count;
         });
     },
 
-    _closeModuleList() {
-        const list = document.getElementById('relic-dropdown');
-        if (!list?.classList.contains('active')) return;
-        list.classList.add('hidden');
-        list.classList.remove('active');
-        const button = document.getElementById('btn-relics');
-        button?.classList.remove('open');
-        button?.setAttribute('aria-expanded', 'false');
-        TooltipMgr.hide();
-    },
-
+    // One entry per module. Shop offers can contain an already scaled
+    // description, so apply the combat stack count to the base effect.
     renderRelics() {
-        const container = document.getElementById('relic-list');
-        if(!container || !this.player) return;
-        container.innerHTML = '';
-
-        const counts = {};
-        this.player.relics.forEach(r => {
-            counts[r.id] = (counts[r.id] || 0) + (r.fused ? 4 : 1);
-        });
-
-        const uniqueIds = Object.keys(counts);
-
-        if (uniqueIds.length === 0) {
-            container.innerHTML = '<div style="color:#555; font-size:0.8rem;">No modules installed.</div>';
-            return;
-        }
-
-        uniqueIds.forEach(id => {
-            const r = this.player.relics.find(item => item.id === id);
-            const count = counts[id];
-
-            const wrapper = document.createElement('button');
-            wrapper.type = 'button';
-            wrapper.className = 'relic-wrapper';
-            wrapper.dataset.module = id;
-
-            const el = document.createElement('div');
-            el.className = 'relic-icon';
-            el.innerHTML = r.icon;
-            el.style.fontSize = "2rem";
-
+        const list = document.getElementById('relic-list');
+        if (!list || !document.querySelector('#loadout-modal:not(.hidden)')) return;
+        const rows = document.createDocumentFragment();
+        for (const [id, count] of this._rebuildStackCache()) {
+            const base = UPGRADES_POOL.find(m => m.id === id) || CORRUPTED_RELICS.find(m => m.id === id)
+                || MODULE_FUSIONS.find(m => m.id === id) || this.player.relics.find(m => m?.id === id);
+            const row = document.createElement('div');
+            row.dataset.module = id;
+            const name = document.createElement('dt');
+            const symbol = document.createElement('span');
+            symbol.className = 'module-icon';
+            symbol.setAttribute('aria-hidden', 'true');
+            symbol.innerHTML = moduleIcon(id, base.icon);
+            name.append(symbol, base.name || id);
             if (count > 1) {
-                const badge = document.createElement('div');
-                badge.className = 'relic-count';
-                badge.innerText = count;
-                wrapper.appendChild(badge);
+                const badge = document.createElement('span');
+                badge.className = 'module-count';
+                badge.textContent = '×' + count;
+                name.append(' ', badge);
             }
-
-            const dynamicDesc = this.getRelicDescription(r, count);
-            const titleText = count > 1 ? `<strong>${r.name} (x${count})</strong>` : `<strong>${r.name}</strong>`;
-
-            wrapper.setAttribute('aria-label', `${r.name} ×${count}. ${dynamicDesc}`);
-            const explain = () => {
-                const panel = container.closest('#relic-dropdown');
-                if (!panel || panel.classList.contains('hidden')) return;
-                const icon = wrapper.getBoundingClientRect();
-                TooltipMgr.show(`${titleText}\n${dynamicDesc}`, icon.x + icon.width / 2, icon.y, panel);
-            };
-            wrapper.onmouseenter = wrapper.onfocus = wrapper.onclick = explain;
-            wrapper.onmouseleave = () => TooltipMgr.hide();
-            wrapper.onblur = () => TooltipMgr.hide();
-
-            wrapper.addEventListener('touchstart', (e) => {
-                e.stopPropagation();
-                explain();
-            }, { passive: true });
-
-            wrapper.appendChild(el);
-            const caption = document.createElement('span');
-            caption.className = 'module-caption';
-            caption.textContent = r.name;
-            wrapper.appendChild(caption);
-            container.appendChild(wrapper);
-        });
+            const effect = document.createElement('dd');
+            effect.textContent = this.getRelicDescription(base, count) || 'Effect unavailable.';
+            row.append(name, effect);
+            rows.append(row);
+        }
+        list.replaceChildren(rows);
     },
 
 playEndingCinematic() {
@@ -5196,7 +5112,7 @@ triggerPhaseGlitch() {
     flyRewardToStrip(cardEl, item) {
         // Animate a clone from the reward card → Modules button (where new relics live).
         if (!cardEl) return;
-        const target = document.getElementById('btn-relics');
+        const target = document.getElementById('btn-loadout');
         const cardRect = cardEl.getBoundingClientRect();
         let targetX = 30, targetY = 40;
         if (target) {
@@ -5603,6 +5519,7 @@ triggerPhaseGlitch() {
         }
         document.getElementById('reset-progress-confirm')?.classList.add('hidden');
 
+        const previousFocus = document.activeElement;
         this._settingsTrigger = trigger;
         this._suspendForHelp();
         modal.classList.remove('hidden');
@@ -5610,7 +5527,7 @@ triggerPhaseGlitch() {
         // after styles have applied, provided it is still the topmost panel.
         requestAnimationFrame(() => {
             if (!modal.classList.contains('hidden') && !modal.contains(document.activeElement)
-                && [trigger, document.body].includes(document.activeElement)) {
+                && [previousFocus, trigger, document.body].includes(document.activeElement)) {
                 document.getElementById('btn-resume')?.focus({ preventScroll: true });
             }
         });
@@ -5663,14 +5580,8 @@ triggerPhaseGlitch() {
             if (btn) btn.click(); else glossary.classList.add('hidden');
             return true;
         }
-        if (this._closeEnemyMoveDialog()) return true;
         if (this._closeSettings()) return true;
-        const loadout = document.getElementById('loadout-modal');
-        if (loadout && !loadout.classList.contains('hidden')) {
-            const btn = document.getElementById('btn-loadout-close');
-            if (btn) btn.click(); else loadout.classList.add('hidden');
-            return true;
-        }
+        if (this.closeLoadout()) return true;
         const customRun = document.getElementById('custom-run-modal');
         if (customRun && !customRun.classList.contains('hidden')) {
             this._closeCustomRunModal && this._closeCustomRunModal();
@@ -5753,7 +5664,7 @@ triggerPhaseGlitch() {
     },
 
     _isCombatHelpOpen() {
-        return !!this._saveProblem || !!document.querySelector('#modal-settings:not(.hidden), #modal-glossary:not(.hidden), #enemy-move-dialog[open], #die-action-dialog[open]');
+        return !!this._saveProblem || !!document.querySelector('#modal-settings:not(.hidden), #modal-glossary:not(.hidden), #loadout-modal:not(.hidden), #die-action-dialog[open]');
     },
 
     bindTabVisibility() {
@@ -5792,7 +5703,6 @@ triggerPhaseGlitch() {
                 // huge dt. Setting `paused=true` short-circuits the
                 // loop AND any per-frame state advancement on resume.
                 this._suspendScene();
-                this._closeEnemyMoveDialog(false);
                 // Crash-recovery flush — Android may OOM-kill a hidden
                 // app at any moment. Persist whatever the player has
                 // built up since the last natural save boundary so the
@@ -6047,54 +5957,6 @@ triggerPhaseGlitch() {
         void cv.offsetWidth; // force reflow so animation restarts
         cv.classList.add('boss-zoom');
         setTimeout(() => cv.classList.remove('boss-zoom'), 1400);
-    },
-
-    // End-of-turn summary popup — DOM-based, ephemeral
-    showTurnSummary() {
-        if (this._stagedOnboarding) return;
-        const s = this.turnStats;
-        if (!s) return;
-        // Skip turns where literally nothing happened. Old gate only
-        // checked dmg either way — a turn that only healed or only
-        // generated shield was silently dropped, so support builds saw
-        // no summary on key turns. Now any meaningful tracked beat
-        // (damage in or out, heal, shield gain, rerolls used) shows.
-        const hasContent = s.dmgDealt > 0 || s.dmgTaken > 0
-            || s.healed > 0 || s.shieldGained > 0 || s.rerollsUsed > 0;
-        if (!hasContent) return;
-
-        let host = document.getElementById('turn-summary-popup');
-        if (!host) {
-            host = document.createElement('div');
-            host.id = 'turn-summary-popup';
-            host.className = 'turn-summary-popup';
-            document.body.appendChild(host);
-        }
-        // Per-stat chips with leading icon glyphs so the row reads as a
-        // dashboard at a glance instead of a comma-soup string. Each
-        // chip is independently styled so colour-coding stays intact
-        // when the row gets long.
-        const chip = (cls, icon, val, label) =>
-            `<span class="ts-chip ${cls}"><span class="ts-icon">${icon}</span>${val} ${label}</span>`;
-        const parts = [];
-        if (s.dmgDealt > 0)     parts.push(chip('ts-dealt',    '⚔',  `+${s.dmgDealt}`, 'DMG'));
-        if (s.dmgTaken > 0)     parts.unshift(chip('ts-taken',    '◇',  `-${s.dmgTaken}`, 'HP'));
-        if (s.healed > 0)       parts.push(chip('ts-healed',   '+',  `+${s.healed}`,   'HEAL'));
-        if (s.shieldGained > 0) parts.push(chip('ts-shield',   '◈',  `+${s.shieldGained}`, 'SH'));
-        if (s.rerollsUsed > 0)  parts.push(chip('ts-rerolls',  '↻',  s.rerollsUsed,    `reroll${s.rerollsUsed === 1 ? '' : 's'}`));
-        host.innerHTML = parts.join('');
-        host.classList.remove('hidden');
-        host.classList.add('active');
-        clearTimeout(this._summaryTimer);
-        this._summaryTimer = setTimeout(() => {
-            host.classList.remove('active');
-            setTimeout(() => host.classList.add('hidden'), 250);
-        }, 1300);
-    },
-
-    // Pipe combat events into the combat-log service. Entity.js calls this.
-    logCombatEvent(e) {
-        try { CombatLog.push({ ...e, turn: this.turnCount || 1 }); } catch (err) { /* ignore */ }
     },
 
     // Hit-stop: freeze the canvas for a few ms so heavy hits land with weight.
@@ -6645,8 +6507,7 @@ triggerPhaseGlitch() {
         } else {
             try { AudioMgr.playSound('click'); } catch (e) {}
         }
-        // Fade the opening dossier before the first hand appears, including
-        // with short notices. The full line remains in Inspect Move.
+        // Fade the opening dossier before the first hand appears.
         this.setTimer(() => {
             host.classList.remove('active');
             this.setTimer(() => host.remove(), 200);
@@ -7427,8 +7288,7 @@ triggerSystemCrash() {
         return { blocked, shield: absorbed, bleed };
     },
 
-    // Build a clear, hover-friendly description of what a single enemy intent will do.
-    // Used by the canvas-hover tooltip for the intent badges floating above enemies.
+    // Detailed diagnostics for the combat rules tests. The HUD only presents target arrows.
     describeIntent(intent, enemy, index, total) {
         if (!intent) return '';
         const val = this._intentValue(intent);
@@ -7693,97 +7553,9 @@ triggerSystemCrash() {
         return `${indexLine}\n<span style="color:var(--neon-blue); font-weight:bold;">${label}</span>\n${body}${secondaryLine}${randomLine}${modLine}${tactic}\n<strong>Target</strong> ${inspection.target}\n<strong>When</strong> ${inspection.timing}\n<strong>Try this</strong> ${inspection.response}`;
     },
 
-    _canInspectEnemyMove() {
-        return this.currentState === STATE.COMBAT && this.enemy?.currentHp > 0 && this.turnCount > 0
-            && !this._stagedOnboarding && !this.inputLocked && !this._endTurnRunning
-            && !this._combatActionDepth && !this.paused && !document.hidden
-            && !this.dragState?.active && !this._isCombatHelpOpen();
-    },
-
-    _openEnemyMoveDialog() {
-        const dialog = document.getElementById('enemy-move-dialog');
-        if (!dialog || dialog.open || !this._canInspectEnemyMove()) return false;
-        TooltipMgr.hide();
-        if (dialog.parentElement !== document.body) document.body.append(dialog);
-        this._renderEnemyMoveDialog();
-        dialog.showModal();
-        document.getElementById('btn-inspect-enemy-move')?.setAttribute('aria-expanded', 'true');
-        AudioMgr.playSound('ui-confirm');
-        return true;
-    },
-
-    _closeEnemyMoveDialog(restoreFocus = true) {
-        const dialog = document.getElementById('enemy-move-dialog');
-        if (!dialog?.open) return false;
-        dialog.close();
-        const trigger = document.getElementById('btn-inspect-enemy-move');
-        trigger?.setAttribute('aria-expanded', 'false');
-        if (restoreFocus && trigger?.getClientRects().length) trigger.focus({ preventScroll: true });
-        return true;
-    },
-
-    _renderEnemyMoveDialog() {
-        const enemy = this.enemy;
-        const summary = document.getElementById('enemy-move-summary');
-        if (!enemy || !summary) return;
-        const title = document.getElementById('enemy-move-title');
-        title.textContent = enemy.name;
-        const intents = enemy.nextIntents?.length ? enemy.nextIntents : enemy.nextIntent ? [enemy.nextIntent] : [];
-        const defences = this._forecastDefences();
-        const moves = enemy.showIntent === false ? [] : intents.map(intent => inspectEnemyMove(intent, enemy, {
-            forecast: this._intentShieldSplit(intent, this._intentValue(intent), defences),
-            scripted: this._scriptedCombat(),
-            player: this.player, turn: this.turnCount, hideValues: this._customHideIntentNumbers,
-            name: this._friendlyIntentName(intent.type),
-        }));
-        const status = [...(document.getElementById('boss-combat-status')?.childNodes || [])]
-            .map(node => node.textContent).filter(Boolean).join(' · ');
-        const modifier = this._activeSectorMech;
-        const modifierVisible = modifier?.spireGuard || modifier?.spireReinforcement;
-        const key = JSON.stringify([enemy.name, moves, intents.map(move => move.secondary), status,
-            modifierVisible && modifier.desc, !!this._customHideIntentNumbers]);
-        if (summary.dataset.content === key) return;
-        summary.dataset.content = key;
-        summary.replaceChildren();
-        const append = (parent, tag, text, label) => {
-            const element = document.createElement(tag);
-            if (label) {
-                const strong = document.createElement('strong');
-                strong.textContent = label;
-                element.append(strong, ' ');
-            }
-            element.append(text);
-            parent.append(element);
-            return element;
-        };
-        if (status) append(summary, 'p', status, 'Current status');
-        if (modifierVisible) append(summary, 'p', modifier.desc, modifier.label);
-        this._intentRulesTab = moves.find(move => move.rules === 'status')?.rules || moves[0]?.rules || 'dice';
-        if (!moves.length) {
-            append(summary, 'p', 'No move is visible right now.');
-            return;
-        }
-        const actionList = document.createElement('ol');
-        summary.append(actionList);
-        for (const [index, move] of moves.entries()) {
-            const item = document.createElement('li');
-            append(item, 'h3', move.loss || move.name);
-            if (move.loss) append(item, 'p', move.name);
-            if (move.detail) append(item, 'p', move.detail);
-            const secondary = intents[index].secondary;
-            if (secondary) {
-                const effect = this._friendlyIntentName(secondary.id || secondary.type);
-                const magnitude = !this._customHideIntentNumbers && secondary.val > 0 ? ` (+${secondary.val} DMG)` : '';
-                append(item, 'p', `${effect}${magnitude}`, 'Also applies');
-            }
-            append(item, 'p', move.target, 'Target');
-            append(item, 'p', move.timing, 'When');
-            append(item, 'p', move.response, 'Try this');
-            actionList.append(item);
-        }
-        // Keep the opening dossier available for a longer read once
-        // Inspect Move takes over the space at the top of the battlefield.
-        if (!enemy.isBoss && !enemy.beaconAmbush) append(summary, 'p', this._getIntelLine(enemy), 'Intel');
+    _syncIntentPreview(frame = false) {
+        const combat = this.currentState === STATE.COMBAT || this._scriptedCombat();
+        syncIntentArrows(this, combat && Breakout.allowsFeature('endTurn'), frame);
     },
 
     _updateBossCombatStatus() {
@@ -7858,7 +7630,6 @@ triggerSystemCrash() {
                 status.append(tip);
             }
         }
-        const trigger = document.getElementById('btn-inspect-enemy-move');
         const hazard = boss && !this._stagedOnboarding && text
             ? boss._armedDetonate && !boss._detonated ? 'detonate'
             : boss._observePattern ? 'watch' : this.player?.hasEffect('reality_shift') ? 'shift' : '' : '';
@@ -7868,9 +7639,8 @@ triggerSystemCrash() {
         if (end && (hazard === 'detonate' || end.getAttribute('aria-label')?.startsWith('End turn. Self-destruct'))) {
             end.setAttribute('aria-label', hazard === 'detonate' ? 'End turn. Self-destruct on your next turn.' : 'End turn');
         }
-        trigger?.classList.toggle('hidden', !boss || boss.currentHp <= 0 || !this.turnCount || !!this._stagedOnboarding);
-        if (trigger && !trigger.classList.contains('hidden')) document.getElementById('combat-briefing')?.remove();
-        if (document.getElementById('enemy-move-dialog')?.open) this._renderEnemyMoveDialog();
+        if (boss?.currentHp > 0 && this.turnCount) document.getElementById('combat-briefing')?.remove();
+        this._syncIntentPreview();
     },
 
     describeEffect(eff, entity) {
@@ -9820,151 +9590,27 @@ triggerSystemCrash() {
         this.changeState(STATE.MAP);
     },
 
-    // ----- LOADOUT modal (audit F8) ---------------------------------------
-    // Single-tap full view of everything that defines the run: class +
-    // signature tier, ascension level + active modifiers, custom-run mods,
-    // signed pacts, full relic list, and the current dice pool composition.
-    // Surfaced from a top-bar icon during combat so players don't have to
-    // dig through dropdowns to theory-craft mid-run.
     openLoadout() {
         const modal = document.getElementById('loadout-modal');
-        const body  = document.getElementById('loadout-body');
-        if (!modal || !body) return;
+        const body = document.getElementById('loadout-body');
+        if (!modal || !body || this._isCombatHelpOpen() || this.dragState?.active) return;
         const frame = document.getElementById('game-container');
         if (frame && modal.parentNode !== frame) frame.appendChild(modal);
-        body.innerHTML = this._renderLoadoutHtml();
-        const tabs = document.createElement('div');
-        tabs.className = 'build-tabs';
-        const sections = [...body.querySelectorAll('.loadout-section')];
-        const selectGroup = group => {
-            for (const b of tabs.children) b.setAttribute('aria-pressed', String(b.dataset.group === group));
-            for (const section of sections) section.hidden = section.dataset.group !== group;
-            body.scrollTop = 0;
-        };
-        for (const section of sections) {
-            const heading = section.querySelector('.loadout-section-title')?.textContent || '';
-            section.dataset.group = heading.startsWith('MODULES') ? 'Modules' : heading.startsWith('DICE') ? 'Dice' : 'Operator';
-        }
-        for (const group of new Set(sections.map(section => section.dataset.group))) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = button.dataset.group = group;
-            button.onclick = () => selectGroup(group);
-            tabs.appendChild(button);
-        }
-        body.prepend(tabs);
-        selectGroup('Operator');
         modal.classList.remove('hidden');
+        this.renderRelics();
         body.scrollTop = 0;
-        AudioMgr.playSound && AudioMgr.playSound('click');
+        document.getElementById('btn-loadout')?.setAttribute('aria-expanded', 'true');
+        document.getElementById('btn-loadout-close')?.focus({ preventScroll: true });
     },
-    closeLoadout() {
+
+    closeLoadout(restoreFocus = true) {
         const modal = document.getElementById('loadout-modal');
-        if (!modal) return;
+        if (!modal || modal.classList.contains('hidden')) return false;
         modal.classList.add('hidden');
-    },
-    _renderLoadoutHtml() {
-        const p = this.player;
-        if (!p) return '<div class="loadout-empty">No active run.</div>';
-        const cls = (typeof PLAYER_CLASSES !== 'undefined' && PLAYER_CLASSES.find(c => c.id === p.classId))
-            || { name: p.classId || 'OPERATOR' };
-        const sig = Progress.has(p.classId, 100) && (typeof SIGNATURE_DICE !== 'undefined' && SIGNATURE_DICE[p.classId])
-            ? SIGNATURE_DICE[p.classId][(p.signatureTier || 1) - 1] : null;
-
-        // --- Operator section ------------------------------------------------
-        let html = '<div class="loadout-section">';
-        html += `<div class="loadout-section-title">OPERATOR</div>`;
-        html += `<div class="loadout-row"><span><strong>${(cls.name || 'OPERATOR').toUpperCase()}</strong></span><span>HP ${Math.floor(p.currentHp || 0)} / ${p.maxHp || 0}</span></div>`;
-        html += `<div class="loadout-row"><span>Mana</span><span>${p.mana || 0} / ${this._manaCap(p)}</span></div>`;
-        if (sig) {
-            html += `<div class="loadout-row"><span>Signature</span><span>${sig.name} · TIER ${p.signatureTier || 1}</span></div>`;
-        }
-        html += `<div class="loadout-row"><span>Sector</span><span>${this.sector || 1}${this.archiveMode ? ' · ARCHIVE' : (this.challengeMode ? ' · CHALLENGE' : '')}</span></div>`;
-        html += `<div class="loadout-row"><span>Fragments</span><span>${this.techFragments || 0}</span></div>`;
-        html += '</div>';
-
-        // --- Active modifiers (Ascension + Custom Run + Pacts) ---------------
-        const ascSel = this._getRunAscension();
-        const ascTw  = (typeof Ascension !== 'undefined' && Ascension.twist) ? Ascension.twist(ascSel) : null;
-        const pacts = this.activePacts ? Array.from(this.activePacts) : [];
-        const customMods = Array.isArray(this._customRunActive) ? this._customRunActive.map(m => m.id) : [];
-        if (ascSel > 0 || customMods.length || pacts.length) {
-            html += '<div class="loadout-section">';
-            html += `<div class="loadout-section-title">ACTIVE MODIFIERS</div>`;
-            html += `<div class="loadout-pill-row">`;
-            if (ascSel > 0) {
-                const ascName = ascTw ? ascTw.name : '';
-                html += `<span class="loadout-pill asc">A${ascSel}${ascName ? ' · ' + ascName.toUpperCase() : ''}</span>`;
-            }
-            customMods.forEach(id => {
-                const mod = (typeof CUSTOM_RUN_MODIFIERS !== 'undefined') ? CUSTOM_RUN_MODIFIERS.find(m => m.id === id) : null;
-                html += `<span class="loadout-pill custom">${(mod && mod.name) ? mod.name.toUpperCase() : id.toUpperCase()}</span>`;
-            });
-            pacts.forEach(id => {
-                const pact = (typeof PACTS !== 'undefined') ? PACTS.find(x => x.id === id) : null;
-                html += `<span class="loadout-pill pact">${pact ? pact.name : id.toUpperCase()}</span>`;
-            });
-            html += `</div>`;
-            if (ascSel > 0 && ascTw && ascTw.desc) {
-                html += `<div class="loadout-row" style="margin-top:6px; opacity:0.75; font-size:0.78rem;">${ascTw.desc}</div>`;
-            }
-            html += '</div>';
-        }
-
-        // --- Relics ----------------------------------------------------------
-        html += '<div class="loadout-section">';
-        const relics = Array.isArray(p.relics) ? p.relics : [];
-        const relicCounts = new Map();
-        const relicMeta = new Map();
-        relics.forEach(r => {
-            relicCounts.set(r.id, (relicCounts.get(r.id) || 0) + (r.fused ? 4 : 1));
-            if (!relicMeta.has(r.id)) relicMeta.set(r.id, r);
-        });
-        html += `<div class="loadout-section-title">MODULES (${relics.length})</div>`;
-        if (!relics.length) {
-            html += `<div class="loadout-empty">No modules acquired yet.</div>`;
-        } else {
-            html += `<div class="loadout-relic-list">`;
-            for (const [id, count] of relicCounts) {
-                const r = relicMeta.get(id) || {};
-                const tier = getRewardTier(r);
-                const stack = count > 1 ? ` ×${count}` : '';
-                html += `<div class="loadout-relic">${r.name || id}${stack} ${rewardTierBadge(tier)}</div>`;
-            }
-            html += `</div>`;
-        }
-        html += '</div>';
-
-        // --- Dice composition ------------------------------------------------
-        html += '<div class="loadout-section">';
-        html += `<div class="loadout-section-title">DICE COMPOSITION</div>`;
-        const diceTypes = (typeof this._getAvailableDiceTypes === 'function') ? this._getAvailableDiceTypes() : [];
-        if (!diceTypes.length) {
-            html += `<div class="loadout-empty">Dice pool not yet rolled.</div>`;
-        } else {
-            html += `<div class="loadout-dice-list">`;
-            const slotLabel = (slot) => slot ? slot.toUpperCase() : 'SKILL';
-            diceTypes.forEach(t => {
-                const name = this._friendlyDieName(t);
-                const slot = this._dieSlot ? this._dieSlot(t) : null;
-                html += `<div class="loadout-die-row"><span>${name}</span><span class="count">${slotLabel(slot)}</span></div>`;
-            });
-            html += `</div>`;
-        }
-        // Skill upgrades / dice tweaks
-        const upgrades = Array.isArray(p.diceUpgrades) ? p.diceUpgrades : [];
-        if (upgrades.length) {
-            html += `<div class="loadout-row" style="margin-top:8px;"><span>Skill Upgrades</span><span>${upgrades.length}</span></div>`;
-            html += `<div class="loadout-pill-row">`;
-            upgrades.forEach(u => {
-                const meta = (typeof DICE_UPGRADES !== 'undefined' && DICE_UPGRADES[u]) ? DICE_UPGRADES[u] : null;
-                html += `<span class="loadout-pill">${meta && meta.name ? meta.name : this._friendlyDieName(u)} ${meta ? rewardTierBadge(getRewardTier(meta)) : ''}</span>`;
-            });
-            html += `</div>`;
-        }
-        html += '</div>';
-
-        return html;
+        const button = document.getElementById('btn-loadout');
+        button?.setAttribute('aria-expanded', 'false');
+        if (restoreFocus && button?.getClientRects().length) button.focus({ preventScroll: true });
+        return true;
     },
 
     // ----- PACTS (Challenge Mode, Roadmap Part 24) ------------------------
@@ -11020,6 +10666,8 @@ triggerSystemCrash() {
     },
 
     _restoreCombatRecovery(recovery) {
+        // These checkpoints do not include per-fight highlights.
+        CombatStats.startCombat();
         this._combatGen = (this._combatGen || 0) + 1;
         this._combatActionDepth = 0;
         this._revivePending = null;
@@ -13814,7 +13462,7 @@ updateHexBreach(dt) {
         this._combatRecoveryRestart = false;
         this.effects = [];
         ParticleSys.clear();
-        if (CombatLog && CombatLog.clear) CombatLog.clear();
+        CombatStats.startCombat();
         // END TURN button reset — when the previous room ended mid-
         // enemy-phase (player kill via reflect/thorns/multi-hit) the
         // button could be left in its disabled hourglass state. The
@@ -13975,7 +13623,6 @@ async startCombat(type, { eventTitle = null } = {}) {
         this.enemy = null;
         this.effects = [];
         ParticleSys.clear();
-        CombatLog.clear();
         this.player.minions = [];
         // v1.8.4 — fresh combat-metrics buffer. Sampler runs once per
         // endTurn; snapshot folds into Diag.dump on gameOver / win.
@@ -14605,10 +14252,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         }
 
         this.player.mana = this.player.baseMana;
-        // Day 4 — reset per-combat stat accumulator. setupCombat is the
-        // single chokepoint that fires for every combat (standard, elite,
-        // boss, breakout, tutorial) so this is the cleanest entry point.
-        try { CombatStats.startCombat(); } catch (_) {}
+        CombatStats.startCombat();
         // Bucket 6 — 30Hz / low-refresh device probe. Runs once per
         // session, samples 60 frames after combat starts, fires the
         // low_refresh hint if the panel averages <=36fps sustained.
@@ -14811,7 +14455,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         if (combatEnemy.beaconAmbush) {
             ParticleSys.createPresentationCue('alert-ring', combatEnemy.x, combatEnemy.y,
                 Math.max(175, combatEnemy.radius * 1.8), this._isReducedMotion());
-            await this.showPhaseBanner('ELITE AMBUSH', `${combatEnemy.name} · You act first. Inspect its move before ending your turn.`,
+            await this.showPhaseBanner('ELITE AMBUSH', `${combatEnemy.name} · You act first. Check the arrows before ending your turn.`,
                 { variant: 'warning', duration: 1800, exitMs: 260, cue: 'ambush' });
             if (!entryCurrent()) return;
         }
@@ -15504,7 +15148,6 @@ async startTurn() {
         }
         this._momentumTriggeredThisTurn = false;
         this._tickSealedDie();
-        // Per-turn stats for end-of-turn summary popup
         this.turnStats = { dmgDealt: 0, dmgTaken: 0, rerollsUsed: 0, healed: 0, shieldGained: 0 };
         // Set the base before Shield, Kinetic Battery or Wounded Beast can grant rerolls.
         let rerollStacks = this.stackCount('reroll_chip');
@@ -15560,10 +15203,6 @@ async startTurn() {
         // Turn counter HUD (Phase 4e)
         const turnEl = document.getElementById('turn-display');
         if (turnEl) turnEl.innerText = `TURN ${this.turnCount}`;
-        // Day 4 — reset turn-scoped stat accumulator at the top of each
-        // player turn. The previous turn's totals were already snapshotted
-        // for the digest at the end of the enemy phase, so resetting now
-        // is safe and keeps the digest aligned to the player's window.
         try { CombatStats.startTurn(this.turnCount); } catch (_) {}
         // Sync the sector display + mech pill. v1.8.1 dropped the
         // tap-to-compact toggle (no purpose; glitched to "S1SECTOR 1"
@@ -18321,7 +17960,6 @@ async startTurn() {
             this.enemy.observePlay(slot ? slot.toUpperCase() : (data.name || die.type).toUpperCase());
             this._updateBossCombatStatus();
         }
-        // Day 4 — turn digest "DICE N" counter.
         try { CombatStats.recordDieUsed(); } catch (_) {}
         this.haptic('die_use');
         // Track the most recent die type for the Archivist's Phase 2 archive
@@ -19100,7 +18738,6 @@ async startTurn() {
             this.updateTutorialStep();
         }
 
-        TurnDigest.dismiss();
         const gen = this._combatGen;
         const player = this.player;
         const enemy = this.enemy;
@@ -19414,8 +19051,7 @@ async startTurn() {
         }
 
         // Apply Cost
-        // Per-turn reroll accumulator for the end-of-turn summary —
-        // counts every reroll regardless of how it was paid (banked,
+        // Count every reroll regardless of how it was paid (banked,
         // class token, blood, free-via-Dice-Cache, fracture, silence).
         if (this.turnStats) this.turnStats.rerollsUsed = (this.turnStats.rerollsUsed || 0) + 1;
         if (silentRerolls) {
@@ -22087,7 +21723,6 @@ drawEffects(dt = 1 / 60) {
       DieActions.close(false);
       this._endTurnRunning = true;
       if (Breakout.isStaged()) Breakout.notify('end_turn');
-      this._closeEnemyMoveDialog(false);
       if (this.dicePool.some(die => die.selected)) {
         this.dicePool.forEach(die => { die.selected = false; });
         this.renderDiceUI();
@@ -22194,8 +21829,6 @@ drawEffects(dt = 1 / 60) {
                 return;
             }
         }
-        // Show end-of-turn summary if any meaningful stats this turn
-        this.showTurnSummary();
         if (this.currentState === STATE.TUTORIAL_COMBAT && this.tutorialStep === 8) {
             this.tutorialStep = 9;
             this.updateTutorialStep(); 
@@ -23104,15 +22737,6 @@ drawEffects(dt = 1 / 60) {
         }
 
         this.updateHUD();
-        // Day 4 — fire the end-of-turn digest BEFORE startTurn resets the
-        // per-turn accumulator. Skipped in Breakout (intro tutorial uses
-        // its own scripted beats and a digest would compete with them).
-        try {
-            if (this.currentState !== STATE.BREAKOUT && this.currentState !== STATE.TUTORIAL_COMBAT) {
-                const _snap = CombatStats.snapshotTurn();
-                TurnDigest.show(_snap);
-            }
-        } catch (_) {}
         this.startTurn();
       } catch (err) {
         this._recoverFromCombatError('endTurn', err, false);
@@ -24299,6 +23923,7 @@ drawEffects(dt = 1 / 60) {
         const existing = this._revivePending;
         if (existing && existing.gen === gen && existing.player === player && existing.enemy === enemy) return;
         const pending = { gen, player, enemy, restartEncounter };
+        CombatStats.clearFinalHit();
         this._revivePending = pending;
         this._combatRecoveryRestart = false;
         this.inputLocked = true;
@@ -24536,8 +24161,7 @@ drawEffects(dt = 1 / 60) {
         }
     },
 
-    // Rebuilds the death screen to emphasise what happened, not just stats.
-    // Pulls entries from the CombatLog to surface concrete moments.
+    // Rebuild the defeat screen from the current fight's highlights.
     renderDeathCards() {
         const screen = document.getElementById('screen-gameover');
         if (!screen) return;
@@ -24559,18 +24183,11 @@ drawEffects(dt = 1 / 60) {
         const title = document.getElementById('go-title');
         const desc = document.getElementById('go-desc');
         const killer = (this.enemy && this.enemy.name) ? this.enemy.name : 'UNKNOWN';
-        const entries = CombatLog._entries || [];
-        const damageTaken = entries.filter(e => e.type === 'damage' && (e.targetSide === 'player'
-            || (!e.targetSide && e.targetName === this.player?.name)));
-        const killingBlow = damageTaken.findLast(e => e.lethal || e.afterHp === 0);
+        const { finalHit: killingBlow, biggestBlow: biggest, bestPartyHit: bestDealt } = CombatStats.snapshotCombat();
         const finalSource = killingBlow?.cause === 'reality_shift' ? 'Reality Shift'
             : killingBlow?.sourceName || 'Cause unconfirmed';
         const operator = (Onboarding.getName && Onboarding.getName()) || 'OPERATOR';
         if (title) title.textContent = operator === 'OPERATOR' ? operator : `OPERATOR ${operator}`;
-        // Day 5 — Cause of Death pill replaces the bare "Defeated by NAME"
-        // line. Pulls the actual killing-blow amount from CombatLog so the
-        // line reads "CAUSE OF DEATH: Signal Jammer — 13 DMG" with the real
-        // hit, not just the killer's name. Glitch-stutter on entry; one-shot.
         if (desc) {
             // Build as a glass-pill child of desc so layout preserves and any
             // existing CSS expectations on #go-desc still apply.
@@ -24615,12 +24232,6 @@ drawEffects(dt = 1 / 60) {
             else screen.appendChild(cards);
         }
 
-        // Biggest hit taken
-        const biggest = damageTaken.reduce((m, e) => (!m || e.amount > m.amount) ? e : m, null);
-        // Biggest hit dealt
-        const dmgDealt = entries.filter(e => e.type === 'damage' && e.partyHit);
-        const bestDealt = dmgDealt.reduce((m, e) => (!m || e.amount > m.amount) ? e : m, null);
-        // Note: how many turns you lasted
         const turnsCard = {
             title: 'TURNS SURVIVED',
             body: String(this.turnCount || 0)
@@ -25406,30 +25017,7 @@ drawEffects(dt = 1 / 60) {
         }
     },
 
-    drawHealthBar(entity, dt = 1 / 60) {
-        if (!entity) return;
-        const visible = this._visibleVitals(entity);
-
-        const ctx = this.ctx;
-
-        // --- 1. BAR DIMENSIONS ---
-        // Day 6 — slimmed health "ribbon". Was 30px tall; now 22px so
-        // the bar reads as a horizontal strip with the HP text sitting
-        // ON it instead of dominating it. Visual centre preserved by
-        // shifting y down (30-22)/2 = 4px so shield + charges + effects
-        // anchored to bar.y stay close to their original positions.
-        // The 33px Orbitron HP sprite is intentionally taller than the
-        // ribbon now — that's the cyberpunk-cabinet "number-on-bar"
-        // read the densification pass aimed at.
-        const width = (entity instanceof Minion) ? 96 : 192;
-        const height = 22;
-
-        const x = entity.x - width/2;
-        const y = entity.y - entity.radius - 50 + 4;
-        ParticleSys.reserveLabelSpace(entity.x, y + height / 2, width / 2 + 94, 42);
-
-        const hero = entity instanceof Player;
-        const showMana = hero && Breakout.allowsFeature('mana');
+    _drawHealthLabel(ctx, entity, visible, x, y, width, height, hero, showMana, pct, lagPct) {
         if (hero) {
             // Backplate only under visible resources. Leave the space above
             // the life bar for Momentum and below it for the shield rim.
@@ -25454,29 +25042,11 @@ drawEffects(dt = 1 / 60) {
         ctx.fillStyle = COLORS.HP_BAR_BG;
         ctx.fillRect(x, y, width, height);
 
-        // Calculate & Draw HP Fill
-        const pct = Math.max(0, visible.currentHp / visible.maxHp);
         if (entity === this.enemy && pct > 0 && pct < .25) {
             ctx.fillStyle = '#ffb776';
             ctx.fillRect(x, y + height + 4, width * .25, 4);
         }
         const isPlayerSide = (entity instanceof Player || (entity instanceof Minion && entity.isPlayerSide));
-
-        // Bleed-tear (Hollow-Knight-style HP shadow). Track a lagged copy
-        // of currentHp on the entity itself; on damage it stays high
-        // briefly, exposing a red ribbon between the lagged value and the
-        // real value. Catches up at ~80 HP/sec so big hits read as
-        // ~250ms of visible loss; tiny hits are barely perceptible.
-        if (typeof entity._displayHp !== 'number') entity._displayHp = visible.currentHp;
-        if (entity._displayHp > visible.currentHp) {
-            const decay = Math.max(40, visible.maxHp * 0.6) * dt; // HP/sec, scaled by maxHp
-            entity._displayHp = Math.max(visible.currentHp, entity._displayHp - decay);
-        } else if (entity._displayHp < visible.currentHp) {
-            // Heal — snap up so the real value isn't lagged on heal too.
-            entity._displayHp = visible.currentHp;
-        }
-        const lagPct = Math.max(0, entity._displayHp / visible.maxHp);
-
         // Draw the bleed ribbon FIRST (behind the live HP fill).
         // Solid fill — was a per-entity-per-frame createLinearGradient,
         // which allocated up to 8 gradients/frame in 1v1 + 3-minion combats.
@@ -25659,6 +25229,53 @@ drawEffects(dt = 1 / 60) {
             ctx.closePath(); ctx.stroke();
             ctx.restore();
         }
+    },
+
+    drawHealthBar(entity, dt = 1 / 60) {
+        if (!entity) return;
+        const visible = this._visibleVitals(entity);
+
+        const ctx = this.ctx;
+
+        // --- 1. BAR DIMENSIONS ---
+        // Day 6 — slimmed health "ribbon". Was 30px tall; now 22px so
+        // the bar reads as a horizontal strip with the HP text sitting
+        // ON it instead of dominating it. Visual centre preserved by
+        // shifting y down (30-22)/2 = 4px so shield + charges + effects
+        // anchored to bar.y stay close to their original positions.
+        // The 33px Orbitron HP sprite is intentionally taller than the
+        // ribbon now — that's the cyberpunk-cabinet "number-on-bar"
+        // read the densification pass aimed at.
+        const width = (entity instanceof Minion) ? 96 : 192;
+        const height = 22;
+
+        const x = entity.x - width/2;
+        const y = entity.y - entity.radius - 50 + 4;
+        ParticleSys.reserveLabelSpace(entity.x, y + height / 2, width / 2 + 94, 42);
+
+        const hero = entity instanceof Player;
+        const showMana = hero && Breakout.allowsFeature('mana');
+        // Calculate & Draw HP Fill
+        const pct = Math.max(0, visible.currentHp / visible.maxHp);
+
+        // Bleed-tear (Hollow-Knight-style HP shadow). Track a lagged copy
+        // of currentHp on the entity itself; on damage it stays high
+        // briefly, exposing a red ribbon between the lagged value and the
+        // real value. Catches up at ~80 HP/sec so big hits read as
+        // ~250ms of visible loss; tiny hits are barely perceptible.
+        if (typeof entity._displayHp !== 'number') entity._displayHp = visible.currentHp;
+        if (entity._displayHp > visible.currentHp) {
+            const decay = Math.max(40, visible.maxHp * 0.6) * dt; // HP/sec, scaled by maxHp
+            entity._displayHp = Math.max(visible.currentHp, entity._displayHp - decay);
+        } else if (entity._displayHp < visible.currentHp) {
+            // Heal — snap up so the real value isn't lagged on heal too.
+            entity._displayHp = visible.currentHp;
+        }
+        const lagPct = Math.max(0, entity._displayHp / visible.maxHp);
+
+        if (!drawStableLabel(this, entity, visible, x, y, width, height, hero, showMana, pct, lagPct)) {
+            this._drawHealthLabel(ctx, entity, visible, x, y, width, height, hero, showMana, pct, lagPct);
+        }
 
         // --- MOMENTUM PIPS (Player only) ---
         // Six small chevron pips above the HP bar showing the current
@@ -25702,6 +25319,7 @@ drawEffects(dt = 1 / 60) {
                 // to learn the rule.
                 if (this._momentumApexArmed) {
                     ctx.font = 'bold 11px "Orbitron"';
+                    ctx.textBaseline = (showMana || visible.shield > 0) ? 'middle' : 'alphabetic';
                     ctx.fillStyle = '#ff3300';
                     ctx.textAlign = 'center';
                     ctx.fillText('APEX READY · NEXT HIT x1.5', entity.x, sY - 4);
@@ -27779,129 +27397,6 @@ drawEffects(dt = 1 / 60) {
         ctx.globalAlpha = 1.0;
     },
 
-    drawIntentLine(enemy) {
-        const visible = this._visibleVitals(enemy);
-        if (!enemy.showIntent || !Breakout.allowsFeature('endTurn')) return;
-
-        const ctx = this.ctx;
-        const time = Date.now() / 1000;
-        
-        const drawLine = (target) => {
-            if (!target || this._visibleVitals(target).currentHp <= 0) return;
-
-            // Minion focus-fire telegraph — when the attacker has picked a
-            // specific player-side minion (not the player itself), draw a
-            // pulsing red halo around that minion so the player sees the
-            // focus-fire and can react (shield it, intercept, etc.).
-            if (target !== this.player && target instanceof Minion && target.isPlayerSide) {
-                ctx.save();
-                const pulse = 0.55 + Math.sin(time * 6) * 0.35;
-                ctx.globalAlpha = pulse;
-                ctx.strokeStyle = '#ff2244';
-                ctx.shadowColor = '#ff2244';
-                ctx.shadowBlur = 18;
-                ctx.lineWidth = 3;
-                ctx.setLineDash([12, 8]);
-                ctx.lineDashOffset = -time * 40;
-                ctx.beginPath();
-                ctx.arc(target.x, target.y, target.radius + 10, 0, Math.PI * 2);
-                ctx.stroke();
-                ctx.setLineDash([]);
-                ctx.restore();
-            }
-
-            ctx.save();
-            // Boss-telegraph color — when the enemy is a boss in phase 2+,
-            // its `phaseTelegraphColor` is set on phase entry (Panopticon
-            // cyan, Null magenta, Compiler orange, Hive lime, Tesseract
-            // red/purple). Surfaces phase identity through the intent
-            // telegraph itself instead of always painting red. Falls back
-            // to red for pre-phase-2 and non-boss enemies.
-            const telegraphColor = (enemy.phaseTelegraphColor && enemy.phase >= 2)
-                ? enemy.phaseTelegraphColor : '#ff0000';
-
-            // Improved Visuals: Thicker, glowing, animated
-            ctx.lineWidth = 4;
-            ctx.lineCap = 'round';
-            // shadowBlur on this stroke is the single biggest cost of the
-            // intent-line draw (~0.4ms on mid). Tier-gate to high so mid/low
-            // get the dashed line + ring marker without the glow halo.
-            if (Perf && Perf.tier === 'high') {
-                ctx.shadowColor = telegraphColor;
-                ctx.shadowBlur = 15;
-            }
-
-            // Solid stroke — was a per-frame createLinearGradient(enemy→target),
-            // which allocated a new gradient object every combat frame.
-            ctx.strokeStyle = telegraphColor;
-
-            // Flow animation (Moving Dashes)
-            ctx.setLineDash([20, 20]);
-            ctx.lineDashOffset = -time * 80; // Fast flow towards target
-
-            ctx.beginPath();
-            
-            // Calculate Offset Start/End points to avoid center overlap
-            const angle = Math.atan2(target.y - enemy.y, target.x - enemy.x);
-            
-            // Start from edge of Enemy
-            const startX = enemy.x + Math.cos(angle) * (enemy.radius * 0.6);
-            const startY = enemy.y + Math.sin(angle) * (enemy.radius * 0.6);
-            
-            // End at edge of Target
-            const endX = target.x - Math.cos(angle) * (target.radius * 0.9);
-            const endY = target.y - Math.sin(angle) * (target.radius * 0.9);
-
-            ctx.moveTo(startX, startY);
-            
-            // Bezier Curve for "Arcing" attack (Visual flair)
-            // Midpoint moved 'up' slightly to create an arc
-            const cpX = (startX + endX) / 2;
-            const cpY = (startY + endY) / 2 - 40; 
-            
-            ctx.quadraticCurveTo(cpX, cpY, endX, endY);
-            ctx.stroke();
-            
-            // Impact Point Marker (Target Lock)
-            ctx.setLineDash([]);
-            ctx.fillStyle = telegraphColor;
-            if (Perf && Perf.tier !== 'low') {
-                ctx.shadowColor = "#fff";
-                ctx.shadowBlur = 10;
-            }
-            ctx.beginPath();
-            ctx.arc(endX, endY, 6, 0, Math.PI*2);
-            ctx.fill();
-            
-            // Pulsing Ring at target
-            ctx.strokeStyle = "#fff";
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.arc(endX, endY, 6 + Math.sin(time * 10) * 4, 0, Math.PI*2);
-            ctx.stroke();
-            
-            ctx.restore();
-        };
-
-        // Handle Multiple Intents — indexed for-loop (was forEach with a
-        // per-frame closure allocation). Boss frames hit this 2-3× per
-        // render so the closure churn was real.
-        if (visible.nextIntents && visible.nextIntents.length > 0) {
-            const intents = visible.nextIntents;
-            for (let i = 0, n = intents.length; i < n; i++) {
-                const intent = intents[i];
-                if (intent.type === 'attack' || intent.type === 'multi_attack' || intent.type === 'debuff' || intent.type === 'purge_attack') {
-                    const target = intent.target || this.player;
-                    drawLine(target);
-                }
-            }
-        }
-        // Fallback for single intent
-        else if (visible.nextIntent && visible.nextIntent.target) {
-            drawLine(visible.nextIntent.target);
-        }
-    },
-
     loop(timestamp) {
         // Pause gate. When `paused` is true (visibility loss + still
         // inside combat awaiting a TAP TO RESUME, or any future manual
@@ -27965,15 +27460,18 @@ drawEffects(dt = 1 / 60) {
             this._fpsWrite = 0;
             this._fpsCount = 0;
         }
-        if (dt > 0) {
+        // Menu entrances use separate effects. Only sample combat frames
+        // when adjusting particle density and impact shake for combat.
+        const adaptParticles = this._inCombatScreen && !Perf.pinned;
+        if (adaptParticles && dt > 0) {
             this._fpsSamples[this._fpsWrite] = 1 / dt;
             this._fpsWrite = (this._fpsWrite + 1) % 60;
             if (this._fpsCount < 60) this._fpsCount++;
         }
 
         // Re-evaluate quality every ~60 frames; smooth changes via hysteresis
-        this._qualityCheckFrame = (this._qualityCheckFrame || 0) + 1;
-        if (this._qualityCheckFrame >= 60 && this._fpsCount >= 30) {
+        if (adaptParticles) this._qualityCheckFrame = (this._qualityCheckFrame || 0) + 1;
+        if (adaptParticles && this._qualityCheckFrame >= 60 && this._fpsCount >= 30) {
             this._qualityCheckFrame = 0;
             let sum = 0;
             for (let i = 0; i < this._fpsCount; i++) sum += this._fpsSamples[i];
@@ -28109,7 +27607,7 @@ drawEffects(dt = 1 / 60) {
                 }
                 Perf.trace.mark('drawEntities');
 
-                if (!escape) this.drawIntentLine(this.enemy);
+                this._syncIntentPreview(true);
                 Perf.trace.mark('drawIntentLine');
 
                 this._drawingFlights = true;
@@ -29384,77 +28882,42 @@ drawEffects(dt = 1 / 60) {
 
             // ---- SPIRIT / DEFAULT (Summoner) ----
             else {
-                // Petal wreath (behind) — cached gradient. Was rebuilt 6×
-                // per minion per frame; with 4-5 spirit minions in play this
-                // alone burned ~30 gradient allocations every frame. The
-                // gradient is identity in entity-local space so a single
-                // cached instance applies to every petal regardless of the
-                // per-petal rotation (canvas applies the active transform at
-                // fill time, not creation time).
-                // Tier-gated. The summoner with 3 spirits in the field was
-                // running ~30 shadowBlur ops per frame purely from this
-                // branch (6 petals + 1 pollen core + 3 fireflies × 3 minions
-                // ≈ 30/frame). On mid we drop the petal/firefly shadowBlur,
-                // keeping just the pollen-core glow as the primary read; on
-                // low we also halve the petal count.
-                const _spiritTier = Perf.tier;
-                ctx.save();
-                ctx.rotate(time * 0.3);
-                const _petalGrad = this._cachedGradient('summoner_minion_petal', () => {
+                const tier = Perf.tier;
+                const petals = this._cachedGradient('summoner_minion_petal', () => {
                     const g = ctx.createLinearGradient(0, 0, 0, -18);
                     g.addColorStop(0, 'rgba(0, 255, 153, 0.15)');
                     g.addColorStop(1, 'rgba(0, 200, 120, 0.55)');
                     return g;
                 });
-                ctx.fillStyle = _petalGrad; ctx.strokeStyle = color; ctx.lineWidth = 1.2;
-                if (_spiritTier === 'high') {
-                    ctx.shadowColor = color; ctx.shadowBlur = 8;
-                }
-                const _petalN = _spiritTier === 'low' ? 3 : 6;
-                const _petalStep = (Math.PI * 2) / _petalN;
-                for (let i = 0; i < _petalN; i++) {
-                    ctx.save(); ctx.rotate(i * _petalStep);
-                    ctx.beginPath();
-                    ctx.moveTo(0, 0);
-                    ctx.quadraticCurveTo(6, -10, 0, -18);
-                    ctx.quadraticCurveTo(-6, -10, 0, 0);
-                    ctx.fill(); ctx.stroke();
-                    ctx.restore();
-                }
-                ctx.restore();
-
-                // Pollen core — cached (was per-minion per-frame). Keep its
-                // glow on mid (it's the primary "this is a spirit" read);
-                // drop the shadowBlur on low.
-                ctx.fillStyle = this._cachedGradient('summoner_minion_core', () => {
+                const core = this._cachedGradient('summoner_minion_core', () => {
                     const g = ctx.createRadialGradient(0, 0, 1, 0, 0, 10);
                     g.addColorStop(0, '#fff');
                     g.addColorStop(0.4, '#ffff99');
                     g.addColorStop(1, 'rgba(0, 255, 153, 0.3)');
                     return g;
                 });
-                if (_spiritTier !== 'low') {
-                    ctx.shadowColor = COLORS.GOLD;
-                    ctx.shadowBlur = _spiritTier === 'mid' ? 8 : 14;
+                const atlas = tier === 'high' && ctx.globalAlpha === 1 && this.canvas && ctx.canvas === this.canvas
+                    ? spiritSprites(color, petals, core) : null;
+                if (atlas) ctx.shadowBlur = 0;
+                ctx.save();
+                ctx.rotate(time * 0.3);
+                if (atlas) ctx.drawImage(atlas, 0, 0, 192, 192, -32, -32, 64, 64);
+                else {
+                    ctx.fillStyle = petals;
+                    drawSpiritPetals(ctx, color, tier);
                 }
-                ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill();
-
-                // Three orbiting fireflies — flat fills (no shadowBlur) on
-                // mid/low; the orbit motion + colour alternation is enough
-                // to read as "fireflies" without rasterising a glow halo
-                // for each one every frame.
+                ctx.restore();
+                if (atlas) ctx.drawImage(atlas, 192, 0, 192, 192, -32, -32, 64, 64);
+                else {
+                    ctx.fillStyle = core;
+                    drawSpiritCore(ctx, tier);
+                }
                 for (let i = 0; i < 3; i++) {
                     const a = time * 2 + i * (Math.PI * 2 / 3);
                     const r = 14 + Math.sin(time * 3 + i) * 2;
                     const fx = Math.cos(a) * r, fy = Math.sin(a) * r;
-                    ctx.fillStyle = i % 2 === 0 ? COLORS.GOLD : COLORS.NATURE_LIGHT;
-                    if (_spiritTier === 'high') {
-                        ctx.shadowColor = ctx.fillStyle;
-                        ctx.shadowBlur = 8;
-                    } else {
-                        ctx.shadowBlur = 0;
-                    }
-                    ctx.beginPath(); ctx.arc(fx, fy, 1.5, 0, Math.PI * 2); ctx.fill();
+                    if (atlas) ctx.drawImage(atlas, 384, (i % 2) * 96, 96, 96, fx - 16, fy - 16, 32, 32);
+                    else drawSpiritFirefly(ctx, fx, fy, i % 2 ? COLORS.NATURE_LIGHT : COLORS.GOLD, tier === 'high' ? 1 : 0);
                 }
 
                 // Root tendrils briefly extend when attacking
@@ -31168,172 +30631,7 @@ drawEffects(dt = 1 / 60) {
             }
         }
 
-        // --- ENEMY INTENT ICON ---
-        if (entity instanceof Enemy && Breakout.allowsFeature('endTurn') && ((vitals.nextIntents && vitals.nextIntents.length > 0) || vitals.nextIntent)) {
-            ctx.restore(); 
-            ctx.save();
-            ctx.translate(renderX, renderY);
-            
-            if (vitals.nextIntents && vitals.nextIntents.length > 0) {
-                const count = vitals.nextIntents.length;
-                const defences = this._forecastDefences();
-
-                // Ping envelope: 0..1 in the first ~450ms after refresh,
-                // drives a scale pulse + halo so the player notices the change.
-                const pingAge = vitals.intentRefreshedAt ? (time - vitals.intentRefreshedAt) : 999;
-                const pingT = Math.max(0, Math.min(1, 1 - pingAge / 0.45));
-
-                for(let i=0; i<count; i++) {
-                    const intent = vitals.nextIntents[i];
-                    const { x: ix, y: centreY } = this._enemyIntentPosition(entity.radius, count, i);
-                    const iy = centreY - 25 + Math.cos(time * 5 + i) * 5;
-
-                    // Apply ping scale around each icon's center
-                    const pingScale = 1 + pingT * 0.35;
-                    ctx.save();
-                    ctx.translate(ix, iy + 25);
-                    ctx.scale(pingScale, pingScale);
-                    ctx.translate(-ix, -(iy + 25));
-
-                    // Ping halo behind the icon as it shrinks back to rest
-                    if (pingT > 0) {
-                        ctx.save();
-                        ctx.globalAlpha = pingT * 0.75;
-                        ctx.strokeStyle = '#ffffff';
-                        ctx.lineWidth = 2 + pingT * 2;
-                        ctx.strokeRect(ix - 25 - pingT * 10, iy - pingT * 10, 50 + pingT * 20, 50 + pingT * 20);
-                        ctx.restore();
-                    }
-
-                    ctx.fillStyle = COLORS.MECH_LIGHT; ctx.fillRect(ix - 25, iy, 50, 50);
-                    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.strokeRect(ix - 25, iy, 50, 50);
-                    
-                    // Canvas-native icon (no image loading — always renders identically).
-                    // Covers the 14 expansion-kind intents too so those enemies don't
-                    // fall back to the generic "?" glyph in `drawIntentIcon`.
-                    let iconColor = '#ffffff';
-                    if      (intent.type === 'heal')              iconColor = '#00ff99';
-                    else if (intent.type === 'shield')            iconColor = '#00f3ff';
-                    else if (intent.type === 'buff')              iconColor = '#ffd76a';
-                    else if (intent.type === 'debuff')            iconColor = '#d97bff';
-                    else if (intent.type === 'consume')           iconColor = '#ff8800';
-                    else if (intent.type === 'charge' || intent.type === 'purge_attack') iconColor = '#ff3355';
-                    else if (intent.type === 'reality_overwrite') iconColor = '#bc13fe';
-                    else if (intent.type === 'dispel')            iconColor = '#ffd76a';
-                    else if (intent.type === 'analyse')           iconColor = '#00f3ff';
-                    else if (intent.type === 'summon' || intent.type === 'summon_glitch') iconColor = '#00f3ff';
-                    else if (intent.type === 'summon_void')       iconColor = '#ff00ff';
-                    else if (intent.type === 'buff_voidlings')    iconColor = '#ff00ff';
-                    else if (intent.type === 'self_destruct')     iconColor = '#7fff00';
-                    // Expansion (5.2.1) intent types — colored per gameplay role.
-                    else if (intent.type === 'aoe_sweep')         iconColor = '#ff3355';
-                    else if (intent.type === 'mirror_attack')     iconColor = '#00f3ff';
-                    else if (intent.type === 'frost_aoe')         iconColor = '#88eaff';
-                    else if (intent.type === 'immolate')          iconColor = '#ff6600';
-                    else if (intent.type === 'charging_immolate') iconColor = '#ffaa00';
-                    else if (intent.type === 'burrow_idle')       iconColor = '#886655';
-                    else if (intent.type === 'burrow_resurge')    iconColor = '#cc6600';
-                    else if (intent.type === 'observer_wait')     iconColor = '#888899';
-                    else if (intent.type === 'observer_strike')   iconColor = '#ff3355';
-                    else if (intent.type === 'chaotic_act')       iconColor = '#bc13fe';
-                    else if (intent.type === 'heal_ally')         iconColor = '#7fff00';
-                    else if (intent.type === 'shield_ally')       iconColor = '#00f3ff';
-                    else if (intent.type === 'buff_allies')       iconColor = '#ffd76a';
-                    else if (intent.type === 'shield_strip_attack') iconColor = '#ff66aa';
-
-                    // Map each expansion intent to a known icon shape so
-                    // `drawIntentIcon` doesn't render a question-mark placeholder.
-                    const INTENT_ICON_ALIAS = {
-                        summon_void:           'intentSummon',
-                        analyse:               'debuff',
-                        aoe_sweep:             'multi_attack',
-                        mirror_attack:         'attack',
-                        frost_aoe:             'multi_attack',
-                        immolate:              'multi_attack',
-                        charging_immolate:     'charge',
-                        burrow_idle:           'buff',          // inert / still — buff glyph reads as "nothing attacking"
-                        burrow_resurge:        'attack',
-                        observer_wait:         'buff',
-                        observer_strike:       'attack',
-                        chaotic_act:           'attack',
-                        heal_ally:             'heal',
-                        shield_ally:           'shield',
-                        buff_allies:           'buff',
-                        shield_strip_attack:   'attack'
-                    };
-                    const drawIntentType = INTENT_ICON_ALIAS[intent.type] || intent.type;
-                    drawIntentIcon(ctx, drawIntentType, ix, iy + 26, 36, iconColor);
-
-                    const displayVal = this._intentValue(intent);
-                    // Custom Run: Dark Visions — hide the damage number so
-                    // the player has to read the icon + their own HP math.
-                    if(displayVal !== undefined && displayVal > 0 && !this._customHideIntentNumbers) {
-                        const split = this._intentShieldSplit(intent, displayVal, defences);
-                        ctx.font = 'bold 24px "Orbitron"';
-                        ctx.shadowColor = '#000'; ctx.shadowBlur = 4;
-                        if (intent.type === 'heal') {
-                            ctx.fillStyle = '#0f0';
-                            ctx.fillText(displayVal, ix, iy - 5);
-                        } else if (split && split.bleed === 0) {
-                            // Fully absorbed — tint cyan so the player reads "safe."
-                            ctx.fillStyle = '#6fe8ff';
-                            ctx.fillText(displayVal, ix, iy - 5);
-                        } else {
-                            ctx.fillStyle = '#fff';
-                            ctx.fillText(displayVal, ix, iy - 5);
-                            if (split && split.bleed > 0 && split.blocked > 0) {
-                                // Show bleed-through below the main number.
-                                ctx.font = 'bold 13px "Orbitron"';
-                                ctx.fillStyle = '#ff6677';
-                                ctx.shadowBlur = 3;
-                                ctx.fillText(`+${split.bleed}`, ix, iy + 12);
-                            }
-                        }
-                    }
-                    ctx.restore(); // close ping-scale transform
-                }
-            } else {
-                const { x, y } = this._enemyIntentPosition(entity.radius, 0, 0);
-                const centreY = y + Math.cos(time * 5) * 5;
-                ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.shadowBlur = 0;
-                let iconColor = '#ffffff';
-                if (vitals.nextIntent.type === 'heal') iconColor = '#00ff99';
-                else if (vitals.nextIntent.type === 'summon') iconColor = '#00f3ff';
-                drawIntentIcon(ctx, vitals.nextIntent.type, x, centreY, 44, iconColor);
-                const val = this._intentValue(vitals.nextIntent);
-                // Custom Run: Dark Visions hides the intent damage number.
-                if(val > 0 && !this._customHideIntentNumbers) {
-                    const split = this._intentShieldSplit(vitals.nextIntent, val);
-                    // Embossed HP-style: black outline + white fill (green fill if heal).
-                    ctx.font = 'bold 30px "Orbitron"';
-                    ctx.textBaseline = 'middle';
-                    ctx.lineWidth = 4;
-                    ctx.strokeStyle = '#000';
-                    const yTop = centreY + 28;
-                    ctx.strokeText(val, 0, yTop);
-                    if (vitals.nextIntent.type === 'heal') {
-                        ctx.fillStyle = '#0f0';
-                    } else if (split && split.bleed === 0) {
-                        ctx.fillStyle = '#6fe8ff';
-                    } else {
-                        ctx.fillStyle = '#fff';
-                    }
-                    ctx.fillText(val, 0, yTop);
-                    if (vitals.nextIntent.type !== 'heal' && split && split.bleed > 0 && split.blocked > 0) {
-                        ctx.font = 'bold 16px "Orbitron"';
-                        ctx.lineWidth = 3;
-                        ctx.strokeStyle = '#000';
-                        ctx.strokeText(`+${split.bleed}`, 0, yTop + 22);
-                        ctx.fillStyle = '#ff6677';
-                        ctx.fillText(`+${split.bleed}`, 0, yTop + 22);
-                    }
-                }
-            }
-            ctx.restore();
-            return; 
-        }
-
-        ctx.restore(); 
+        ctx.restore();
 
         // --- SPAWN SCANLINE (NO CLIP) ---
         if (isSpawning) {
@@ -31370,7 +30668,7 @@ drawEffects(dt = 1 / 60) {
         // Training Dummy: HP caps so it can't die until step 12 (Phase 3).
         this.enemy = new Enemy({ name: "Training Dummy", hp: 10, dmg: 2 }, 1);
         this.enemy.nextIntent = { type: 'attack', val: 2, target: this.player };
-        this.enemy.showIntent = false;
+        this.enemy.showIntent = true;
         this.enemy.isTutorialDummy = true; // flag read by takeDamage guard below
 
         const hud = document.getElementById('hud');
@@ -31690,7 +30988,7 @@ drawEffects(dt = 1 / 60) {
                 break;
                 
             case 2:
-                text.innerHTML = "ENEMY THREAT: This is the <strong>Enemy Health Bar</strong>. The icon above them shows their <strong>Intent</strong> (what they will do on their turn). <strong>Buffs/Debuffs</strong> also appear near their HP.<br>Click or hold the Enemy to get a detailed combat prognosis.<br><strong>[TAP SCREEN TO CONTINUE]</strong>";
+                text.innerHTML = "The bar shows enemy <strong>HP</strong>. Red arrows show who will be hit and how much damage is coming.<br><strong>[TAP SCREEN TO CONTINUE]</strong>";
                 
                 const enemyEntityRect = getEntityRect(this.enemy);
                 const enemyHpRect = getHpBarRect(this.enemy);
@@ -31714,7 +31012,7 @@ drawEffects(dt = 1 / 60) {
                 break;
                 
             case 4:
-                text.innerHTML = "KNOWLEDGE IS POWER: The enemy telegraphs every move. Read it, then respond.<br><strong>[TAP ANYWHERE TO CONTINUE]</strong>";
+                text.innerHTML = "The arrow shows who will be hit and how much damage is coming.<br><strong>[TAP ANYWHERE TO CONTINUE]</strong>";
                 setSpotlight(getEntityRect(this.enemy), 'circle');
                 waitForTap();
                 break;
@@ -31737,18 +31035,14 @@ drawEffects(dt = 1 / 60) {
             case 6: 
                 overlay.classList.add('hidden'); 
                 spotlight.classList.add('hidden');
-                text.innerHTML = "ACTION COMMAND: Click inside the inner ring during the attack to achieve a <strong>Critical Hit</strong> (+30% DMG)!";
+                text.innerHTML = "Your attack lands automatically.";
                 break;
 
             case 7: 
                 overlay.classList.remove('hidden');
                 overlay.classList.add('hidden'); // FIX: Hide overlay for drag
                 text.innerHTML = `
-                    CRITICAL REGISTERED.
-                    <div style="font-size: 0.8rem; color: #ccc; margin: 5px 0; font-family: var(--font-main);">
-                        (Note: The Enemy Intent is always visible. Tap to view details.)
-                    </div>
-                    Incoming damage predicted. DRAG the <strong>Shield Module</strong> to your avatar (Self-Target).
+                    Drag <strong>Defend</strong> onto yourself to block the incoming hit.
                 `;
                 const dice7 = document.querySelectorAll('#dice-container .die');
                 if(dice7[1]) {

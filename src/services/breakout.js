@@ -120,8 +120,8 @@ const ROOMS = [
         },
         sequence: [
             {
-                story: 'The red icon above its head is its INTENT. What it will do next turn.',
-                action: 'STRIKE 5 means the drone will deal 5 damage to you next turn.',
+                story: 'The red arrow points to the target.',
+                action: 'The drone will hit you for 5.',
                 sub: 'INTENT TELEMETRY ENABLED',
                 spot: 'enemy_intent',
                 wait: 'tap'
@@ -389,7 +389,7 @@ const ROOMS = [
         sequence: [
             {
                 story: 'The Guardian rotates four moves: STRIKE, PLATING, EXECUTE, BARRAGE.',
-                action: 'Read its intent every turn. The icon tells you exactly what is coming.',
+                action: 'Check the arrows before ending each turn.',
                 sub: 'BOSS ENCOUNTER · CAGE GUARDIAN',
                 spot: 'enemy_intent',
                 wait: 'tap'
@@ -1385,13 +1385,8 @@ export const Breakout = {
             const ey = r.top  + entity.y * sy;
             const radius = entity.radius || 75;
             if (target === 'enemy_intent') {
-                const intent = game.getEnemyIntentBounds(entity);
-                return intent && this._padRect({
-                    left: r.left + intent.left * sx,
-                    top: r.top + intent.top * sy,
-                    width: intent.width * sx,
-                    height: intent.height * sy
-                }, 6);
+                const mark = document.querySelector('#intent-preview .intent-hit, #intent-preview .intent-note, #intent-preview .intent-support');
+                return mark ? this._padRect(mark.getBoundingClientRect(), 6) : null;
             }
             return this._padRect({ top: ey - radius * sy, left: ex - radius * sx,
                 width: radius * sx * 2, height: radius * sy * 2 }, 12);

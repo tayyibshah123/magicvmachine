@@ -165,7 +165,7 @@ export function defeatDebrief({ killer, finalHit, playerMaxHp, enemyName }) {
     const attributed = finalHit?.sourceName || (cause ? killer : null);
     const detail = Number.isFinite(finalHit?.amount)
         ? `${attributed ? `${attributed} dealt` : 'You took'} the final ${finalHit.amount} damage.`
-        : 'Your HP reached zero. The combat log has no recorded final hit.';
+        : 'Your HP reached zero.';
     const next = {
         reflection: ['Your attack sent damage back immediately. Check for reflection and build Shield before a heavy attack.', 'status'],
         compiler_overheat: ['The Compiler’s heat bypasses Shield. Heal or finish the fight before ending the turn.', 'sectors'],
@@ -175,10 +175,10 @@ export function defeatDebrief({ killer, finalHit, playerMaxHp, enemyName }) {
         reality_shift: ['Reality Shift turns healing into damage. Save attacks and healing until it wears off.', 'status'],
     }[cause];
     const [response, rules] = next || (enemyName === 'HIVE PROTOCOL'
-        ? ['Inspect Hive Surge before deciding whether to target a drone or the Hive itself.', 'sectors']
+        ? ['Destroy the marked drone to stop its attack.', 'sectors']
         : enemyName === 'THE ARCHIVIST' ? ['Check which mechanic the Archivist has queued. Hold healing and attacks during Reality Shift.', 'status']
             : finalHit?.amount >= playerMaxHp * .6
                 ? ['Use a defensive die before a heavy enemy move.', 'dice']
-                : ['Inspect the next enemy move before ending your turn. Choose a defence for the target it shows.', 'dice']);
+                : ['Check the arrows and defend the target before ending your turn.', 'dice']);
     return { detail, response, rules };
 }
