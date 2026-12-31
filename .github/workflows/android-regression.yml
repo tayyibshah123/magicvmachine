@@ -2,7 +2,7 @@ name: Android regression
 
 on:
   push:
-    branches: [ios-candidate]
+    branches: [qa/ios-candidate]
   workflow_dispatch:
 
 permissions:

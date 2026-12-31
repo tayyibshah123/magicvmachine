@@ -2,6 +2,17 @@ import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
 import { combatPicker, dragDie, openGame, playUntil, previewClass, readState, tap, waitForPicker } from './game-driver.js';
 
+// Reuse the game's seedable rolls on each navigation, including an automatic
+// resume. This leaves the campaign mode, presentation clock and VFX untouched.
+async function seedJourney(page, seed) {
+  await page.addInitScript(seed => {
+    document.addEventListener('DOMContentLoaded', async () => {
+      const { startGauntletRolls } = await import('/src/services/gauntlet-preset.js');
+      startGauntletRolls({ seed });
+    }, { once: true });
+  }, seed);
+}
+
 async function expectFirstClassChoice(page, testInfo) {
   const screen = page.locator('#screen-char-select.active');
   await expect(screen).toHaveCSS('opacity', '1');
@@ -22,6 +33,7 @@ async function expectFirstClassChoice(page, testInfo) {
 
 test('fresh profile learns the first four campaign fights through touch controls and reloads', async ({ page }, testInfo) => {
   test.setTimeout(15 * 60 * 1000);
+  await seedJourney(page, 0x46524553);
   const events = [];
   try {
     await openGame(page);
@@ -512,6 +524,7 @@ async function expectTutorialSpotlight(page, testInfo, selector, screenshot) {
 
 test('returning player resumes, uses a fresh hand, refreshes and resumes again', async ({ page }, testInfo) => {
   test.setTimeout(240000);
+  await seedJourney(page, 0x53415645);
   const snapshot = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
   snapshot.map.nodes.find(node => node.id === 'fight').enemyName = 'Sentry Drone';
   await page.addInitScript(({ snapshot, prefix }) => {
@@ -762,6 +775,7 @@ test.describe('save recovery', () => {
 
   test('a rematch survives Save and Return and a failed retry, then records the win separately', async ({ page }, testInfo) => {
     test.setTimeout(240000);
+    await seedJourney(page, 0x52455452);
     const save = await openingProfile(page, { rematch: true });
     await captureActions(page, testInfo, 'opening-rematch-390', ['#retry-opening', '#leave-opening']);
     await tap(page, '#leave-opening');

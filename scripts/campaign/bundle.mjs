@@ -1,3 +1,4 @@
+import { createServer } from 'node:net';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { cp, lstat, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -7,6 +8,16 @@ import { bundleFingerprint, sourceFingerprint, sourceInputs } from '../source-fi
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const results = join(root, 'test-results');
+
+export function freePort() {
+    return new Promise((resolve, reject) => {
+        const server = createServer();
+        server.once('error', reject).listen(0, '127.0.0.1', () => {
+            const { port } = server.address();
+            server.close(() => resolve(port));
+        });
+    });
+}
 
 async function ordinaryFile(file) {
     assert(!(await lstat(file)).isSymbolicLink(), 'Linked inputs are not allowed in a test snapshot: ' + file);
@@ -25,15 +36,16 @@ export async function snapshot(summary) {
     const report = summary && JSON.parse(await readFile(summary, 'utf8'));
     if (summary)
         assert(
-            report?.passed && report.shuffledAreas && report.browser?.passed,
+            ['core','comprehensive'].includes(report?.mode) && report.passed && report.shuffledAreas && report.browser?.passed,
             'Use a passing comprehensive check summary or --development'
         );
+    const bundleDir = report?.bundleDir || join(root, 'www');
     const source = await sourceFingerprint(root);
     if (summary) {
         assert.equal(report.sourceFingerprint, source, 'The release source changed since the comprehensive check');
         assert.equal(
             report.bundleFingerprint,
-            await bundleFingerprint(join(root, 'www')),
+            await bundleFingerprint(bundleDir),
             'The browser bundle changed since the comprehensive check'
         );
     }
@@ -57,7 +69,7 @@ export async function snapshot(summary) {
             windowsHide: true,
             timeout: 90000
         });
-    if (summary) await copy(join(root, 'www'), www);
+    if (summary) await copy(bundleDir, www);
     else run('build-www.mjs');
     run('validate-build.mjs');
     const version = (await readFile(join(build, 'src/version.js'), 'utf8')).match(/APP_VERSION = '([^']+)'/)?.[1];
@@ -75,10 +87,10 @@ export async function snapshot(summary) {
         mode: summary ? 'candidate' : 'development'
     };
     await writeFile(join(output, 'snapshot.json'), JSON.stringify(identity, null, 2));
-    return { output, build, www, identity };
+    return { output, build, www, identity, bundleDir };
 }
 
-export async function verifySnapshot({ build, www, identity }) {
+export async function verifySnapshot({ build, www, identity, bundleDir }) {
     assert.equal(await sourceFingerprint(build), identity.sourceFingerprint, 'Snapshot sources changed');
     assert.equal(await bundleFingerprint(www), identity.bundleFingerprint, 'Tested snapshot changed');
     if (identity.mode === 'candidate') {
@@ -88,7 +100,7 @@ export async function verifySnapshot({ build, www, identity }) {
             'Release sources changed during the campaign'
         );
         assert.equal(
-            await bundleFingerprint(join(root, 'www')),
+            await bundleFingerprint(bundleDir),
             identity.bundleFingerprint,
             'Release bundle changed during the campaign'
         );

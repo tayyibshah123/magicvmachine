@@ -22,7 +22,9 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 const ios = process.argv.includes('--ios');
-const OUT = join(ROOT, ios ? 'ios-shell' : '', 'www');
+// The QA runner always supplies a fresh directory. Never clean a caller-supplied path.
+const isolated = process.env.MVM_QA_BUILD_DIR;
+const OUT = isolated ? resolve(isolated) : join(ROOT, ios ? 'ios-shell' : '', 'www');
 
 const COPY_FILES = [
     'index.html',
@@ -85,9 +87,13 @@ function pruneRecursive(dir) {
 }
 
 if (fsRealpath(dirname(OUT)) !== dirname(OUT) || (existsSync(OUT) && fsRealpath(OUT) !== OUT)) throw Error('Build output must be inside the checkout');
-console.log('build-www: cleaning', OUT);
-rmSync(OUT, { recursive: true, force: true });
-mkdirSync(OUT, { recursive: true });
+if (isolated) {
+    mkdirSync(OUT);
+} else {
+    console.log('build-www: cleaning', OUT);
+    rmSync(OUT, { recursive: true, force: true });
+    mkdirSync(OUT, { recursive: true });
+}
 
 if (!STRIP_OGG_IF_M4A_PRESENT) cpSync(join(ROOT, 'publication', 'guided'), join(OUT, 'guided'), { recursive: true });
 

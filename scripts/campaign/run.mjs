@@ -1,12 +1,14 @@
 // Use "node scripts/campaign/run.mjs --help" for options and examples.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { serve, snapshot, verifySnapshot } from './bundle.mjs';
 import { runProfile } from './profile.mjs';
 
-const roster = ['tactician', 'annihilator', 'bloodstalker', 'sentinel', 'arcanist', 'summoner'];
+import { roster } from '../qa-selection.mjs';
+import { findBrowser } from '../qa-browser.mjs';
+import { acquireCheckLock } from '../qa-lock.mjs';
 const help = `Operator campaign checks with a fresh browser profile per class
 
   node scripts/campaign/run.mjs --development --classes tactician --until opening --rematches 1
@@ -76,29 +78,6 @@ function number(key, fallback, min, max) {
     return n;
 }
 
-function findBrowser(brand) {
-    if (values.executable) {
-        const file = resolve(values.executable);
-        assert(existsSync(file), 'Cannot find browser ' + file);
-        return file;
-    }
-    const brave = brand === 'brave';
-    const windows = brave
-        ? 'BraveSoftware/Brave-Browser/Application/brave.exe'
-        : 'Google/Chrome/Application/chrome.exe';
-    const mac = brave ? 'Brave Browser' : 'Google Chrome';
-    const paths = [
-        ...[process.env.ProgramFiles, process.env.LOCALAPPDATA, process.env['ProgramFiles(x86)']]
-            .filter(Boolean)
-            .map((dir) => join(dir, windows)),
-        '/Applications/' + mac + '.app/Contents/MacOS/' + mac,
-        brave ? '/usr/bin/brave-browser' : '/usr/bin/google-chrome'
-    ];
-    const path = paths.find(existsSync);
-    assert(path, 'Provide --executable with the installed ' + brand + ' binary');
-    return path;
-}
-
 function options() {
     assert(
         Boolean(values.development) !== Boolean(values.summary),
@@ -127,7 +106,7 @@ function options() {
         stopAt,
         rematchProbe,
         width,
-        executablePath: findBrowser(brand),
+        executablePath: findBrowser(brand, values.executable),
         jobs: number('jobs', 2, 1, 3),
         port: number('port', 4650, 1024, 65535),
         dpr: number('dpr', 1, 1, 2),
@@ -156,7 +135,9 @@ function status(directory) {
 }
 
 async function main(config) {
+    acquireCheckLock();
     const site = await snapshot(values.summary);
+    if (process.env.MVM_ROSTER_POINTER) writeFileSync(process.env.MVM_ROSTER_POINTER, site.output, { flag: 'wx' });
     const { output, identity } = site;
     const { classes, jobs, port } = config;
     const profiles = Object.fromEntries(classes.map((id) => [id, { outcome: 'queued' }]));

@@ -2,7 +2,7 @@ name: Swift storage
 on:
   workflow_dispatch:
   push:
-    branches: [ios-candidate]
+    branches: [qa/ios-candidate]
 permissions:
   contents: read
 concurrency:

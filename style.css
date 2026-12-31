@@ -18211,16 +18211,22 @@ canvas.operator-portrait, canvas.archive-portrait {
     #game-container #boss-combat-status[data-hazard]:not([data-hazard=""]) { top:41%; bottom:auto; max-width:calc(100% - 24px); transform:translate(-50%,-50%); }
 }
 #dice-container .die-slot:has(> .die.selected)::after { background-color:#ffda71; border:1px solid #5b3911; border-radius:50%; }
+/* Some mobile night themes repaint layered gradients as a solid tile.
+   Keep the centre empty. Only the four small corner borders draw over the HUD. */
+#tutorial-spotlight > i { display:none; }
 body.first-launch-active #tutorial-spotlight {
-    --pin:#ffdf78;
     border:none; border-radius:0 !important; box-shadow:none; animation:none;
-    background:linear-gradient(var(--pin) 0 0) top left,linear-gradient(var(--pin) 0 0) top right,
-               linear-gradient(var(--pin) 0 0) bottom left,linear-gradient(var(--pin) 0 0) bottom right,
-               linear-gradient(var(--pin) 0 0) top left,linear-gradient(var(--pin) 0 0) top right,
-               linear-gradient(var(--pin) 0 0) bottom left,linear-gradient(var(--pin) 0 0) bottom right;
-    background-size:14px 3px,14px 3px,14px 3px,14px 3px,3px 14px,3px 14px,3px 14px,3px 14px;
-    background-repeat:no-repeat; filter:drop-shadow(0 0 4px #ffbd3099);
+    background:none !important;
 }
+body.first-launch-active #tutorial-spotlight > i {
+    position:absolute; display:block; pointer-events:none; box-sizing:border-box;
+    width:14px; height:14px; border:solid #ffdf78;
+    filter:drop-shadow(0 0 4px #ffbd3099);
+}
+body.first-launch-active #tutorial-spotlight > i:nth-child(1) { top:0; left:0; border-width:3px 0 0 3px; }
+body.first-launch-active #tutorial-spotlight > i:nth-child(2) { top:0; right:0; border-width:3px 3px 0 0; }
+body.first-launch-active #tutorial-spotlight > i:nth-child(3) { bottom:0; left:0; border-width:0 0 3px 3px; }
+body.first-launch-active #tutorial-spotlight > i:nth-child(4) { bottom:0; right:0; border-width:0 3px 3px 0; }
 .mana-sockets { pointer-events:none; position:absolute; display:flex; gap:5px; left:50%; top:-16px; transform:translateX(-50%); }
 .mana-sockets i { display:block; width:9px; height:9px; background:#0c1427; border:1px solid #61eeff; transform:rotate(45deg); }
 .mana-sockets i.full { background:#53eaff; box-shadow:0 0 6px #4fdfff; }

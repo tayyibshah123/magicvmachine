@@ -30,8 +30,9 @@ via `service-worker.js`.
 - Use Node 24. Run `npm ci` and `npm ci --prefix ios-shell` separately.
   `npm run build:ios` creates and validates `ios-shell/www`.
   `npm run test:ios` exercises packaged web content with simulated storage.
-  Check the hosted iPhone simulator and Android regression workflows after
-  pushing. Their results are separate from web and physical phone results.
+  Run `npm run check:comprehensive -- --app` only on an explicit app test
+  or final release request. It verifies the pushed candidate with the hosted
+  simulator, storage and Android jobs on `qa/ios-candidate`.
 - On iOS, load the native save before importing the game. Wait for a confirmed
   revision before leaving a permanent checkpoint. Never sync a browser save,
   key progress to the version, or ship test probes in a release build.
@@ -88,10 +89,11 @@ Files **never** to commit: `node_modules/`, `www/` (regenerated),
 | `npm run test:groups` | List the seven test areas. |
 | `npm run test:area -- health` | Run one area (use the key from test:groups). |
 | `npm run test:browser` | Build and run mobile browser journeys and targeted checks. |
-| `npm run check` | Full tests, bundle validation and browser checks with one result summary. |
-| `npm run check:comprehensive` | Also run shuffled tests to check fixture isolation. |
-| `node scripts/campaign/run.mjs --development` | Play six independent Operator campaigns in Brave on fresh mobile profiles. See `--help` for focused runs. |
-| `node scripts/campaign/run.mjs --summary PATH_TO_SUMMARY` | Repeat the full roster on the comprehensive build before publication. |
+| `npm run check:quick` | Default development check. All rules, web validation and focused browser cases. |
+| `npm run check` | Standard web diagnostics only. Included in comprehensive. |
+| `npm run check:comprehensive` | Explicit requests only. Includes standard, shuffled, mobile, performance and two six-class victory runs. |
+| `npm run test:browser -- --grep PATTERN` | Focused browser diagnostics. |
+| `node scripts/campaign/run.mjs --development --classes tactician --until opening` | Focused first encounter with a fresh profile. |
 | `npm run build:www` | Wipes `www/`, rebuilds the shippable web bundle. |
 | `npm run build:native` | Compact Android bundle with AAC music. |
 | `npm run android:sync` | `build:native` then `npx cap sync android`. |
@@ -203,11 +205,15 @@ Use the shared test fixtures and seven reporting areas described in
 `CONTRIBUTING.md`. Test the real production method, not a copied formula.
 Keep new failures visible and classify fixture failures separately from
 game defects. Do not skip or weaken checks to make a release green.
-`npm run check` must pass for the final release source. Use the comprehensive
-variant when changing fixtures or test organisation. A deployment retry
-can reuse results if the tested source has not changed.
+During development use `npm run check:quick`. Its normal rules pass satisfies
+the unit step below. Do not automatically start full campaigns or hosted jobs.
+Run `npm run check:comprehensive` only on an explicit comprehensive test or
+final release request. It includes the standard checks and both campaign
+rosters. Never run a second standard pass on the same inputs. A comprehensive
+test alone never authorises deployment. See CONTRIBUTING.md for diagnostics
+and verified reuse.
 
-Publish the validated browser bundle to `gh-pages`.
+Only publish the validated browser bundle to `gh-pages` on a final release request.
 Run `node scripts/package-release.mjs PATH_TO_SUMMARY` with passing comprehensive
 evidence for the current source fingerprint and browser bundle. An old Guided
 installation and old links redirect to the public game. Never commit

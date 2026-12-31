@@ -4,19 +4,19 @@ import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { bundleFingerprint, sourceFingerprint } from './source-fingerprint.mjs';
+import { verifyEvidence } from './qa-evidence.mjs';
 
 const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
-const bundle = join(root, 'www');
 const evidence = process.argv[2];
 assert(evidence, 'Provide the passing comprehensive check summary');
 const report = JSON.parse(await readFile(evidence, 'utf8'));
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim(), '');
-assert(report.passed && report.shuffledAreas && report.browser?.passed);
-assert.equal(report.sourceFingerprint, await sourceFingerprint(root));
-assert.equal(report.bundleFingerprint, await bundleFingerprint(bundle));
-execFileSync(process.execPath, [join(root, 'scripts/validate-build.mjs')], { cwd: root, stdio: 'inherit' });
+await verifyEvidence(report,root);
+const bundle = report.bundleDir;
+execFileSync(process.execPath, [join(root, 'scripts/validate-build.mjs')], {
+    cwd:root, stdio:'inherit', env:{ ...process.env, MVM_QA_BUILD_DIR:bundle }
+});
 
 const versionSource = await readFile(join(bundle, 'src/version.js'), 'utf8');
 const version = versionSource.match(/APP_VERSION = '([^']+)'/)?.[1];

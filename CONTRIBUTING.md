@@ -24,16 +24,35 @@ decisions, actions, timing, saves, platform and supporting services. Put new
 regressions in the owning area and preserve the distinction between a rule,
 its real callers and its rendered browser behaviour.
 
-- During development, run the affected area with `npm run test:area -- AREA`.
-- Before publication, run `npm run check`: all rules/integration tests, the
-  web build, cache/version/asset validation and the portable browser suite.
-- When changing fixtures or reorganising checks, run
-  `npm run check:comprehensive` to include shuffled ordering. Do not reduce
-  worker parallelism without measuring an improvement.
-- The runner continues gathering evidence after a failed phase, writes one
-  ignored `test-results/` summary, and exits nonzero if any required phase
-  fails. A red discovery check blocks publication; preserve it while the
-  underlying defect is reported and assessed.
+- Use `npm run check:quick` for development. It runs the rules once, validates
+  an isolated browser build and checks touch, tutorial pixels, damage,
+  rewards, reloads and offline startup. A pass cannot authorise packaging.
+  The runner compares local changes to HEAD, or the last commit on a clean
+  branch. Use `-- --base REVISION` to cover a longer range or add
+  `--classes tactician,sentinel` for explicit opening encounters.
+- For diagnostics, use `npm run test:area -- saves` or
+  `npm run test:browser -- --grep "Starfall"`. Preserve failed output and
+  investigate the first failure. Timeout and assertion labels are leads.
+  Record a confirmed defect only after reproducing it. A diagnostic pass
+  cannot override a release failure.
+  After investigating a failed check, record the evidence with
+  `node scripts/check-game.mjs --review-failure PATH_TO_SUMMARY --category test --finding "WHAT FAILED AND WHY"`.
+  Choose game, test, infrastructure or contention. Keep the original reports.
+  A comprehensive check on identical source requires a recorded review of
+  each failure. A newer failure invalidates an earlier pass.
+- Run `npm run check:comprehensive` only for an explicit comprehensive test
+  or final release. It covers `npm run check` once, adds shuffled order,
+  tests Chrome and targeted Brave/WebKit rendering, measures performance
+  separately, then plays all six classes to victory in each installed browser.
+  A failed prerequisite blocks downstream release evidence. Inspect
+  `summary.json`, screenshots and campaign reports in the new run directory.
+  Reuse a previous pass with `-- --reuse PATH_TO_SUMMARY` only after resolving
+  any newer failure. This verifies the exact inputs, environment, browser
+  versions and tested bundle. Keep the evidence directory intact.
+- For an explicit app comprehensive run add `-- --app` on a clean, pushed
+  ios-candidate. This tests packaged storage and pacing, then updates the
+  separate qa/ios-candidate branch to trigger the native workflows. Use
+  `node scripts/qa-native.mjs --output DIR --dry-run` for offline validation.
 - After deployment, verify the public version/cache/files match the tested
   source and perform a fresh launch. Reuse results for an unchanged-source
   deployment retry.
@@ -41,12 +60,12 @@ its real callers and its rendered browser behaviour.
   at 360px and 390px. Pair visibility checks with measured content separation
   and reachable tap targets. Keep image paths and bounds in the browser evidence.
 
-After the comprehensive gate passes, run `node scripts/package-release.mjs
+Only on an explicit final release request, after the comprehensive gate passes, run `node scripts/package-release.mjs
 PATH_TO_SUMMARY`. Packaging requires the same tested source and web bundle.
 Publish `release-site/` on `gh-pages`. Check the live campaign and the
 retired link after deployment.
 
-Use `npm run build:www` for browser publication and `npm run build:native`
+Use `npm run build:www` for a local browser preview and `npm run build:native`
 for the compact wrapper. Browser output must retain Vorbis and AAC files;
 runtime codec validation is part of the build gate. Required shell files and
 both small SFX formats install first. The worker then acknowledges its
@@ -66,7 +85,8 @@ actions. Do not copy gameplay implementations into a test. Historical save
 payloads remain frozen fixtures rather than current saves with an older
 version number substituted.
 
-Install test tooling with `npm ci` and `npx playwright install chromium`.
+Install test tooling with `npm ci` and `npx playwright install chromium webkit`.
+Install Brave and Chrome for comprehensive checks.
 Use the Playwright default for the portable suite. For an installed browser,
 set `MVM_BROWSER_EXECUTABLE` to its executable or `PLAYWRIGHT_CHANNEL` to
 `chrome`. Set only one of these options per run. The browser
@@ -75,12 +95,8 @@ screenshots, state, saved checkpoints and resource errors, and uses no automatic
 `MVM_QA_TRACE=1` only for a focused diagnostic run if a trace is useful.
 Do not concurrently rebuild `www/` while another browser suite serves it.
 
-For a long playtest use `node scripts/campaign/run.mjs --development`.
-Use `--classes tactician --until opening --rematches 1` to check a loss
-and a deliberate retry. After the comprehensive check, run
-`node scripts/campaign/run.mjs --summary PATH_TO_SUMMARY` on the final
-browser bundle. Leave all six classes and victory selected for release.
-The runner records each fresh profile and its frozen inputs under
+To diagnose a rematch, use `node scripts/campaign/run.mjs --development
+--classes tactician --until opening --rematches 1`. The runner records each fresh profile and its frozen inputs under
 `test-results/`. Check the recorded class, Operator rules, saved ending,
 reload and browser errors. Inspect losses separately. An interrupted run,
 an assisted fixture or an earlier build cannot supply a campaign clear.
