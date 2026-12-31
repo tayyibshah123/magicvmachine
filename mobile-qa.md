@@ -48,12 +48,12 @@ For every cell, mark ✅ pass / ⚠️ partial / ❌ fail. Add a one-line note w
 | Check | 360 | 390 | 414 | iPad |
 |-------|-----|-----|-----|------|
 | Sector / turn / fragments chip readable, doesn't overlap player health | ☐ | ☐ | ☐ | ☐ |
-| Intent preview card top-anchored, text wraps not clipped | ☐ | ☐ | ☐ | ☐ |
+| Damage arrows point to each target and boss cues fit above them | ☐ | ☐ | ☐ | ☐ |
 | Dice tray fits 4 dice without overflow | ☐ | ☐ | ☐ | ☐ |
 | Reroll button (left) and End-Turn button (right) don't collide with dice | ☐ | ☐ | ☐ | ☐ |
 | Bottom CTAs sit above iOS gesture zone (real-device check) | ☐ | ☐ | ☐ | ☐ |
 | Drag a die from tray onto enemy — drop target ring visible | ☐ | ☐ | ☐ | ☐ |
-| Combat log button surfaces panel; panel scrolls within viewport | ☐ | ☐ | ☐ | ☐ |
+| Modules and Settings both respond to taps. Long module lists scroll inside the panel. | ☐ | ☐ | ☐ | ☐ |
 
 ### C — Reward screen (post-combat)
 

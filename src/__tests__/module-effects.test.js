@@ -575,7 +575,7 @@ it('Class actions cannot spend Command during a reroll, a save problem or an ope
     ClassAbility._activate('tact-shield');
     Game._saveProblem = null;
     const modal = document.createElement('dialog');
-    modal.id = 'enemy-move-dialog';
+    modal.id = 'die-action-dialog';
     modal.open = true;
     document.body.appendChild(modal);
     ClassAbility._activate('tact-shield');

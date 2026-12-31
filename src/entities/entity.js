@@ -523,21 +523,13 @@ class Entity {
                  attribution.counted = true;
                  Game.runStats.criticalHits = (Game.runStats.criticalHits || 0) + 1;
              }
-             if (Game.logCombatEvent) {
-                 Game.logCombatEvent({
-                     type: 'damage',
-                     targetName: this.name,
-                     targetSide: this instanceof Player ? 'player' : 'other',
-                     partyHit: (this instanceof Enemy || (this instanceof Minion && !this.isPlayerSide))
-                         && (source instanceof Player || (source instanceof Minion && source.isPlayerSide)
-                             || attribution?.cause === 'bomb_bot'),
-                     amount: actualDmg,
-                     tier: ParticleSys.damageTier(actualDmg),
-                     afterHp: this.currentHp,
-                     ...(this instanceof Player ? { beforeHp: _hpBeforeHit, shieldAbsorbed } : {}),
-                     sourceName: attribution?.sourceName ?? source?.name ?? null,
-                     cause: attribution?.cause
-                 });
+             if (this instanceof Player) {
+                 CombatStats.recordPlayerHit(actualDmg, attribution?.sourceName ?? source?.name,
+                     attribution?.cause, this.currentHp <= 0);
+             } else if ((this instanceof Enemy || (this instanceof Minion && !this.isPlayerSide))
+                 && (source instanceof Player || (source instanceof Minion && source.isPlayerSide)
+                     || attribution?.cause === 'bomb_bot')) {
+                 CombatStats.recordPartyHit(actualDmg, this.name);
              }
              
              if (this instanceof Enemy && this.glitchMod && this.glitchMod.id === 'thorns' && source instanceof Player) {
@@ -989,9 +981,7 @@ class Entity {
             const previousHp = this.currentHp;
             this.currentHp = Math.max(0, this.currentHp - dmg);
             if (Game?.player === this && this.currentHp < previousHp) {
-                Game.logCombatEvent?.({ type: 'damage', targetName: this.name, targetSide: 'player',
-                    amount: previousHp - this.currentHp, afterHp: this.currentHp,
-                    sourceName: 'Reality Shift', cause: 'reality_shift' });
+                CombatStats.recordPlayerHit(previousHp - this.currentHp, 'Reality Shift', 'reality_shift', this.currentHp <= 0);
             }
             let minionLosses = 0;
             (this.minions || []).forEach(m => {
@@ -1032,6 +1022,7 @@ class Entity {
         this.currentHp = Math.min(this.maxHp, this.currentHp + actualHeal);
 
         const restored = this.currentHp - healthBeforeHeal;
+        if (emergencyKit && restored > 0 && this instanceof Player) CombatStats.clearFinalHit();
         if (restored > 0) ParticleSys.createFloatingText(this.x, this.y - 80, '+' + restored, '#0f0');
         // Heal-moment impact — the bare floater + 'mana' sting was easy
         // to miss in the middle of combat noise, so even a 30-HP relief

@@ -6,7 +6,6 @@ import { ClassAbility } from '../ui/class-ability.js';
 import { Hints } from './hints.js';
 import { Unlocks } from './unlocks.js';
 import { CombatStats } from './combat-stats.js';
-import { CombatLog } from './combat-log.js';
 import { makeRunRules } from './run-rules.js';
 
 const KEY = 'mvm_first_launch_v1';
@@ -43,12 +42,10 @@ function snapshot(game) {
         if (descriptor.writable && typeof descriptor.value !== 'function' && !TRANSIENT.has(key)) saved[key] = cloneValue(descriptor.value);
     }
     const combat = CombatStats.capturePracticeState();
-    const log = CombatLog._entries.map(entry => ({ ...entry }));
     return () => {
         for (const key of Object.keys(game)) if (!keys.has(key) && !TRANSIENT.has(key) && typeof game[key] !== 'function') delete game[key];
         Object.assign(game, saved);
         combat();
-        CombatLog._entries = log;
     };
 }
 

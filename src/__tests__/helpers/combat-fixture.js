@@ -109,7 +109,7 @@ export function setupCombatFixture({ classId = 'tactician', maxHp = 100, hp = ma
         <div id="game-container"><canvas id="gameCanvas" width="1080" height="1920"></canvas>
             <div id="screen-flash"></div></div>
         <div id="dice-container"></div><div id="reroll-badge"></div><div id="hud"></div>
-        <div id="tutorial-spotlight"></div><div id="combat-log"></div>
+        <div id="tutorial-spotlight"></div>
         <div id="screen-combat-win" class="screen"></div><div id="modal-settings" class="hidden"></div>
         <button id="btn-end-turn"></button><button id="btn-load-save"></button><button id="btn-reroll"></button>
     `;

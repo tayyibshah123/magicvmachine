@@ -161,7 +161,7 @@ export const Hints = {
 
     _screenDefersHints() {
         return [STATE.COMBAT_WIN, STATE.REWARD].includes(globalThis.window?.Game?.currentState) ||
-            !!document.querySelector('#screen-rest:not(.hidden), #screen-gameover.active, #screen-module-pick:not(.hidden), #screen-event[data-event-risk]:not(.hidden), .boss-combat-status:not(:empty), #phase-banner.active:not(.compact-notice), #boss-intro:not(.hidden), .dramatic-banner, .class-briefing-overlay');
+            !!document.querySelector('#screen-rest:not(.hidden), #screen-gameover.active, #screen-module-pick:not(.hidden), #screen-event[data-event-risk]:not(.hidden), .boss-combat-status:not(:empty), #intent-preview .intent-note, #intent-preview .intent-support, #phase-banner.active:not(.compact-notice), #boss-intro:not(.hidden), .dramatic-banner, .class-briefing-overlay');
     },
 
     _place() {
