@@ -43,12 +43,17 @@ its real callers and its rendered browser behaviour.
 - Run `npm run check:comprehensive` only for an explicit comprehensive test
   or final release. It covers `npm run check` once, adds shuffled order,
   tests Chrome and targeted Brave/WebKit rendering, measures performance
-  separately, then plays all six classes to victory in each installed browser.
+  separately, then plays all six classes in both Brave and Chrome. Each of
+  the 12 runs must defeat the Sector 1 boss and reach the Sector 2 map.
+  Use `npm run check:comprehensive -- --full-campaigns` only when the user
+  explicitly requests full campaigns. Each run then continues through the
+  Sector 5 boss and verifies the ending and victory screens after reload.
   A failed prerequisite blocks downstream release evidence. Inspect
   `summary.json`, screenshots and campaign reports in the new run directory.
   Reuse a previous pass with `-- --reuse PATH_TO_SUMMARY` only after resolving
   any newer failure. This verifies the exact inputs, environment, browser
-  versions and tested bundle. Keep the evidence directory intact.
+  versions and tested bundle. A Sector 1 pass cannot satisfy a request for
+  full campaigns. Keep the evidence directory intact.
 - After deployment, verify the public version/cache/files match the tested
   source and perform a fresh launch. Reuse results for an unchanged-source
   deployment retry.
@@ -93,8 +98,9 @@ Do not concurrently rebuild `www/` while another browser suite serves it.
 
 To diagnose a rematch, use `node scripts/campaign/run.mjs --development
 --classes tactician --until opening --rematches 1`. The runner records each fresh profile and its frozen inputs under
-`test-results/`. Check the recorded class, Operator rules, saved ending,
-reload and browser errors. Inspect losses separately. An interrupted run,
+`test-results/`. Check the recorded class, Operator rules, requested
+checkpoint and browser errors. For full campaigns, check the saved ending
+and victory reloads too. Inspect losses separately. An interrupted run,
 an assisted fixture or an earlier build cannot supply a campaign clear.
 
 Desktop touch emulation does not verify iPhone browser chrome, the home

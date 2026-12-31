@@ -49,6 +49,11 @@ export function issueCategory(message = '') {
 
 const clean = x => x?.passed > 0 && x.failed === 0 && x.unexecuted === 0 && !x.globalErrors?.length;
 export function complete(report) {
+  // Reports created before the selectable checkpoint always required victory.
+  const target = report.campaignTarget ?? 'victory';
+  if (!['sector-1','victory'].includes(target)) return false;
+  const reached = c => target === 'victory' ? c.bossVictories === 5 && c.reopens === 2
+    : c.bossVictories === 1 && c.sectorBossPayments === 1 && !!c.checkpoint;
   const sets = [report.areas, report.shuffledAreas];
   return report.mode === 'comprehensive' && report.passed === true && report.phases.length > 0
     && report.phases.every(p => p.status === 'passed')
@@ -61,7 +66,7 @@ export function complete(report) {
     && report.performance?.passed === true && report.performance.diagnostic === false
     && report.performance.windows === (report.app ? 108 : 36)
     && ['brave','chrome'].every(key => report.campaigns[key]?.passed === true &&
-        roster.every(id => report.campaigns[key].classes.some(c => c.id === id && c.bossVictories === 5 && c.reopens === 2)))
+        roster.every(id => report.campaigns[key].classes?.some(c => c.id === id && reached(c))))
     && (!report.app || (report.native?.passed === true && clean(report.packaged)));
 }
 

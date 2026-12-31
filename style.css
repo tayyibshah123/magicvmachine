@@ -1544,7 +1544,9 @@ body.reduced-motion .recap-file-icon { animation: none !important; opacity: 1; t
        game. Every cqw / cqh reads against this smaller box. */
     height: min(100%, 768px);
     aspect-ratio: 9 / 16;
-    max-width: 432px;
+    /* WebKit can keep the width implied by the height on a narrow phone. */
+    min-width: 0;
+    max-width: min(100%, 432px);
     max-height: 768px;
     background: #050011;
     box-shadow: 0 0 50px rgba(0, 243, 255, 0.1);
@@ -13629,7 +13631,7 @@ body.reduced-motion #screen-map[data-challenge="true"] .map-node-abs[data-type="
     opacity: 0;
     visibility: hidden;
 }
-#game-container:has(#tooltip:not(.hidden)) > .hint-toast {
+#game-container:has(#tooltip:not(.hidden)) .hint-toast {
     visibility: hidden;
 }
 .hint-toast.hidden {
@@ -14945,12 +14947,12 @@ body:has(#hack-minigame-overlay:not(.hidden)) #gameCanvas {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: clamp(8px, 3cqw, 16px);
+    padding: 4cqw;
     pointer-events: auto;
 }
 .loadout-modal.hidden { display: none; }
 body:not(.reduced-motion) .loadout-modal:not(.hidden) { animation: firstLaunchFadeIn 160ms ease-out both; }
-#game-container:has(> .loadout-modal:not(.hidden)) > .hint-toast {
+#game-container:has(> .loadout-modal:not(.hidden)) .hint-toast {
     visibility: hidden;
 }
 #game-container:has(> :is(.char-detail-overlay, .custom-run-modal, .loadout-modal):not(.hidden)) {
@@ -14959,62 +14961,120 @@ body:not(.reduced-motion) .loadout-modal:not(.hidden) { animation: firstLaunchFa
 .loadout-backdrop {
     position: absolute;
     inset: 0;
-    background: var(--modal-backdrop);
+    background: rgba(4,5,19,.53);
     backdrop-filter: var(--modal-blur);
     -webkit-backdrop-filter: var(--modal-blur);
 }
 .loadout-panel {
-    position: relative;
-    z-index: 1;
     width: 100%;
-    max-height: 100%;
+    max-height: 85%;
     display: flex;
     flex-direction: column;
-    padding: var(--modal-pad);
-    border-radius: var(--modal-radius);
-    border: var(--modal-border);
-    box-shadow: var(--modal-shadow);
+    padding: 0;
+    background: radial-gradient(ellipse at 0 0, #113242, transparent 54%), linear-gradient(145deg,#0c182a,#090f20);
+    border: 1px solid #497082;
+    border-radius: 19px;
+    box-shadow: 0 22px 55px #030513aa;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
 }
+.loadout-panel::before, .loadout-panel::after { content: none; }
 .loadout-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    flex: 0 0 auto;
-    margin-bottom: 10px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid rgba(0, 243, 255, 0.25);
+    flex: none;
+    min-height: 64px;
+    padding: 0 9px 0 21px;
+    border-bottom: 1px solid #37667c99;
 }
-.loadout-header h2 {
+#loadout-title {
     margin: 0;
-    font: 700 min(var(--text-xl), 6.4cqw)/1.25 var(--font-cyber);
-    letter-spacing: .12em;
+    font: 700 min(calc(18px * var(--text-scale-multiplier)), 6.4cqw)/1.25 var(--font-cyber);
+    letter-spacing: .16em;
+    color: #90f6ff;
+    text-shadow: 0 0 20px #1ccee455;
 }
-#btn-loadout-close { flex: none; opacity: 1; }
+#btn-loadout-close {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    opacity: 1;
+    font-size: 18px;
+    color: #d6e9fa;
+}
 .loadout-body {
     min-height: 0;
+    padding: 0 clamp(12px, 5cqw, 20px);
     overflow: hidden auto;
     overscroll-behavior: contain;
     touch-action: pan-y;
     scrollbar-width: thin;
+    scrollbar-color: #5d7291 #151d2d;
     overflow-wrap: anywhere;
     text-align: left;
-    color: #dce9f5;
-    font: 500 var(--text-base)/1.35 var(--font-main);
+    color: #c8dbef;
+    font: 500 calc(16.5px * var(--text-scale-multiplier))/1.24 var(--font-main);
 }
-#relic-list, .loadout-empty { margin: 0; }
+.loadout-empty { margin: 24px 0; text-align: center; }
+#relic-list { margin: 0; }
 #relic-list:not(:empty) + .loadout-empty { display: none; }
-#relic-list > div { padding: 4px 6px 4px 0; }
-#relic-list > div + div {
-    border-top: 1px solid #ffffff26;
-    margin-top: 10px;
-    padding-top: 14px;
+#relic-list > div {
+    --accent: #bca4ff;
+    position: relative;
+    padding: 17px 0 18px 54px;
 }
-#relic-list dt { color: #93f7ff; font-weight: 700; font-size: var(--text-lg); }
-#relic-list dd { margin: 3px 0 0; }
+#relic-list > div + div { border-top: 1px solid #97b6e42b; }
+#relic-list :is([data-module*="shield"], [data-module*="armor"], [data-module*="aegis"], [data-module*="iron"], [data-module*="shell"], [data-module="firewall"]) { --accent: #61ecff; }
+#relic-list :is([data-module*="thorn"], [data-module*="attack"], [data-module*="volt"], [data-module*="charge"], [data-module*="crit"], [data-module="retaliator"]) { --accent: #ffb679; }
+#relic-list :is([data-module*="drone"], [data-module*="swarm"], [data-module*="minion"], [data-module*="wisp"], [data-module*="reroll"], [data-module*="recycl"]) { --accent: #80f6c3; }
+#relic-list :is([data-module^="c_"], [data-module*="life"], [data-module*="blood"], [data-module="stim_pack"], [data-module="emergency_kit"], [data-module="med_dispenser"]) { --accent: #ff93ae; }
+#relic-list dt {
+    color: #f7fbff;
+    font: 700 calc(20px * var(--text-scale-multiplier))/1.16 var(--font-main);
+    letter-spacing: .15px;
+}
+#relic-list dd { margin: 4px 0 0; text-wrap: pretty; }
+.module-count {
+    display: inline-block;
+    vertical-align: .1em;
+    margin-left: 4px;
+    padding: 1px 6px 0;
+    color: var(--accent);
+    font-size: calc(14px * var(--text-scale-multiplier));
+    line-height: 1.4;
+    border: 1px solid currentColor;
+    border-color: color-mix(in srgb, currentColor 40%, transparent);
+    border-radius: 6px;
+}
+.module-icon {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    left: 0;
+    top: 18px;
+    width: 40px;
+    height: 40px;
+    font-size: 27px;
+    color: var(--accent);
+    border-radius: 12px;
+    border: 1px solid currentColor;
+    border-color: color-mix(in srgb, currentColor 42%, transparent);
+    background: linear-gradient(140deg, color-mix(in srgb, currentColor 18%, transparent), color-mix(in srgb, currentColor 4%, transparent));
+}
+body.high-contrast #relic-list > div { --accent: white; border-color: white; }
+body.high-contrast :is(#loadout-title, .loadout-body, #relic-list dt, .module-icon, .module-count) {
+    color: white;
+    border-color: white;
+    background: none;
+    text-shadow: none;
+}
 .loadout-body:focus-visible, #btn-loadout-close:focus-visible, #btn-loadout:focus-visible {
     outline: 2px solid var(--neon-blue);
     outline-offset: 2px;
 }
+.loadout-body:focus-visible { outline-offset: -3px; }
 
 /* === Post-tutorial recap card ===========================================
    Tight 3-bullet overlay shown after the scripted tutorial fight. Covers
@@ -17276,6 +17336,19 @@ body[data-hand="left"] .bottom-controls .control-bar #btn-end-turn { right: auto
     background-position: center;
     background-size: 12px;
 }
+/* The one-time Guard tip sits in the 74px band above the dice. Leave
+   both turn buttons and the reroll count clear, including left-hand mode. */
+#hud .bottom-controls > .hint-toast {
+    top: 5px;
+    width: min(240px, calc(100% - 168px));
+    padding: 3px 2px 3px 7px;
+    gap: 2px;
+    transform: translateX(-50%);
+    transition-property: opacity;
+}
+.bottom-controls > .hint-toast .hint-toast-icon { display: none; }
+.bottom-controls > .hint-toast .hint-toast-title { font-size: 10px; letter-spacing: .05em; }
+.bottom-controls > .hint-toast .hint-toast-body { font-size: 13px; }
 /* Keep tips in the free strip below the toolbar and off damage arrows.
    A phase notice or special move takes priority in the same strip. */
 #game-container:has(#hud:not(.hidden)) > .hint-toast {

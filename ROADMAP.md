@@ -155,9 +155,13 @@ progression available on an unmodified campaign route.
 
 ### Release checks shared across these features
 
-- Use `npm run check` on the release source and the comprehensive variant
-  if fixtures or test organisation change. Add focused regression cases for
-  new rules, real touch actions, checkpoint reload and any known gap.
+- Use `npm run check:quick` during development. Add focused regression cases
+  for new rules, real touch actions, checkpoint reload and any known gap.
+- For an explicit comprehensive test or final release, run
+  `npm run check:comprehensive`. All six classes must beat the Sector 1 boss
+  and reach the Sector 2 map in both Brave and Chrome. Use
+  `npm run check:comprehensive -- --full-campaigns` only for an explicit
+  request to complete all five sectors and verify ending and victory reloads.
 - Preserve the combat settlement order. Finish timing input, settle damage
   and deaths, present the complete committed animation, then allow the
   next action or completion. Check low frame rate, reduced motion, tab

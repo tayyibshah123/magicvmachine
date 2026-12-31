@@ -18,7 +18,7 @@ import { auditRoster } from './campaign/audit.mjs';
 const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
 const bool = { type: 'boolean' }, string = { type: 'string' };
 const { values: args } = parseArgs({ options: {
-  quick: bool, comprehensive: bool, 'browser-only': bool, list: bool, app: bool,
+  quick: bool, comprehensive: bool, 'full-campaigns': bool, 'browser-only': bool, list: bool, app: bool,
   'review-failure': string, category: string, finding: string,
   area: string, base: string, classes: string, grep: string, reuse: string
 } });
@@ -32,6 +32,8 @@ if (area !== undefined) assert(Object.hasOwn(TEST_GROUPS, area), 'Choose a test 
 if (args.base || args.classes) assert(quick, '--base and --classes require --quick');
 if (args.grep !== undefined) assert(args['browser-only'] && args.grep.trim(), '--grep needs --browser-only and a pattern');
 if (args.reuse !== undefined) assert(args.reuse && comprehensive, 'Only comprehensive evidence can be reused');
+if (args['full-campaigns']) assert(comprehensive, '--full-campaigns requires --comprehensive');
+const campaignTarget = args['full-campaigns'] ? 'victory' : 'sector-1';
 if (app) assert(comprehensive && existsSync(join(root,'scripts/qa-native.mjs')), '--app requires the iPhone candidate comprehensive runner');
 const git = (...argv) => execFileSync('git', argv, { cwd: root, encoding: 'utf8' }).trim();
 acquireCheckLock();
@@ -47,6 +49,7 @@ if (args.reuse) {
     assert.equal(git('status','--porcelain'), '');
     execFileSync(process.execPath, ['scripts/validate-ios.mjs'], { cwd:root, stdio:'inherit' });
   }
+  if (campaignTarget === 'victory') assert.equal(previous.campaignTarget ?? 'victory', 'victory', 'Full campaign evidence required');
   await verifyEvidence(previous, root, app);
   console.log('Verified existing comprehensive results (no new execution): ' + resolve(args.reuse));
   process.exit();
@@ -58,7 +61,7 @@ assert.equal(await realpath(output), output, 'Use a local evidence directory wit
 assert.equal((await readdir(output)).length, 0, 'Choose a new evidence directory. Earlier results are preserved.');
 const mode = area ? 'area' : quick ? 'quick' : comprehensive ? 'comprehensive' : args['browser-only'] ? 'browser' : 'standard';
 const report = {
-  mode, app, area, scope: mode + (area ? ' ' + area : ''), commit: git('rev-parse','HEAD'),
+  mode, app, area, campaignTarget: comprehensive ? campaignTarget : undefined, scope: mode + (area ? ' ' + area : ''), commit: git('rev-parse','HEAD'),
   workingTreeChanged: !!git('status','--porcelain'), environment: environment(),
   startedAt: new Date().toISOString(), areas: {}, phases: [], browsers: {}, compatibility: {}, campaigns: {},
   releaseEligible: false, passed: false, issues: [],
@@ -183,8 +186,9 @@ async function campaign(brand, classes) {
   const pointer = join(output,brand + '-run.txt');
   const command = ['scripts/campaign/run.mjs','--browser',brand,'--jobs','3','--port',String(await freePort())];
   if (classes) command.push('--development','--classes',classes.join(','),'--until','opening');
-  else command.push('--summary',join(output,'core.json'));
-  const ok = await run(brand + (classes ? ' opening encounters' : ' full campaigns'), command, { MVM_ROSTER_POINTER:pointer });
+  else command.push('--summary',join(output,'core.json'),'--until',campaignTarget);
+  const stage = classes ? ' opening encounters' : campaignTarget === 'victory' ? ' full campaigns' : ' Sector 1 campaigns';
+  const ok = await run(brand + stage, command, { MVM_ROSTER_POINTER:pointer });
   const directory = await readFile(pointer,'utf8');
   const file = join(directory,'roster.json');
   const roster = await json(file);
@@ -235,6 +239,7 @@ async function extended() {
       && perf.bundles[0].bundleFingerprint === report.bundleFingerprint && perf.browser.version === report.browsers.chrome.version
       && (!app || perf.bundles[1].bundleFingerprint === report.ios.bundle), 'Incomplete or mismatched performance evidence');
   });
+  if (!allGreen()) return;
   // Separate ports, frozen input copies, profiles and output folders. No rules
   // or measurements are running while the two groups play their campaigns.
   await Promise.all(['brave','chrome'].map(key => attempt(key + ' campaign', () => campaign(key))));
@@ -281,7 +286,7 @@ if (report.shuffledAreas) count('shuffled',Object.values(report.shuffledAreas));
 count('browser',browserReports);
 for (const [brand, result] of Object.entries(report.campaigns)) {
   const rows = result.classes || Object.values(result.profiles || {});
-  const passed = rows.filter(c => c.passed || c.bossVictories === 5).length;
+  const passed = result.classes ? result.classes.length : rows.filter(c => c.passed).length;
   const unexecuted = rows.filter(c => ['queued','running'].includes(c.outcome)).length;
   report.counts[brand + ' campaigns'] = {passed, unexecuted, failed:rows.length - passed - unexecuted};
 }

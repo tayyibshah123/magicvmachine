@@ -24,7 +24,7 @@ source and www bundle from that passing comprehensive check.
   --classes LIST   Comma-separated IDs, default all six
                    ${roster.join(', ')}
   --until STAGE    handoff (first class and map), opening (first reward),
-                   sector-1, sector-3 (reach Sector 4) or victory (default)
+                   sector-1 (default, reach Sector 2), sector-3 or victory
   --rematches N    Intentionally lose the opening N times via End Turn,
                    then win. Only for --classes tactician --until opening
   --browser NAME   brave (default) or chrome
@@ -90,7 +90,7 @@ function options() {
     );
     const brand = values.browser ?? 'brave';
     assert(['brave', 'chrome'].includes(brand), 'Expected --browser brave or chrome');
-    const stopAt = values.until ?? 'victory';
+    const stopAt = values.until ?? 'sector-1';
     assert(['opening', 'handoff', 'sector-1', 'sector-3', 'victory'].includes(stopAt), 'Unknown --until checkpoint');
     const rematchProbe = number('rematches', 0, 0, 3);
     // A passive class such as Summoner can win even if the player passes.

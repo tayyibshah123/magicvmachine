@@ -157,8 +157,22 @@ test('fresh profile learns the first four campaign fights through touch controls
       && commandShield.isEnabled(), options);
     await expect(hint).toHaveText('COMMAND TRACK READY');
     await expect(page.locator('.hint-toast.open .hint-toast-body')).toContainText('Shield');
-    await page.setViewportSize({ width: 360, height: 844 });
-    await captureLesson('command-track-360', commandShield);
+    const lesson = page.locator('.bottom-controls > .hint-toast.open');
+    await expect(lesson).toBeVisible();
+    await expect(lesson).toHaveCSS('opacity', '1');
+    for (const width of [320, 390, 360]) {
+      await page.setViewportSize({ width, height: 844 });
+      const clear = await lesson.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const targets = document.querySelectorAll('#btn-end-turn, #btn-reroll, #reroll-badge, .die-slot, #intent-preview .intent-note, #intent-preview .intent-support');
+        return [...targets].filter(t => t.getClientRects().length).every(t => {
+          const other = t.getBoundingClientRect();
+          return box.left >= other.right + 2 || box.right <= other.left - 2 || box.top >= other.bottom + 2 || box.bottom <= other.top - 2;
+        });
+      });
+      expect(clear, 'Guard overlaps a warning, turn control or die at ' + width).toBe(true);
+      await captureLesson('command-track-' + width, commandShield);
+    }
     const beforeCommand = await page.evaluate(() => Game.player.shield);
     await commandShield.tap();
     await expect.poll(() => page.evaluate(() => Game.player.shield)).toBe(beforeCommand + 8);

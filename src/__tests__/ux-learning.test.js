@@ -226,6 +226,30 @@ describe('learning eligibility and queued reading', () => {
         expect(Hints._queue).not.toContain('first_synergy');
     });
 
+    it('keeps Guard reachable alongside a persistent enemy warning and defers ordinary hints', async () => {
+        Game.currentState = STATE.COMBAT;
+        Game.player.classId = 'tactician';
+        document.getElementById('class-ability-widget').className = 'class-ability ready';
+        const preview = document.getElementById('intent-preview');
+        preview.hidden = false;
+        // A lesson can already be visible when the new intent arrives.
+        Hints.trigger('first_crit');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(Hints._activeId).toBe('first_crit');
+        preview.innerHTML = '<span class="intent-note">Reflects your last hit</span>';
+        Hints.trigger('first_tactic_ready');
+        await vi.advanceTimersByTimeAsync(200);
+        expect(document.querySelector('.bottom-controls .hint-toast.open .hint-toast-title').textContent).toBe('COMMAND TRACK READY');
+        Hints.acknowledge('first_tactic_ready');
+        await vi.advanceTimersByTimeAsync(200);
+        expect(Hints._activeId).toBeNull();
+        expect(Hints._queue).toEqual(['first_crit']);
+        preview.replaceChildren();
+        Hints.resume();
+        await vi.advanceTimersByTimeAsync(10);
+        expect(document.querySelector('#game-container > .hint-toast.open .hint-toast-title').textContent).toBe('CRITICAL');
+    });
+
     it('resumes a tip only after the last blocking combat announcement closes', async () => {
         Game.currentState = STATE.COMBAT;
         const boss = document.createElement('div');

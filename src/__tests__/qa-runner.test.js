@@ -40,6 +40,16 @@ it('rejects quick, incomplete and mismatched release evidence even when the case
     visualEvidence:['first-attack-360.png','first-attack-390.png'],campaigns:{brave:campaign,chrome:campaign},
     browsers:{brave:{version:'1'},chrome:{version:'1'},webkit:{version:'1'}}};
   expect(complete(report)).toBe(true);
+  const sector = { passed:true, classes:roster.map(id => ({ id, bossVictories:1, sectorBossPayments:1, checkpoint:'sector-2-map.png' })) };
+  const shorter = { ...report, campaignTarget:'sector-1', campaigns:{ brave:sector, chrome:sector } };
+  expect(complete(shorter)).toBe(true);
+  expect(complete({...shorter, campaignTarget:'victory'})).toBe(false);
+  expect(complete({...shorter, campaignTarget:'opening'})).toBe(false);
+  for (const absent of [{checkpoint:null},{sectorBossPayments:0},{bossVictories:0},{id:'duplicate'}]) {
+    const chrome = structuredClone(sector);
+    Object.assign(chrome.classes[0], absent);
+    expect(complete({...shorter, campaigns:{brave:sector, chrome}})).toBe(false);
+  }
   for (const override of [{mode:'quick'},{mode:'core'},{mode:'standard'},{app:true},{passed:false},
     {shuffledAreas:{}},{visualEvidence:[]},{campaigns:{brave:campaign}},{compatibility:{brave:clean}},
     {performance:{passed:true,diagnostic:true,windows:36}},{phases:[{status:'failed'}]}]) {

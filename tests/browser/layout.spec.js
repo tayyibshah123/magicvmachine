@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
 import { combatPicker, waitForPicker, openGame, configureEncounter } from './game-driver.js';
 import { UPGRADES_POOL } from '../../src/constants.js';
+import { readPaint } from '../helpers/paint.js';
 
 const menuActions = [
   '#btn-settings-main', '#btn-start', '#btn-challenge', '#btn-upgrades',
@@ -512,8 +513,44 @@ test('operator selection, class details and Custom Run fit small touch screens',
   await expect(page.locator('#custom-run-modal')).toBeHidden();
 });
 
-test('Modules opens directly to installed effects and keeps long lists accessible', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 360, height: 640 });
+async function checkModuleIcons(page, testInfo, width) {
+  const name = 'modules-icon-list-' + width;
+  const rows = ['echo_round', 'nano_shield', 'thorn_mail'].map(id => '[data-module="' + id + '"]');
+  const boxes = await capture(page, testInfo, name, [
+    '#game-container', '.loadout-panel', '#loadout-body', '#btn-loadout-close', '#relic-list .module-count',
+    ...rows.flatMap(row => [row + ' .module-icon', row + ' .module-icon svg', row + ' dd'])
+  ]);
+  expectInside(boxes['.loadout-panel'], boxes['#game-container'], 8);
+  expectTapTarget(boxes['#btn-loadout-close'], boxes['.loadout-panel']);
+  expectInside(boxes['#relic-list .module-count'], boxes['#loadout-body']);
+  const icons = {};
+  for (const row of rows) {
+    const holder = boxes[row + ' .module-icon'];
+    const icon = boxes[row + ' .module-icon svg'];
+    const effect = boxes[row + ' dd'];
+    expectInside(holder, boxes['#loadout-body']);
+    expectInside(icon, holder);
+    expectInside(effect, boxes['#loadout-body']);
+    expect(effect.left - holder.right, row + ' icon and effect gap').toBeGreaterThanOrEqual(4);
+    icons[row] = icon;
+  }
+  // Sample only the inner SVG, so the tile border alone cannot pass this check.
+  const paint = await readPaint(page, await readFile(testInfo.outputPath(name + '.png')), icons);
+  await testInfo.attach(name + '-pixels', { body: JSON.stringify(paint), contentType: 'application/json' });
+  for (const row of rows) {
+    expect(paint[row].light, row + ' visible icon strokes').toBeGreaterThan(.04);
+    expect(paint[row].dark, row + ' contrasting background').toBeGreaterThan(.1);
+  }
+}
+
+for (const width of [360, 390]) {
+  test(`Modules opens directly to installed effects and keeps long lists accessible at ${width}px`, async ({ page }, testInfo) => {
+    await checkModules(page, testInfo, width);
+  });
+}
+
+async function checkModules(page, testInfo, width) {
+  await page.setViewportSize({ width, height: width === 360 ? 640 : 844 });
   await openGame(page, { returning: true });
   await configureEncounter(page, { upgrades: ['TAC_ATTACK'] });
   const trigger = page.getByRole('button', { name: 'Modules', exact: true });
@@ -542,23 +579,40 @@ test('Modules opens directly to installed effects and keeps long lists accessibl
   await expect(panel.locator('dd')).toHaveText('Every third Attack die in a turn hits another random enemy for half damage.');
   await expect(panel.locator('.loadout-empty')).toBeHidden();
   await expect(panel).not.toContainText(/operator|dice composition|active modifiers|skill upgrades/i);
-  await capture(page, testInfo, 'modules-echo-round-360', ['#game-container', '.loadout-panel', '#relic-list dd', '#btn-loadout-close']);
+  await capture(page, testInfo, 'modules-echo-round-' + width, ['#game-container', '.loadout-panel', '#relic-list dd', '#btn-loadout-close']);
   await page.locator('#loadout-backdrop').tap({ position: { x: 16, y: 16 } });
+  await expect(panel).toBeHidden();
+  await page.evaluate(() => {
+    Game.player.relics.push({ id: 'nano_shield' }, { id: 'nano_shield' }, { id: 'thorn_mail' });
+    Game.invalidateStackCache();
+  });
+  await trigger.tap();
+  await expect(panel).toHaveCSS('opacity', '1');
+  await expect(panel.locator('dt')).toHaveText(['Echo Round', /Nano-Shield\s*×2/, 'Thorn Mail']);
+  await expect(panel.locator('dt .module-count')).toHaveText('×2');
+  await expect(panel.locator('dt .module-icon[aria-hidden="true"] svg')).toHaveCount(3);
+  await expect(panel.locator('[data-module="nano_shield"] dd')).toHaveText('Start each fight with 10 Shield.');
+  await expect(panel.locator('[data-module="thorn_mail"] dd')).toHaveText('Gain 2 Shield for each Attack die you play.');
+  await checkModuleIcons(page, testInfo, width);
+  await close.tap();
   await expect(panel).toBeHidden();
   const before = await page.evaluate(() => {
     document.documentElement.style.setProperty('--text-scale-multiplier', '1.4');
-    Game.player.relics.push(
+    Game.player.relics = [
+      { id: 'echo_round' },
       { id: 'nano_shield', fused: true, desc: 'Start with 80 Shield.' },
       { id: 'kinetic_battery' }, { id: 'kinetic_battery' },
       ...['firewall','tacticians_eye','fusion_toxic_coil','crit_lens','thorn_mail','kindling',
         'c_unstable_core','venom_edge','last_stand','spike_armor','spark_battery'].map(id => ({ id }))
-    );
+    ];
     Game.invalidateStackCache();
     return [Game.rerolls, Game.turnCount, Game.dicePool[0].selected];
   });
   await trigger.tap();
   await expect(panel).toHaveCSS('opacity', '1');
   await expect(panel.locator('[data-module="nano_shield"] dd')).toHaveText('Start each fight with 20 Shield.');
+  await expect(panel.locator('[data-module="nano_shield"] .module-count')).toHaveText('×4');
+  await expect(panel.locator('[data-module="kinetic_battery"] .module-count')).toHaveText('×2');
   await expect(panel.locator('[data-module="kinetic_battery"] dd')).toContainText('5 shields gained grants +2');
   await expect(panel.locator('[data-module="fusion_toxic_coil"] dd')).toContainText('Poison');
   await expect(panel).not.toContainText('Effect unavailable.');
@@ -567,22 +621,25 @@ test('Modules opens directly to installed effects and keeps long lists accessibl
   await page.keyboard.press('r');
   await page.keyboard.press('1');
   expect(await page.evaluate(() => [Game.rerolls, Game.turnCount, Game.dicePool[0].selected])).toEqual(before);
-  const first = await capture(page, testInfo, 'modules-large-text-360',
+  const first = await capture(page, testInfo, 'modules-large-text-' + width,
     ['#game-container', '.loadout-panel', '#loadout-body', '#btn-loadout-close']);
   expectInside(first['.loadout-panel'], first['#game-container'], 8);
   expect(first['#loadout-body'].scrollWidth).toBeLessThanOrEqual(first['#loadout-body'].clientWidth);
   await swipeUp(page, first['#loadout-body']);
   await expect.poll(() => body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
   await panel.locator('dd').last().scrollIntoViewIfNeeded();
-  const last = await measure(page, ['.loadout-panel', '#loadout-body', '[data-module="spark_battery"] dd', '#btn-loadout-close']);
+  const last = await capture(page, testInfo, 'modules-last-effect-' + width,
+    ['.loadout-panel', '#loadout-body', '[data-module="spark_battery"] dd', '#btn-loadout-close']);
   expectInside(last['[data-module="spark_battery"] dd'], last['#loadout-body']);
   expectTapTarget(last['#btn-loadout-close'], last['.loadout-panel']);
   await close.tap();
+  await expect(panel).toBeHidden();
+  await expect(trigger).toBeFocused();
   await trigger.tap();
   expect(await body.evaluate(el => el.scrollTop)).toBe(0);
   expect(await page.evaluate(() => Game.handleBackPress())).toBe(true);
   await expect(panel).toBeHidden();
-});
+}
 
 for (const width of [360, 390]) {
   test(`combat phase text and built-in panels fit a ${width}px touch screen`, async ({ page }, testInfo) => {

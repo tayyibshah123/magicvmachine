@@ -336,6 +336,51 @@ for (const width of [360, 390, 428]) {
   });
 }
 
+test('stable health labels redraw for visible damage, Shield, Mana and movement', async ({ page }) => {
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'summoner' });
+  const draws = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const calls = [];
+    const draw = Game._drawHealthLabel;
+    const unit = Game.player;
+    const frame = () => Game.drawHealthBar(unit, 0);
+    Object.assign(unit, { currentHp: 90, maxHp: 100, _displayHp: 90, shield: 0, mana: 2 });
+    Game.shakeTime = 0;
+    Game._drawHealthLabel = function(ctx, actor, shown, ...rest) {
+      calls.push([ctx === Game.ctx ? 'live' : 'tile', shown.currentHp, shown.shield, shown.mana]);
+      return draw.call(this, ctx, actor, shown, ...rest);
+    };
+    Game.ctx.save();
+    try {
+      frame();
+      frame();
+      unit.currentHp = 61;
+      frame();
+      unit._displayHp = 61;
+      frame();
+      frame();
+      unit.shield = 19;
+      frame();
+      unit.mana = 4;
+      frame();
+      unit.x += 5;
+      frame();
+      unit._displayHp = unit.currentHp = 8;
+      frame();
+      frame();
+      return calls;
+    } finally {
+      Game.ctx.restore();
+      Game._drawHealthLabel = draw;
+    }
+  });
+  expect(draws).toEqual([
+    ['tile', 90, 0, 2], ['live', 61, 0, 2], ['tile', 61, 0, 2], ['tile', 61, 19, 2],
+    ['tile', 61, 19, 4], ['tile', 61, 19, 4], ['live', 8, 19, 4], ['live', 8, 19, 4]
+  ]);
+});
+
 test('mobile canvas fits the display, updates graphics quality live and preserves touch targets', async ({ browser }, testInfo) => {
   const scaled = await browser.newContext({ baseURL: testInfo.project.use.baseURL,
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
@@ -355,7 +400,7 @@ test('mobile canvas fits the display, updates graphics quality live and preserve
       const transform = ctx.getTransform();
       return { actual: [canvas.width, canvas.height], size: [canvas.clientWidth, canvas.clientHeight],
         logicalSize: [Math.round(canvas.width / transform.a), Math.round(canvas.height / transform.d)],
-        scale: Game._canvasShadowScale, tier: window.__perf.tier };
+        scale: Game._canvasShadowScale, tier: window.__perf.tier, pinned: window.__perf.pinned };
     });
     const observe = async (scale, tier) => {
       await expect.poll(async () => {
@@ -367,6 +412,7 @@ test('mobile canvas fits the display, updates graphics quality live and preserve
       return result;
     };
     const high = await observe(2, 'high');
+    expect(high.pinned).toBe(true);
     expect(high.actual[0]).toBeLessThan(1000);
     await mobile.setViewportSize({ width: 360, height: 740 });
     const resized = await observe(2, 'high');
@@ -385,8 +431,10 @@ test('mobile canvas fits the display, updates graphics quality live and preserve
     await chooseQuality('low', 'low');
     const low = await observe(1, 'low');
     expect(low.scale).toBe(0);
+    expect(low.pinned).toBe(true);
     await chooseQuality('auto', 'mid');
     const automatic = await observe(1.5, 'mid');
+    expect(automatic.pinned).toBe(false);
     expect(await mobile.evaluate(() => ({ pin: localStorage.getItem('mvm_perf_override'), automatic: localStorage.getItem('mvm_perf_tier') })))
       .toEqual({ pin: null, automatic: 'mid' });
     await chooseQuality('mid', 'mid');

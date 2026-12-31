@@ -20,7 +20,7 @@ import { getEventArt, getOptionIcon } from './ui/event-art.js';
 import { getClassEmblemSvg } from './ui/class-emblems.js';
 import { CombatMetrics } from './services/combat-metrics.js';
 import { ClassAbility } from './ui/class-ability.js';
-import { ICONS, iconImage, drawIcon, preloadCombatIcons } from './ui/icons.js';
+import { ICONS, moduleIcon, iconImage, drawIcon, preloadCombatIcons } from './ui/icons.js';
 import { drawIntentIcon, drawEffectIcon, blitEffectIcon } from './ui/canvas-icons.js';
 import { Ascension, ASCENSION_TWISTS } from './services/ascension.js';
 import { Challenge, Archive } from './services/dailies.js';
@@ -101,6 +101,127 @@ const PACTS = [
         minionTurnTimer: 1
     }
 ];
+
+// A Spirit's petals rotate together. Its core stays fixed and each firefly
+// moves independently. Keep the original vector path for fades and previews.
+function drawSpiritPetals(ctx, color, tier, glowScale = 1) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.2;
+    if (tier === 'high') {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 8 * glowScale;
+    }
+    const count = tier === 'low' ? 3 : 6;
+    for (let i = 0; i < count; i++) {
+        ctx.save();
+        ctx.rotate(i * (Math.PI * 2 / count));
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(6, -10, 0, -18);
+        ctx.quadraticCurveTo(-6, -10, 0, 0);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+    }
+}
+
+function drawSpiritCore(ctx, tier, glowScale = 1) {
+    if (tier !== 'low') {
+        ctx.shadowColor = COLORS.GOLD;
+        ctx.shadowBlur = (tier === 'mid' ? 8 : 14) * glowScale;
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, 7, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+function drawSpiritFirefly(ctx, x, y, color, glowScale) {
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 8 * glowScale;
+    ctx.beginPath();
+    ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+// One bounded atlas. Glow radius is measured in backing pixels by Canvas,
+// independently of the 1.5x minion transform. Match _syncCanvasSize at each DPR.
+let spiritAtlas;
+function spiritSprites(color, petals, core) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (spiritAtlas?.color === color && spiritAtlas.dpr === dpr
+        && spiritAtlas.gold === COLORS.GOLD && spiritAtlas.green === COLORS.NATURE_LIGHT) {
+        return spiritAtlas.canvas;
+    }
+    const canvas = document.createElement('canvas');
+    const resolution = 3;
+    canvas.width = 160 * resolution;
+    canvas.height = 64 * resolution;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const glow = resolution / (1.5 * dpr);
+    ctx.scale(resolution, resolution);
+    ctx.lineJoin = ctx.lineCap = 'round';
+    ctx.translate(32, 32);
+    ctx.fillStyle = petals;
+    drawSpiritPetals(ctx, color, 'high', glow);
+    ctx.translate(64, 0);
+    ctx.fillStyle = core;
+    drawSpiritCore(ctx, 'high', glow);
+    drawSpiritFirefly(ctx, 48, -16, COLORS.GOLD, glow);
+    drawSpiritFirefly(ctx, 48, 16, COLORS.NATURE_LIGHT, glow);
+    spiritAtlas = { color, dpr, gold: COLORS.GOLD, green: COLORS.NATURE_LIGHT, canvas };
+    return canvas;
+}
+
+// One backing-resolution tile per live unit. Repaint on visible changes.
+// Draw damage lag, critical pulses and special route
+// overlays live. Status icons, label reservations and momentum always tick.
+const labelTiles = new WeakMap();
+function drawStableLabel(game, entity, visible, x, y, width, height, hero, showMana, pct, lagPct) {
+    const {ctx, canvas} = game;
+    if (!canvas?.width || !canvas.height || ctx.canvas !== canvas || ctx.globalAlpha !== 1 || game.shakeTime ||
+        game.archiveMode || game._endlessActive || Perf.tier !== 'high' ||
+        (hero && pct < .15) || lagPct > pct + .001 ||
+        !Number.isFinite(pct) || pct > 1 || visible.shield >= 1000 || visible.mana >= 1000 ||
+        (entity instanceof Minion && entity.name?.includes('Bomb')) ||
+        document.fonts?.status === 'loading') return false;
+    const sx = canvas.width / CONFIG.CANVAS_WIDTH;
+    const sy = canvas.height / CONFIG.CANVAS_HEIGHT;
+    const glow = game._canvasShadowScale;
+    const fill = hero || entity.isPlayerSide ? COLORS.NATURE_LIGHT : COLORS.MECH_LIGHT;
+    let label = labelTiles.get(entity);
+    if (!label || label.x !== x || label.y !== y || label.pct !== pct ||
+        label.hp !== visible.currentHp || label.mana !== visible.mana || label.shield !== visible.shield ||
+        label.showMana !== showMana || label.palette !== Palette.mode ||
+        label.sx !== sx || label.sy !== sy || label.glow !== glow || label.fill !== fill ||
+        label.manaColor !== COLORS.MANA || label.shieldColor !== COLORS.SHIELD) {
+        // Include mana and shield icons, the HP number and glow spill. Blit
+        // at an integral backing-pixel origin to avoid resampling the text.
+        const padding = hero ? 160 : 80;
+        const left = Math.floor((x - padding) * sx);
+        const top = Math.floor((y - 34) * sy);
+        const tile = label?.tile || document.createElement('canvas');
+        tile.width = Math.ceil((width + padding + (visible.shield > 0 ? 220 : 80)) * sx) + 1;
+        tile.height = Math.ceil((height + 72) * sy);
+        const oc = tile.getContext('2d');
+        if (!oc) return false;
+        oc.setTransform(sx, 0, 0, sy, -left, -top);
+        oc.lineJoin = oc.lineCap = 'round';
+        oc.imageSmoothingQuality = 'high';
+        // Reuse the main context's shadow conversion for this backing size.
+        const descriptor = Object.getOwnPropertyDescriptor(ctx, 'shadowBlur');
+        if (!descriptor?.set) return false;
+        Object.defineProperty(oc, 'shadowBlur', descriptor);
+        game._drawHealthLabel(oc, entity, visible, x, y, width, height, hero, showMana, pct, lagPct);
+        label = { x, y, pct, hp: visible.currentHp, mana: visible.mana, shield: visible.shield, palette: Palette.mode,
+            showMana, sx, sy, glow, fill, manaColor: COLORS.MANA, shieldColor: COLORS.SHIELD, left, top, tile };
+        labelTiles.set(entity, label);
+    }
+    const {tile, left, top} = label;
+    ctx.drawImage(tile, left / sx, top / sy, tile.width / sx, tile.height / sy);
+    return true;
+}
 
 const Game = {
     canvas: null, ctx: null, lastTime: 0, currentState: STATE.BOOT,
@@ -294,6 +415,8 @@ const Game = {
         const markCanvasSizeDirty = () => { this._canvasSizeDirty = true; };
         const syncRenderBudget = () => {
             ParticleSys.quality = Perf.particleQuality();
+            this.qualityShakeScale = ParticleSys.quality < 0.6 ? 0.5 : ParticleSys.quality < 0.85 ? 0.8 : 1;
+            this._fpsCount = this._fpsWrite = this._qualityCheckFrame = 0;
             if (Perf.tier === 'low') ParticleSys.maxParticles = 128;
             else if (Perf.tier === 'mid') ParticleSys.maxParticles = 220;
             else ParticleSys.maxParticles = 384;
@@ -4823,7 +4946,17 @@ startDrag(e, die, el) {
             const row = document.createElement('div');
             row.dataset.module = id;
             const name = document.createElement('dt');
-            name.textContent = (base.name || id) + (count > 1 ? ' ×' + count : '');
+            const symbol = document.createElement('span');
+            symbol.className = 'module-icon';
+            symbol.setAttribute('aria-hidden', 'true');
+            symbol.innerHTML = moduleIcon(id, base.icon);
+            name.append(symbol, base.name || id);
+            if (count > 1) {
+                const badge = document.createElement('span');
+                badge.className = 'module-count';
+                badge.textContent = '×' + count;
+                name.append(' ', badge);
+            }
             const effect = document.createElement('dd');
             effect.textContent = this.getRelicDescription(base, count) || 'Effect unavailable.';
             row.append(name, effect);
@@ -24884,30 +25017,7 @@ drawEffects(dt = 1 / 60) {
         }
     },
 
-    drawHealthBar(entity, dt = 1 / 60) {
-        if (!entity) return;
-        const visible = this._visibleVitals(entity);
-
-        const ctx = this.ctx;
-
-        // --- 1. BAR DIMENSIONS ---
-        // Day 6 — slimmed health "ribbon". Was 30px tall; now 22px so
-        // the bar reads as a horizontal strip with the HP text sitting
-        // ON it instead of dominating it. Visual centre preserved by
-        // shifting y down (30-22)/2 = 4px so shield + charges + effects
-        // anchored to bar.y stay close to their original positions.
-        // The 33px Orbitron HP sprite is intentionally taller than the
-        // ribbon now — that's the cyberpunk-cabinet "number-on-bar"
-        // read the densification pass aimed at.
-        const width = (entity instanceof Minion) ? 96 : 192;
-        const height = 22;
-
-        const x = entity.x - width/2;
-        const y = entity.y - entity.radius - 50 + 4;
-        ParticleSys.reserveLabelSpace(entity.x, y + height / 2, width / 2 + 94, 42);
-
-        const hero = entity instanceof Player;
-        const showMana = hero && Breakout.allowsFeature('mana');
+    _drawHealthLabel(ctx, entity, visible, x, y, width, height, hero, showMana, pct, lagPct) {
         if (hero) {
             // Backplate only under visible resources. Leave the space above
             // the life bar for Momentum and below it for the shield rim.
@@ -24932,29 +25042,11 @@ drawEffects(dt = 1 / 60) {
         ctx.fillStyle = COLORS.HP_BAR_BG;
         ctx.fillRect(x, y, width, height);
 
-        // Calculate & Draw HP Fill
-        const pct = Math.max(0, visible.currentHp / visible.maxHp);
         if (entity === this.enemy && pct > 0 && pct < .25) {
             ctx.fillStyle = '#ffb776';
             ctx.fillRect(x, y + height + 4, width * .25, 4);
         }
         const isPlayerSide = (entity instanceof Player || (entity instanceof Minion && entity.isPlayerSide));
-
-        // Bleed-tear (Hollow-Knight-style HP shadow). Track a lagged copy
-        // of currentHp on the entity itself; on damage it stays high
-        // briefly, exposing a red ribbon between the lagged value and the
-        // real value. Catches up at ~80 HP/sec so big hits read as
-        // ~250ms of visible loss; tiny hits are barely perceptible.
-        if (typeof entity._displayHp !== 'number') entity._displayHp = visible.currentHp;
-        if (entity._displayHp > visible.currentHp) {
-            const decay = Math.max(40, visible.maxHp * 0.6) * dt; // HP/sec, scaled by maxHp
-            entity._displayHp = Math.max(visible.currentHp, entity._displayHp - decay);
-        } else if (entity._displayHp < visible.currentHp) {
-            // Heal — snap up so the real value isn't lagged on heal too.
-            entity._displayHp = visible.currentHp;
-        }
-        const lagPct = Math.max(0, entity._displayHp / visible.maxHp);
-
         // Draw the bleed ribbon FIRST (behind the live HP fill).
         // Solid fill — was a per-entity-per-frame createLinearGradient,
         // which allocated up to 8 gradients/frame in 1v1 + 3-minion combats.
@@ -25137,6 +25229,53 @@ drawEffects(dt = 1 / 60) {
             ctx.closePath(); ctx.stroke();
             ctx.restore();
         }
+    },
+
+    drawHealthBar(entity, dt = 1 / 60) {
+        if (!entity) return;
+        const visible = this._visibleVitals(entity);
+
+        const ctx = this.ctx;
+
+        // --- 1. BAR DIMENSIONS ---
+        // Day 6 — slimmed health "ribbon". Was 30px tall; now 22px so
+        // the bar reads as a horizontal strip with the HP text sitting
+        // ON it instead of dominating it. Visual centre preserved by
+        // shifting y down (30-22)/2 = 4px so shield + charges + effects
+        // anchored to bar.y stay close to their original positions.
+        // The 33px Orbitron HP sprite is intentionally taller than the
+        // ribbon now — that's the cyberpunk-cabinet "number-on-bar"
+        // read the densification pass aimed at.
+        const width = (entity instanceof Minion) ? 96 : 192;
+        const height = 22;
+
+        const x = entity.x - width/2;
+        const y = entity.y - entity.radius - 50 + 4;
+        ParticleSys.reserveLabelSpace(entity.x, y + height / 2, width / 2 + 94, 42);
+
+        const hero = entity instanceof Player;
+        const showMana = hero && Breakout.allowsFeature('mana');
+        // Calculate & Draw HP Fill
+        const pct = Math.max(0, visible.currentHp / visible.maxHp);
+
+        // Bleed-tear (Hollow-Knight-style HP shadow). Track a lagged copy
+        // of currentHp on the entity itself; on damage it stays high
+        // briefly, exposing a red ribbon between the lagged value and the
+        // real value. Catches up at ~80 HP/sec so big hits read as
+        // ~250ms of visible loss; tiny hits are barely perceptible.
+        if (typeof entity._displayHp !== 'number') entity._displayHp = visible.currentHp;
+        if (entity._displayHp > visible.currentHp) {
+            const decay = Math.max(40, visible.maxHp * 0.6) * dt; // HP/sec, scaled by maxHp
+            entity._displayHp = Math.max(visible.currentHp, entity._displayHp - decay);
+        } else if (entity._displayHp < visible.currentHp) {
+            // Heal — snap up so the real value isn't lagged on heal too.
+            entity._displayHp = visible.currentHp;
+        }
+        const lagPct = Math.max(0, entity._displayHp / visible.maxHp);
+
+        if (!drawStableLabel(this, entity, visible, x, y, width, height, hero, showMana, pct, lagPct)) {
+            this._drawHealthLabel(ctx, entity, visible, x, y, width, height, hero, showMana, pct, lagPct);
+        }
 
         // --- MOMENTUM PIPS (Player only) ---
         // Six small chevron pips above the HP bar showing the current
@@ -25180,6 +25319,7 @@ drawEffects(dt = 1 / 60) {
                 // to learn the rule.
                 if (this._momentumApexArmed) {
                     ctx.font = 'bold 11px "Orbitron"';
+                    ctx.textBaseline = (showMana || visible.shield > 0) ? 'middle' : 'alphabetic';
                     ctx.fillStyle = '#ff3300';
                     ctx.textAlign = 'center';
                     ctx.fillText('APEX READY · NEXT HIT x1.5', entity.x, sY - 4);
@@ -27320,15 +27460,18 @@ drawEffects(dt = 1 / 60) {
             this._fpsWrite = 0;
             this._fpsCount = 0;
         }
-        if (dt > 0) {
+        // Menu entrances use separate effects. Only sample combat frames
+        // when adjusting particle density and impact shake for combat.
+        const adaptParticles = this._inCombatScreen && !Perf.pinned;
+        if (adaptParticles && dt > 0) {
             this._fpsSamples[this._fpsWrite] = 1 / dt;
             this._fpsWrite = (this._fpsWrite + 1) % 60;
             if (this._fpsCount < 60) this._fpsCount++;
         }
 
         // Re-evaluate quality every ~60 frames; smooth changes via hysteresis
-        this._qualityCheckFrame = (this._qualityCheckFrame || 0) + 1;
-        if (this._qualityCheckFrame >= 60 && this._fpsCount >= 30) {
+        if (adaptParticles) this._qualityCheckFrame = (this._qualityCheckFrame || 0) + 1;
+        if (adaptParticles && this._qualityCheckFrame >= 60 && this._fpsCount >= 30) {
             this._qualityCheckFrame = 0;
             let sum = 0;
             for (let i = 0; i < this._fpsCount; i++) sum += this._fpsSamples[i];
@@ -28739,77 +28882,42 @@ drawEffects(dt = 1 / 60) {
 
             // ---- SPIRIT / DEFAULT (Summoner) ----
             else {
-                // Petal wreath (behind) — cached gradient. Was rebuilt 6×
-                // per minion per frame; with 4-5 spirit minions in play this
-                // alone burned ~30 gradient allocations every frame. The
-                // gradient is identity in entity-local space so a single
-                // cached instance applies to every petal regardless of the
-                // per-petal rotation (canvas applies the active transform at
-                // fill time, not creation time).
-                // Tier-gated. The summoner with 3 spirits in the field was
-                // running ~30 shadowBlur ops per frame purely from this
-                // branch (6 petals + 1 pollen core + 3 fireflies × 3 minions
-                // ≈ 30/frame). On mid we drop the petal/firefly shadowBlur,
-                // keeping just the pollen-core glow as the primary read; on
-                // low we also halve the petal count.
-                const _spiritTier = Perf.tier;
-                ctx.save();
-                ctx.rotate(time * 0.3);
-                const _petalGrad = this._cachedGradient('summoner_minion_petal', () => {
+                const tier = Perf.tier;
+                const petals = this._cachedGradient('summoner_minion_petal', () => {
                     const g = ctx.createLinearGradient(0, 0, 0, -18);
                     g.addColorStop(0, 'rgba(0, 255, 153, 0.15)');
                     g.addColorStop(1, 'rgba(0, 200, 120, 0.55)');
                     return g;
                 });
-                ctx.fillStyle = _petalGrad; ctx.strokeStyle = color; ctx.lineWidth = 1.2;
-                if (_spiritTier === 'high') {
-                    ctx.shadowColor = color; ctx.shadowBlur = 8;
-                }
-                const _petalN = _spiritTier === 'low' ? 3 : 6;
-                const _petalStep = (Math.PI * 2) / _petalN;
-                for (let i = 0; i < _petalN; i++) {
-                    ctx.save(); ctx.rotate(i * _petalStep);
-                    ctx.beginPath();
-                    ctx.moveTo(0, 0);
-                    ctx.quadraticCurveTo(6, -10, 0, -18);
-                    ctx.quadraticCurveTo(-6, -10, 0, 0);
-                    ctx.fill(); ctx.stroke();
-                    ctx.restore();
-                }
-                ctx.restore();
-
-                // Pollen core — cached (was per-minion per-frame). Keep its
-                // glow on mid (it's the primary "this is a spirit" read);
-                // drop the shadowBlur on low.
-                ctx.fillStyle = this._cachedGradient('summoner_minion_core', () => {
+                const core = this._cachedGradient('summoner_minion_core', () => {
                     const g = ctx.createRadialGradient(0, 0, 1, 0, 0, 10);
                     g.addColorStop(0, '#fff');
                     g.addColorStop(0.4, '#ffff99');
                     g.addColorStop(1, 'rgba(0, 255, 153, 0.3)');
                     return g;
                 });
-                if (_spiritTier !== 'low') {
-                    ctx.shadowColor = COLORS.GOLD;
-                    ctx.shadowBlur = _spiritTier === 'mid' ? 8 : 14;
+                const atlas = tier === 'high' && ctx.globalAlpha === 1 && this.canvas && ctx.canvas === this.canvas
+                    ? spiritSprites(color, petals, core) : null;
+                if (atlas) ctx.shadowBlur = 0;
+                ctx.save();
+                ctx.rotate(time * 0.3);
+                if (atlas) ctx.drawImage(atlas, 0, 0, 192, 192, -32, -32, 64, 64);
+                else {
+                    ctx.fillStyle = petals;
+                    drawSpiritPetals(ctx, color, tier);
                 }
-                ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill();
-
-                // Three orbiting fireflies — flat fills (no shadowBlur) on
-                // mid/low; the orbit motion + colour alternation is enough
-                // to read as "fireflies" without rasterising a glow halo
-                // for each one every frame.
+                ctx.restore();
+                if (atlas) ctx.drawImage(atlas, 192, 0, 192, 192, -32, -32, 64, 64);
+                else {
+                    ctx.fillStyle = core;
+                    drawSpiritCore(ctx, tier);
+                }
                 for (let i = 0; i < 3; i++) {
                     const a = time * 2 + i * (Math.PI * 2 / 3);
                     const r = 14 + Math.sin(time * 3 + i) * 2;
                     const fx = Math.cos(a) * r, fy = Math.sin(a) * r;
-                    ctx.fillStyle = i % 2 === 0 ? COLORS.GOLD : COLORS.NATURE_LIGHT;
-                    if (_spiritTier === 'high') {
-                        ctx.shadowColor = ctx.fillStyle;
-                        ctx.shadowBlur = 8;
-                    } else {
-                        ctx.shadowBlur = 0;
-                    }
-                    ctx.beginPath(); ctx.arc(fx, fy, 1.5, 0, Math.PI * 2); ctx.fill();
+                    if (atlas) ctx.drawImage(atlas, 384, (i % 2) * 96, 96, 96, fx - 16, fy - 16, 32, 32);
+                    else drawSpiritFirefly(ctx, fx, fy, i % 2 ? COLORS.NATURE_LIGHT : COLORS.GOLD, tier === 'high' ? 1 : 0);
                 }
 
                 // Root tendrils briefly extend when attacking

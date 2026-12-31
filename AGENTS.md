@@ -75,7 +75,8 @@ Files **never** to commit: `node_modules/`, `www/` (regenerated),
 | `npm run test:browser` | Build and run mobile browser journeys and targeted checks. |
 | `npm run check:quick` | Default development check. All rules, web validation and focused browser cases. |
 | `npm run check` | Standard web diagnostics only. Included in comprehensive. |
-| `npm run check:comprehensive` | Explicit requests only. Includes standard, shuffled, mobile, performance and two six-class victory runs. |
+| `npm run check:comprehensive` | On request, run standard, shuffled, mobile and performance checks. Beat the Sector 1 boss with all six classes in Brave and Chrome. |
+| `npm run check:comprehensive -- --full-campaigns` | Only when explicitly asked to complete the game, run all six classes through Sector 5 and reload the ending and victory screens in both browsers. |
 | `npm run test:browser -- --grep PATTERN` | Focused browser diagnostics. |
 | `node scripts/campaign/run.mjs --development --classes tactician --until opening` | Focused first encounter with a fresh profile. |
 | `npm run build:www` | Wipes `www/`, rebuilds the shippable web bundle. |
@@ -192,8 +193,10 @@ game defects. Do not skip or weaken checks to make a release green.
 During development use `npm run check:quick`. Its normal rules pass satisfies
 the unit step below. Do not automatically start full campaigns or hosted jobs.
 Run `npm run check:comprehensive` only on an explicit comprehensive test or
-final release request. It includes the standard checks and both campaign
-rosters. Never run a second standard pass on the same inputs. A comprehensive
+final release request. By default, each class must defeat the Sector 1 boss
+and reach the Sector 2 map in both Brave and Chrome. Add `-- --full-campaigns`
+only when the user explicitly asks for full campaign completions.
+Never run a second standard pass on the same inputs. A comprehensive
 test alone never authorises deployment. See CONTRIBUTING.md for diagnostics
 and verified reuse.
 

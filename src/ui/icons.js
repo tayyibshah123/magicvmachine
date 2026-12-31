@@ -349,6 +349,39 @@ export const ICONS = {
     unknown: _wrap(`<circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/><path d="M9 9 Q9 6 12 6 Q15 6 15 9 Q15 11 12 12 L12 14 M12 17 L12 17.01"/>`, { sw: 1.6 }),
 };
 
+// The eight illustrated module symbols use the same 24 unit coordinate
+// system as the shared library after scaling their original artwork.
+const emblem = paths => _wrap('<g transform="scale(.75)">' + paths + '</g>', { sw: 1.6 });
+const moduleArt = new Map([
+    ['echo_round', emblem('<path d="M4 21l7-7M8 25l7-7M5 14l4-4M15 25l4-4"/><path fill="currentColor" fill-opacity=".22" d="M12 13l6-6 9-2-2 9-6 6z"/><path d="M17 9l6 6M6 26l-2 2"/>')],
+    ['nano_shield', emblem('<path d="M16 3l11 5v7q0 8-11 14Q5 23 5 15V8z" fill="currentColor" fill-opacity=".12"/><path d="M16 8l6 3v5q0 4-6 8-6-4-6-8v-5zM16 8v16"/>')],
+    ['thorn_mail', emblem('<path d="M4 7l7 5 5-9 5 9 7-5-3 13-9 9-9-9Z" fill="currentColor" fill-opacity=".12"/><path d="M10 15l6 6 6-6M16 14v14"/>')],
+    ['emergency_kit', emblem('<path d="M12 4h8v8h8v8h-8v8h-8v-8H4v-8h8z"/>')],
+    ['bait_drone', emblem('<path d="M3 8l7 4h12l7-4-4 12-9 6-9-6z"/><circle cx="16" cy="17" r="3"/>')],
+    ['retaliator', emblem('<path d="M5 10l7 6-7 6M14 6l11 10-11 10"/>')],
+    ['last_stand', emblem('<path d="M16 3L28 16 16 29 4 16ZM16 11v10M11 16h10"/>')],
+    ['spike_armor', emblem('<path d="M4 8l8 5 4-9 4 9 8-5-5 17H9zM9 20h14"/>')],
+    // Fusion data uses text symbols. Prefer scalable artwork here too.
+    ['fusion_voltaic_bulwark', ICONS.relicShieldGen],
+    ['fusion_toxic_coil', ICONS.upgDigitalRot],
+    ['fusion_phoenix_protocol', ICONS.relicSecondLife],
+    ['fusion_tesla_lens', ICONS.relicCrit],
+    ['fusion_reflective_plating', ICONS.relicHologram],
+    ['fusion_flux_cycler', ICONS.metaRecycler],
+    ['fusion_aegis_field', ICONS.upgAegis],
+    ['fusion_pulse_hammer', ICONS.tinker],
+    ['fusion_tyrant_engine', ICONS.relicTitan],
+    ['fusion_bramble_cycle', ICONS.thorns],
+    ['fusion_wisp_engine', ICONS.relicWispVit],
+    ['fusion_wounded_beast', ICONS.corBlood]
+]);
+
+// Never insert markup from an imported save into the DOM.
+const libraryArt = new Set(Object.values(ICONS));
+export function moduleIcon(id, icon) {
+    return moduleArt.get(id) || (libraryArt.has(icon) ? icon : ICONS.relicPowerCell);
+}
+
 // Convenience function — returns an SVG string for the given icon name.
 export function icon(name) {
     return ICONS[name] || ICONS.unknown;
