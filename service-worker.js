@@ -106,7 +106,6 @@ const SHELL_ASSETS = [
     './src/services/reward-rarity.js',
     './src/services/run-rules.js',
     './src/services/offline-audio.js',
-    './src/services/turn-digest.js',
     './src/services/ui.js',
     './src/services/vfx.js',
     './src/data/matchup-hints.js',

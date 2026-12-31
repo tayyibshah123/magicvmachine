@@ -93,38 +93,30 @@ test('Unstable Core can fail before Starfall launches and leave the next die pla
     await expect.poll(() => page.evaluate(() => Game.player.shield)).toBeGreaterThan(0);
     for (const width of [360, 390]) {
         await page.setViewportSize({ width, height: width === 360 ? 800 : 844 });
-        const modules = page.locator('#btn-relics');
+        const modules = page.locator('#btn-loadout');
         await expect.poll(() => page.evaluate(() => Game.inputCooldown <= 0 && !Game.dragState.active && !Game.inputLocked)).toBe(true);
         await modules.tap();
         await expect(modules).toHaveAttribute('aria-expanded', 'true');
-        await expect(page.locator('#relic-dropdown')).toHaveCSS('opacity', '1');
-        const icon = page.locator('#relic-list .relic-wrapper').last();
-        await expect(icon).toBeVisible();
-        const bounds = await icon.boundingBox();
-        expect(Math.min(bounds.width, bounds.height)).toBeGreaterThanOrEqual(44);
-        const client = await page.context().newCDPSession(page);
-        try {
-            await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
-                { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, id: 1 }] });
-            const tip = page.locator('#tooltip');
-            await expect(tip).toContainText('+4 Base Mana. Skills have a 25% chance to fail.');
-            const box = await tip.boundingBox();
-            const panel = await page.locator('#relic-dropdown').boundingBox();
-            expect(box.y - panel.y - panel.height).toBeGreaterThanOrEqual(4);
-            const game = await page.locator('#game-container').boundingBox();
-            expect(await page.locator('#game-container').evaluate(frame => [frame.scrollLeft, frame.scrollTop])).toEqual([0, 0]);
-            expect(Math.min(box.x - game.x, box.y - game.y, game.x + game.width - box.x - box.width,
-                game.y + game.height - box.y - box.height)).toBeGreaterThanOrEqual(4);
-            const path = testInfo.outputPath(`unstable-core-${width}.png`);
-            await page.screenshot({ path });
-            await testInfo.attach(`unstable-core-${width}`, { path, contentType: 'image/png' });
-            await testInfo.attach(`unstable-core-bounds-${width}`, { body: JSON.stringify({ box, bounds, game }), contentType: 'application/json' });
-        } finally {
-            await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-            await client.detach();
-        }
-        if (await icon.isVisible()) await modules.tap();
-        await expect(icon).toBeHidden();
+        const panel = page.locator('#loadout-modal');
+        await expect(panel).toHaveCSS('opacity', '1');
+        const row = panel.locator('[data-module="c_unstable_core"]');
+        await expect(row.locator('dt')).toHaveText('Unstable Core ×2');
+        await expect(row.locator('dd')).toContainText('+4 Base Mana. Skills have a 25% chance to fail.');
+        await row.scrollIntoViewIfNeeded();
+        const box = await row.boundingBox();
+        const bounds = await panel.locator('#loadout-body').boundingBox();
+        const game = await page.locator('#game-container').boundingBox();
+        expect(await page.locator('#game-container').evaluate(frame => [frame.scrollLeft, frame.scrollTop])).toEqual([0, 0]);
+        expect(Math.min(box.x - bounds.x, box.y - bounds.y, bounds.x + bounds.width - box.x - box.width,
+            bounds.y + bounds.height - box.y - box.height)).toBeGreaterThanOrEqual(-1);
+        expect(Math.min(box.x - game.x, box.y - game.y, game.x + game.width - box.x - box.width,
+            game.y + game.height - box.y - box.height)).toBeGreaterThanOrEqual(4);
+        const path = testInfo.outputPath(`unstable-core-${width}.png`);
+        await page.screenshot({ path });
+        await testInfo.attach(`unstable-core-${width}`, { path, contentType: 'image/png' });
+        await testInfo.attach(`unstable-core-bounds-${width}`, { body: JSON.stringify({ box, bounds, game }), contentType: 'application/json' });
+        await page.locator('#btn-loadout-close').tap();
+        await expect(row).toBeHidden();
         await expect(page.locator('#tooltip')).toBeHidden();
     }
 });

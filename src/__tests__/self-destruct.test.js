@@ -333,7 +333,6 @@ describe('detonator turn-start explosion', () => {
     it('keeps the warning harmless through the real enemy phase until the next player turn', async () => {
         const enemy = armEnemy();
         vi.spyOn(Game, 'sleep').mockResolvedValue();
-        vi.spyOn(Game, 'showTurnSummary').mockImplementation(() => {});
         vi.spyOn(Game, 'updateHUD').mockImplementation(() => {});
         const nextTurn = vi.spyOn(Game, 'startTurn').mockImplementation(() => {});
         const recover = vi.spyOn(Game, '_recoverFromCombatError').mockImplementation(() => {});

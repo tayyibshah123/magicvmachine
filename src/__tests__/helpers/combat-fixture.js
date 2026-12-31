@@ -33,7 +33,7 @@ export function stubCosmetics() {
 
 export function stubCombatUI() {
     stubMethods(Game, ['updateHUD', 'renderRelics', 'renderDiceUI', '_spawnDieUseBurst',
-        '_renderPactPills', 'showTurnSummary']);
+        '_renderPactPills']);
 }
 
 export function stubTerminalServices() {

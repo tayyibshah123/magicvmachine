@@ -54,7 +54,6 @@ import { Perf } from './services/perf.js';
 import { FpsHud } from './services/fps-hud.js';
 import { createFramePacing, bindForeground } from './services/frame-pacing.js';
 import { CombatStats } from './services/combat-stats.js';
-import { TurnDigest } from './services/turn-digest.js';
 import { CombatRecap } from './services/combat-recap.js';
 import { ClassVfx } from './services/class-vfx.js';
 import { Cosmetics } from './services/cosmetics.js';
@@ -1298,8 +1297,17 @@ const Game = {
         attachButtonEvent('btn-leave-shop', () => this.leaveShop());
         attachButtonEvent('btn-loadout', () => this.openLoadout());
         attachButtonEvent('btn-loadout-close', () => this.closeLoadout());
-        const _loadoutBackdrop = d.getElementById('loadout-backdrop');
-        if (_loadoutBackdrop) _loadoutBackdrop.addEventListener('click', () => this.closeLoadout());
+        this._bindCombatButtonTouch(d.getElementById('btn-loadout'));
+        this._bindCombatButtonTouch(d.getElementById('btn-loadout-close'));
+        d.getElementById('loadout-backdrop')?.addEventListener('click', () => this.closeLoadout());
+        d.getElementById('loadout-modal')?.addEventListener('keydown', event => {
+            if (event.key !== 'Tab') return;
+            event.preventDefault();
+            const body = d.getElementById('loadout-body');
+            const close = d.getElementById('btn-loadout-close');
+            const target = d.activeElement === close && body.scrollHeight > body.clientHeight ? body : close;
+            target.focus({ preventScroll: true });
+        });
         attachButtonEvent('btn-rest-sleep', () => this.handleRest('sleep'));
         attachButtonEvent('btn-rest-meditate', () => this.handleRest('salvage'));
         attachButtonEvent('btn-rest-tinker', () => this.handleRest('tinker'));
@@ -1345,38 +1353,7 @@ const Game = {
             this._continueFinaleEndless();
         });
 
-        const relicBtn = d.getElementById('btn-relics');
-        if (relicBtn) {
-            this._bindCombatButtonTouch(relicBtn);
-            // passive: true — handler only stopPropagation, no preventDefault.
-            // Audit 2026-05 sweep matching attachButtonEvent behaviour.
-            relicBtn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
-            relicBtn.onclick = (e) => {
-                e.stopPropagation();
-                relicBtn.blur();
-                TooltipMgr.hide();
-                AudioMgr.playSound('click');
-                const el = d.getElementById('relic-dropdown');
-                if (el.classList.contains('hidden')) {
-                    el.classList.remove('hidden');
-                    el.classList.add('active');
-                    relicBtn.classList.add('open');
-                    relicBtn.setAttribute('aria-expanded', 'true');
-                } else {
-                    el.classList.add('hidden');
-                    el.classList.remove('active');
-                    relicBtn.classList.remove('open');
-                    relicBtn.setAttribute('aria-expanded', 'false');
-                }
-            };
-        }
-
-        const dismissModules = e => {
-            if (!e.target.closest?.('#relic-menu-wrapper')) this._closeModuleList();
-        };
-        d.addEventListener('pointerdown', dismissModules, true);
-        window.addEventListener('click', (e) => {
-            dismissModules(e);
+        window.addEventListener('click', () => {
             if (this.currentState === STATE.TUTORIAL_COMBAT) {
                 if (this.tutorialStep === 0) {
                     AudioMgr.playSound('click');
@@ -1903,12 +1880,7 @@ const Game = {
         if (picker) picker.style.display = (tier === 'ascendant') ? '' : 'none';
     },
 
-    // Friendly display name for a die type id. Looks up DICE_TYPES first
-    // (covers class dice like BLD_MANA → "Blood Price", and skill dice like
-    // METEOR → "Meteor"). Falls back to a humanised version of the raw id
-    // (BLD_ATTACK → "Bld Attack") rather than dumping the underscored
-    // uppercase string at the player. Used by Loadout, Combat Log, and
-    // anywhere else internal die identifiers risk leaking to the UI.
+    // Use the display name in the combat log, with a readable fallback for unknown dice.
     _friendlyDieName(typeId) {
         if (!typeId) return '';
         if (typeof DICE_TYPES !== 'undefined' && DICE_TYPES[typeId] && DICE_TYPES[typeId].name) {
@@ -2827,7 +2799,7 @@ startDrag(e, die, el) {
         const prev = this.currentState;
         if (newState !== prev) {
             DieActions.close(false);
-            this._closeModuleList();
+            this.closeLoadout(false);
         }
         if (prev === STATE.SHOP && newState !== prev) ModuleExchangePanel.close();
         // Drain combat-scoped tracked timers when leaving combat so a long
@@ -2842,7 +2814,6 @@ startDrag(e, die, el) {
         if (prev === STATE.COMBAT && newState !== STATE.COMBAT) {
             AudioMgr.stopSectorAmbient();
             this._clearCompactPhaseNotice();
-            TurnDigest.dismiss();
             // A warning can still be fading when the player wins or leaves.
             // Its timer may resolve, but it must not cover the next screen.
             document.querySelectorAll('.dramatic-banner, .dramatic-tint').forEach(node => node.remove());
@@ -5000,7 +4971,8 @@ startDrag(e, die, el) {
         }
 
         if (relic.id === 'minion_core') {
-            return `Start combat with up to ${count} extra ${count === 1 ? 'ally' : 'allies'}, each with 5 Shield. At the ally limit, give that Shield to an existing ally.`;
+            if (count === 1) return 'Start with an extra ally with 5 Shield. If your team is full, an ally gains 5 Shield instead.';
+            return `Start combat with up to ${count} extra allies, each with 5 Shield. At the ally limit, give that Shield to an existing ally.`;
         }
 
         if (relic.id === 'solar_battery') {
@@ -5135,86 +5107,38 @@ startDrag(e, die, el) {
         if (relic.id === 'titan_module') return `Multiply damage by 1.25 per stack (×${Math.pow(1.25, count).toFixed(2)} total).`;
         if (relic.id === 'crit_lens') return `${Math.min(100, 15 * count)}% chance to deal double damage.`;
         if (relic.id === 'hologram') return '15% chance to dodge an attack completely.';
+        if (relic.id === 'nano_shield') return `Start each fight with ${5 * count} Shield.`;
+        if (relic.id === 'shield_gen') return `Gain ${5 * count} Shield each turn.`;
+        if (relic.id === 'celestial_sync') return `Your first damaging die each turn heals ${3 * count} HP.`;
+        if (relic.id === 'kindling') return `Bleed and Poison deal ${count} extra damage per tick.`;
+        // Duplicate pickups can include unique effects. Their fixed percentages,
+        // costs and thresholds do not multiply when the player owns extra copies.
+        if (getRegularModuleCap(relic.id) === 1 || /^(c_|fusion_)/.test(relic.id)
+            || ['nano_forge', 'phalanx_drive', 'munitions_belt'].includes(relic.id)) return relic.desc;
         return (relic.desc || '').replace(/(\d+)/g, (match) => {
             return parseInt(match) * count;
         });
     },
 
-    _closeModuleList() {
-        const list = document.getElementById('relic-dropdown');
-        if (!list?.classList.contains('active')) return;
-        list.classList.add('hidden');
-        list.classList.remove('active');
-        const button = document.getElementById('btn-relics');
-        button?.classList.remove('open');
-        button?.setAttribute('aria-expanded', 'false');
-        TooltipMgr.hide();
-    },
-
+    // One entry per module. Shop offers can contain an already scaled
+    // description, so apply the combat stack count to the base effect.
     renderRelics() {
-        const container = document.getElementById('relic-list');
-        if(!container || !this.player) return;
-        container.innerHTML = '';
-
-        const counts = {};
-        this.player.relics.forEach(r => {
-            counts[r.id] = (counts[r.id] || 0) + (r.fused ? 4 : 1);
-        });
-
-        const uniqueIds = Object.keys(counts);
-
-        if (uniqueIds.length === 0) {
-            container.innerHTML = '<div style="color:#555; font-size:0.8rem;">No modules installed.</div>';
-            return;
+        const list = document.getElementById('relic-list');
+        if (!list || !document.querySelector('#loadout-modal:not(.hidden)')) return;
+        const rows = document.createDocumentFragment();
+        for (const [id, count] of this._rebuildStackCache()) {
+            const base = UPGRADES_POOL.find(m => m.id === id) || CORRUPTED_RELICS.find(m => m.id === id)
+                || MODULE_FUSIONS.find(m => m.id === id) || this.player.relics.find(m => m?.id === id);
+            const row = document.createElement('div');
+            row.dataset.module = id;
+            const name = document.createElement('dt');
+            name.textContent = (base.name || id) + (count > 1 ? ' ×' + count : '');
+            const effect = document.createElement('dd');
+            effect.textContent = this.getRelicDescription(base, count) || 'Effect unavailable.';
+            row.append(name, effect);
+            rows.append(row);
         }
-
-        uniqueIds.forEach(id => {
-            const r = this.player.relics.find(item => item.id === id);
-            const count = counts[id];
-
-            const wrapper = document.createElement('button');
-            wrapper.type = 'button';
-            wrapper.className = 'relic-wrapper';
-            wrapper.dataset.module = id;
-
-            const el = document.createElement('div');
-            el.className = 'relic-icon';
-            el.innerHTML = r.icon;
-            el.style.fontSize = "2rem";
-
-            if (count > 1) {
-                const badge = document.createElement('div');
-                badge.className = 'relic-count';
-                badge.innerText = count;
-                wrapper.appendChild(badge);
-            }
-
-            const dynamicDesc = this.getRelicDescription(r, count);
-            const titleText = count > 1 ? `<strong>${r.name} (x${count})</strong>` : `<strong>${r.name}</strong>`;
-
-            wrapper.setAttribute('aria-label', `${r.name} ×${count}. ${dynamicDesc}`);
-            const explain = () => {
-                const panel = container.closest('#relic-dropdown');
-                if (!panel || panel.classList.contains('hidden')) return;
-                const icon = wrapper.getBoundingClientRect();
-                TooltipMgr.show(`${titleText}\n${dynamicDesc}`, icon.x + icon.width / 2, icon.y, panel);
-            };
-            wrapper.onmouseenter = wrapper.onfocus = wrapper.onclick = explain;
-            wrapper.onmouseleave = () => TooltipMgr.hide();
-            wrapper.onblur = () => TooltipMgr.hide();
-
-            wrapper.addEventListener('touchstart', (e) => {
-                e.stopPropagation();
-                explain();
-            }, { passive: true });
-
-            wrapper.appendChild(el);
-            const caption = document.createElement('span');
-            caption.className = 'module-caption';
-            caption.textContent = r.name;
-            wrapper.appendChild(caption);
-            container.appendChild(wrapper);
-        });
+        list.replaceChildren(rows);
     },
 
 playEndingCinematic() {
@@ -5364,7 +5288,7 @@ triggerPhaseGlitch() {
     flyRewardToStrip(cardEl, item) {
         // Animate a clone from the reward card → Modules button (where new relics live).
         if (!cardEl) return;
-        const target = document.getElementById('btn-relics');
+        const target = document.getElementById('btn-loadout');
         const cardRect = cardEl.getBoundingClientRect();
         let targetX = 30, targetY = 40;
         if (target) {
@@ -5837,12 +5761,7 @@ triggerPhaseGlitch() {
         }
         if (this._closeEnemyMoveDialog()) return true;
         if (this._closeSettings()) return true;
-        const loadout = document.getElementById('loadout-modal');
-        if (loadout && !loadout.classList.contains('hidden')) {
-            const btn = document.getElementById('btn-loadout-close');
-            if (btn) btn.click(); else loadout.classList.add('hidden');
-            return true;
-        }
+        if (this.closeLoadout()) return true;
         const customRun = document.getElementById('custom-run-modal');
         if (customRun && !customRun.classList.contains('hidden')) {
             this._closeCustomRunModal && this._closeCustomRunModal();
@@ -5925,7 +5844,7 @@ triggerPhaseGlitch() {
     },
 
     _isCombatHelpOpen() {
-        return !!this._saveProblem || !!document.querySelector('#ios-save-recovery[open], #modal-settings:not(.hidden), #modal-glossary:not(.hidden), #enemy-move-dialog[open], #die-action-dialog[open]');
+        return !!this._saveProblem || !!document.querySelector('#ios-save-recovery[open], #modal-settings:not(.hidden), #modal-glossary:not(.hidden), #loadout-modal:not(.hidden), #enemy-move-dialog[open], #die-action-dialog[open]');
     },
 
     bindTabVisibility() {
@@ -6222,49 +6141,6 @@ triggerPhaseGlitch() {
         void cv.offsetWidth; // force reflow so animation restarts
         cv.classList.add('boss-zoom');
         setTimeout(() => cv.classList.remove('boss-zoom'), 1400);
-    },
-
-    // End-of-turn summary popup — DOM-based, ephemeral
-    showTurnSummary() {
-        if (this._stagedOnboarding) return;
-        const s = this.turnStats;
-        if (!s) return;
-        // Skip turns where literally nothing happened. Old gate only
-        // checked dmg either way — a turn that only healed or only
-        // generated shield was silently dropped, so support builds saw
-        // no summary on key turns. Now any meaningful tracked beat
-        // (damage in or out, heal, shield gain, rerolls used) shows.
-        const hasContent = s.dmgDealt > 0 || s.dmgTaken > 0
-            || s.healed > 0 || s.shieldGained > 0 || s.rerollsUsed > 0;
-        if (!hasContent) return;
-
-        let host = document.getElementById('turn-summary-popup');
-        if (!host) {
-            host = document.createElement('div');
-            host.id = 'turn-summary-popup';
-            host.className = 'turn-summary-popup';
-            document.body.appendChild(host);
-        }
-        // Per-stat chips with leading icon glyphs so the row reads as a
-        // dashboard at a glance instead of a comma-soup string. Each
-        // chip is independently styled so colour-coding stays intact
-        // when the row gets long.
-        const chip = (cls, icon, val, label) =>
-            `<span class="ts-chip ${cls}"><span class="ts-icon">${icon}</span>${val} ${label}</span>`;
-        const parts = [];
-        if (s.dmgDealt > 0)     parts.push(chip('ts-dealt',    '⚔',  `+${s.dmgDealt}`, 'DMG'));
-        if (s.dmgTaken > 0)     parts.unshift(chip('ts-taken',    '◇',  `-${s.dmgTaken}`, 'HP'));
-        if (s.healed > 0)       parts.push(chip('ts-healed',   '+',  `+${s.healed}`,   'HEAL'));
-        if (s.shieldGained > 0) parts.push(chip('ts-shield',   '◈',  `+${s.shieldGained}`, 'SH'));
-        if (s.rerollsUsed > 0)  parts.push(chip('ts-rerolls',  '↻',  s.rerollsUsed,    `reroll${s.rerollsUsed === 1 ? '' : 's'}`));
-        host.innerHTML = parts.join('');
-        host.classList.remove('hidden');
-        host.classList.add('active');
-        clearTimeout(this._summaryTimer);
-        this._summaryTimer = setTimeout(() => {
-            host.classList.remove('active');
-            setTimeout(() => host.classList.add('hidden'), 250);
-        }, 1300);
     },
 
     // Pipe combat events into the combat-log service. Entity.js calls this.
@@ -9997,151 +9873,27 @@ triggerSystemCrash() {
         this.changeState(STATE.MAP);
     },
 
-    // ----- LOADOUT modal (audit F8) ---------------------------------------
-    // Single-tap full view of everything that defines the run: class +
-    // signature tier, ascension level + active modifiers, custom-run mods,
-    // signed pacts, full relic list, and the current dice pool composition.
-    // Surfaced from a top-bar icon during combat so players don't have to
-    // dig through dropdowns to theory-craft mid-run.
     openLoadout() {
         const modal = document.getElementById('loadout-modal');
-        const body  = document.getElementById('loadout-body');
-        if (!modal || !body) return;
+        const body = document.getElementById('loadout-body');
+        if (!modal || !body || this._isCombatHelpOpen() || this.dragState?.active) return;
         const frame = document.getElementById('game-container');
         if (frame && modal.parentNode !== frame) frame.appendChild(modal);
-        body.innerHTML = this._renderLoadoutHtml();
-        const tabs = document.createElement('div');
-        tabs.className = 'build-tabs';
-        const sections = [...body.querySelectorAll('.loadout-section')];
-        const selectGroup = group => {
-            for (const b of tabs.children) b.setAttribute('aria-pressed', String(b.dataset.group === group));
-            for (const section of sections) section.hidden = section.dataset.group !== group;
-            body.scrollTop = 0;
-        };
-        for (const section of sections) {
-            const heading = section.querySelector('.loadout-section-title')?.textContent || '';
-            section.dataset.group = heading.startsWith('MODULES') ? 'Modules' : heading.startsWith('DICE') ? 'Dice' : 'Operator';
-        }
-        for (const group of new Set(sections.map(section => section.dataset.group))) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = button.dataset.group = group;
-            button.onclick = () => selectGroup(group);
-            tabs.appendChild(button);
-        }
-        body.prepend(tabs);
-        selectGroup('Operator');
         modal.classList.remove('hidden');
+        this.renderRelics();
         body.scrollTop = 0;
-        AudioMgr.playSound && AudioMgr.playSound('click');
+        document.getElementById('btn-loadout')?.setAttribute('aria-expanded', 'true');
+        document.getElementById('btn-loadout-close')?.focus({ preventScroll: true });
     },
-    closeLoadout() {
+
+    closeLoadout(restoreFocus = true) {
         const modal = document.getElementById('loadout-modal');
-        if (!modal) return;
+        if (!modal || modal.classList.contains('hidden')) return false;
         modal.classList.add('hidden');
-    },
-    _renderLoadoutHtml() {
-        const p = this.player;
-        if (!p) return '<div class="loadout-empty">No active run.</div>';
-        const cls = (typeof PLAYER_CLASSES !== 'undefined' && PLAYER_CLASSES.find(c => c.id === p.classId))
-            || { name: p.classId || 'OPERATOR' };
-        const sig = Progress.has(p.classId, 100) && (typeof SIGNATURE_DICE !== 'undefined' && SIGNATURE_DICE[p.classId])
-            ? SIGNATURE_DICE[p.classId][(p.signatureTier || 1) - 1] : null;
-
-        // --- Operator section ------------------------------------------------
-        let html = '<div class="loadout-section">';
-        html += `<div class="loadout-section-title">OPERATOR</div>`;
-        html += `<div class="loadout-row"><span><strong>${(cls.name || 'OPERATOR').toUpperCase()}</strong></span><span>HP ${Math.floor(p.currentHp || 0)} / ${p.maxHp || 0}</span></div>`;
-        html += `<div class="loadout-row"><span>Mana</span><span>${p.mana || 0} / ${this._manaCap(p)}</span></div>`;
-        if (sig) {
-            html += `<div class="loadout-row"><span>Signature</span><span>${sig.name} · TIER ${p.signatureTier || 1}</span></div>`;
-        }
-        html += `<div class="loadout-row"><span>Sector</span><span>${this.sector || 1}${this.archiveMode ? ' · ARCHIVE' : (this.challengeMode ? ' · CHALLENGE' : '')}</span></div>`;
-        html += `<div class="loadout-row"><span>Fragments</span><span>${this.techFragments || 0}</span></div>`;
-        html += '</div>';
-
-        // --- Active modifiers (Ascension + Custom Run + Pacts) ---------------
-        const ascSel = this._getRunAscension();
-        const ascTw  = (typeof Ascension !== 'undefined' && Ascension.twist) ? Ascension.twist(ascSel) : null;
-        const pacts = this.activePacts ? Array.from(this.activePacts) : [];
-        const customMods = Array.isArray(this._customRunActive) ? this._customRunActive.map(m => m.id) : [];
-        if (ascSel > 0 || customMods.length || pacts.length) {
-            html += '<div class="loadout-section">';
-            html += `<div class="loadout-section-title">ACTIVE MODIFIERS</div>`;
-            html += `<div class="loadout-pill-row">`;
-            if (ascSel > 0) {
-                const ascName = ascTw ? ascTw.name : '';
-                html += `<span class="loadout-pill asc">A${ascSel}${ascName ? ' · ' + ascName.toUpperCase() : ''}</span>`;
-            }
-            customMods.forEach(id => {
-                const mod = (typeof CUSTOM_RUN_MODIFIERS !== 'undefined') ? CUSTOM_RUN_MODIFIERS.find(m => m.id === id) : null;
-                html += `<span class="loadout-pill custom">${(mod && mod.name) ? mod.name.toUpperCase() : id.toUpperCase()}</span>`;
-            });
-            pacts.forEach(id => {
-                const pact = (typeof PACTS !== 'undefined') ? PACTS.find(x => x.id === id) : null;
-                html += `<span class="loadout-pill pact">${pact ? pact.name : id.toUpperCase()}</span>`;
-            });
-            html += `</div>`;
-            if (ascSel > 0 && ascTw && ascTw.desc) {
-                html += `<div class="loadout-row" style="margin-top:6px; opacity:0.75; font-size:0.78rem;">${ascTw.desc}</div>`;
-            }
-            html += '</div>';
-        }
-
-        // --- Relics ----------------------------------------------------------
-        html += '<div class="loadout-section">';
-        const relics = Array.isArray(p.relics) ? p.relics : [];
-        const relicCounts = new Map();
-        const relicMeta = new Map();
-        relics.forEach(r => {
-            relicCounts.set(r.id, (relicCounts.get(r.id) || 0) + (r.fused ? 4 : 1));
-            if (!relicMeta.has(r.id)) relicMeta.set(r.id, r);
-        });
-        html += `<div class="loadout-section-title">MODULES (${relics.length})</div>`;
-        if (!relics.length) {
-            html += `<div class="loadout-empty">No modules acquired yet.</div>`;
-        } else {
-            html += `<div class="loadout-relic-list">`;
-            for (const [id, count] of relicCounts) {
-                const r = relicMeta.get(id) || {};
-                const tier = getRewardTier(r);
-                const stack = count > 1 ? ` ×${count}` : '';
-                html += `<div class="loadout-relic">${r.name || id}${stack} ${rewardTierBadge(tier)}</div>`;
-            }
-            html += `</div>`;
-        }
-        html += '</div>';
-
-        // --- Dice composition ------------------------------------------------
-        html += '<div class="loadout-section">';
-        html += `<div class="loadout-section-title">DICE COMPOSITION</div>`;
-        const diceTypes = (typeof this._getAvailableDiceTypes === 'function') ? this._getAvailableDiceTypes() : [];
-        if (!diceTypes.length) {
-            html += `<div class="loadout-empty">Dice pool not yet rolled.</div>`;
-        } else {
-            html += `<div class="loadout-dice-list">`;
-            const slotLabel = (slot) => slot ? slot.toUpperCase() : 'SKILL';
-            diceTypes.forEach(t => {
-                const name = this._friendlyDieName(t);
-                const slot = this._dieSlot ? this._dieSlot(t) : null;
-                html += `<div class="loadout-die-row"><span>${name}</span><span class="count">${slotLabel(slot)}</span></div>`;
-            });
-            html += `</div>`;
-        }
-        // Skill upgrades / dice tweaks
-        const upgrades = Array.isArray(p.diceUpgrades) ? p.diceUpgrades : [];
-        if (upgrades.length) {
-            html += `<div class="loadout-row" style="margin-top:8px;"><span>Skill Upgrades</span><span>${upgrades.length}</span></div>`;
-            html += `<div class="loadout-pill-row">`;
-            upgrades.forEach(u => {
-                const meta = (typeof DICE_UPGRADES !== 'undefined' && DICE_UPGRADES[u]) ? DICE_UPGRADES[u] : null;
-                html += `<span class="loadout-pill">${meta && meta.name ? meta.name : this._friendlyDieName(u)} ${meta ? rewardTierBadge(getRewardTier(meta)) : ''}</span>`;
-            });
-            html += `</div>`;
-        }
-        html += '</div>';
-
-        return html;
+        const button = document.getElementById('btn-loadout');
+        button?.setAttribute('aria-expanded', 'false');
+        if (restoreFocus && button?.getClientRects().length) button.focus({ preventScroll: true });
+        return true;
     },
 
     // ----- PACTS (Challenge Mode, Roadmap Part 24) ------------------------
@@ -15720,7 +15472,6 @@ async startTurn() {
         }
         this._momentumTriggeredThisTurn = false;
         this._tickSealedDie();
-        // Per-turn stats for end-of-turn summary popup
         this.turnStats = { dmgDealt: 0, dmgTaken: 0, rerollsUsed: 0, healed: 0, shieldGained: 0 };
         // Set the base before Shield, Kinetic Battery or Wounded Beast can grant rerolls.
         let rerollStacks = this.stackCount('reroll_chip');
@@ -15776,10 +15527,6 @@ async startTurn() {
         // Turn counter HUD (Phase 4e)
         const turnEl = document.getElementById('turn-display');
         if (turnEl) turnEl.innerText = `TURN ${this.turnCount}`;
-        // Day 4 — reset turn-scoped stat accumulator at the top of each
-        // player turn. The previous turn's totals were already snapshotted
-        // for the digest at the end of the enemy phase, so resetting now
-        // is safe and keeps the digest aligned to the player's window.
         try { CombatStats.startTurn(this.turnCount); } catch (_) {}
         // Sync the sector display + mech pill. v1.8.1 dropped the
         // tap-to-compact toggle (no purpose; glitched to "S1SECTOR 1"
@@ -18548,7 +18295,6 @@ async startTurn() {
             this.enemy.observePlay(slot ? slot.toUpperCase() : (data.name || die.type).toUpperCase());
             this._updateBossCombatStatus();
         }
-        // Day 4 — turn digest "DICE N" counter.
         try { CombatStats.recordDieUsed(); } catch (_) {}
         this.haptic('die_use');
         // Track the most recent die type for the Archivist's Phase 2 archive
@@ -19327,7 +19073,6 @@ async startTurn() {
             this.updateTutorialStep();
         }
 
-        TurnDigest.dismiss();
         const gen = this._combatGen;
         const player = this.player;
         const enemy = this.enemy;
@@ -19641,8 +19386,7 @@ async startTurn() {
         }
 
         // Apply Cost
-        // Per-turn reroll accumulator for the end-of-turn summary —
-        // counts every reroll regardless of how it was paid (banked,
+        // Count every reroll regardless of how it was paid (banked,
         // class token, blood, free-via-Dice-Cache, fracture, silence).
         if (this.turnStats) this.turnStats.rerollsUsed = (this.turnStats.rerollsUsed || 0) + 1;
         if (silentRerolls) {
@@ -22391,8 +22135,6 @@ async startTurn() {
                 return;
             }
         }
-        // Show end-of-turn summary if any meaningful stats this turn
-        this.showTurnSummary();
         if (this.currentState === STATE.TUTORIAL_COMBAT && this.tutorialStep === 8) {
             this.tutorialStep = 9;
             this.updateTutorialStep(); 
@@ -23301,15 +23043,6 @@ async startTurn() {
         }
 
         this.updateHUD();
-        // Day 4 — fire the end-of-turn digest BEFORE startTurn resets the
-        // per-turn accumulator. Skipped in Breakout (intro tutorial uses
-        // its own scripted beats and a digest would compete with them).
-        try {
-            if (this.currentState !== STATE.BREAKOUT && this.currentState !== STATE.TUTORIAL_COMBAT) {
-                const _snap = CombatStats.snapshotTurn();
-                TurnDigest.show(_snap);
-            }
-        } catch (_) {}
         this.startTurn();
       } catch (err) {
         this._recoverFromCombatError('endTurn', err, false);

@@ -1,9 +1,5 @@
 // Combat-scoped + turn-scoped stat accumulator.
 //
-// Day 4 — feeds two new UI surfaces:
-//   - TurnDigest (top-centre 2s glass card at end of player turn)
-//   - CombatRecap (3s portrait-vs-portrait card before reward screen)
-//
 // Scoped, not run-scoped — Game.runStats keeps doing its job for the
 // run-end victory screen. This module owns the smaller windows.
 //
@@ -20,7 +16,7 @@
 //   recordLifesteal(amount)
 //
 // Snapshots:
-//   snapshotTurn()   — { turn, dealt, taken, diceUsed, classMetric }
+//   snapshotTurn()   — { turn, dealt, taken, diceUsed }
 //   snapshotCombat() — { dealt, taken, biggestHit, combos, blocks, lifesteal, turns }
 
 const EMPTY_TURN = () => ({
@@ -61,8 +57,6 @@ export const CombatStats = {
         turn = EMPTY_TURN();
     },
     startTurn(turnNumber) {
-        // Combat counter mirrors the game's turnCount so the digest can
-        // header-stamp without an extra parameter.
         combat.turns = Math.max(combat.turns, turnNumber || 0);
         turn = EMPTY_TURN();
         turn.turn = turnNumber || 0;
