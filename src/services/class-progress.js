@@ -3,6 +3,7 @@
 const KEY = 'mvm_class_progress_v1';
 const thresholds = [100, 300, 600, 1000, 1400];
 const shared = { reroll: 100, mana: 200, ally: 300, combo: 400 };
+const comboXP = { bloodstalker: 1000, annihilator: 1400, sentinel: 1400, summoner: 600 };
 const moves = {
     tactician: [
         ['Volley', 'Hit the enemy and gain a reroll next turn.'],
@@ -102,6 +103,13 @@ export const Progress = {
     // Standalone combat (previews, shared presets and practice) has no career.
     has(id, xp) { return !profile || this.xp(id) >= xp; },
     shared(key) { return !profile || profile.shared.includes(key); },
+    classCombo(id) { return this.shared('combo') && this.has(id, comboXP[id] || 0); },
+    unlockedShared(key, award) {
+        if (!profile || !award) return false;
+        // The receipt can be displayed again after its XP has been credited.
+        const before = ids.reduce((sum, id) => sum + (id === award.classId ? award.before : this.xp(id)), 0);
+        return before < shared[key] && before + award.amount >= shared[key];
+    },
     seen(key) { return !profile || profile.seen.includes(key); },
     mark(key) {
         if (this.seen(key)) return true;

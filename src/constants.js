@@ -206,7 +206,7 @@ const TUTORIAL_PAGES = [
         title: "COMBAT PROTOCOLS",
         content: "<p>Combat is turn-based. You start with a set of <strong>Dice</strong>.</p>" +
                  "<p><strong>Drag and Drop</strong> a die onto a target to use it.</p>" +
-                 "<p><strong>Single Click/Tap</strong> a die to select it for a Reroll.</p>" +
+                 "<p>Once <strong>Keep &amp; Reroll</strong> unlocks, tap a die to keep it. Tap again to release it. Reroll changes the other unused dice.</p>" +
                  "<ul style='list-style-type: none; padding: 0;'>" +
                     "<li>🗡️ <strong>Attack:</strong> Drag to Enemy.</li>" +
                     "<li>🛡️ <strong>Defend/Heal:</strong> Drag to Player.</li>" +

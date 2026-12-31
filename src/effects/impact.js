@@ -12,13 +12,38 @@ export function atImpact(fn) {
     if (!deferImpact(fn)) fn();
 }
 
-// Rules can cause several losses at the same instant (splash, reflection,
+// Rules can cause several losses at the same instant (splash,
 // shield counters). Keep those together, separate from later volley hits.
 export function recordImpact(hit, present) {
     if (!hit.hpLoss && !hit.absorbed) return;
     hit.rank = hit.lethal ? 4 : hit.broken ? 3 : hit.critical && hit.hpLoss ? 2 : hit.hpLoss ? 1 : 0;
     if (!collecting) return present(hit);
+    if (collecting.target === hit.target) {
+        hit.ricochet = true;
+        collecting.absorbed += hit.absorbed;
+        collecting.hpLoss += hit.hpLoss;
+    }
     collecting.contacts.push({ hit, present });
+}
+
+// Resolve now, but keep the returning hit and its sounds on a separate
+// contact. Several traits on the same strike share one return flight.
+export function settleRicochet(origin, target, amount, resolve) {
+    const parent = collecting;
+    if (!parent || parent.target || target.currentHp <= 0) return resolve(false);
+    const returns = parent.returns ??= [];
+    let shot = returns.find(item => item.origin === origin && item.target === target);
+    if (!shot) {
+        shot = { origin, target, sx: origin.x, sy: origin.y, tx: target.x, ty: target.y,
+            before: snapshot([target]).get(target), amount: 0,
+            absorbed: 0, hpLoss: 0, feedback: [], contacts: [] };
+        returns.push(shot);
+    }
+    collecting = shot;
+    try {
+        shot.amount += amount;
+        return resolve(true);
+    } finally { collecting = parent; }
 }
 
 function playBeat(beat, later) {
@@ -43,7 +68,7 @@ function snapshot(sides) {
             if (!actor) continue;
             view.set(actor, {
                 currentHp: actor.currentHp, maxHp: actor.maxHp, shield: actor.shield,
-                mana: actor.mana,
+                mana: actor.mana, thorns: actor.thorns,
                 effects: actor.effects?.map(effect => ({ ...effect })),
                 minions: actor === side ? minions : undefined,
                 nextIntents: actor.nextIntents?.map(intent => intent && { ...intent }),
@@ -58,8 +83,10 @@ function snapshot(sides) {
 // One snapshot per *logical* hit, including any reflection, shield or healing.
 // A lethal first hit can still be followed by any number of cosmetic strikes.
 export class ImpactTimeline {
-    constructor(player, enemy) {
+    constructor(player, enemy, launch) {
         this.sides = [player, enemy];
+        this.launch = launch;
+        this.inFlight = [];
         this.view = snapshot(this.sides);
         this.beats = [];
     }
@@ -93,15 +120,120 @@ export class ImpactTimeline {
         };
     }
 
+    // Only mask the receiver. Outbound volley hits must still reveal their
+    // own damage on time, even when two return flights overlap.
+    refreshView() {
+        this.view = this.settled;
+        if (!this.inFlight.length) return;
+        this.view = this.settled ? new Map(this.settled) : snapshot(this.sides);
+        const player = this.sides[0];
+        for (const { target, before } of [...this.inFlight].reverse()) {
+            const roster = this.view.get(player);
+            this.view.set(target, { ...before, minions: this.view.get(target)?.minions });
+            if (target !== player && target.isPlayerSide && !roster.minions.includes(target)) {
+                this.view.set(player, { ...roster, minions: [...roster.minions, target] });
+            }
+        }
+    }
+
+    land(shot) {
+        shot.arrived = true;
+        while (this.inFlight[0]?.arrived) {
+            const next = this.inFlight.shift();
+            this.refreshView();
+            playBeat(next, this.inFlight);
+            for (const fn of next.feedback) fn();
+        }
+    }
+
     drain(finish = false) {
         // A slow frame can retire several projectiles in reverse draw order.
         while (this.beats.length && (finish || this.beats[0].arrived)) {
             const beat = this.beats.shift();
-            this.view = this.beats.length ? beat.after : null;
+            this.settled = this.beats.length ? beat.after : null;
+            const shots = beat.returns || [];
+            this.inFlight.push(...shots);
+            this.refreshView();
             playBeat(beat, this.beats);
             for (const fn of beat.feedback) fn();
+            for (const shot of shots) {
+                if (this.launch && !finish) this.launch(shot, () => this.land(shot));
+                else this.land(shot);
+            }
+        }
+        if (finish) while (this.inFlight.length) this.land(this.inFlight[0]);
+    }
+}
+
+function badge(ctx, text, x, y, color, size = 44) {
+    ctx.save();
+    ctx.font = `bold ${size}px Rajdhani, sans-serif`;
+    const w = (ctx.measureText(text)?.width || text.length * size * .5) + 42;
+    const h = size + 25;
+    x = Math.max(w / 2 + 16, Math.min(1064 - w / 2, x));
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - h / 2, w, h, 17);
+    ctx.fillStyle = '#080d20f5';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = ctx.fillStyle = color;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, y + 3);
+    ctx.restore();
+}
+
+export function drawRicochet(ctx, shot, t, still) {
+    const { sx, sy, tx, ty, amount } = shot;
+    const dir = sx + tx > 1080 ? -1 : 1;
+    const bend = Math.min(274, dir > 0 ? 1020 - Math.max(sx, tx) : Math.min(sx, tx) - 60) * dir;
+    const mid = (sx + tx) / 2;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.shadowColor = '#ffbb52';
+    ctx.shadowBlur = 18;
+    ctx.globalAlpha = 1 - t * t;
+    const r = still ? 140 : 95 + 100 * ease(t * 2);
+    for (let i = 0; i < 3; i++) {
+        const y = sy + 82 - i * 15;
+        ctx.beginPath();
+        ctx.moveTo(sx - r, y - 55);
+        ctx.quadraticCurveTo(sx, y + 45, sx + r, y - 55);
+        ctx.strokeStyle = i ? '#ffbf4f' : '#fffcdd';
+        ctx.lineWidth = 8 - i;
+        ctx.stroke();
+    }
+    if (!still) {
+        ctx.shadowColor = '#ff4466';
+        ctx.globalAlpha = .95;
+        for (const [tail, width, color] of [[1, 3, '#ff668c'], [.26, 19, '#ff477d'], [.15, 8, '#fff9dd']]) {
+            ctx.beginPath();
+            for (let i = 0; i <= 24; i++) {
+                const u = t - Math.min(t, tail) * (1 - i / 24);
+                ctx.lineTo(sx + (tx - sx) * u + bend * Math.sin(Math.PI * u), sy + 62 + (ty - sy - 62) * u);
+            }
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width;
+            ctx.stroke();
         }
     }
+    ctx.restore();
+    badge(ctx, `REFLECT  ${amount}`, mid - dir * 135, (sy + ty) / 2 - 70, '#ffdc95');
+}
+
+export function drawReturnResult(ctx, result, age) {
+    const { amount, absorbed, hpLoss, tx, ty } = result;
+    const x = Math.max(300, Math.min(780, tx));
+    const y = Math.min(ty - 286, 938);
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, (900 - age) / 220);
+    badge(ctx, `REFLECT  ${amount}`, x, y - 80, '#ffcd85', 40);
+    if (hpLoss && absorbed) {
+        badge(ctx, `-${absorbed} Shield`, x - 110, y, '#77eeff');
+        badge(ctx, `-${hpLoss} HP`, x + 140, y, '#ff9eb3');
+    } else badge(ctx, hpLoss ? `-${hpLoss} HP` : 'BLOCKED', x, y, hpLoss ? '#ff9eb3' : '#77eeff');
+    ctx.restore();
 }
 
 // Only the actor artwork moves. Keeping this outside the actors also keeps
