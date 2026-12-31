@@ -3,6 +3,7 @@ import { Game } from '../game.js';
 import { Minion } from '../entities/minion.js';
 import { inspectEnemyMove, defeatDebrief } from '../services/intent-inspection.js';
 import { TooltipMgr } from '../ui/tooltip.js';
+import { Perf } from '../services/perf.js';
 import { installCanvasContext, setupCombatFixture, stubCombatUI, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { renderFor } from './helpers/combat-renderer.js';
 
@@ -294,6 +295,31 @@ describe('combat rules and accessible status', () => {
 });
 
 describe('enemy intent presentation', () => {
+    it('keeps the Sector 1 elite halo without a second orbiting target marker', () => {
+        const ctx = installCanvasContext();
+        ctx.arc = vi.fn();
+        ctx.fillRect = vi.fn();
+        const tier = Perf.tier;
+        try {
+            for (const quality of ['mid', 'high']) {
+                Perf.tier = quality;
+                const enemy = Game.enemy;
+                enemy.isElite = false;
+                Game.drawSectorEnemyAccents(ctx, enemy, 0);
+                expect(ctx.fillRect).toHaveBeenCalled();
+                expect(ctx.arc).not.toHaveBeenCalled();
+                enemy.isElite = true;
+                Game.drawSectorEnemyAccents(ctx, enemy, 1.5);
+                expect(ctx.arc).toHaveBeenCalledTimes(1);
+                expect(ctx.arc.mock.calls[0].slice(0, 3)).toEqual([0, 0, enemy.radius * 1.15]);
+                ctx.arc.mockClear();
+                ctx.fillRect.mockClear();
+            }
+        } finally {
+            Perf.tier = tier;
+        }
+    });
+
     const mount = () => {
         const preview = document.createElement('div');
         preview.id = 'intent-preview';

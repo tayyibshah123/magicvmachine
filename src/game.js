@@ -27928,8 +27928,7 @@ drawEffects(dt = 1 / 60) {
         ctx.save();
 
         if (sector === 1) {
-            // Surveillance — cyan data-rain trailing down from shoulders + a
-            // rotating targeting crosshair hovering to the right.
+            // Surveillance: cyan data rain along the chassis.
             ctx.shadowBlur = 0;
             ctx.fillStyle = 'rgba(0, 230, 255, 0.8)';
             for (let i = 0; i < 8; i++) {
@@ -27941,20 +27940,6 @@ drawEffects(dt = 1 / 60) {
                 ctx.fillRect(dx, dy, 1.4, h);
             }
             ctx.globalAlpha = 1;
-            // Crosshair reticle (rotates slowly around the enemy)
-            ctx.save();
-            ctx.translate(Math.cos(time * 0.6) * r * 1.1, Math.sin(time * 0.6) * r * 0.7 - r * 0.5);
-            ctx.strokeStyle = 'rgba(0, 230, 255, 0.55)';
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.arc(0, 0, 8, 0, Math.PI * 2); ctx.stroke();
-            ctx.beginPath();
-            ctx.moveTo(-12, 0); ctx.lineTo(-4, 0);
-            ctx.moveTo(4, 0); ctx.lineTo(12, 0);
-            ctx.moveTo(0, -12); ctx.lineTo(0, -4);
-            ctx.moveTo(0, 4); ctx.lineTo(0, 12);
-            ctx.stroke();
-            ctx.restore();
         }
 
         else if (sector === 2) {
