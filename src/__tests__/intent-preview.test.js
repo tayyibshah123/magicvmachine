@@ -14,6 +14,15 @@ function queue(...moves) {
 }
 
 describe('incoming attacks', () => {
+    it('shows the active Thorns stack without revealing hidden damage', () => {
+        Game.enemy.thorns = 8;
+        expect(queue({ type: 'attack', val: 4 }).notes).toEqual([{ kind: 'info', text: 'Thorns 8' }]);
+        Game._customHideIntentNumbers = true;
+        try {
+            expect(queue({ type: 'attack', val: 4 }).notes).toEqual([{ kind: 'info', text: 'Thorns' }]);
+        } finally { Game._customHideIntentNumbers = false; }
+    });
+
     it('follows the target without subtracting Shield or weakening scripted attacks', () => {
         const { player } = Game;
         const ally = new Minion(0, 0, 1, true);

@@ -24,6 +24,86 @@ function signature() {
 afterEach(teardownCombatFixture);
 
 it.each([
+    ['summoner', 2, 4, false], ['arcanist', 6, 0, true], ['sentinel', 10, 0, false],
+    ['bloodstalker', 0, 7, true], ['annihilator', 1, 5, false], ['tactician', 0, 6, false]
+])('shows the reflected cost only on return for %s', async (id, shield, loss, still) => {
+    const { player, enemy } = battle(id);
+    player.shield = shield;
+    enemy.affixes = ['Reflector'];
+    vi.spyOn(Game, '_isReducedMotion').mockReturnValue(still);
+    let reveal;
+    let release;
+    const run = Game._runCombatAction(() => enemy.takeDamage(12, player), async () => {
+        reveal = Game._impactContact();
+        await new Promise(resolve => { release = resolve; });
+    });
+    await renderFrames([10]);
+    expect([enemy.currentHp, player.currentHp]).toEqual([88, 50 - loss]);
+    expect(Game._visibleVitals(enemy).currentHp).toBe(100);
+    expect(Game._visibleVitals(player)).toMatchObject({ currentHp: 50, shield });
+    reveal();
+    release();
+    expect(Game._visibleVitals(enemy).currentHp).toBe(88);
+    expect(Game.effects.filter(e => e.type === 'ricochet')).toHaveLength(1);
+    await renderFrames([400]);
+    expect(Game._visibleVitals(player)).toMatchObject({ currentHp: 50, shield });
+    expect(Game.inputLocked).toBe(true);
+    await renderFrames([10]);
+    expect(Game._visibleVitals(player)).toMatchObject({ currentHp: 50 - loss, shield: Math.max(0, shield - 6) });
+    expect(Game._returnResult).toMatchObject({ amount: 6, absorbed: Math.min(6, shield), hpLoss: loss });
+    await renderFor(500);
+    expect(await run).toBe(true);
+});
+
+it('keeps volleys, their return flights and pause on the same clock', async () => {
+    const { player, enemy } = battle();
+    enemy.kind = 'mirror';
+    const run = Game._runCombatAction(() => {
+        for (let n = 0; n < 3; n++) {
+            if (n) Game._activeCombatPresentation.impacts.next();
+            enemy.takeDamage(10, player);
+        }
+    }, current => Game._presentCombatHits('nature_dart', player, enemy, 3, current));
+    expect([enemy.currentHp, player.currentHp]).toEqual([70, 38]);
+    const seen = [];
+    const draw = async () => {
+        await renderFrames([20]);
+        const hp = [Game._visibleVitals(enemy).currentHp, Game._visibleVitals(player).currentHp];
+        if (String(hp) !== String(seen.at(-1))) seen.push(hp);
+    };
+    for (let i = 0; i < 80 && !Game.effects.some(e => e.type === 'ricochet'); i++) await draw();
+    expect(seen.at(-1)).toEqual([90, 50]);
+    Game.paused = true;
+    await renderFrames([1000]);
+    Game.paused = false;
+    await draw();
+    expect(seen.at(-1)).toEqual([90, 50]);
+    for (let i = 0; i < 120; i++) await draw();
+    expect(seen.map(pair => pair[1])).toEqual(expect.arrayContaining([50, 46, 42, 38]));
+    expect(seen.map(pair => pair[0])).toEqual(expect.arrayContaining([100, 90, 80, 70]));
+    expect(Game._returnResult).toMatchObject({ amount: 12, hpLoss: 12 });
+    expect(await run).toBe(true);
+});
+
+it('only returns Thorns on a penetrating strike and combines stacked traits on one flight', async () => {
+    const { player, enemy } = battle();
+    enemy.thorns = 8;
+    enemy.glitchMod = { id: 'thorns' };
+    enemy.shield = 10;
+    enemy.takeDamage(10, player);
+    enemy.takeDamage(5);
+    expect(player.currentHp).toBe(50);
+    const run = Game._runCombatAction(() => enemy.takeDamage(3, player));
+    await renderFrames([20]);
+    expect(player.currentHp).toBe(40);
+    expect(Game._visibleVitals(player).currentHp).toBe(50);
+    expect(Game.effects.filter(e => e.type === 'ricochet')).toHaveLength(1);
+    await renderFor(600);
+    expect(await run).toBe(true);
+    expect(Game._returnResult).toMatchObject({ amount: 10, hpLoss: 10 });
+});
+
+it.each([
     ['block', 8, 6, true, false, 'guard', 0, 2],
     ['exact block', 6, 6, true, false, 'break', 0, 0],
     ['guard pierced', 4, 7, false, false, 'break', 3, 0],

@@ -48,9 +48,19 @@ describe('free die locks before paid rerolls', () => {
         const picker = vi.spyOn(Game, '_pickDiceType');
         select(mode);
         expect(keep.selected).toBe(true);
+        const button = document.getElementById('btn-reroll');
+        select(mode, 1);
+        expect(button.disabled).toBe(true);
+        expect(button.getAttribute('aria-label')).toBe('Release a kept die to reroll');
+        button.click();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+        expect(Game.dicePool.every(die => die.selected)).toBe(true);
+        select(mode, 1);
+        expect(button.disabled).toBe(false);
+        expect(button.getAttribute('aria-label')).toBe('Reroll for 20 HP');
         expect(Game.player.currentHp).toBe(100);
         expect(Game.rerolls).toBe(0);
-        document.getElementById('btn-reroll').click();
+        button.click();
         expect(Game.player.currentHp).toBe(80);
         await vi.advanceTimersByTimeAsync(520);
         expect(picker).toHaveBeenCalledTimes(1);
@@ -77,6 +87,27 @@ describe('free die locks before paid rerolls', () => {
         expect(Game.rerolls).toBe(row.freeAfter);
         expect(picker).toHaveBeenCalledTimes(1);
         expect(Game.dicePool[0]).toMatchObject({ type: 'ANH_DEFEND', selected: true });
+    });
+
+    it.each(PLAYER_CLASSES)('$id keeps every die and enables reroll on release', ({ id, classDice }) => {
+        createCombatPlayer(id);
+        Game.rerolls = 2;
+        Game.dicePool = [classDice.attack, classDice.defend].map((type, id) => ({ id, type, used: false, selected: false }));
+        Game.renderDiceUI();
+        const button = document.getElementById('btn-reroll');
+        const badge = document.getElementById('reroll-badge');
+        select('touch', 0);
+        expect(button.disabled).toBe(false);
+        expect(badge.dataset.reroll).toBe('1');
+        select('touch', 1);
+        expect(button.disabled).toBe(true);
+        expect(badge.dataset.reroll).toBe('0');
+        button.click();
+        expect(Game.rerolls).toBe(2);
+        select('touch', 0);
+        expect(button.disabled).toBe(false);
+        expect(badge.dataset.reroll).toBe('1');
+        expect(Game.dicePool.map(die => die.selected)).toEqual([false, true]);
     });
 
     it.each(PLAYER_CLASSES.map(cls => [cls.id, cls.classDice.defend]))('%s can lock an unused die with no rerolls remaining', (classId, type) => {

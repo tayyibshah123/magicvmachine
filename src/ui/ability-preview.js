@@ -73,6 +73,9 @@ export function renderClassReward(receipt, award) {
         const preview = document.createElement('div');
         const caption = document.createElement('span');
         caption.textContent = move.name + ' unlocked';
+        if (move.xp === 100 && Progress.unlockedShared('reroll', award)) {
+            caption.append(document.createElement('br'), 'Keep & Reroll unlocked');
+        }
         example.append(caption, preview);
         // Reserve both layouts before the cards can receive a tap.
         showAbilityPreview(preview, cls.id, move.xp);

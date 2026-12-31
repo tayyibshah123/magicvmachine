@@ -815,11 +815,24 @@ test('boss warnings and the victory grade stay clear of pending hints', async ({
     const { Hints } = await import('/src/services/hints.js');
     Game.tutorialHintsEnabled = true;
     Game.enemy.isBoss = true;
+    // A random opening move could leave an intent warning up indefinitely.
+    // Exercise both states, with the hint waiting for a free location.
+    Game.enemy.nextIntents = [{ type: 'summon' }];
+    Game._syncIntentPreview();
     Game._showBossIntro(Game.enemy);
     Hints.trigger('first_boss');
   });
   await expect(page.locator('#boss-intro.active')).toBeVisible();
   await expect(toast).toBeHidden();
+  await expect(page.locator('#boss-intro')).toBeHidden();
+  await expect(page.locator('#intent-preview .intent-note')).toContainText('Summon an ally');
+  await expect(toast).toBeHidden();
+  await page.evaluate(async () => {
+    Game.enemy.nextIntents = [{ type: 'attack', val: 7, target: Game.player }];
+    Game._syncIntentPreview();
+    await Game.showPhaseBanner('PLAYER PHASE', '', { variant: 'player', routine: true });
+  });
+  await expect(page.locator('#intent-preview .intent-note')).toHaveCount(0);
   await expect(toast).toContainText('BOSS AHEAD');
   await expect(page.locator('#boss-intro')).toBeHidden();
   await page.evaluate(() => { Game._showDramaticBanner('RECOMPILE', 'Shield online', 'warning'); });

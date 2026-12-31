@@ -172,7 +172,7 @@ export function syncIntentArrows(game, enabled, frame = false) {
     if (!label) {
         if (host.firstChild) host.replaceChildren();
         host.removeAttribute('aria-label');
-        return;
+        return true;
     }
     const fragment = document.createDocumentFragment();
     const root = svg(fragment, 'svg', { viewBox: '0 0 ' + CONFIG.CANVAS_WIDTH + ' ' + CONFIG.CANVAS_HEIGHT,
@@ -181,4 +181,5 @@ export function syncIntentArrows(game, enabled, frame = false) {
     details(root, notes, support, enemy);
     host.setAttribute('aria-label', label);
     host.replaceChildren(fragment);
+    return true;
 }

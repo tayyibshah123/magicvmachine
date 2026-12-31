@@ -1,8 +1,39 @@
 import { test, expect } from './fixtures.js';
 import { openGame, configureEncounter, tap, dragDie } from './game-driver.js';
-import { STATE } from '../../src/constants.js';
+import { PLAYER_CLASSES, STATE } from '../../src/constants.js';
 
 test.setTimeout(45000);
+
+test('all six classes can keep every die and release just one to reroll on touch', async ({ page }) => {
+    await openGame(page, { returning: true });
+    const button = page.locator('#btn-reroll');
+    const badge = page.locator('#reroll-badge');
+    const hand = page.locator('#dice-container .die');
+    for (const { id, classDice } of PLAYER_CLASSES) {
+        await test.step(id, async () => {
+            await configureEncounter(page, { classId: id, dice: [classDice.attack, classDice.defend] });
+            await page.evaluate(() => { Game.rerolls = 2; Game.renderDiceUI(); });
+            await hand.nth(0).tap();
+            await expect(badge).toHaveAttribute('data-reroll', '1');
+            expect(await hand.evaluateAll(tiles => tiles.some(el => el.classList.contains('die-entering')))).toBe(false);
+            await hand.nth(1).evaluate(el => el.dispatchEvent(new PointerEvent('click', { pointerType: 'touch', detail: 0 })));
+            await expect(page.locator('#die-action-dialog[open]')).toHaveCount(0);
+            await hand.nth(1).tap();
+            await expect(button).toBeVisible();
+            await expect(button).toBeDisabled();
+            await expect(badge).toHaveAttribute('data-reroll', '0');
+            await button.tap({ force: true });
+            await expect(page.locator('#dice-container .die.selected')).toHaveCount(2);
+            expect(await page.evaluate(() => [Game.rerolls, Game._rerollTimeout])).toEqual([2, null]);
+            await hand.nth(1).tap();
+            await expect(button).toBeEnabled();
+            await expect(badge).toHaveAttribute('data-reroll', '1');
+            await button.tap();
+            await page.waitForFunction(() => Game.rerolls === 1 && Game._rerollTimeout == null);
+            expect(await page.evaluate(() => Game.dicePool[0])).toMatchObject({ type: classDice.attack, selected: true });
+        });
+    }
+});
 
 async function observePresentation(page) {
     await page.evaluate(combat => {

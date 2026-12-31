@@ -1,4 +1,4 @@
-import { atImpact, deferImpact, recordImpact } from '../effects/impact.js';
+import { atImpact, deferImpact, recordImpact, settleRicochet } from '../effects/impact.js';
 import { Progress } from '../services/class-progress.js';
 import { gameplayRandom } from '../services/gauntlet-preset.js';
 import { COLORS, FIREWALL, REFLECT_DAMAGE, STATE } from '../constants.js';
@@ -37,7 +37,9 @@ function _resolveEnemyKill(target) {
         }
         Game.enemy.minions = Game.enemy.minions.filter(m => m !== target);
     } else if (Game.player && Game.player.minions && Game.player.minions.includes(target)) {
-        Game.player.minions = Game.player.minions.filter(m => m !== target);
+        // The firing ally is settled by its shot once all reflected damage
+        // has landed. Passive losses still need the normal revive and tally.
+        if (Game._activeCombatPresentation?.alliedStriker !== target) Game._cullPlayerMinions();
     }
 }
 
@@ -100,13 +102,14 @@ class Entity {
             critical: critical && hpLoss > 0, lethal: hpLoss > 0 && this.currentHp <= 0 }, hit => {
             const { secondary, followup, final, lethal } = hit;
             Game._beginImpact(hit);
-            if (broken) ParticleSys.createFloatingText(this.x, this.y - 120, 'SHIELD DOWN', COLORS.SHIELD, { immediate: true });
+            if (broken && !hit.ricochet) ParticleSys.createFloatingText(this.x, this.y - 120, 'SHIELD DOWN', COLORS.SHIELD, { immediate: true });
             if (absorbed && !secondary) {
                 AudioMgr.playSound(broken ? 'guard-break' : 'defend',
                     { bypassDedupe: true, duration: broken ? .41 : .22, fadeOut: .06, offset: broken ? 0 : .055 });
             }
             if (hpLoss) {
-                const tier = ParticleSys.createDamageText(this.x, this.y, hpLoss, this instanceof Player, sourceKind, hit.critical);
+                const tier = hit.ricochet ? ParticleSys.damageTier(hpLoss)
+                    : ParticleSys.createDamageText(this.x, this.y, hpLoss, this instanceof Player, sourceKind, hit.critical);
                 AudioMgr.playHit(tier, { final, secondary, followup, broken });
                 if (!Game._isReducedMotion()) ParticleSys.createSparks(this.x, this.y, color, secondary || followup ? 4 : 10);
             }
@@ -114,6 +117,16 @@ class Entity {
                 if (broken || lethal || hit.critical) Game.haptic?.('heavy');
                 else if (hpLoss) Game.haptic?.('hit');
             }
+        });
+    }
+
+    _reflectTo(target, amount, mirror = false) {
+        if (target.currentHp <= 0) return;
+        settleRicochet(this, target, amount, animated => {
+            if (!animated) ParticleSys.createFloatingText(this.x, this.y - 120, `REFLECT ${amount}`, '#ffdc95');
+            const killed = target.takeDamage(amount, mirror ? this : null, animated, false,
+                { cause: 'reflection', sourceName: this.name });
+            if (killed) _resolveEnemyKill(target);
         });
     }
 
@@ -532,9 +545,11 @@ class Entity {
                  CombatStats.recordPartyHit(actualDmg, this.name);
              }
              
-             if (this instanceof Enemy && this.glitchMod && this.glitchMod.id === 'thorns' && source instanceof Player) {
-                 source.takeDamage(2);
-                 ParticleSys.createFloatingText(source.x, source.y - 80, "GLITCH REFLECT", "#ff00ff");
+             if (this instanceof Enemy && attribution?.cause !== 'reflection') {
+                 if (this.glitchMod?.id === 'thorns' && source instanceof Player) this._reflectTo(source, 2);
+                 if (this.thorns > 0 && (source instanceof Player || (source instanceof Minion && source.isPlayerSide))) {
+                     this._reflectTo(source, this.thorns);
+                 }
              }
 
              // Null Pointer phase 3 — voidling shared HP. Damage to one
@@ -699,8 +714,7 @@ class Entity {
         // Elite affix: Reflector — 50% of damage taken is reflected back at source.
         if (this.affixes?.includes('Reflector') && this instanceof Enemy && actualDmg > 0 && source && source !== this) {
             const reflect = Math.max(1, Math.floor(actualDmg * REFLECT_DAMAGE.elite));
-            ParticleSys.createFloatingText(this.x, this.y - 120, `REFLECT ${reflect}`, "#ff88cc");
-            if (source.takeDamage(reflect, null, false, false, { cause: 'reflection', sourceName: this.name })) _resolveEnemyKill(source);
+            this._reflectTo(source, reflect);
         }
 
         // Mirror kind — passive reflect on the entity itself AND on any
@@ -712,13 +726,10 @@ class Entity {
         // before committing the attack.
         if (actualDmg > 0 && source && source !== this && !source._mirrorReflecting && this.reflectsOnContact()) {
             const reflect = Math.max(1, Math.floor(actualDmg * REFLECT_DAMAGE.mirror));
-            ParticleSys.createFloatingText(this.x, this.y - 130, `MIRROR ${reflect}`, "#88eaff");
-            ParticleSys.createSparks(this.x, this.y, "#88eaff", 14);
-            ParticleSys.createShockwave(this.x, this.y, "#88eaff", 22);
             // Tag the source so the reflected damage can't bounce
             // recursively (mirror -> source -> source's mirror -> …).
             source._mirrorReflecting = true;
-            try { if (source.takeDamage(reflect, this, false, false, { cause: 'reflection' })) _resolveEnemyKill(source); }
+            try { this._reflectTo(source, reflect, true); }
             finally { source._mirrorReflecting = false; }
         }
 

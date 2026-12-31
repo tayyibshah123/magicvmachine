@@ -65,6 +65,7 @@ export function collectIntentPreview(game) {
     };
     let plannedHostiles = hostiles.length;
     let empowerVoid = false;
+    if (foe.thorns > 0) warn('info', hidden ? 'Thorns' : `Thorns ${foe.thorns}`);
     const moves = foe.nextIntents?.length ? foe.nextIntents : [foe.nextIntent];
     for (const move of moves) {
         if (!move) continue;

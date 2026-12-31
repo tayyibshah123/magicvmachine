@@ -143,6 +143,34 @@ describe('learning eligibility and queued reading', () => {
         document.removeEventListener('visibilitychange', reloaded._visibilityHandler);
     });
 
+    it.each([true, false])('clears the Sparks tip on entering combat, including during dismissal (%s)', async dismissed => {
+        Game.currentState = STATE.MAP;
+        Hints.trigger('first_sparks');
+        await vi.advanceTimersByTimeAsync(10);
+        expect(document.querySelector('.hint-toast.open .hint-toast-title').textContent).toContain('SPARKS');
+        if (dismissed) document.querySelector('.hint-toast-dismiss').click();
+        Game.currentState = STATE.COMBAT;
+        Hints.resume();
+        expect(document.querySelector('.hint-toast:not(.hidden)')).toBeNull();
+        Hints.trigger('learn_keep');
+        await vi.advanceTimersByTimeAsync(200);
+        expect(document.querySelector('.hint-toast.open .hint-toast-title').textContent).toBe('Keep a die');
+    });
+
+    it('defers newly earned Sparks until the map without blocking an active combat lesson', async () => {
+        Game.currentState = STATE.COMBAT;
+        Hints.trigger('first_sparks');
+        Hints.trigger('first_shield');
+        expect(Hints._activeId).toBe('first_shield');
+        Game.currentState = STATE.REWARD;
+        Hints.resume();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(Hints._activeId).toBeNull();
+        Game.currentState = STATE.MAP;
+        Hints.resume();
+        expect(Hints._activeId).toBe('first_sparks');
+    });
+
     it('drops a deferred event hint before combat and lets it return at the next event', async () => {
         const event = document.querySelector('#screen-event');
         Game.currentState = STATE.EVENT;

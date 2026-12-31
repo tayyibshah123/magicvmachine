@@ -1,6 +1,6 @@
 import { Progress } from './services/class-progress.js';
 import { renderClassReward, showAbilityPreview } from './ui/ability-preview.js';
-import { ImpactTimeline, deferImpact, beginReaction, reactionPose, drawContact, drawGuard } from './effects/impact.js';
+import { ImpactTimeline, deferImpact, beginReaction, reactionPose, drawContact, drawGuard, drawRicochet, drawReturnResult } from './effects/impact.js';
 import { CONFIG, COLORS, IMPACT_COLORS, SECTOR_CONFIG, SECTOR_MECHANICS, STATE, LORE_DATABASE, TUTORIAL_PAGES, POST_TUTORIAL_PAGES, TUTORIAL_NARRATION, PLAYER_CLASSES, DICE_TYPES, META_UPGRADES, SPARKS_UPGRADES, UPGRADES_POOL, CORRUPTED_RELICS, GLITCH_MODIFIERS, DICE_UPGRADES, SIGNATURE_DICE, ENEMIES, BOSS_DATA, EVENTS_DB, SYNERGIES, MODULE_FUSIONS, CUSTOM_RUN_MODIFIERS, FEATURE_CUSTOM_RUNS, DMG_TYPES, SECTOR_DMG_TYPE, FIREWALL } from './constants.js';
 import { REFLECT_DAMAGE, SKILL_DAMAGE } from './constants.js';
 import { AudioMgr } from './audio.js';
@@ -2045,8 +2045,7 @@ const Game = {
                     // Display the actual mana cap (maxMana or baseMana + 5),
                     // not the per-turn refill base. Previous label read
                     // "5 / 5" while gainMana could push the pool to 10.
-                    const manaCap = this._manaCap(ent);
-                    txt += `\nMana: ${ent.mana}/${manaCap}`;
+                    if (this._showMana(ent)) txt += `\nMana: ${ent.mana}/${this._manaCap(ent)}`;
                     // Momentum status — explain the diamond pips above
                     // the HP bar so a long-press on the player avatar
                     // teaches the mechanic without forcing a wiki dive.
@@ -2203,7 +2202,7 @@ startDrag(e, die, el) {
             this.haptic?.('tap');
         } else AudioMgr.playSound('click', { playbackRate: .78, volume: .65 });
         Breakout.notify('die_selected', { slot: this._dieSlot(die.type), selected: die.selected });
-        this.renderDiceUI();
+        this.renderDiceUI({ deal: false });
         return true;
     },
 
@@ -4506,7 +4505,7 @@ startDrag(e, die, el) {
             };
             row.append(watch,demo);
         }
-        if (Progress.shared('combo')) describe('Combo', meta.combo);
+        if (Progress.classCombo(cls.id)) describe('Combo', meta.combo);
         document.getElementById('screen-char-select').inert = true;
 
         const difficulty = meta.difficulty || 0;
@@ -7555,7 +7554,10 @@ triggerSystemCrash() {
 
     _syncIntentPreview(frame = false) {
         const combat = this.currentState === STATE.COMBAT || this._scriptedCombat();
-        syncIntentArrows(this, combat && Breakout.allowsFeature('endTurn'), frame);
+        // Compact phase notices don't have a closing callback for hints.
+        // Reconsider the queue when the actual intent changes, never per frame.
+        if (syncIntentArrows(this, combat && Breakout.allowsFeature('endTurn'), frame)
+            && (Hints._activeId || Hints._queue?.length)) Hints.resume();
     },
 
     _updateBossCombatStatus() {
@@ -13481,7 +13483,7 @@ updateHexBreach(dt) {
         const _btnReroll = document.getElementById('btn-reroll');
         if (_btnReroll) {
             _btnReroll.disabled = false;
-            _btnReroll.style.opacity = 1;
+            _btnReroll.style.removeProperty('opacity');
         }
         // Clear input-locking flags so the new room starts with a live
         // dice tray. inputCooldown decays on its own but a non-zero
@@ -14692,7 +14694,8 @@ async startCombat(type, { eventTitle = null } = {}) {
                 // Nested presentation groups share this action's current()
                 // guard. Only the parent owns and retires the displayed view.
                 if (waitForPresentation) {
-                    presentation.impacts = current.impacts = new ImpactTimeline(player, enemy);
+                    presentation.impacts = current.impacts = new ImpactTimeline(player, enemy,
+                        (shot, land) => this._launchRicochet(shot, land));
                 }
                 resolved = this._captureCombatPresentation(presentation, () =>
                     presentation.impacts ? presentation.impacts.settle(resolveDamage) : resolveDamage());
@@ -14727,8 +14730,12 @@ async startCombat(type, { eventTitle = null } = {}) {
             }
             if (current()) {
                 // Actions without travelling effects (e.g. Vent) show immediately.
-                if (!presentation.jobs.length && !presentation.impacts?.beats.some(beat => beat.claimed)) {
-                    presentation.impacts?.drain(true);
+                const timeline = presentation.impacts;
+                if (timeline?.beats.length && !presentation.jobs.length && !timeline.beats.some(beat => beat.claimed)) {
+                    for (const beat of timeline.beats) beat.arrived = true;
+                    if (timeline.beats.some(beat => beat.returns?.length)) {
+                        this._captureCombatPresentation(presentation, () => timeline.drain());
+                    } else timeline.drain();
                 }
                 const completed = this._finishCombatPresentation(presentation,
                     mustWait ? Math.max(minimumPresentationMs, queued.length ? this._combatDelay(1200) : 0) : 0);
@@ -15669,21 +15676,29 @@ async startTurn() {
             || !player || player.currentHp <= 0 || !enemy || enemy.currentHp <= 0) return true;
         const damage = this._alliedShotPower(minion);
         if (!damage) return true;
+        const counters = [];
         const settle = () => {
-            target.takeDamage(damage, minion);
+            const group = this._activeCombatPresentation;
+            const previous = group?.alliedStriker;
+            if (group) group.alliedStriker = minion;
+            try { target.takeDamage(damage, minion); }
+            finally { if (group) group.alliedStriker = previous; }
             if (target !== enemy && target.currentHp <= 0) {
                 enemy.minions = enemy.minions.filter(m => m !== target);
                 if (player.hasRelic('brutalize') && !target.isPlayerSide) this.triggerBrutalize(target);
             }
+            if (minion.currentHp <= 0 && player.minions.includes(minion)) this._cullPlayerMinions(counters);
         };
         if (volley) {
             if (volley.length) this._activeCombatPresentation?.impacts?.next();
-            volley.push({ source: minion, target, x: target.x, y: target.y });
+            volley.push({ source: minion, sx: minion.x, sy: minion.y, target, x: target.x, y: target.y, counters });
             settle();
             return true;
         }
-        return this._runCombatAction(settle, current =>
-            this._presentCombatHits('nature_dart', minion, target, 1, current, { settledDamage: true }));
+        return this._runCombatAction(settle, async current => {
+            await this._presentCombatHits('nature_dart', minion, target, 1, current, { settledDamage: true });
+            if (counters.length && current()) await this._presentBombCounters(counters, enemy, current);
+        });
     },
 
     _allyTarget() {
@@ -15700,6 +15715,7 @@ async startTurn() {
 
     _resolveAlliedVolley(minionOrder) {
         const shots = [];
+        const enemy = this.enemy;
         return this._runCombatAction(() => {
             // Retarget after each settled hit, before any projectile launches.
             for (const minion of minionOrder) {
@@ -15709,15 +15725,30 @@ async startTurn() {
                 if (!target) break;
                 if (target.currentHp > 0) this._resolvePlayerMinionStrike(minion, target, shots);
             }
-        }, () => {
-            const group = this._activeCombatPresentation;
-            shots.forEach(({ source, target, x, y }, index) => {
-                this._scheduleCombatPresentation(group, () => {
-                    source.playAnim('lunge');
-                    const impact = target.currentHp > 0 ? target : { x, y, radius: target.radius };
-                    this.triggerVFX('nature_dart', source, impact, null, { settledDamage: true });
-                }, this._combatDelay(index * 150));
-            });
+        }, async current => {
+            // Keep the usual stagger until a death counter. Let that dart
+            // and its reflection finish before the missile and next shots.
+            const owner = this._activeCombatPresentation;
+            let start = 0;
+            for (let i = 0; i < shots.length; i++) {
+                const { counters } = shots[i];
+                if (!counters.length && i < shots.length - 1) continue;
+                const group = counters.length ? this._createCombatPresentation(current) : owner;
+                for (let j = start; j <= i; j++) {
+                    const { source, sx, sy, target, x, y } = shots[j];
+                    this._scheduleCombatPresentation(group, () => {
+                        source.playAnim('lunge');
+                        const from = source.x === sx && source.y === sy ? source : { x: sx, y: sy };
+                        const impact = target.currentHp > 0 && target.x === x && target.y === y ? target : { x, y, radius: target.radius };
+                        this.triggerVFX('nature_dart', from, impact, null, { settledDamage: true });
+                    }, this._combatDelay((j - start) * 150));
+                }
+                if (!counters.length) return;
+                if (!await this._finishCombatPresentation(group) || !current()) return;
+                await this._presentBombCounters(counters, enemy, current);
+                if (!current()) return;
+                start = i + 1;
+            }
         });
     },
 
@@ -16154,7 +16185,10 @@ async startTurn() {
             if (m.currentHp > 0) return true;
             if (summonerRevive && !m.isDecoy && gameplayRandom() < 0.3) {
                 m.currentHp = Math.max(1, Math.floor(m.maxHp / 2));
-                ParticleSys.createFloatingText(m.x, m.y, 'REVIVED!', '#00ff99');
+                const revive = () => ParticleSys.createFloatingText(m.x, m.y, 'REVIVED!', '#00ff99');
+                const shot = this._activeCombatPresentation?.impacts?.beats.at(-1)?.returns?.find(hit => hit.target === m);
+                if (shot) shot.feedback.push(revive);
+                else revive();
                 return true;
             }
             fallen.push(m);
@@ -16834,35 +16868,50 @@ async startTurn() {
         this.renderDiceUI();
     },
 
+    _rerollCandidates() {
+        return this.dicePool.filter(d => !d.used && !d.sealed && !d.archived && !d.selected);
+    },
+
+    _refreshRerolls() {
+        const badge = document.getElementById('reroll-badge');
+        const btn = document.getElementById('btn-reroll');
+        if (!badge && !btn) return;
+        const count = this._rerollCandidates().length;
+        const tokens = this.player?.rerollTokens || 0;
+        const base = this.rerolls || 0;
+        const campaign = this.currentState === STATE.COMBAT;
+        let cost = 0;
+        let unavailable = !count;
+        if (campaign) {
+            const locked = !Progress.shared('reroll');
+            btn?.parentElement?.classList.toggle('progress-locked', locked);
+            const canPay = this.player?.classId === 'annihilator' && Progress.has('annihilator', 600);
+            const free = this.hasPact('silence') || (!this.freeRerollUsedThisTurn && this.player.hasRelic('dice_cache'));
+            const fracture = this.player.hasRelic('c_fracture');
+            cost = free ? 0 : fracture ? 2 : canPay && !base && !tokens ? Math.floor(this.player.maxHp * .2) : 0;
+            unavailable ||= locked || !!this._customDisableReroll ||
+                (!free && !fracture && !base && !tokens && (!canPay || this.player.currentHp <= cost));
+        } else if (this.currentState === STATE.BREAKOUT || this.currentState === STATE.TUTORIAL_COMBAT) {
+            btn?.parentElement?.classList.remove('progress-locked');
+        }
+        if (btn) {
+            btn.disabled = unavailable;
+            const release = !count && this.dicePool.some(d => !d.used && !d.sealed && !d.archived && d.selected);
+            btn.setAttribute('aria-label', release ? 'Release a kept die to reroll' : !count ? 'No dice to reroll'
+                : cost ? 'Reroll for ' + cost + ' HP' : 'Reroll');
+        }
+        if (badge) {
+            // Keep earned tokens visible separately from per-turn rerolls.
+            badge.innerText = cost ? cost + ' HP' : tokens ? (base || '') + '+' + tokens : String(base);
+            badge.dataset.reroll = count;
+            badge.classList.toggle('hp-price', !!cost);
+            badge.classList.toggle('has-reroll-token', tokens > 0);
+        }
+    },
     // Combo dice bonuses (§2.1.3). Scans the just-rolled hand for pairs/triples
     // by SLOT (so class variants count) and also class-specific combos.
     // Tracks die-membership per combo so the UI can glow the eligible dice
     // and so the last die consumed triggers a climax VFX/SFX.
-    _refreshRerolls() {
-        // Keep earned tokens visible separately from per-turn rerolls.
-        const badge = document.getElementById('reroll-badge');
-        if (badge) {
-            const unused = this.dicePool.filter(d => !d.used && !d.sealed && !d.archived);
-            const willReroll = unused.filter(d => !d.selected).length || unused.length;
-            const tokens = this.player?.rerollTokens || 0;
-            const base = this.rerolls || 0;
-            badge.innerText = tokens ? (base || '') + '+' + tokens : String(base);
-            const canPay = this.player?.classId === 'annihilator' && Progress.has('annihilator', 600);
-            const free = this.hasPact('silence') || (!this.freeRerollUsedThisTurn && this.player.hasRelic('dice_cache'));
-            const fracture = this.player.hasRelic('c_fracture');
-            const cost = free ? 0 : fracture ? 2 : canPay && !base && !tokens ? Math.floor(this.player.maxHp * .2) : 0;
-            const btn = document.getElementById('btn-reroll');
-            if (btn && this.currentState === STATE.COMBAT) {
-                btn.parentElement.classList.toggle('progress-locked', !Progress.shared('reroll'));
-                btn.disabled = !!this._customDisableReroll || (!free && !fracture && !base && !tokens && (!canPay || this.player.currentHp <= cost));
-                btn.setAttribute('aria-label', cost ? 'Reroll for ' + cost + ' HP' : 'Reroll');
-                if (cost) badge.innerText = cost + ' HP';
-                badge.classList.toggle('hp-price', !!cost);
-            }
-            badge.dataset.reroll = willReroll;
-            badge.classList.toggle('has-reroll-token', tokens > 0);
-        }
-    },
     _detectAndApplyCombos() {
         // Clear stale flags so a reroll that removes a combo doesn't leave the
         // bonus (e.g. comboBulwark) armed against the wrong hand.
@@ -17005,7 +17054,7 @@ async startTurn() {
         }
 
         // Class-unique combo — one per class. Payload applies as the climax.
-        const cid = this.player && this.player.classId;
+        const cid = this.player && Progress.classCombo(this.player.classId) ? this.player.classId : null;
         if (cid === 'tactician' && attackIds.length && defendIds.length && manaIds.length) {
             if (this.player && this.player._panopticonNullifyFirst) {
                 this.player._panopticonNullifyFirst = false;
@@ -17017,13 +17066,13 @@ async startTurn() {
             announce('PINCER', 'PINCER', '#00f3ff', [attackIds[0], defendIds[0], manaIds[0]]);
         } else if (cid === 'arcanist' && manaIds.length >= 3) {
             announce('CONVERGENCE', 'CONVERGENCE', '#bc13fe', manaIds);
-        } else if (cid === 'bloodstalker' && Progress.has(cid, 1000) && attackIds.length >= 2 && defendIds.length >= 1) {
+        } else if (cid === 'bloodstalker' && attackIds.length >= 2 && defendIds.length >= 1) {
             announce('FEEDING_FRENZY', 'FEEDING FRENZY', '#ff3355', [...attackIds.slice(0, 2), defendIds[0]]);
-        } else if (cid === 'annihilator' && Progress.has(cid, 1400) && attackIds.length >= 2 && manaIds.length >= 1) {
+        } else if (cid === 'annihilator' && attackIds.length >= 2 && manaIds.length >= 1) {
             announce('OVERLOAD', 'OVERLOAD', '#ff8800', [...attackIds.slice(0, 2), manaIds[0]]);
-        } else if (cid === 'sentinel' && Progress.has(cid, 1400) && defendIds.length >= 3) {
+        } else if (cid === 'sentinel' && defendIds.length >= 3) {
             announce('FORTRESS', 'FORTRESS', '#ffffff', defendIds);
-        } else if (cid === 'summoner' && Progress.has(cid, 600) && minionIds.length >= 2 && attackIds.length >= 1) {
+        } else if (cid === 'summoner' && minionIds.length >= 2 && attackIds.length >= 1) {
             announce('WILD_PACK', 'WILD PACK', '#00ff99', [...minionIds.slice(0, 2), attackIds[0]]);
         }
         // One cue per roll keeps multiple simultaneous combos from covering
@@ -17343,11 +17392,15 @@ async startTurn() {
             if (targets.some(enemy => enemy?.reflectsOnContact?.())) {
                 desc += `\n<strong>Mirror:</strong> ${REFLECT_DAMAGE.mirror * 100}% of damage past Shield comes back immediately.`;
             }
+            if (targets.includes(this.enemy)) {
+                const thorns = (this.enemy?.thorns || 0) + (this.enemy?.glitchMod?.id === 'thorns' ? 2 : 0);
+                if (thorns) desc += `\n<strong>Thorns:</strong> Each hit past Shield sends ${thorns} damage back.`;
+            }
         }
         return desc;
     },
 
-    renderDiceUI() {
+    renderDiceUI({ deal = true } = {}) {
         const container = document.getElementById('dice-container');
         container.innerHTML = '';
 
@@ -17407,10 +17460,10 @@ async startTurn() {
             }
 
             const el = document.createElement('div');
-            el.className = `die die-entering ${die.selected ? 'selected' : ''} ${die.used ? 'used' : ''} ${die.sealed && !die.archived ? 'die-sealed' : ''} ${die.archived ? 'die-archived' : ''} ${unaffordable ? 'die--unaffordable' : ''} ${comboColor ? 'die-combo' : ''}`;
+            el.className = `die ${deal ? 'die-entering' : ''} ${die.selected ? 'selected' : ''} ${die.used ? 'used' : ''} ${die.sealed && !die.archived ? 'die-sealed' : ''} ${die.archived ? 'die-archived' : ''} ${unaffordable ? 'die--unaffordable' : ''} ${comboColor ? 'die-combo' : ''}`;
             if (comboColor) el.style.setProperty('--combo-color', comboColor);
             // Trigger transition from die-entering → resting state with a small stagger.
-            setTimeout(() => el.classList.remove('die-entering'), 30 + idx * 70);
+            if (deal) setTimeout(() => el.classList.remove('die-entering'), 30 + idx * 70);
 
             // FIX: Prevent mobile scrolling on drag
             el.style.touchAction = 'none';
@@ -17521,7 +17574,9 @@ async startTurn() {
                     } else DieActions.open(this, die, el);
                 };
                 el.onclick = (event) => {
-                    if (event.detail === 0) DieActions.open(this, die, el);
+                    // Pointer releases already resolved the tap or drag.
+                    // Keep virtual clicks available to assistive technology.
+                    if (event.detail === 0 && !event.pointerType) DieActions.open(this, die, el);
                 };
 
                 const describe = () => this._dieCombatDescription(die, data, isUpgraded ? upgradeData : null,
@@ -17613,6 +17668,15 @@ async startTurn() {
         // Safety net — if the animationend event is missed (visibility change,
         // etc.), force a cleanup after the CSS keyframe's max duration.
         setTimeout(done, 480);
+    },
+
+    _showMana(player) {
+        if (!Breakout.allowsFeature('mana')) return false;
+        // Mana already scales both of the Arcanist's starting dice.
+        return Progress.shared('mana') || player.classId === 'arcanist' || this.dicePool.some(die => {
+            const type = DICE_TYPES[die.type];
+            return !die.used && !die.archived && (type?.slot === 'mana' || type?.cost > 0);
+        });
     },
 
     _manaCap(player = this.player) {
@@ -18987,6 +19051,9 @@ async startTurn() {
         if (this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT
             && this.currentState !== STATE.BREAKOUT) return;
         if (this.currentState === STATE.BREAKOUT && !Breakout.canReroll()) return;
+        // Recheck before any charges, hints or tutorial events, even for keyboard and direct calls.
+        const toReroll = this._rerollCandidates();
+        if (!toReroll.length) return;
         // Sector 0 Breakout — let the teaching controller know the
         // player rerolled so beats keyed on `wait: 'reroll'` can
         // advance.
@@ -19028,15 +19095,6 @@ async startTurn() {
         if (useStandardCost && this.rerolls <= 0 && !isAnnihilator && !this.player.rerollTokens) return;
 
         Hints.trigger('first_reroll');
-
-        // New semantics (§2.5): SELECTED = locked (don't reroll). Reroll everything else.
-        // Sealed dice (from events/relics) are always locked regardless of selection.
-        const unused = this.dicePool.filter(d => !d.used && !d.sealed && !d.archived);
-        let toReroll = unused.filter(d => !d.selected);
-        if (toReroll.length === 0 && unused.length > 0) {
-            toReroll = unused;
-        }
-        if (toReroll.length === 0) return;
 
         // Calculate Cost
         let hpCost = 0;
@@ -19243,6 +19301,25 @@ async startTurn() {
         this._contactRings.push(reaction);
         if (hit.absorbed) this._presentShieldWall(hit.target, reaction);
         if (reaction.cinematic) AudioMgr.duckRelative(.68, 240);
+    },
+
+    _launchRicochet(shot, land) {
+        const owner = this._activeCombatPresentation;
+        if (!owner || (!shot.hpLoss && !shot.absorbed)) return land();
+        const { target, amount, absorbed, hpLoss, sx, sy, tx, ty } = shot;
+        this.effects.push({
+            type: 'ricochet', sx, sy, tx, ty, amount,
+            startMs: performance.now(), duration: this._combatDelay(410),
+            onContact: () => this._captureCombatPresentation(owner, () => {
+                land();
+                // Coalesce overlapping results from the same volley.
+                const last = this._returnResult?.owner === owner && this._returnResult.target === target
+                    ? this._returnResult : null;
+                this._returnResult = { owner, target, tx, ty, gen: this._combatGen, at: this._sceneMs,
+                    amount: amount + (last?.amount || 0), absorbed: absorbed + (last?.absorbed || 0),
+                    hpLoss: hpLoss + (last?.hpLoss || 0) };
+            })
+        });
     },
 
     _drawContacts() {
@@ -20288,7 +20365,7 @@ drawEffects(dt = 1 / 60) {
         for(let i = this.effects.length - 1; i >= 0; i--) {
             const e = this.effects[i];
             
-            if (e.type === 'attack_blade' || e.type === 'shield_wall') {
+            if (e.type === 'attack_blade' || e.type === 'shield_wall' || e.type === 'ricochet') {
                 const t = Math.max(0, (performance.now() - e.startMs) / e.duration);
                 if (t >= 1) {
                     e.onContact?.();
@@ -20296,6 +20373,10 @@ drawEffects(dt = 1 / 60) {
                     continue;
                 }
                 const lowMotion = this._isReducedMotion();
+                if (e.type === 'ricochet') {
+                    drawRicochet(ctx, e, t, lowMotion);
+                    continue;
+                }
                 ctx.save();
                 if (e.type === 'attack_blade') ctx.globalAlpha *= Math.min(1, t * 10);
                 if (e.type === 'attack_blade') {
@@ -21783,9 +21864,11 @@ drawEffects(dt = 1 / 60) {
                     const dmg = unspent * 4;
                     const target = candidates[Math.floor(gameplayRandom() * candidates.length)];
                     ParticleSys.createFloatingText(target.x, target.y - 100, `VALVE ${dmg}`, '#ff8800');
-                    const dead = target.takeDamage(dmg, this.player);
-                    if (dead && target === this.enemy) { this.winCombat(); this._endTurnRunning = false; return; }
-                    if (dead && this.enemy) this.enemy.minions = this.enemy.minions.filter(m => m !== target);
+                    if (!await this._runCombatAction(() => {
+                        if (target.takeDamage(dmg, this.player) && target !== this.enemy) {
+                            this.enemy.minions = this.enemy.minions.filter(m => m !== target);
+                        }
+                    }) || !stillLive()) return;
                 }
             }
         }
@@ -25254,7 +25337,7 @@ drawEffects(dt = 1 / 60) {
         ParticleSys.reserveLabelSpace(entity.x, y + height / 2, width / 2 + 94, 42);
 
         const hero = entity instanceof Player;
-        const showMana = hero && Breakout.allowsFeature('mana');
+        const showMana = hero && this._showMana(entity);
         // Calculate & Draw HP Fill
         const pct = Math.max(0, visible.currentHp / visible.maxHp);
 
@@ -27640,6 +27723,12 @@ drawEffects(dt = 1 / 60) {
                     }
                 }
                 Perf.trace.mark('drawHealthBars');
+                const result = this._returnResult;
+                if (result) {
+                    const age = (this._sceneMs - result.at) * (this.combatPaceMult || 1);
+                    if (result.gen !== this._combatGen || age >= 900) this._returnResult = null;
+                    else drawReturnResult(this.ctx, result, age);
+                }
             } else if (this.currentState === STATE.COMBAT_WIN && this.player) {
                 const reduced = this._isReducedMotion();
                 const ms = this._sceneMs - (this._wonAt || 0);
@@ -31074,7 +31163,7 @@ drawEffects(dt = 1 / 60) {
                 // button dead in the first real combat (same class of bug as §8).
                 overlay.classList.remove('hidden');
                 overlay.style.pointerEvents = 'auto';
-                text.innerHTML = "MODULES EXHAUSTED: You get 2 free re-rolls per turn. TAP the <strong>Reroll icon</strong> to generate new data for the selected modules.";
+                text.innerHTML = "Tap <strong>Reroll</strong> to roll the unused dice again. Any dice you keep stay the same.";
                 const btnReroll = document.getElementById('btn-reroll');
                 if(btnReroll) {
                     btnReroll.classList.add('tutorial-focus');

@@ -169,17 +169,47 @@ describe('production once-per-hand selection and rerolls', () => {
         expect(Game._toggleDieSelection(attack)).toBe(true);
     });
 
-    it('rerolls all otherwise eligible dice when every unused die is selected', async () => {
-        Game.dicePool = [die(0, 'TAC_ATTACK', { selected: true }), die(1, 'TAC_MANA', { selected: true })];
-        const pick = vi.spyOn(Game, '_pickDiceType');
+    it.each([
+        ['standard', 2, 0],
+        ['token', 0, 1],
+        ['blood', 0, 0],
+        ['dice_cache', 0, 0],
+        ['c_fracture', 0, 0],
+        ['silence', 0, 0]
+    ])('protects all kept dice and the %s payment even for a direct reroll', (payment, charges, tokens) => {
+        createCombatPlayer('annihilator');
+        Game.player.relics.push({ id: 'spark_battery' });
+        if (payment === 'silence') Game.activePacts.add('silence');
+        if (['dice_cache', 'c_fracture'].includes(payment)) Game.player.relics.push({ id: payment });
+        Game.turnStats = { rerollsUsed: 1 };
+        Game.runStats = { rerollsUsed: 3 };
+        Game.player.rerollTokens = tokens;
+        Game.rerolls = charges;
+        Game.dicePool = [die(0, 'ANH_ATTACK', { selected: true }), die(1, 'ANH_DEFEND', { selected: true }),
+            die(2, 'ANH_MANA', { used: true }), die(3, 'ANH_MANA', { sealed: true }), die(4, 'ANH_MANA', { archived: true })];
+        const hand = structuredClone(Game.dicePool);
+        Game._refreshRerolls();
+        expect(document.getElementById('btn-reroll').disabled).toBe(true);
+        expect(document.getElementById('reroll-badge').dataset.reroll).toBe('0');
         Game.rerollDice();
-        await vi.advanceTimersByTimeAsync(520);
-        expect(pick).toHaveBeenCalledTimes(2);
-        expect(Game.dicePool.every(d => !d.selected)).toBe(true);
+        expect(Game._rerollTimeout).toBeNull();
+        expect(Game.dicePool).toEqual(hand);
+        expect(Game.player.currentHp).toBe(100);
+        expect(Game.player.rerollTokens).toBe(tokens);
+        expect(Game.rerolls).toBe(charges);
+        expect(Game.freeRerollUsedThisTurn).toBe(false);
+        expect(Game._sparkBatteryUsed).toBe(false);
+        expect(Game.turnStats.rerollsUsed).toBe(1);
+        expect(Game.runStats.rerollsUsed).toBe(3);
     });
 
-    it('does not spend a reroll when only used and sealed dice remain', () => {
-        Game.dicePool = [die(0, 'TAC_ATTACK', { used: true }), die(1, 'TAC_DEFEND', { sealed: true })];
+    it('disables reroll when only used, sealed and archived dice remain', () => {
+        Game.dicePool = [die(0, 'TAC_ATTACK', { used: true }), die(1, 'TAC_DEFEND', { sealed: true }),
+            die(2, 'TAC_MANA', { archived: true })];
+        Game._refreshRerolls();
+        const button = document.getElementById('btn-reroll');
+        expect(button.disabled).toBe(true);
+        expect(button.getAttribute('aria-label')).toBe('No dice to reroll');
         Game.rerollDice();
         expect(Game.rerolls).toBe(2);
         expect(Game.renderDiceUI).not.toHaveBeenCalled();

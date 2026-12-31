@@ -201,8 +201,7 @@ export const Hints = {
         if (SCREEN_HINTS.has(id)) return game?.currentState === SCREEN_HINTS.get(id);
         if (id === 'first_rest') return state === STATE.MAP && !!document.querySelector('#screen-rest.active');
         if (id === 'first_synergy' || id === 'first_relic') return MODULE_SCREENS.has(state);
-        if (id === 'first_sparks') return PLAY_SCREENS.has(state) || state === STATE.MENU
-            || state === STATE.COMBAT_WIN || state === STATE.META;
+        if (id === 'first_sparks') return [STATE.MAP, STATE.SHOP, STATE.REWARD, STATE.MENU, STATE.COMBAT_WIN, STATE.META].includes(state);
         if (id.startsWith('sector_rule_')) return PLAY_SCREENS.has(state) && id === `sector_rule_${game?.sector}`;
         if (id === 'learn_keep' || id === 'first_reroll') return game?.currentState === STATE.COMBAT && Progress.shared('reroll');
         if (id === 'learn_skill') return game?.currentState === STATE.COMBAT && Progress.shared('mana') && !Progress.seen('skill');
@@ -218,6 +217,11 @@ export const Hints = {
             && game.dicePool?.some(die => die.type === 'SIGNATURE' && !die.used);
     },
 
+    _canQueue(id) {
+        // The first achievement may pay out before combat switches to rewards.
+        return (id === 'first_sparks' && globalThis.window?.Game?.currentState === STATE.COMBAT) || this._appliesHere(id);
+    },
+
     resume() {
         const game = globalThis.window?.Game;
         // Loading an unfinished node draws its map before opening the
@@ -230,12 +234,14 @@ export const Hints = {
         }
         // A dismissal clears _activeId before the fade has finished. Do not
         // move the fading toast over the next result, even for one frame.
-        if (this._closing && !PLAY_SCREENS.has(game?.currentState)) this._root?.classList.add('hidden');
+        if (this._closing && (this._closingFrom !== game?.currentState || !PLAY_SCREENS.has(game?.currentState))) {
+            this._root?.classList.add('hidden');
+        }
         this._place();
         // Returning from practice restores the campaign's unread queue on
         // the menu. Wait for a real destination before discarding those tips.
-        if (game?.currentState !== STATE.MENU && this._queue.some(id => !this._appliesHere(id))) {
-            this._queue = this._queue.filter(id => this._appliesHere(id));
+        if (game?.currentState !== STATE.MENU && this._queue.some(id => !this._canQueue(id))) {
+            this._queue = this._queue.filter(id => this._canQueue(id));
             this._persistPending();
         }
         const canShow = this._canShow() && !this._screenDefersHints();
@@ -251,7 +257,7 @@ export const Hints = {
         if (!HINTS[id]) return;
         // Suppressed teaching stays eligible for the next relevant action;
         // do not drain a backlog of obsolete combat tips onto the first map.
-        if (!this._appliesHere(id)) return;
+        if (!this._canQueue(id)) return;
         if (!this._canShow() && (id !== 'first_volley' || !document.getElementById('intro-overlay')
             || globalThis.window?.Game?.tutorialHintsEnabled === false)) return;
         if (this._activeId !== id && !this._queue.includes(id)) {
@@ -338,6 +344,7 @@ export const Hints = {
     _dismiss(acknowledged = true) {
         if (!this._root || this._closing) return;
         this._closing = true;
+        this._closingFrom = globalThis.window?.Game?.currentState;
         if (this._dismissTimer) {
             clearTimeout(this._dismissTimer);
             this._dismissTimer = null;

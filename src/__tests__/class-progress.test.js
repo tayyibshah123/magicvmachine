@@ -53,12 +53,61 @@ describe('one career across six independent classes', () => {
                 expect(dice.includes(cls.classDice.minion)).toBe(total >= 300);
                 expect(dice.includes(cls.classDice.mana)).toBe(total >= 200);
                 expect(dice.includes('EARTHQUAKE')).toBe(total >= 200);
+                expect(Game._showMana(Game.player)).toBe(total >= 200 || cls.id === 'arcanist');
                 expect(Progress.shared('reroll')).toBe(total >= 100);
                 expect(Progress.shared('combo')).toBe(total >= 400);
                 expect(Progress.has(cls.id,100)).toBe(false);
                 expect(Progress.xp(id)).toBe(total);
                 expect(Progress.xp(cls.id)).toBe(0);
             }
+        }
+    });
+    it.each(classes)('announces Keep & Reroll on the first %s reward and its resume, never again for another class', id => {
+        document.body.innerHTML = '<p id="reward-instruction"></p>';
+        const reward = { options: ['nano_shield'] };
+        const award = earn(id, 1);
+        renderClassReward(reward, award);
+        const caption = () => document.querySelector('#class-award .xp-move span').textContent;
+        expect(caption()).toContain('Keep & Reroll unlocked');
+        expect(Progress.open()).toBe(true);
+        renderClassReward(reward, JSON.parse(JSON.stringify(award)));
+        expect(caption()).toContain('Keep & Reroll unlocked');
+        renderClassReward(reward, earn(classes.find(other => other !== id), 2));
+        expect(caption()).not.toContain('Keep & Reroll');
+    });
+    it.each([
+        ['tactician', 0], ['arcanist', 0], ['bloodstalker', 1000],
+        ['summoner', 600], ['annihilator', 1400], ['sentinel', 1400]
+    ])('shows the %s combo in the Class Guide only once playable', async (id, required) => {
+        const { Game } = await import('../game.js');
+        const { AudioMgr } = await import('../audio.js');
+        vi.spyOn(AudioMgr, 'playSound').mockImplementation(() => {});
+        document.body.innerHTML = '<div id="screen-char-select"></div><span id="operator-ability"></span>' +
+            '<div id="char-detail-overlay"><div class="char-detail-name"></div><div class="char-detail-desc"></div>' +
+            '<div class="char-detail-rows"></div><div class="char-detail-difficulty"></div></div>';
+        const combo = () => {
+            Game.openCharDetail(PLAYER_CLASSES.find(c => c.id === id));
+            return document.querySelector('.char-detail-rows').textContent.includes(Game._classMeta[id].combo);
+        };
+        expect(combo()).toBe(false);
+        for (let i = 1; i <= 4; i++) earn(classes.find(other => other !== id), i);
+        for (let xp = 0; xp < required; xp += 100) {
+            expect(combo()).toBe(false);
+            earn(id, 5 + xp / 100);
+        }
+        expect(combo()).toBe(true);
+    });
+    it('keeps Mana visible when an early encounter deals a Mana die or paid skill', async () => {
+        const { Game } = await import('../game.js');
+        for (const type of ['EARTHQUAKE', 'SUM_MANA']) {
+            const die = { type };
+            const show = () => Game._showMana.call({ dicePool: [die] }, { classId: 'summoner' });
+            expect(show()).toBe(true);
+            die.used = true;
+            expect(show()).toBe(false);
+            die.used = false;
+            die.archived = true;
+            expect(show()).toBe(false);
         }
     });
     it('does not offer modules and dice that require locked actions', () => {

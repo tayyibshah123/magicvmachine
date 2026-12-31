@@ -6,6 +6,7 @@ import { Enemy } from '../entities/enemy.js';
 import { Minion } from '../entities/minion.js';
 import { STATE } from '../constants.js';
 import { Progress } from '../services/class-progress.js';
+import { ParticleSys } from '../effects/particles.js';
 
 function makeEnemy(hp = 40) {
     return new Enemy({ name: 'Secondary Effect Test', hp, dmg: 5, sector: 1 }, 0);
@@ -29,6 +30,92 @@ describe('ally casualties across damaging actions', () => {
     function setXp(classId, xp) {
         vi.spyOn(Progress, 'has').mockImplementation((id, threshold) => id === classId && xp >= threshold);
     }
+
+    it.each([999, 1000])('processes a reflected Spirit casualty once at %i XP', async xp => {
+        installCanvasContext();
+        const player = createCombatPlayer('summoner');
+        setXp(player.classId, xp);
+        vi.spyOn(Math, 'random').mockReturnValue(0.1);
+        const spirit = new Minion(320, 800, 1, true);
+        spirit.dmg = 10;
+        spirit.currentHp = 1;
+        spirit.maxHp = 6;
+        player.minions = [spirit];
+        Game.enemy.kind = 'mirror';
+        const cull = vi.spyOn(Game, '_cullPlayerMinions');
+        const action = Game._resolvePlayerMinionStrike(spirit, Game.enemy);
+        expect(cull).toHaveBeenCalledOnce();
+        expect([spirit.currentHp, player.minions.length, Game.deadMinionsThisTurn])
+            .toEqual(xp === 1000 ? [3, 1, 0] : [0, 0, 1]);
+        expect(Game._visibleVitals(spirit).currentHp).toBe(1);
+        const revivals = () => ParticleSys.createFloatingText.mock.calls.filter(call => call[2] === 'REVIVED!');
+        await renderFor(1100, 60);
+        expect(Game.effects.some(e => e.type === 'ricochet')).toBe(true);
+        expect(Game._visibleVitals(spirit).currentHp).toBe(1);
+        expect(revivals()).toHaveLength(0);
+        await renderFor(1800, 60);
+        expect(await action).toBe(true);
+        expect(revivals()).toHaveLength(xp === 1000 ? 1 : 0);
+        expect(cull).toHaveBeenCalledOnce();
+    });
+
+    it('counts a passive poison death once without firing a stray counter', async () => {
+        const player = createCombatPlayer('annihilator');
+        setXp(player.classId, 1000);
+        const bot = new Minion(320, 800, 1, true);
+        player.minions = [bot];
+        bot.effects = [{ id: 'poison', val: 5, duration: 2 }];
+        await bot.updateEffects();
+        Game._cullPlayerMinions();
+        expect([player.minions.length, Game.deadMinionsThisTurn, Game.enemy.currentHp]).toEqual([0, 1, 40]);
+        expect(Game.effects.some(e => e.type === 'bomb_missile')).toBe(false);
+    });
+
+    it.each([999, 1000])('keeps reflected volley casualties and counters in shot order at %i XP', async xp => {
+        installCanvasContext();
+        const player = createCombatPlayer('annihilator');
+        setXp(player.classId, xp);
+        const bots = [210, 870].map(x => {
+            const bot = new Minion(x, 800, 1, true);
+            bot.currentHp = 1;
+            bot.dmg = 5;
+            return bot;
+        });
+        player.minions = bots;
+        Game.enemy.affixes = ['Reflector'];
+        const returns = [];
+        const launch = Game._launchRicochet.bind(Game);
+        vi.spyOn(Game, '_launchRicochet').mockImplementation((...args) => {
+            launch(...args);
+            returns.push(Game.effects.at(-1).tx);
+        });
+        const launches = [];
+        const realVfx = Game.triggerVFX.bind(Game);
+        vi.spyOn(Game, 'triggerVFX').mockImplementation((type, source, ...args) => {
+            if (type === 'nature_dart' || type === 'bomb_missile') {
+                launches.push([type, source.x, Game._visibleVitals(Game.enemy).currentHp]);
+            }
+            return realVfx(type, source, ...args);
+        });
+        const action = Game._resolveAlliedVolley(bots);
+        expect([player.minions.length, Game.deadMinionsThisTurn, Game.enemy.currentHp])
+            .toEqual([0, 2, xp === 1000 ? 8 : 28]);
+        expect(Game._visibleVitals(player).minions).toHaveLength(2);
+        bots[1].x = 540;
+        await renderFor(1100, 60);
+        expect(Game._visibleVitals(player).minions).toHaveLength(2);
+        expect(Game.effects.some(e => e.type === 'ricochet')).toBe(true);
+        expect(Game.effects.some(e => e.type === 'bomb_missile')).toBe(false);
+        await renderFor(6500, 60);
+        expect(await action).toBe(true);
+        expect(returns).toEqual([210, 870]);
+        expect(launches).toEqual(xp === 1000 ? [
+            ['nature_dart', 210, 40], ['bomb_missile', 210, 34],
+            ['nature_dart', 870, 24], ['bomb_missile', 870, 18]
+        ] : [['nature_dart', 210, 40], ['nature_dart', 870, 40]]);
+        expect(Game._visibleVitals(Game.enemy).currentHp).toBe(xp === 1000 ? 8 : 28);
+        expect(Game.inputLocked).toBe(false);
+    });
 
     it.each([999, 1000])('settles both bots before the sweep and reveals counters only on contact at %i XP', async xp => {
         installCanvasContext();
