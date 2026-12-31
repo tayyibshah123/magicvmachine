@@ -37,7 +37,7 @@ mark() {
 bounded=ios-shell/simulator/bounded.mjs
 finish() {
     # Keep the iPhone 17 booted for its launch, opening, update and class runs.
-    if [[ "$1" == standard || "$1" == movie || ( "$1" == large && "$IOS_RUNTIME" != 26.5 ) ]]; then
+    if [[ "$1" == standard || "$1" == movie || "$1" == large ]]; then
         node "$bounded" 60 xcrun simctl shutdown "$udid" || true
     fi
 }
@@ -59,7 +59,7 @@ capture() {
     test -s "$1"
 }
 wait_for_host "Boot" 420 bootstatus "$udid" -b
-if [[ "$1" == launch || "$1" == large ]]; then
+if [[ "$1" == launch || "$1" == large || "$1" == movie ]]; then
     mark "Check screen service before installing any app"
     capture "$tmp/ready-$udid.png"
 fi
@@ -238,36 +238,29 @@ node "$bounded" 360 xcrun simctl install "$udid" "$release"
 mark "Installed unsigned release"
 if [[ "$1" == movie ]]; then
     movie="$tmp/launch.mov"
-    # Busy hosts sometimes spend the entire fixed recording on SpringBoard.
-    # Keep recording the same process until a screenshot actually shows the
-    # title, operator and Learn to play, then retain a few seconds of motion.
-    MVM_MOVIE="$movie" MVM_PHONE="$udid" node "$bounded" 360 bash -e -c '
-        # Only the parent owns the recorder. Nested screenshot timeouts
-        # must not expect their own recording start signal.
-        unset MVM_MOVIE MVM_PHONE
+    # The simulator can stop painting when recordVideo and screenshot
+    # contend for the display. Check the actual clip after SIGINT instead.
+    MVM_MOVIE="$movie" MVM_PHONE="$udid" node "$bounded" 150 bash -e -c '
         echo MVM_RECORD_LAUNCH
-        sleep 2
+        sleep 5
         xcrun simctl launch "$1" "$2"
-        sleep 15
-        for attempt in 1 2 3 4; do
-            frame="$3/recording-$attempt.png"
-            if node "$4" 55 xcrun simctl io "$1" screenshot "$frame" &&
-                node ios-shell/simulator/check-launch.mjs "$frame"; then
-                echo "Recorded launch reached Learn to play"
-                sleep 8
-                exit 0
-            fi
-            sleep 10
-        done
-        echo "Could not verify a painted launch while recording" >&2
-        exit 1
-    ' mvm "$udid" "$appID" "$tmp" "$bounded"
-    if node "$bounded" 150 /usr/bin/avconvert --source "$movie" --preset Preset640x480 --output "$tmp/review.mov" && [[ -s "$tmp/review.mov" ]]; then
+        sleep 50
+    ' mvm "$udid" "$appID"
+    if node "$bounded" 180 /usr/bin/avconvert --source "$movie" --preset Preset1280x720 --output "$tmp/review.mov" && [[ -s "$tmp/review.mov" ]]; then
         mv "$tmp/review.mov" "$evidence/launch.mov"
     else
         mark "Keep original recording because conversion did not finish"
         mv "$movie" "$evidence/launch.mov"
     fi
+    node "$bounded" 150 xcrun swift ios-shell/simulator/read-movie.swift "$evidence/launch.mov" "$tmp"
+    for frame in "$tmp"/movie-*.png; do
+        if node ios-shell/simulator/check-launch.mjs "$frame"; then
+            cp "$frame" "$evidence/recorded.png"
+            mark "Verified Learn to play in $(basename "$frame")"
+            break
+        fi
+    done
+    test -s "$evidence/recorded.png"
 else
     node "$bounded" 120 xcrun simctl launch "$udid" "$appID"
 fi

@@ -30,6 +30,12 @@ jobs:
             runner: macos-26-intel
             xcode: '26.6'
             runtime: '26.5'
+          # Never record on a simulator that just ran the touch suite.
+          - track: iOS 26 recording
+            runner: macos-26-intel
+            xcode: '26.6'
+            runtime: '26.5'
+            size: movie
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 350
     env:
@@ -75,6 +81,7 @@ jobs:
           npm run sync --prefix ios-shell
       - name: Compile both simulator test builds before booting
         id: debug
+        if: matrix.size != 'movie'
         timeout-minutes: 24
         run: bash ios-shell/simulator/build.sh debug
       - name: Compile one unsigned simulator release
@@ -168,17 +175,17 @@ jobs:
           path: test-results/ios/large/
           retention-days: 3
           if-no-files-found: error
-      # Record after all touch tests on this host, independently of the
-      # other models. Recording during gestures can stall CoreSimulator.
+      # Check the recorded pixels after releasing the simulator display.
       - name: Record a separate cold launch on the large iPhone
-        if: "!cancelled() && matrix.size == 'large' && matrix.runtime == '26.5' && steps.release.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'movie' && steps.release.outcome == 'success'"
         timeout-minutes: 42
         run: |
           bash ios-shell/simulator/run.sh movie
           test -s test-results/ios/movie/launch.mov
           test -s test-results/ios/movie/launch.png
+          test -s test-results/ios/movie/recorded.png
       - name: Save the launch recording
-        if: "!cancelled() && matrix.size == 'large' && matrix.runtime == '26.5' && steps.release.outcome == 'success'"
+        if: "!cancelled() && matrix.size == 'movie' && steps.release.outcome == 'success'"
         timeout-minutes: 6
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
