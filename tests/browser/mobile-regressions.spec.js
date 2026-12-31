@@ -1,7 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
 import { openGame, configureEncounter, tap, dragDie } from './game-driver.js';
-import { STATE } from '../../src/constants.js';
+import { DICE_TYPES, STATE } from '../../src/constants.js';
+import { readPaint } from '../helpers/paint.js';
+
+const classIds = ['tactician', 'sentinel', 'arcanist', 'summoner', 'bloodstalker', 'annihilator'];
 
 test('defeat keeps the boss portrait, friendly damage, advice and Sanctuary separate', async ({ page }, testInfo) => {
   await openGame(page, { returning: true });
@@ -183,14 +186,27 @@ test('all six class controls leave every die reachable at narrow phone widths', 
         element.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
-    for (const classId of ['tactician', 'sentinel', 'arcanist', 'summoner', 'bloodstalker', 'annihilator']) {
+    for (const classId of classIds) {
       await configureEncounter(page, { classId });
       for (const hand of (accessible ? [6, 7, 8, 9, 10] : [3, 4, 5, 6, 7, 8, 9, 10])) {
-        await page.evaluate(hand => {
+        const capture = (width === 390 || accessible) && hand === 6;
+        const touchEdges = width === 360 && !accessible && (hand === 6 || hand === 7);
+        const liveEntrance = capture || touchEdges;
+        await page.evaluate(({ hand, liveEntrance }) => {
           Game.dicePool = Array.from({ length: hand }, (_, id) => ({ id,
             type: id % 2 ? 'TAC_DEFEND' : 'TAC_ATTACK', used: false, selected: false }));
           Game.renderDiceUI();
-        }, hand);
+          // Only the static geometry cases may skip the deal stagger. Keep the
+          // real CSS, hit testing and settled opacity check in all 174 cases.
+          if (!liveEntrance) {
+            for (const die of document.querySelectorAll('#dice-container .die')) {
+              die.classList.remove('die-entering');
+              for (const animation of die.getAnimations()) {
+                if (Number.isFinite(animation.effect.getComputedTiming().endTime)) animation.finish();
+              }
+            }
+          }
+        }, { hand, liveEntrance });
         await page.waitForFunction(() => [...document.querySelectorAll('#dice-container .die')]
           .every(el => !el.classList.contains('die-entering') && Number(getComputedStyle(el).opacity) > 0.99));
         const result = await page.evaluate(() => {
@@ -205,7 +221,7 @@ test('all six class controls leave every die reachable at narrow phone widths', 
               .map(el => ({ id: el.id || el.dataset.action, ...rect(el) }))
           };
         });
-        measurements.push({ width, height, accessible, classId, hand, ...result });
+        measurements.push({ width, height, accessible, classId, hand, liveEntrance, ...result });
         expect(result.dice, `${classId} hand ${hand} at ${width}px`).toHaveLength(hand);
         for (const die of result.dice) {
           expect(die.reachable, JSON.stringify({ width, classId, hand, die })).toBe(true);
@@ -222,10 +238,10 @@ test('all six class controls leave every die reachable at narrow phone widths', 
             expect(gap, JSON.stringify({ classId, width, hand, die, control })).toBeGreaterThanOrEqual(3);
           }
         }
-        if ((width === 390 || accessible) && hand === 6) {
+        if (capture) {
           await testInfo.attach(classId + (accessible ? '-accessible' : '') + '-phone-combat', { body: await page.screenshot(), contentType: 'image/png' });
         }
-        if (width === 360 && !accessible && (hand === 6 || hand === 7)) {
+        if (touchEdges) {
           for (const id of [0, hand - 1]) {
             if (classId === 'annihilator') {
               // This class deliberately disables selection without rerolls.
@@ -245,8 +261,80 @@ test('all six class controls leave every die reachable at narrow phone widths', 
     }
   }
   expect(measurements).toHaveLength(174);
+  expect(measurements.filter(m => m.liveEntrance)).toHaveLength(24);
   await testInfo.attach('174-phone-class-hand-layouts', { body: JSON.stringify(measurements, null, 2), contentType: 'application/json' });
 });
+
+for (const width of [360, 390, 428]) {
+  const tag = width === 390 ? ' @classes' : '';
+  test('all six classes show painted icons and labels on deal and paid reroll at ' + width + 'px' + tag, async ({ page }, info) => {
+    test.setTimeout(90000);
+    await page.setViewportSize({ width, height: width === 428 ? 749 : 844 });
+    await openGame(page, { returning: true });
+    for (const classId of classIds) {
+      await configureEncounter(page, { classId });
+      await page.evaluate(async () => {
+        const { startGauntletRolls } = await import('/src/services/gauntlet-preset.js');
+        startGauntletRolls({ seed: 0x44494345 });
+        Game.map.nodes[0].enemyName = 'Sentry Drone';
+        await Game.startCombat('combat');
+      });
+      const count = ['tactician', 'annihilator'].includes(classId) ? 6 : 5;
+      const token = classId === 'annihilator';
+      let dealt;
+      for (const spent of [0, 1]) {
+        const name = classId + (spent ? '-rerolled' : '-dealt');
+        if (spent) await page.locator('#btn-reroll').tap();
+        await page.waitForFunction(spent => Game.turnCount === 1 && !Game.inputLocked
+          && (Game.turnStats?.rerollsUsed || 0) === spent && Game._rerollTimeout == null
+          && [...document.querySelectorAll('#dice-container .die')].every(die =>
+            !die.matches('.die-entering, .rerolling') && Number(getComputedStyle(die).opacity) > .99), spent);
+        const hand = await page.evaluate(() => {
+          const boxes = {}, dimIcons = {};
+          const dice = Game.dicePool.map(die => {
+            const el = document.querySelector('#dice-container .die[data-die-id="' + die.id + '"]');
+            const icon = el.querySelector('.die-face svg');
+            const label = el.querySelector('.first-launch-die-label');
+            const icons = el.classList.contains('die--unaffordable') ? dimIcons : boxes;
+            icons['icon' + die.id] = icon.getBoundingClientRect().toJSON();
+            boxes['label' + die.id] = label.getBoundingClientRect().toJSON();
+            return { type: die.type, label: label.textContent.trim(), visible: !!icon.getBBox().width && !!icon.getBBox().height
+              && [el, icon, label].every(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) };
+          });
+          return { boxes, dimIcons, dice, classId: Game.player.classId, rerolls: Game.rerolls, tokens: Game.player.rerollTokens };
+        });
+        expect(hand, name).toMatchObject({ classId, rerolls: token ? 0 : 2 - spent, tokens: token ? 1 - spent : 0 });
+        expect(hand.dice, name).toHaveLength(count);
+        // This seed deals a different second hand for every class. A stale
+        // face list must not pass just because the reroll button paid its cost.
+        const faces = hand.dice.map(die => die.type);
+        if (spent) expect(faces, name).not.toEqual(dealt);
+        else dealt = faces;
+        const png = await page.screenshot();
+        await info.attach(name, { body: png, contentType: 'image/png' });
+        // Blood Mana uses a dark red fill. Unaffordable skill icons also have
+        // reduced saturation and brightness. Both still need distinct strokes.
+        const pixels = await readPaint(page, png, hand.boxes, undefined, { high: 120, low: 90 });
+        if (Object.keys(hand.dimIcons).length) {
+          Object.assign(pixels, await readPaint(page, png, hand.dimIcons, undefined, { high: 58, low: 37 }));
+        }
+        await info.attach(name + '-pixels', { body: JSON.stringify({ ...hand, pixels }), contentType: 'application/json' });
+        for (const die of hand.dice) {
+          expect(die.visible, name + ' ' + die.type).toBe(true);
+          const data = DICE_TYPES[die.type];
+          if (data?.classId) expect(data.classId, name + ' ' + die.type).toBe(classId);
+          const label = die.type === 'SIGNATURE' ? 'SPECIAL' : die.type === 'BLD_DEFEND' ? 'HEAL'
+            : data.isSkill ? 'SKILL' : data.slot === 'minion' ? 'ALLY' : data.slot.toUpperCase();
+          expect(die.label, name + ' ' + die.type).toBe(label);
+        }
+        for (const [part, ink] of Object.entries(pixels)) {
+          expect.soft(ink.light, name + ' ' + part + ' shows strokes').toBeGreaterThan(.02);
+          expect.soft(ink.dark, name + ' ' + part + ' has contrast').toBeGreaterThan(.1);
+        }
+      }
+    }
+  });
+}
 
 test('mobile canvas fits the display, updates graphics quality live and preserves touch targets', async ({ browser }, testInfo) => {
   const scaled = await browser.newContext({ baseURL: testInfo.project.use.baseURL,

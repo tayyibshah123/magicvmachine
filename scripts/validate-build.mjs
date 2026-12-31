@@ -8,7 +8,7 @@ for (const argument of process.argv.slice(2)) {
 }
 
 const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
-const bundle = join(root, 'www');
+const bundle = resolve(process.env.MVM_QA_BUILD_DIR || join(root, 'www'));
 const version = (await readFile(join(root, 'src/version.js'), 'utf8')).match(/APP_VERSION = '([^']+)'/)?.[1];
 const cachePrefix = (await readFile(join(root, 'src/version.js'), 'utf8')).match(/APP_CACHE_PREFIX = '([^']+)'/)?.[1] || 'mvm-shell-v';
 assert(version, 'Source version must be readable');

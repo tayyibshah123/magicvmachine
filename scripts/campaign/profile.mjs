@@ -62,6 +62,9 @@ async function play({
                 stage: saved?.finale?.stage,
                 classId: saved?.player?.classId,
                 sparks: localStorage.getItem('mvm_sparks'),
+                // Includes lifetime XP, shared unlocks and the paid encounter IDs.
+                progression: localStorage.getItem('mvm_class_progress_v1'),
+                finale: JSON.stringify(saved?.finale),
                 encrypted: localStorage.getItem('mvm_encrypted'),
                 achievements: localStorage.getItem('mvm_achievements_v1'),
                 history: localStorage.getItem('mvm_run_history')

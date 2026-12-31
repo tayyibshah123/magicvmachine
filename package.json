@@ -10,6 +10,7 @@
     "test:area": "node scripts/check-game.mjs --area",
     "test:groups": "node scripts/check-game.mjs --list",
     "test:browser": "node scripts/check-game.mjs --browser-only",
+    "check:quick": "node scripts/check-game.mjs --quick",
     "check": "node scripts/check-game.mjs",
     "check:comprehensive": "node scripts/check-game.mjs --comprehensive",
     "package:release": "node scripts/package-release.mjs",
@@ -30,6 +31,7 @@
   "devDependencies": {
     "@capacitor/cli": "^6.1.2",
     "@playwright/test": "1.65.0",
+    "darkreader": "4.9.125",
     "jsdom": "^29.0.2",
     "vitest": "^1.6.0"
   }

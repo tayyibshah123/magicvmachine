@@ -116,6 +116,17 @@ export async function previewClass(page, classId) {
   await expect(card).toHaveAttribute('aria-pressed', 'true');
 }
 
+async function waitForDie(page, id) {
+  // A fresh die gets its own stagger. Check the actual control each frame
+  // instead of backing off to the next assertion poll or dragging too early.
+  await page.waitForFunction(id => {
+    const die = document.querySelector('#dice-container .die[data-die-id="' + id + '"]');
+    if (!die || die.classList.contains('die-entering') || !die.checkVisibility({ opacityProperty: true })) return false;
+    const r = die.getBoundingClientRect();
+    return die.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }, id, { timeout: 8000 });
+}
+
 export async function playUntil(page, predicate, { timeout = 360000, events = [] } = {}) {
   const deadline = Date.now() + timeout;
   let previous = '';
@@ -214,8 +225,18 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
     }
     // The combat lock can remain set on the map after a win. Map nodes use
     // their own live handlers and do not consult the dice interaction lock.
-    if ([s.states.COMBAT, s.states.BREAKOUT].includes(s.state)
-      && (s.locked || s.running || s.depth || s.paused)) { await page.waitForTimeout(50); continue; }
+    const inCombat = [s.states.COMBAT, s.states.BREAKOUT].includes(s.state);
+    if (inCombat && (s.locked || s.running || s.depth || s.paused || !s.dice.length)) {
+      // Never bypass a presentation. Wake on its actual completion, a new
+      // phase, a prompt or an overlay, without repeatedly serialising the hand.
+      await page.waitForFunction(({ state, turn, depth }) =>
+        Game.currentState !== state || Game.turnCount !== turn || Game._combatActionDepth !== depth
+        || Game.qte?.active || typeof Game.startQTE === 'function'
+        || !!document.querySelector('#pause-overlay.active, .combat-recap.active [data-action="skip"]')
+        || (!Game.paused && !Game.inputLocked && !Game._endTurnRunning && !Game._combatActionDepth && Game.dicePool.length > 0),
+      { state: s.state, turn: s.turn, depth: s.depth }, { timeout: 30000 });
+      continue;
+    }
     if (s.breakout && s.wait === 'tap') {
       if (s.staged) await tap(page, '#first-launch-continue');
       else if (s.tapArmed) await page.touchscreen.tap(195, 400);
@@ -229,23 +250,26 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
         if (await candidates.count()) { node = candidates.first(); break; }
       }
       if (!node) throw new Error('No available combat, shop, rest, event, elite or boss route');
+      await page.waitForFunction(selector => {
+        const el = document.querySelector(selector);
+        return el && !el.classList.contains('node-entering') && el.checkVisibility({ opacityProperty: true });
+      }, '.map-node-abs.available[data-type="' + await node.getAttribute('data-type') + '"]', { timeout: 8000 });
       const box = await node.boundingBox();
       if (!box) throw new Error('Available map node has no native touch target');
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
       if (await page.locator('#route-confirm-confirm').isVisible()) await tap(page, '#route-confirm-confirm');
-      await page.waitForTimeout(150); continue;
+      await page.waitForFunction(({ state, idx }) => Game.currentState !== state || Game.map.currentIdx !== idx,
+        { state: s.state, idx: s.mapCurrentIdx }, { timeout: 8000 });
+      continue;
     }
     if (![s.states.COMBAT, s.states.BREAKOUT].includes(s.state)) { await page.waitForTimeout(50); continue; }
-    // The ordinary journey waits for its opening hand. Rapid input during
-    // encounter entry belongs to the separate transition regression.
-    if (!s.dice.length) { await page.waitForTimeout(50); continue; }
     if (s.staged && s.wait?.startsWith('die_selected:')) {
       const slot = s.wait.slice('die_selected:'.length);
       const keep = s.dice.find(die => !die.used && die.slot === slot);
       if (!keep) throw new Error('Missing kept die for lesson ' + s.wait);
       if (keep.canKeep) {
         const button = page.locator('#dice-container .die[data-die-id="' + keep.id + '"]');
-        await expect(button).not.toHaveClass(/die-entering/);
+        await waitForDie(page, keep.id);
         await button.tap();
       }
       await page.waitForTimeout(50);
@@ -278,7 +302,7 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       }
     } else if (die) {
       const target = die.slot === 'minion' ? { x: 540, y: 950 } : ['enemy', 'all_enemies'].includes(die.target) ? 'enemy' : 'player';
-      await expect(page.locator('#dice-container .die[data-die-id="' + die.id + '"]')).not.toHaveClass(/die-entering/);
+      await waitForDie(page, die.id);
       await dragDie(page, die.id, target);
       const after = await readState(page);
       if (after.state === s.state && after.turn === s.turn && after.room === s.room
@@ -308,7 +332,12 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
     } else if (!s.staged || s.canEndTurn) {
       await tap(page, '#btn-end-turn');
     }
-    await page.waitForTimeout(60);
+    if (s.staged && !die && !s.canEndTurn && !s.canReroll) {
+      await page.waitForFunction(async () => {
+        const { Breakout } = await import('/src/services/breakout.js');
+        return !Breakout.isStaged() || !!Breakout._inputBeat() || !!Game.inputLocked;
+      }, null, { timeout: 8000 });
+    }
   }
   throw new Error('Journey deadline reached. Last state: ' + JSON.stringify(await readState(page)));
 }
