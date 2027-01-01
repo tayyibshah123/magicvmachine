@@ -1083,8 +1083,8 @@
                             <div class="setting-row setting-select">
                                 <label for="sel-perf-tier">Graphics quality</label>
                                 <select id="sel-perf-tier">
+                                    <option value="high" selected>High</option>
                                     <option value="auto">Automatic</option>
-                                    <option value="high">High</option>
                                     <option value="mid">Balanced</option>
                                     <option value="low">Low (save battery)</option>
                                 </select>
@@ -1401,6 +1401,14 @@
             <div id="hack-result" role="status" aria-live="polite"></div>
         </div>
     </div>
+
+    <dialog id="graphics-prompt" class="checkpoint-dialog" aria-labelledby="graphics-title" aria-describedby="graphics-advice">
+        <h2 id="graphics-title">Smoother combat?</h2>
+        <p id="graphics-advice">Combat slowed down on High. Try Automatic to adjust quality as you play, or Low to save battery.</p>
+        <button type="button" data-quality="auto" class="btn primary">Set to Automatic</button>
+        <button type="button" data-quality="low" class="btn secondary">Set to Low</button>
+        <button type="button" data-quality="high" class="btn secondary">Leave unchanged</button>
+    </dialog>
 
     <dialog id="shop-exchange-dialog" class="shop-exchange-dialog" aria-labelledby="shop-exchange-title">
         <form id="shop-exchange-form">

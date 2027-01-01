@@ -6,6 +6,7 @@ import { Hints } from '../services/hints.js';
 import { Unlocks } from '../services/unlocks.js';
 import { Breakout } from '../services/breakout.js';
 import { Analytics } from '../services/analytics.js';
+import { Perf } from '../services/perf.js';
 import { STATE } from '../constants.js';
 import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 
@@ -35,6 +36,54 @@ afterEach(() => {
     delete window.Game;
     vi.unstubAllGlobals();
     teardownCombatFixture();
+});
+
+describe('player-controlled graphics quality', () => {
+    afterEach(() => {
+        Perf.stopMonitor();
+        for (const key of ['mvm_perf_override', 'mvm_perf_auto', 'mvm_perf_tier', 'mvm_settings_v1']) localStorage.removeItem(key);
+        Perf.detect();
+    });
+
+    it('starts on High despite an old automatic estimate and ignores brief or interrupted drops', () => {
+        localStorage.setItem('mvm_perf_tier', 'low');
+        localStorage.setItem('mvm_settings_v1', JSON.stringify({ perfTier: 'auto' }));
+        Perf.detect();
+        Perf.startMonitor();
+        Game.loadSettings();
+        expect(Perf.tier).toBe('high');
+        expect(Perf.pinned).toBe(true);
+        expect(Perf._monitor).toBeNull();
+        expect(document.getElementById('sel-perf-tier').value).toBe('high');
+        let now = 0;
+        Perf.sampleHighFrame(now);
+        const sample = (dt, frames) => {
+            for (let i = 0; i < frames; i++) Perf.sampleHighFrame(now += dt);
+        };
+        sample(25, 240);
+        sample(16, 375);
+        sample(25, 240);
+        sample(5000, 1);
+        sample(25, 241);
+        expect(Perf.suggestQuality).toBe(false);
+        sample(25, 240);
+        expect(Perf.suggestQuality).toBe(true);
+        expect(Perf.tier).toBe('high');
+        expect(localStorage.getItem('mvm_perf_tier')).toBe('low');
+    });
+
+    it.each(['high', 'mid', 'low', 'auto'])('keeps an explicit %s choice and never recommends again', choice => {
+        localStorage.setItem('mvm_perf_tier', 'mid');
+        Perf.detect();
+        Game._chooseGraphics(choice);
+        Perf.detect();
+        Game.loadSettings();
+        for (let i = 0; i < 500; i++) Perf.sampleHighFrame(i * 30);
+        expect(Perf.suggestQuality).toBe(false);
+        expect(Perf.pinned).toBe(choice !== 'auto');
+        expect(Perf.tier).toBe(choice === 'auto' ? 'mid' : choice);
+        expect(document.getElementById('sel-perf-tier').value).toBe(choice);
+    });
 });
 
 describe('deliberate optional callsign entry', () => {

@@ -445,6 +445,68 @@ test('stable health labels redraw for visible damage, Shield, Mana and movement'
   ]);
 });
 
+test('graphics default to High and only change with consent between fights @quick', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await openGame(page, { returning: true });
+  const choice = page.locator('#sel-perf-tier');
+  const prompt = page.locator('#graphics-prompt');
+  await expect(choice).toHaveValue('high');
+  expect(await page.evaluate(() => [window.__perf.tier, window.__perf.pinned])).toEqual(['high', true]);
+  for (const [index, action] of ['low', 'auto', 'high', 'back'].entries()) {
+    await page.locator('#intro-overlay').waitFor({ state: 'hidden' });
+    const width = index % 2 ? 390 : 360;
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 720 });
+    await configureEncounter(page, { classId: 'tactician' });
+    await page.evaluate(() => {
+      // Undo the fixture's explicit override to model a previously unconfigured phone.
+      for (const key of ['mvm_perf_auto', 'mvm_perf_override', 'mvm_settings_v1']) localStorage.removeItem(key);
+      localStorage.setItem('mvm_perf_tier', 'mid');
+      const perf = window.__perf;
+      perf.detect();
+      Game.loadSettings();
+      perf.resetCombatSample();
+      for (let i = 0; i <= 480; i++) perf.sampleHighFrame(i * 25);
+      Game._offerGraphicsChoice();
+    });
+    await expect(prompt).toBeHidden();
+    expect(await page.evaluate(() => window.__perf.tier)).toBe('high');
+    await page.evaluate(state => Game.changeState(state), STATE.MAP);
+    await expect(prompt).toBeVisible();
+    await expect(prompt.getByRole('button')).toHaveCount(3);
+    await expect(prompt.getByText('Set to Automatic')).toBeVisible();
+    await expect(prompt.getByText('Set to Low')).toBeVisible();
+    await expect(prompt.getByText('Leave unchanged')).toBeVisible();
+    const bounds = await prompt.locator('button').evaluateAll(buttons => buttons.map(button => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return { x, y, width, height, reachable: document.elementFromPoint(x + width/2, y + height/2) === button,
+        fits: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight && button.scrollWidth <= button.clientWidth + 1 };
+    }));
+    expect(bounds.every(b => b.height >= 44 && b.reachable && b.fits)).toBe(true);
+    expect(bounds.slice(1).every((b,i) => b.y >= bounds[i].y + bounds[i].height)).toBe(true);
+    if (index < 2) {
+      await testInfo.attach('graphics-choices-' + width, { body: await page.screenshot(), contentType: 'image/png' });
+      await testInfo.attach('graphics-targets-' + width, { body: JSON.stringify(bounds), contentType: 'application/json' });
+    }
+    if (action === 'back') await page.keyboard.press('Escape');
+    else await prompt.locator('[data-quality="' + action + '"]').tap();
+    await expect(prompt).toBeHidden();
+    await expect(page.locator('#modal-settings')).toBeHidden();
+    const wanted = action === 'back' ? 'high' : action;
+    await expect(choice).toHaveValue(wanted);
+    expect(await page.evaluate(() => [window.__perf.tier, window.__perf.pinned, window.__perf.suggestQuality]))
+      .toEqual([wanted === 'auto' ? 'mid' : wanted, wanted !== 'auto', false]);
+    await page.reload();
+    await page.waitForFunction(() => window.Game?.canvas && window.__perf);
+    await expect(choice).toHaveValue(wanted);
+    await page.evaluate(() => {
+      for (let i = 0; i < 500; i++) window.__perf.sampleHighFrame(i * 25);
+      Game._offerGraphicsChoice();
+    });
+    expect(await page.evaluate(() => window.__perf.suggestQuality)).toBe(false);
+    await expect(prompt).toBeHidden();
+  }
+});
+
 test('mobile canvas fits the display, updates graphics quality live and preserves touch targets', async ({ browser }, testInfo) => {
   const scaled = await browser.newContext({ baseURL: testInfo.project.use.baseURL,
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });

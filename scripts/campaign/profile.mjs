@@ -94,6 +94,11 @@ async function play({
     let openingEntry = null;
     const recorder = evidence({ page, context, base, requestedClass, current: () => ({ attempt, out, lastState }) });
     const { trace, log, screenshot, performanceSamples, errors, events } = recorder;
+    // Keep the default graphics throughout gameplay, including on busy test hosts.
+    await page.addLocatorHandler(page.locator('#graphics-prompt[open]'), async dialog => {
+        await dialog.getByRole('button', { name: 'Leave unchanged' }).tap();
+        log('kept high graphics');
+    });
     const observed = new Set(),
         rerolled = new Map();
     const controls = await createControls(page, trace);

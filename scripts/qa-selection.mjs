@@ -13,6 +13,7 @@ export const essentials = [
   'first installation starts training', 'installed game cold-opens offline'
 ];
 const routes = [
+  [/services\/perf\.js/, 'mobile canvas fits the display'],
   [/audio|music|sfx|sound/i, 'three zero volume'],
   [/service-worker|manifest|offline|build-www|validate-build|^main\.js/, 'real worker update refreshes'],
   [/save|storage|persistence|progress/i, 'class choice survives reload'],

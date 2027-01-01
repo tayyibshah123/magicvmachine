@@ -607,9 +607,7 @@ const Game = {
         // before the DOM has any .ui-* nodes — event delegation picks
         // them up as the screens migrate in Phase 3+.
         try { UI.init(); } catch (_) {}
-        // Runtime FPS watchdog — downgrades tier if sustained sub-48fps,
-        // bounces back on sustained 58+. Respects user override (no-op if
-        // they've pinned a specific tier in Settings).
+        // Only Automatic can change quality without the player's input.
         Perf.startMonitor();
 
         const markCanvasSizeDirty = () => { this._canvasSizeDirty = true; };
@@ -1338,16 +1336,19 @@ const Game = {
                 FirstLaunch.writeProfileSetting(() => window.MVMConsent.write(event.target.checked));
             };
         }
-        hookSetting('sel-perf-tier', (el) => {
-            const tier = el.value;
-            try {
-                const apply = () => Perf.setOverride(tier);
-                if (this._firstLaunchSession) FirstLaunch.writeProfileSetting(apply);
-                else apply();
-            } catch (_) {}
-            const message = tier === 'auto' ? 'GRAPHICS: AUTO' : 'GRAPHICS LOCKED: ' + tier.toUpperCase();
-            ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, 800, message, '#00f3ff');
-        });
+        const quality = d.getElementById('sel-perf-tier');
+        if (quality) quality.onchange = () => this._chooseGraphics(quality.value);
+        const prompt = d.getElementById('graphics-prompt');
+        if (prompt) {
+            prompt.onclick = event => {
+                const choice = event.target.closest('[data-quality]')?.dataset.quality;
+                if (choice && prompt.open) this._chooseGraphics(choice);
+            };
+            prompt.oncancel = event => {
+                event.preventDefault();
+                this._chooseGraphics('high');
+            };
+        }
         hookSetting('chk-show-fps', (el) => {
             FpsHud.toggle(!!el.checked);
         });
@@ -2793,6 +2794,8 @@ startDrag(e, die, el) {
         const BACKWARD = new Set([STATE.MENU, STATE.GAMEOVER]);
         const prev = this.currentState;
         if (newState !== prev) {
+            Perf.resetCombatSample();
+            document.querySelector('#graphics-prompt[open]')?.close();
             if (prev === STATE.BREAKOUT) AudioMgr.setBossMusic(null);
             DieActions.close(false);
             this.closeLoadout(false);
@@ -2960,6 +2963,7 @@ startDrag(e, die, el) {
                 if (newState === STATE.REWARD) el.scrollTop = 0;
                 el.classList.remove('screen-preparing');
                 el.classList.add('active');
+                if (newState === STATE.MAP || newState === STATE.MENU) this._offerGraphicsChoice();
             };
             el.classList.add('screen-preparing');
             el.classList.remove('hidden');
@@ -5514,6 +5518,7 @@ triggerPhaseGlitch() {
     },
     _suspendScene() {
         this._cancelDrag();
+        Perf.resetCombatSample();
         this.paused = true;
         this._pauseStarted ??= performance.now();
         if (this._archivistTimerLoopId != null) this._sampleArchivistClock();
@@ -5692,6 +5697,10 @@ triggerPhaseGlitch() {
     },
 
     dismissOpenOverlay() {
+        if (document.getElementById('graphics-prompt')?.open) {
+            this._chooseGraphics('high');
+            return true;
+        }
         const shopPrompt = document.querySelector('#shop-purchase[open], #shop-exit[open], #hack-preview[open]');
         if (shopPrompt) {
             shopPrompt.querySelector('.secondary')?.click();
@@ -5844,6 +5853,7 @@ triggerPhaseGlitch() {
         };
 
         document.addEventListener('visibilitychange', () => {
+            Perf.resetCombatSample();
             if (document.hidden) {
                 // Auto-pause: freeze the main loop so animations / sleep
                 // chains / particle ticks don't try to advance while the
@@ -9547,6 +9557,24 @@ triggerSystemCrash() {
         };
     },
 
+    _offerGraphicsChoice() {
+        if (!Perf.suggestQuality || Perf.choice !== 'high' || this.paused || document.hidden ||
+            this._firstLaunchSession || this._saveProblem || this.dragState?.active ||
+            (this.currentState !== STATE.MAP && this.currentState !== STATE.MENU) ||
+            document.querySelector('dialog[open], #intro-overlay, .modal:not(.hidden), #pause-overlay.active')) return;
+        const prompt = document.getElementById('graphics-prompt');
+        if (prompt?.showModal && prompt.isConnected) prompt.showModal();
+    },
+
+    _chooseGraphics(choice) {
+        const select = document.getElementById('sel-perf-tier');
+        if (!select || ![...select.options].some(o => o.value === choice)) return;
+        FirstLaunch.writeProfileSetting(() => Perf.setOverride(choice));
+        select.value = Perf.choice;
+        this.saveSettings();
+        document.querySelector('#graphics-prompt[open]')?.close();
+    },
+
     saveSettings() {
         try {
             const d = document;
@@ -9582,7 +9610,7 @@ triggerSystemCrash() {
                 reducedGlow: get('chk-reduced-glow'),
                 largeTouch: get('chk-large-touch'),
                 selectAndApply: get('chk-select-apply'),
-                perfTier: get('sel-perf-tier', 'value') || 'auto',
+                perfTier: Perf.choice,
                 showFps: get('chk-show-fps'),
                 combatPace: Number(get('sld-combat-pace', 'value')) || 100,
                 handedness: get('sel-handedness', 'value') || 'right'
@@ -9594,6 +9622,8 @@ triggerSystemCrash() {
     },
 
     loadSettings() {
+        const quality = document.getElementById('sel-perf-tier');
+        if (quality) quality.value = Perf.choice;
         this.fastPhaseBanners = false;
         this.selectAndApply = false;
         document.body.classList.remove('select-and-apply');
@@ -9638,7 +9668,6 @@ triggerSystemCrash() {
             this.selectAndApply = !!s.selectAndApply;
             setCheck('chk-select-apply', this.selectAndApply);
             document.body.classList.toggle('select-and-apply', this.selectAndApply);
-            setVal('sel-perf-tier', s.perfTier || 'auto');
             setCheck('chk-show-fps', !!s.showFps);
             if (s.showFps) FpsHud.show();
             if (s.reducedGlow) { document.body.classList.add('reduced-glow'); this.reducedGlow = true; }
@@ -13681,21 +13710,6 @@ async startCombat(type, { eventTitle = null } = {}) {
 
         this.player.mana = this.player.baseMana;
         CombatStats.startCombat();
-        // Bucket 6 — 30Hz / low-refresh device probe. Runs once per
-        // session, samples 60 frames after combat starts, fires the
-        // low_refresh hint if the panel averages <=36fps sustained.
-        try {
-            if (Perf && typeof Perf.probeRefreshOnce === 'function') {
-                const probe = Perf.probeRefreshOnce();
-                if (probe && typeof probe.then === 'function') {
-                    probe.then(avgMs => {
-                        if (avgMs >= 28 && typeof Hints !== 'undefined' && Hints.trigger) {
-                            Hints.trigger('low_refresh');
-                        }
-                    });
-                }
-            }
-        } catch (_) {}
         // Reset per-combat class-rework counters so they don't leak across fights.
         this.player.bloodTier = 0;
         // Event tokens last through the next fight, even if the class has ordinary rerolls.
@@ -26914,6 +26928,10 @@ drawEffects(dt = 1 / 60) {
                 return;
             }
             this._lastRenderTime += slots * this._targetFrameInterval;
+        }
+
+        if (this.currentState === STATE.COMBAT && !document.hidden && !this._firstLaunchSession) {
+            Perf.sampleHighFrame(timestamp);
         }
 
         // Always collect totals. Detailed per-frame logging is opt-in.
