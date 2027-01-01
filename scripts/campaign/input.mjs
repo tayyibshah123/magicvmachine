@@ -83,10 +83,16 @@ export async function createControls(page, trace) {
     return { click, drag, inspect: () => inspect(page), short, visible, wait };
 }
 
-const inspect = (page) =>
-    page.evaluate(async () => {
-        const { Breakout } = await import(new URL('src/services/breakout.js', location.href).href);
-        const { DICE_TYPES, SKILL_DAMAGE, STATE } = await import(new URL('src/constants.js', location.href).href);
+const inspect = (page) => page.evaluate(campaignSnapshot);
+
+// This function runs in the page. Unit fixtures supply the same game modules
+// directly, so they exercise the browser snapshot without a second copy.
+export async function campaignSnapshot(modules) {
+        const { Breakout } = modules ?? await import(new URL('src/services/breakout.js', location.href).href);
+        const { DICE_TYPES, SKILL_DAMAGE, REFLECT_DAMAGE, STATE } = modules ?? await import(new URL('src/constants.js', location.href).href);
+        const { ClassAbility } = modules ?? await import(new URL('src/ui/class-ability.js', location.href).href);
+        const { Progress } = modules ?? await import(new URL('src/services/class-progress.js', location.href).href);
+        const { isDirectAttack } = modules ?? await import(new URL('src/services/intent-inspection.js', location.href).href);
         const g = Game,
             rect = g.canvas.getBoundingClientRect();
         const rel = (entity) =>
@@ -97,31 +103,76 @@ const inspect = (page) =>
         };
         const enemy = g.enemy,
             player = g.player;
-        // Use the same read-only previews as Inspect Move and the die tooltips.
-        // No rolls, live defence spending or predictions of random targets.
-        const bloodCombat = player?.classId === 'bloodstalker' && enemy && g.currentState === STATE.COMBAT;
-        const blood = bloodCombat ? (() => {
+        const combat = !!(player && enemy && g.currentState === STATE.COMBAT);
+        const visible = combat && enemy.showIntent !== false && !g._customHideIntentNumbers && !g._stagedOnboarding;
+        const locked = g.inputLocked || g._combatActionDepth > 0 || g._endTurnRunning ||
+            g._winCombatRunning || g._rerollTimeout != null || g._revivePending != null;
+        const acting = combat && player.currentHp > 0 && enemy.currentHp > 0 && !locked &&
+            !g.paused && !document.hidden && !g._saveProblem && !g._isCombatHelpOpen();
+        const allies = (player?.minions || []).filter(m => m.currentHp > 0);
+        // A Bomb Bot using its final charge disappears before Eye Lock checks
+        // for allies. A surviving upgraded bot can still prevent the doubling.
+        const survivors = !combat || g.hasPact('hunger') ? [] : allies.filter(m =>
+            player.traits.minionName !== 'Bomb Bot' || m.charges > 1);
+        const intents = [];
+        const blindRate = enemy?.blindProtocol ? enemy.blindRate ?? 0.2 : 0;
+        let risk = 0, remainingShield = player?.shield || 0, riskUncertain = !visible || !!blindRate;
+        if (visible) {
+            // Forecast with separate actor views. Use the same incoming damage
+            // rules as the HUD without spending live Shield, armour or Ricochet.
+            const view = Object.create(g);
+            const hero = view.player = Object.assign(Object.create(player), { minions: survivors });
+            view._HP_THREATENING_INTENTS = new Set([...g._HP_THREATENING_INTENTS, 'self_destruct', 'minion_strike']);
             const defence = g._forecastDefences();
-            let risk = 0;
-            const visible = enemy.showIntent !== false && !g._customHideIntentNumbers;
-            if (visible) {
-                for (const intent of enemy.nextIntents || []) {
-                    const value = g._intentValue(intent);
-                    const preview = g._intentShieldSplit(intent, value, defence);
-                    if (preview) risk += preview.bleed;
-                    else if (intent.type === 'self_destruct' || (defence.uncertain && g._HP_THREATENING_INTENTS.has(intent.type)))
-                        risk += value * (intent.hits || 1);
-                }
-            }
-            // Reserve for enemy minions separately. Even with Thralls alive,
-            // a random shot can still hit the player.
+            const forecast = (intent, source = enemy, possiblyRandom = false) => {
+                const { type } = intent;
+                const direct = isDirectAttack(type);
+                const random = possiblyRandom || !!(direct && survivors.length && (intent.random || enemy.dimensionActive));
+                const ally = direct && !random && survivors.includes(intent.target) && intent.target;
+                const area = ['aoe_sweep', 'frost_aoe', 'immolate', 'cataclysm'].includes(type);
+                const hits = type === 'multi_attack' ? intent.hits || 1 : 1;
+                const target = random ? 'random' : ally ? ally.name : area ? 'all' :
+                    view._HP_THREATENING_INTENTS.has(type) ? 'player' : 'enemy';
+                // Reserve a possible hit on the player. Never sample a target.
+                const value = source === enemy ? g._intentValue(intent, ally || player) : intent.val;
+                view.enemy = source;
+                const preview = view._intentShieldSplit({ ...intent, target: ally || hero, random: false }, value, defence);
+                const hpLoss = preview?.bleed ?? (defence.uncertain && view._HP_THREATENING_INTENTS.has(type) ? value * hits : 0);
+                const uncertain = random || !!defence.uncertain || !!blindRate || type === 'mirror_attack';
+                intents.push({ type, hits, target, value, hpLoss, uncertain });
+                risk += hpLoss;
+                riskUncertain ||= uncertain;
+            };
+            for (const intent of enemy.nextIntents || []) forecast(intent);
+            let available = survivors.length;
             for (const m of enemy.minions || []) {
                 if (m.currentHp <= 0 || m._pacifist) continue;
-                const hit = player._incomingPower(g._hostileShotPower(m, enemy.kind === 'mirror'), m, defence.frail);
-                const leak = Math.max(0, hit - defence.shield);
-                defence.shield = Math.max(0, defence.shield - hit);
-                if (leak) risk += leak + 1;
+                if (m.isVoidSpawn && available > 0) { available--; continue; }
+                const mirror = enemy.kind === 'mirror';
+                const random = !mirror && m !== enemy._markedDrone && available > 0;
+                forecast({ type: 'minion_strike', val: g._hostileShotPower(m, mirror) }, m, random);
             }
+            remainingShield = defence.shield;
+        }
+        const freeReroll = combat && (g.hasPact('silence') || (player.hasRelic('dice_cache') && !g.freeRerollUsedThisTurn));
+        const rerollButton = document.getElementById('btn-reroll');
+        const canReroll = combat && Progress.shared('reroll') && !g._customDisableReroll &&
+            g._rerollCandidates().length && show('#btn-reroll');
+        // The game labels replacement costs, including Blood rerolls and Fracture.
+        const rerollCost = canReroll ? Number(rerollButton.getAttribute('aria-label')?.match(/(\d+) HP/)?.[1] || 0) : null;
+        const rerollReady = !!(acting && canReroll && !rerollButton.disabled && player.currentHp > rerollCost);
+        const heatSelector = '#class-ability-widget [data-action="heat-vent"]';
+        const vent = combat && player.classId === 'annihilator' && Progress.has('annihilator', 300) &&
+            show(heatSelector) && document.querySelector(heatSelector);
+        const ventReady = !!(acting && vent && !vent.disabled);
+        const baseVent = vent && Number(vent.title.match(/^Vent for (\d+) base damage/)?.[1] || 0);
+        const ventPrice = baseVent ? Number(vent.title.match(/(\d+) self damage/)?.[1]) : 0;
+        // Budget for status penalties even when shields might absorb the hit.
+        const ventCost = ventPrice ? Math.max(ventPrice,
+            player._incomingPower(ventPrice, null) + Number(player._glassLensIncomingDebt > 0)) : 0;
+        const ventPower = baseVent ? g.calculateCardDamage(baseVent, 'EARTHQUAKE', enemy, { peek: true }) : 0;
+        const ventBonus = ventReady && !baseVent ? Number(vent.title.match(/×(\d+(?:\.\d+)?)/)?.[1] || 1) : 1;
+        const blood = combat && player.classId === 'bloodstalker' ? (() => {
             const tributes = {};
             for (const btn of document.querySelectorAll('#class-ability-widget .ca-tribute:enabled')) {
                 if (!btn.getClientRects().length) continue;
@@ -140,6 +191,14 @@ const inspect = (page) =>
         })() : undefined;
         return {
             blood,
+            risk, remainingShield, riskUncertain, intents, blindRate,
+            eyeLock: !!(enemy?.eyeLockTurns > 0),
+            survivingAllies: survivors.length,
+            weak: !!enemy?.hasEffect('weak'), frail: !!player?.hasEffect('frail'), playerWeak: !!player?.hasEffect('weak'),
+            overflow: !!g.comboOverflow, freeReroll, rerollReady, rerollCost,
+            rerollEarned: !!g._firstDamageDiePlayed,
+            ventReady, ventCost, ventPower, ventBonus,
+            overclock: vent ? ClassAbility.peekDamageMultiplier('ANH_ATTACK') : 1,
             state: Object.keys(STATE).find((k) => STATE[k] === g.currentState),
             room: Breakout._room?.id,
             wait: Breakout._room?.sequence?.[Breakout._beatIdx]?.wait,
@@ -169,6 +228,8 @@ const inspect = (page) =>
             hp: player?.currentHp,
             max: player?.maxHp,
             mana: player?.mana,
+            baseMana: player?.baseMana,
+            manaCap: player ? g._manaCap(player) : undefined,
             shield: player?.shield || 0,
             enemyShield: enemy?.shield || 0,
             frags: g.techFragments,
@@ -179,35 +240,54 @@ const inspect = (page) =>
             recap: show('.combat-recap.active [data-action="skip"]'),
             consent: show('[data-consent="denied"]'),
             unexpectedPrompt: !!g.qte?.active || typeof g.startQTE === 'function',
-            damageLocked:
-                g.inputLocked ||
-                g._combatActionDepth > 0 ||
-                g._endTurnRunning ||
-                g._winCombatRunning ||
-                g._rerollTimeout != null ||
-                g._revivePending != null,
+            damageLocked: locked,
             rerolls: g.rerolls,
             dice: g.dicePool.map((d) => {
                 const data = DICE_TYPES[d.type];
                 const cost = player ? g._dieCost(data).effectiveCost : 0;
-                let power;
-                if (blood && !d.used && !d.archived && g._isAttackSlot(d.type)) {
+                const slot = g._dieSlot(d.type);
+                const pierce = d.type === 'SIGNATURE' && player?.classId === 'annihilator';
+                let power, hits, reflect;
+                if (combat && data && !d.used && !d.archived && g._isAttackSlot(d.type)) {
                     const upgraded = player.hasDiceUpgrade(d.type);
                     const base = data.isSignature ? g._signaturePower(data.signatureTier)
                         : g._attackDieBaseDamage(d.type, upgraded, Math.max(0, player.mana - cost));
-                    const hits = (d.type === 'BLD_ATTACK' && g.comboDoubleStrike && !g.comboFlurry)
+                    hits = (slot === 'attack' && g.comboDoubleStrike && !g.comboFlurry)
                         ? 2 : (upgraded && SKILL_DAMAGE[d.type]?.hits) || 1;
-                    power = g.calculateCardDamage(base, d.type, enemy, { peek: true, die: d, upgraded }) * hits;
+                    const peek = target => g.calculateCardDamage(base, d.type, target, { peek: true, die: d, upgraded });
+                    const damage = peek(enemy);
+                    power = damage * hits;
+                    reflect = 0;
+                    const area = data.target === 'all_enemies' || (slot === 'attack' && g.comboFlurry);
+                    const splash = upgraded && d.type === 'ANH_ATTACK';
+                    for (const target of area || splash ? [enemy, ...enemy.minions] : [enemy]) {
+                        if (target.currentHp <= 0) continue;
+                        const mirror = target.reflectsOnContact();
+                        const elite = target.affixes?.includes('Reflector');
+                        if (!mirror && !elite && !target.thorns && target.glitchMod?.id !== 'thorns') continue;
+                        const hit = target === enemy ? damage : area ? peek(target) : Math.max(1, Math.floor(damage * 0.2));
+                        let shield = pierce ? 0 : target.shield || 0, hp = target.currentHp;
+                        for (let i = 0; i < hits && hp > 0; i++) {
+                            const dealt = Math.max(0, hit - shield);
+                            shield = Math.max(0, shield - hit);
+                            if (!dealt) continue;
+                            hp -= dealt;
+                            if (mirror) reflect += Math.max(1, Math.floor(dealt * REFLECT_DAMAGE.mirror));
+                            if (elite) reflect += Math.max(1, Math.floor(dealt * REFLECT_DAMAGE.elite));
+                            reflect += (target.thorns || 0) + (target.glitchMod?.id === 'thorns' ? 2 : 0);
+                        }
+                    }
                 }
                 return {
-                    power,
+                    power, hits, reflect, pierce,
+                    playable: !!(acting && data && !d.used && !d.archived && cost <= player.mana),
                     id: d.id,
                     type: d.type,
                     used: d.used,
                     sealed: d.sealed,
                     archived: d.archived,
                     selected: d.selected,
-                    slot: g._dieSlot(d.type),
+                    slot,
                     target: data?.target,
                     cost
                 };
@@ -217,7 +297,11 @@ const inspect = (page) =>
                 hp: enemy.currentHp,
                 max: enemy.maxHp,
                 boss: enemy.isBoss,
+                assistActive: !!enemy.assistActive,
+                floor: enemy.isBoss && enemy.phase < 3
+                    ? Math.max(0, Math.ceil(enemy.maxHp * (enemy.phase === 1 ? 0.5 : 0.2)) - 1) : 0,
                 kind: enemy.kind,
+                thorns: (enemy.thorns || 0) + (enemy.glitchMod?.id === 'thorns' ? 2 : 0),
                 affixes: enemy.affixes || [],
                 nullify: !!player?._panopticonNullifyFirst,
                 frail: !!enemy.hasEffect('frail'),
@@ -236,10 +320,8 @@ const inspect = (page) =>
                           ...rel(x)
                       }))
                 : [],
-            companions: (player?.minions || [])
-                .filter((x) => x.currentHp > 0)
-                .map((x) => ({ name: x.name, hp: x.currentHp, shield: x.shield, ...rel(x) })),
-            allies: player?.minions.filter((x) => x.currentHp > 0).length || 0,
+            companions: allies.map((x) => ({ name: x.name, hp: x.currentHp, shield: x.shield, charges: x.charges, ...rel(x) })),
+            allies: allies.length,
             player: rel(player),
             summon: rel({ x: 540, y: 950 }),
             upgrades: player?.diceUpgrades,
@@ -253,7 +335,7 @@ const inspect = (page) =>
             rerollTokens: player?.rerollTokens || 0,
             widget: document.getElementById('class-ability-widget')?.className,
             heat: Number.parseInt(document.querySelector('.ca-heat-fill')?.style.width || '0', 10),
-            incoming: (enemy?.showIntent === false ? [] : enemy?.nextIntents || [])
+            incoming: (visible ? enemy.nextIntents || [] : [])
                 .filter((intent) => {
                     if (['aoe_sweep', 'frost_aoe', 'immolate'].includes(intent.type)) return true;
                     return (
@@ -290,7 +372,7 @@ const inspect = (page) =>
                 damageTaken: g.runStats.damageTaken
             }
         };
-    });
+}
 
 export function auditDefaults(s) {
     if (s.unexpectedPrompt || s.pace !== 1 || s.fastBanners || s.reducedMotion)

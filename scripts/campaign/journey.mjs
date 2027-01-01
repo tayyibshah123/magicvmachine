@@ -111,7 +111,9 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
             .sort((a, b) => b.score - a.score);
         if (!ranked.length) throw new Error('Missing reward cards ' + selector);
         const selectedId = player.rewardReceipt?.options?.[ranked[0].i];
-        log('pick module', { choice: ranked[0].text, selectedId, choices: ranked.map((r) => r.text) });
+        log('pick module', { sector: player.sector, node: player.node,
+            choice: ranked[0].text, selectedId, choices: ranked.map((r) => r.text),
+            score: ranked[0].score, declined: ranked.slice(1) });
         await page.locator(selector).nth(ranked[0].i).tap({ timeout: 30000 });
         if (player.stage === 'first-fight' && selectedId) {
             await wait(() => !!document.querySelector('#screen-map.active'), null, 8000);
@@ -133,14 +135,22 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
         for (let purchase = 0; purchase < 3; purchase++) {
             const selector = '.shop-item:not(.purchased):not(.unaffordable):not([aria-disabled="true"])';
             const menu = await page.locator(selector).allTextContents();
-            if (!menu.length) break;
-            const best = menu
+            const ranked = menu
                 .map((text, i) => ({ text, i, score: rewardScore(text, s) }))
-                .sort((a, b) => b.score - a.score)[0];
-            if (best.score < (s.classId === 'bloodstalker' ? 45 : 55)) break;
+                .sort((a, b) => b.score - a.score);
+            const best = ranked[0];
+            const threshold = s.classId === 'bloodstalker' ? 45 : 55;
+            const context = { sector: s.sector, node: s.node, threshold, frags: s.frags,
+                baseMana: s.baseMana, upgrades: s.upgrades, relics: s.relics };
+            if (!best || best.score < threshold) {
+                log('shop declined', { ...context, reason: best ? 'below threshold' : 'no affordable items',
+                    declined: ranked });
+                break;
+            }
             await page.locator(selector).nth(best.i).tap({ timeout: 3000 });
-            log('shop purchase', { text: best.text.trim().replace(/\s+/g, ' ') });
-            if (s.classId === 'bloodstalker') s = await inspect();
+            log('shop purchase', { ...context, text: best.text.trim().replace(/\s+/g, ' '),
+                score: best.score, alternatives: ranked.slice(1) });
+            if (s.classId === 'bloodstalker' || s.classId === 'annihilator') s = await inspect();
         }
         await click('#btn-leave-shop');
     }

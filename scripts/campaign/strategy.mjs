@@ -44,6 +44,13 @@ export const rewardScore = (text, player = {}) => {
             return has('iron_lung') || has('shield_gen') || has('thorn_mail') ? 160 : 22;
         if (/Med Dispenser|Nano-Shield|Emergency Kit|Siphon Blade|Mana Syphon|Overcharge Vent/i.test(text)) return 152;
     }
+    if (player.classId === 'annihilator' && player.sector === 1 && /Starfall/i.test(text)) {
+        // A five-Mana Meteor competes with Constrict. Avoid spending almost
+        // the entire first shop on a die the current build rarely affords.
+        const income = (player.relics || []).filter(id => id === 'mana_syphon').length +
+            (player.relics?.includes('fusion_flux_cycler') ? 2 : 0);
+        if ((player.baseMana ?? 3) + income < 5 && !player.upgrades?.includes('ANH_MANA')) return 45;
+    }
     if (/Second Life|Phoenix Protocol|Starfall|Digital Rot/i.test(text)) return 195;
     if (
         player.classId === 'sentinel' &&
@@ -55,8 +62,26 @@ export const rewardScore = (text, player = {}) => {
         /Elder Spirit|Deep Roots|Neural Link|Spirit Bond|Wisp Engine|Wisp Vitality/i.test(text)
     )
         return 148;
-    if (player.classId === 'annihilator' && /Munitions Belt|Dusk Protocol|Dawn Protocol|Reactor Core/i.test(text))
-        return 140;
+    if (player.classId === 'annihilator') {
+        const has = id => player.relics?.includes(id);
+        const shieldBuild = has('iron_lung') || has('shield_gen') || has('thorn_mail') || has('fusion_voltaic_bulwark');
+        // Base rerolls are zeroed by this class. Free rolls from Shield
+        // triggers and Overflow still work.
+        if (/Gambler['’]s Chip|Reroll Chip/i.test(text)) return 0;
+        if (/Reflection Glass/i.test(text)) return has('hologram') ? 126 : 0;
+        if (/Hologram/i.test(text)) return has('hologram') ? 0 : 159;
+        if (/Tidal Recycler/i.test(text)) return has('iron_vault') && shieldBuild ? 99 : 4;
+        if (/Kinetic Battery/i.test(text) && !/Voltaic Bulwark/i.test(text)) return shieldBuild ? 151 : 47;
+        if (/Iron Lung|Shield Gen|Voltaic Bulwark|Static Field/i.test(text)) return 167;
+        if (player.sector === 1 && /Heavy Bomb Bot/i.test(text)) return 158;
+        if (player.sector === 1 && /Power Cell/i.test(text)) return player.max < 45 ? 145 : 100;
+        if (/Coolant Loop|Thorn Mail/i.test(text)) return shieldBuild ? 135 : 111;
+        if (/Pressure Valve/i.test(text)) return has('mana_syphon') ? 177 : 144;
+        if (/Mana Syphon|Reactor Core/i.test(text)) return has('pressure_valve') || player.upgrades?.includes('METEOR') ? 166 : 142;
+        if (/Munitions Belt/i.test(text)) return player.upgrades?.some(id => ['METEOR', 'EARTHQUAKE'].includes(id)) ? 164 : 140;
+        if (/Dawn Protocol|Deflector Array|Plasma Cannon/i.test(text)) return 145;
+        if (/Dusk Protocol/i.test(text)) return player.sector === 1 ? 108 : 140;
+    }
     if (
         player.classId === 'arcanist' &&
         /Hex Fragment|Echo Chamber|Flux Overload|Resonance|Pressure Valve/i.test(text)
@@ -67,8 +92,6 @@ export const rewardScore = (text, player = {}) => {
         /Living Fortress|Wrath of the Wild|Elder Spirit|Sacred Grove|Entity Shield/i.test(text)
     )
         return 145;
-    if (player.classId === 'annihilator' && /Deflector Array|Plasma Cannon/i.test(text)) return 145;
-    if (player.classId === 'annihilator' && /Gambler's Chip|reroll chip/i.test(text)) return 1;
     if (
         player.classId === 'arcanist' &&
         /Arcane Barrage|Prismatic Ward|Mana Syphon|Leyline Tap|Leyline Flux/i.test(text)
@@ -137,7 +160,7 @@ export function chooseEvent(buttons, s) {
 
 function assess(s, usedRerolls) {
     const unused = s.dice.filter((d) => !d.used && !d.archived);
-    const afford = unused.filter((d) => d.cost <= s.mana);
+    const afford = unused.filter((d) => d.playable !== false && d.cost <= s.mana);
     const defend = afford.find((d) => d.slot === 'defend');
     const atk = afford.find((d) => d.slot === 'attack');
     const minion = afford.find((d) => d.slot === 'minion');
@@ -161,23 +184,25 @@ function assess(s, usedRerolls) {
               : s.sector < 3
                 ? 12
                 : 18;
-    const needShield = s.shield < Math.max(targetedShield, roughDamage + enemyMinionThreat);
-    const reflectsDamage = s.enemy?.kind === 'mirror' || s.enemy?.affixes.includes('Reflector');
+    const risk = s.risk ?? Math.max(0, roughDamage + enemyMinionThreat - s.shield);
+    const needShield = risk > 0 || s.shield < targetedShield;
+    const reflectsDamage = s.enemy?.kind === 'mirror' || s.enemy?.affixes.includes('Reflector') ||
+        s.enemy?.thorns > 0 || unused.some(d => d.reflect > 0);
     const effectiveHealth = s.hp + s.shield;
     const reflectRate = (s.enemy?.kind === 'mirror' ? 0.4 : 0) + (s.enemy?.affixes.includes('Reflector') ? 0.5 : 0);
     const mirrorRisk = reflectsDamage && effectiveHealth < Math.min(180, 20 + s.enemy.hp * reflectRate);
     const canRiskHeavyAttack = !mirrorRisk || effectiveHealth > s.enemy.hp * reflectRate + Math.max(12, roughDamage);
     const fragments = s.sector === 5 && s.enemy?.boss && s.hostiles.length > 0;
     const compilerMechs = s.sector === 3 && s.enemy?.name === 'THE COMPILER' && s.hostiles.length > 0;
-    const dangerous = s.incoming >= (s.hp <= 25 ? 7 : 13) || enemyMinionThreat >= 8 || mirrorRisk;
+    const dangerous = risk >= Math.min(s.hp, s.hp <= 25 ? 4 : 7) || mirrorRisk;
     const oneUnspent = unused.length === 1;
     const canReroll = usedRerolls < (s.enemy.boss ? 5 : 2);
-    const spendableRerolls = (!s.blood || canReroll) && unused.some(d => !d.sealed)
-        ? s.rerolls + (s.rerollTokens || 0) + Number(!!s.blood?.freeReroll) : 0;
-    const emergency = s.hp <= 18 && dangerous;
+    const spendableRerolls = canReroll && s.rerollReady !== false && !s.rerollCost && unused.some(d => !d.sealed && !d.selected)
+        ? s.rerolls + (s.rerollTokens || 0) + Number(!!(s.freeReroll || s.blood?.freeReroll)) : 0;
+    const emergency = risk >= s.hp;
     const defendReroll =
         (needShield && dangerous && !defend && !atk && oneUnspent && spendableRerolls > 0) ||
-        (emergency && !defend && spendableRerolls > 0 && unused.length > 1 && !nuke && s.enemy.hp > 22);
+        (emergency && !defend && spendableRerolls > 0 && unused.length > 1 && !nuke && !control);
     return {
         unused,
         afford,
@@ -189,6 +214,8 @@ function assess(s, usedRerolls) {
         aoe,
         nuke,
         sig,
+        risk,
+        emergency,
         roughDamage,
         needShield,
         reflectsDamage,
@@ -225,8 +252,121 @@ function chooseTribute(s, hand) {
     if (major && s.hp - major.cost > risk + 8 && s.enemyShield < major.power) return 'major';
 }
 
+// Compare the current, visible hand only. The preview is a possibility:
+// a miss, one-use bonus, dodge or phase change can alter the next play.
+// Reinspect the actual result before deciding on any subsequent die.
+function finishingLine(s, hand) {
+    if (s.realityShift || s.enemy.nullify || s.enemy.floor || hand.fragments) return [];
+    const gain = s.classId === 'annihilator' && hand.mana
+        ? Math.min(s.upgrades.includes('ANH_MANA') ? 2 : 1, Math.max(0, (s.manaCap ?? 5) - s.mana)) : 0;
+    const hits = hand.unused.filter(d => d.power > 0 && (d.playable !== false ||
+        (gain && d.cost > s.mana && d.cost <= s.mana + gain))).sort((a, b) =>
+        (a.reflect || 0) - (b.reflect || 0) || a.cost - b.cost || b.power - a.power);
+    let best = [];
+    function visit(start, line, mana, shieldDamage, piercing, reflect) {
+        for (let i = start; i < hits.length; i++) {
+            const d = hits[i];
+            if (d.cost > mana) continue;
+            const returned = reflect + (d.reflect || 0);
+            // Budget for a critical hit and its reflection, even on a kill.
+            if (hand.reflectsDamage && (d.reflect == null || 2 * returned >= s.hp + s.shield)) continue;
+            const normal = shieldDamage + (d.pierce ? 0 : d.power);
+            const direct = piercing + (d.pierce ? d.power : 0);
+            const next = [...line, d];
+            if (direct + Math.max(0, normal - s.enemyShield) >= s.enemy.hp) {
+                if (!best.length || next.length < best.length) best = next;
+            } else if (!best.length || next.length + 1 < best.length) {
+                visit(i + 1, next, mana - d.cost, normal, direct, returned);
+            }
+        }
+    }
+    visit(0, [], s.mana, 0, 0, 0);
+    if (!best.length && gain) visit(0, [hand.mana], s.mana + gain, 0, 0, 0);
+    return best;
+}
+
+function shouldVent(s, hand) {
+    if (!s.ventReady || s.realityShift || hand.reflectsDamage) return false;
+    if (s.ventCost) {
+        // Red Vent hits the player too, even if it kills the enemy.
+        const finish = !s.enemy.floor && s.ventPower >= s.enemy.hp + s.enemyShield;
+        return s.hp > s.ventCost && (finish || (s.hp > hand.risk + s.ventCost &&
+            (s.heat === 100 || s.hostiles.length > 0 || hand.unused.length >= 2)));
+    }
+    if (s.overclock > 1 || !(s.ventBonus > 1)) return false;
+    // Store the bonus before a support die can push the core into red.
+    return s.heat >= 65 || !!(hand.atk || hand.nuke || hand.aoe || hand.sig);
+}
+
+// Preserve attacks by playing them before rerolling. When a volley would
+// kill us, keep enough unspent dice to actually find protection.
+function annihilatorPlay(s, h) {
+    const { defend, mana, atk, sig, aoe, minion, control, nuke, unused, spendableRerolls, risk } = h;
+    const play = (die, reason) => ({ die, reason });
+    const room = s.allies < s.maxAllies;
+    const summon = room && minion;
+    const reduce = !s.constrict && control;
+    const danger = h.emergency || risk >= Math.max(4, s.hp - 5);
+    const free = spendableRerolls > 0;
+    const cheap = [atk, sig, aoe, nuke].filter(Boolean).sort((a,b) => a.power - b.power);
+    if (s.enemy.nullify) {
+        const duplicate = h.afford.find(d => h.afford.some(other => d !== other && d.type === other.type));
+        return play(duplicate || mana || (!room && minion) || (!danger && defend) ||
+            cheap[0] || minion || defend || control, 'Spend a spare face on Analyse and protect scarce options');
+    }
+    if (h.reflectsDamage) {
+        if (defend) return play(defend, 'Build Shield before taking reflected damage');
+        if (reduce && risk) return play(reduce, 'Reduce the next hit while facing reflection');
+        if (summon) return play(minion, 'Use a Bomb Bot to avoid direct reflection');
+        // Avoid a large reflected hit when available Shield can cover a
+        // smaller one. Reserve the incoming volley and a critical-hit margin.
+        const reserve = s.hp + (s.remainingShield || 0) - risk;
+        const safe = cheap.find(d => d.reflect != null && 2 * d.reflect < reserve);
+        if (safe && (safe.reflect <= s.shield || !free || (!s.rerollEarned && !danger)))
+            return play(safe, 'Chip safely after reserving HP for reflection and the volley');
+        if (free) return play(null, 'Seek Shield or a summon before risking reflected damage');
+        if (safe) return play(safe, 'Use the smallest safe reflected hit');
+        return play(reduce || (!danger && s.mana < 5 && mana), 'Avoid a potentially lethal reflection');
+    }
+    if (s.eyeLock && !s.survivingAllies && minion) {
+        const bot = s.companions.find(m => m.charges === 1 && m.name.includes('Bomb'));
+        if (bot) return { ...play(minion, 'Give a Bomb Bot a second charge to break Eye Lock'), target: bot };
+        if (room && (s.upgrades.includes('ANH_MINION') || unused.filter(d => d.slot === 'minion' && d.playable !== false).length > 1))
+            return play(minion, 'Deploy a Bomb Bot that can be reinforced for Eye Lock');
+    }
+    if (reduce && (risk > 0 || s.enemy.boss)) return play(reduce, 'Reduce the incoming attack with Constrict');
+    if (defend && (risk > 0 || s.riskUncertain)) return play(defend, 'Protect HP with Shield and Ricochet');
+    if (danger && aoe && s.upgrades.includes('EARTHQUAKE') && !s.weak)
+        return play(aoe, 'Weaken the volley with Cataclysm');
+    const gain = s.upgrades.includes('ANH_MANA') ? 2 : 1;
+    if (danger && mana && !s.constrict && unused.some(d => d.type === 'CONSTRICT' && d.cost > s.mana && d.cost <= s.mana + gain))
+        return play(mana, 'Fund Constrict before the incoming volley');
+    if (danger && free) {
+        // A first attack replaces its token. Keep several chances to roll
+        // protection, especially when Overflow has dealt three or four Mana.
+        if (!s.rerollEarned && unused.length > 2 && (sig || nuke || atk))
+            return play(sig || nuke || atk, 'Earn a token while reserving dice for defence');
+        return play(null, 'Reroll surplus dice for defence before a dangerous volley');
+    }
+    if (danger && s.overflow && mana && unused.length > 1 && !free && h.canReroll)
+        return play(mana, 'Use one Overflow die to fund a defensive reroll');
+    if (s.enemy.armed && (nuke || sig || atk)) return play(nuke || sig || atk, 'Interrupt self-destruct');
+    if (nuke) return play(nuke, 'Use an affordable Meteor before spending Mana elsewhere');
+    if (sig) return play(sig, 'Use Blast before spending Mana');
+    if (atk) return play(atk, 'Use a free attack before rerolling');
+    if (summon) return play(minion, 'Deploy a Bomb Bot before the ally phase');
+    if (mana && s.mana < s.manaCap && unused.some(d => d.type === 'METEOR' && d.cost > s.mana))
+        return play(mana, 'Build Mana for Meteor');
+    if (aoe && (s.hostiles.length || !free || unused.length === 1 || s.mana >= 5 || !s.rerollEarned))
+        return play(aoe, 'Damage enemies with Earthquake');
+    if (mana && s.mana < s.manaCap && (s.mana < 5 || s.relics.includes('pressure_valve')) && (!free || unused.length > 1))
+        return play(mana, 'Build a Mana reserve for the next skill or Pressure Valve');
+    if (free) return play(null, 'Trade surplus or unaffordable faces for usable dice');
+    return play(aoe || defend || reduce || (s.mana < s.manaCap && mana), 'Use remaining support without spending HP');
+}
+
 async function activateAbility(s, hand, { page, visible, click, short, log }) {
-    const { unused, atk, nuke, sig, aoe, roughDamage, needShield, mirrorRisk } = hand;
+    const { unused, needShield, mirrorRisk } = hand;
     const guardOnly = s.classId === 'tactician' && !(await visible('#class-ability-widget [data-action="tact-dmg"]'));
     const command =
         '#class-ability-widget [data-action="tact-' +
@@ -237,7 +377,7 @@ async function activateAbility(s, hand, { page, visible, click, short, log }) {
         log('used class ability', { classId: s.classId, action: needShield || s.realityShift || guardOnly ? 'Command Shield' : 'Command attack',
             sector: s.sector, turn: s.turn });
         await short(55);
-        return true;
+        return needShield || s.realityShift || guardOnly ? 'Command Shield' : 'Command attack';
     }
     const widgetSelector = '#class-ability-widget';
     const canUseGlyph =
@@ -254,7 +394,7 @@ async function activateAbility(s, hand, { page, visible, click, short, log }) {
         const usedGlyph = await page.locator(widgetSelector + '.used').isVisible();
         if (usedGlyph) {
             log('used class ability', { classId: s.classId, action: 'glyph', glyph, sector: s.sector, turn: s.turn });
-            return true;
+            return ['Fire', 'Ice', 'Reroll'][glyph];
         }
     }
     if (
@@ -269,26 +409,19 @@ async function activateAbility(s, hand, { page, visible, click, short, log }) {
             sector: s.sector,
             turn: s.turn
         });
-        return true;
+        return s.allies < s.maxAllies ? 'Sprout' : 'Apex';
     }
-    if (
-        s.classId === 'annihilator' &&
-        !s.realityShift &&
-        /zone-(yellow|red)/.test(s.widget) &&
-        (s.widget.includes('zone-yellow')
-            ? !!(atk || nuke || sig || aoe || (s.heat >= 60 && unused.length))
-            : s.hp > Math.max(22, roughDamage + 7) && !mirrorRisk && (s.hostiles.length > 0 || s.heat >= 90))
-    ) {
+    if (s.classId === 'annihilator' && shouldVent(s, hand)) {
         await click(widgetSelector + ' [data-action="heat-vent"]');
         log('used class ability', { classId: s.classId, action: 'vent', sector: s.sector, turn: s.turn });
-        return true;
+        return s.ventCost ? 'Vent' : 'Overclock';
     }
     const tribute = s.classId === 'bloodstalker' && chooseTribute(s, hand);
     const selector = widgetSelector + ' [data-action="tribute-' + tribute + '"]:enabled';
     if (tribute && await visible(selector)) {
         await click(selector);
         log('used class ability', { classId: s.classId, action: tribute + ' tribute', sector: s.sector, turn: s.turn });
-        return true;
+        return tribute + ' tribute';
     }
     return false;
 }
@@ -385,7 +518,6 @@ function chooseDie(s, hand) {
     }
     if (s.classId === 'bloodstalker') return bloodDie(s, hand) || null;
     const prioritizeDefense =
-        (s.classId === 'annihilator' && dangerous && s.ricochet < 3) ||
         (s.classId === 'sentinel' && !!atk && s.shield < 50) ||
         (needShield && (dangerous || s.classId === 'summoner'));
     let die =
@@ -455,12 +587,6 @@ function chooseDie(s, hand) {
             if (s.allies === s.maxAllies && !dangerous && (mana || minion)) die = mana || minion;
             if (!die && minion && s.allies) die = minion;
         }
-        if (s.classId === 'annihilator') {
-            if (!dangerous && s.heat < 50 && mana && s.mana < 5 && unused.some((d) => d.type === 'METEOR'))
-                die = mana;
-            if (s.ricochet >= 3 && die === defend && spendableRerolls > 0 && !s.hostiles.length)
-                die = atk || sig || nuke;
-        }
         const amplify = afford.find((d) => d.type === 'OVERCHARGE');
         if (amplify && !s.enemy.frail && !fragments && (atk || sig || nuke || aoe) && !s.enemy.nullify) die = amplify;
         if (!s.enemy.nullify && s.enemy.armed) die = nuke || sig || atk || aoe || die;
@@ -497,11 +623,26 @@ function chooseTarget(s, die, { fragments, compilerMechs }) {
 
 export async function combatAction(s, controls, usedRerolls = 0) {
     const hand = assess(s, usedRerolls);
-    if (await activateAbility(s, hand, controls)) return { kind: 'ability' };
-    const die = chooseDie(s, hand);
-    if (die) return { kind: 'die', die, target: chooseTarget(s, die, hand) };
-    if (hand.spendableRerolls > 0 && hand.canReroll && (await controls.visible('#btn-reroll'))) {
-        return { kind: 'reroll' };
+    const line = finishingLine(s, hand);
+    const decision = (action, reason) => Number.isFinite(s.risk)
+        ? { ...action, reason, lethal: line.map(d => d.type) } : action;
+    if (line.length) {
+        const die = line[0];
+        if (die.slot === 'mana') return decision({ kind: 'die', die, target: s.player }, 'Fund a possible finish with Mana');
+        return decision({ kind: 'die', die, target: s.enemy }, s.blindRate
+            ? 'Attempt the finish before rerolling, then check for a Blind miss'
+            : 'Attempt the shortest affordable finish');
     }
-    return { kind: 'end' };
+    const ability = await activateAbility(s, hand, controls);
+    if (ability) return decision({ kind: 'ability', ability }, 'Use ' + ability + ' before spending a die');
+    const plan = s.classId === 'annihilator' && !s.realityShift ? annihilatorPlay(s, hand) : null;
+    const die = plan ? plan.die : chooseDie(s, hand);
+    if (die) return decision({ kind: 'die', die, target: plan?.target || chooseTarget(s, die, hand) }, plan?.reason ||
+        (s.enemy.nullify ? 'Break Analyse' : 'Play ' + die.type + ' according to class priorities'));
+    if (hand.spendableRerolls > 0 && hand.canReroll && (await controls.visible('#btn-reroll'))) {
+        return decision({ kind: 'reroll' }, plan?.reason || (hand.emergency ? 'Seek protection against lethal damage'
+            : hand.reflectsDamage ? 'Avoid a dangerous reflection' : 'Search for a better playable die'));
+    }
+    return decision({ kind: 'end' }, s.rerollCost > 0 ? 'Preserve HP instead of buying a reroll'
+        : 'No preferred playable die or free reroll remains');
 }

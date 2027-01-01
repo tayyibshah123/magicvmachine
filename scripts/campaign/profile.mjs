@@ -8,6 +8,7 @@ import { createControls, auditDefaults } from './input.mjs';
 import { createJourney } from './journey.mjs';
 import { combatAction, chooseRoute, chooseEvent, chooseRest } from './strategy.mjs';
 import { evidence } from './evidence.mjs';
+import { attemptResults } from './diagnostics.mjs';
 
 export async function runProfile(config) {
     const { executablePath, width, dpr } = config;
@@ -124,6 +125,8 @@ async function play({
             runNumber: s.runs,
             started: Date.now(),
             classId: s.classId,
+            xpStart: s.xp ?? 0,
+            xpEnd: s.xp ?? 0,
             hp: s.hp,
             frags: s.frags,
             meta: s.meta,
@@ -296,6 +299,7 @@ async function play({
             if (errors.length) throw new Error('Uncaught browser error ' + errors[0]);
             const s = await inspect();
             lastState = s;
+            if (attempt && s.classId === requestedClass && Number.isFinite(s.xp)) attempts.at(-1).xpEnd = s.xp;
             auditDefaults(s);
             await recordLesson(s);
             recorder.observe(s, lastAction);
@@ -513,10 +517,12 @@ async function play({
                 continue;
             }
             if (s.currentRest) {
-                let action = chooseRest(s);
+                const preferred = chooseRest(s);
+                let action = preferred;
                 if (['module', 'tinker'].includes(action) && await page.locator('#btn-rest-more').isVisible()) await click('#btn-rest-more');
                 if (await page.locator('#btn-rest-' + action).isDisabled()) action = 'meditate';
-                log('rest', { sector: s.sector, node: s.node, hp: s.hp, action });
+                log('rest', { sector: s.sector, node: s.node, hp: s.hp, max: s.max, upgrades: s.upgrades,
+                    action, preferred, fallback: action !== preferred });
                 await click('#btn-rest-' + action);
                 continue;
             }
@@ -569,7 +575,8 @@ async function play({
                 }
                 const pick = chooseEvent(buttons, s);
                 await page.locator('#event-options button:not(:disabled)').nth(pick.i).tap({ timeout: 3000 });
-                log('event choice', { sector: s.sector, node: s.node, text: pick.text.trim().replace(/\s+/g, ' ') });
+                log('event choice', { sector: s.sector, node: s.node, text: pick.text.trim().replace(/\s+/g, ' '),
+                    score: pick.score, declined: buttons.filter((_, i) => i !== pick.i) });
                 await short(1250);
                 continue;
             }
@@ -580,7 +587,8 @@ async function play({
             if (s.state === 'MAP') {
                 const node = chooseRoute(s);
                 if (!node) throw new Error('No reachable route: ' + JSON.stringify(s));
-                log('enter node', { sector: s.sector, node, hp: s.hp });
+                log('enter node', { sector: s.sector, node, hp: s.hp, xp: s.xp ?? 0, frags: s.frags,
+                    alternatives: s.route.filter(n => n.id !== node.id && !n.iced) });
                 const index = s.route.filter((n) => n.type === node.type).indexOf(node);
                 const mapTarget = page.locator('.map-node-abs.available[data-type="' + node.type + '"]').nth(index);
                 await mapTarget.tap({ timeout: 14000 });
@@ -598,6 +606,7 @@ async function play({
             }
             if (rematchProbe > openingCampaign.rematches && !firstFightWon) {
                 if (s.stage !== 'first-fight') throw new Error('Rematch probe left first-fight scope');
+                recorder.decisions.record(s, { kind: 'end', reason: 'intentional rematch probe' }, attempt, 0);
                 await click('#btn-end-turn');
                 await short(480);
                 continue;
@@ -606,6 +615,7 @@ async function play({
             const usedRerolls = rerolled.get(turnKey) || 0;
             const action = await combatAction(s, { ...controls, page, log }, usedRerolls);
             lastAction = action;
+            recorder.decisions.record(s, action, attempt, usedRerolls);
             if (action.kind === 'ability') continue;
             if (action.kind === 'die') await drag(action.die, action.target);
             else if (action.kind === 'reroll') {
@@ -627,9 +637,11 @@ async function play({
         await screenshot('failure').catch(() => null);
     } finally {
         clearTimeout(watchdog);
+        recorder.decisions.observe(null);
     }
 
     const final = await inspect().catch(() => lastState);
+    const results = attemptResults(attempts, outcome);
     const passed =
         (won || outcome === 'checkpoint') &&
         firstMap &&
@@ -657,6 +669,8 @@ async function play({
         training: [...trainingRooms],
         firstFightWon,
         firstClassAttemptVictory: won && attempt === 1,
+        attemptResults: results,
+        decisionTotals: recorder.decisions.totals,
         attempts,
         failure,
         final,
@@ -670,6 +684,7 @@ async function play({
         outcome,
         elapsedMs: result.elapsedMs,
         firstClassAttemptVictory: result.firstClassAttemptVictory,
+        attemptResults: results,
         openingCampaign,
         attempts: attempts.length,
         defeats: attempts.filter((a) => a.status === 'defeat').length,

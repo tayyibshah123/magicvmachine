@@ -1,9 +1,13 @@
 // Record only observed state and browser events. The saved storage captures
-// are for diagnosis and are never loaded by the automated player.
+// are for diagnosis and are never loaded by a live campaign profile.
 import { appendFileSync } from 'node:fs';
+import { decisionRecorder } from './diagnostics.mjs';
 
 export function evidence({ page, context, base, requestedClass, current }) {
     const performanceSamples = [];
+    const decisions = decisionRecorder(row =>
+        appendFileSync(base + '/decisions.jsonl', JSON.stringify(row) + '\n')
+    );
     const trace = (action, value = {}) => {
         const { attempt, lastState } = current();
         appendFileSync(
@@ -95,6 +99,7 @@ export function evidence({ page, context, base, requestedClass, current }) {
     }
 
     function observe(s, lastAction) {
+        decisions.observe(s);
         const key = JSON.stringify([
             s.state,
             s.room,
@@ -129,7 +134,7 @@ export function evidence({ page, context, base, requestedClass, current }) {
                 enemyShield: s.enemyShield,
                 phase: s.phase,
                 incoming: s.incoming,
-                estimatedHpLoss: s.blood?.risk,
+                estimatedHpLoss: s.blood?.risk ?? s.risk,
                 tributeChoices: s.blood && Object.keys(s.blood.tributes),
                 dice: s.dice.map((d) => (d.used ? 'used:' : '') + d.type),
                 rerolls: s.rerolls,
@@ -160,6 +165,10 @@ export function evidence({ page, context, base, requestedClass, current }) {
             row.boss = s.enemy.name;
             row.bossTurns = s.turn;
             row.bossStarted ??= Date.now();
+            row.bossEntryXp ??= s.xp ?? 0;
+            row.bossEntryHp ??= s.hp;
+            row.bossMaxHp ??= s.enemy.max;
+            row.bossAssisted ??= s.enemy.assistActive;
             log('boss turn ready', {
                 sector: s.sector,
                 status: await page
@@ -173,6 +182,9 @@ export function evidence({ page, context, base, requestedClass, current }) {
                 enemyHp: s.enemy.hp,
                 enemyShield: s.enemyShield,
                 phase: s.phase,
+                xp: s.xp ?? 0,
+                assisted: s.enemy.assistActive,
+                risk: s.risk,
                 fragments: s.hostiles.length,
                 damage: s.incoming,
                 realityShift: s.realityShift
@@ -183,6 +195,9 @@ export function evidence({ page, context, base, requestedClass, current }) {
             log('battle', {
                 sector: s.sector,
                 node: s.node,
+                xp: s.xp ?? 0,
+                upgrades: s.upgrades,
+                relics: s.relics,
                 hp: s.hp,
                 enemy: s.enemy,
                 mana: s.mana,
@@ -197,5 +212,5 @@ export function evidence({ page, context, base, requestedClass, current }) {
         }
         return bossTurn;
     }
-    return { trace, log, errors, events, performanceSamples, observe, reset, combat, screenshot };
+    return { trace, log, errors, events, performanceSamples, observe, reset, combat, screenshot, decisions };
 }

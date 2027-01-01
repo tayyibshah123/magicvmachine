@@ -79,6 +79,8 @@ Files **never** to commit: `node_modules/`, `www/` (regenerated),
 | `npm run check:comprehensive -- --full-campaigns` | Only when explicitly asked to complete the game, run all six classes through Sector 5 and reload the ending and victory screens in both browsers. |
 | `npm run test:browser -- --grep PATTERN` | Focused browser diagnostics. |
 | `node scripts/campaign/run.mjs --development --classes tactician --until opening` | Focused first encounter with a fresh profile. |
+| `node scripts/campaign/sector-sample.mjs --class annihilator --count 10` | On request, measure independent Sector 1 attempts in both Chrome and Brave. Count losses separately from test failures. |
+| `node scripts/campaign/paired.mjs --campaign PATH_TO_V1157_CAMPAIGN --count 30` | Compare policies on the saved v1.15.7 six-class boss, Annihilator retry and Reflector checkpoints. Accelerated diagnostics only. |
 | `npm run build:www` | Wipes `www/`, rebuilds the shippable web bundle. |
 | `npm run build:native` | Compact Android bundle with AAC music. |
 | `npm run android:sync` | `build:native` then `npx cap sync android`. |
