@@ -1,16 +1,13 @@
 /* ──────────────────────────────────────────────────────────────────
  * UI v2 — Phase 4: Settings + secondary modals
  *
- * Overlay-style restyle of the existing settings markup so the JS
- * stays untouched while the chrome adopts the v2 component language.
- * Snap-anchored: dark glass panel, refined typography, sliding tab
- * indicator, iOS-style toggles, gradient-fill sliders, soft modal
- * entry physics.
+ * Quick pause, settings directory and detail pages share one shell.
+ * Every preference uses a single control, even in quick pause.
  *
  * STRUCTURE
  *   1. Modal backdrop + entry physics
  *   2. Modal panel chrome
- *   3. Title + tabs (sliding indicator)
+ *   3. Title and directory
  *   4. Settings rows + section labels
  *   5. Toggles (re-skin native checkboxes)
  *   6. Sliders (re-skin native ranges)
@@ -71,110 +68,157 @@
 
 
 /* ──────────────────────────────────────────────────────────
- * 2. MODAL PANEL CHROME
- *
- * Replace the .modal-content + .glass-panel + .neon-border-white +
- * .settings-modal stack with a single coherent v2 panel. Rounded,
- * blurred, soft elevation. The legacy classes are still on the
- * element so any JS that targets them continues to work.
+ * 2. Quick pause in a run, settings directory elsewhere.
  * ────────────────────────────────────────────────────────── */
-#modal-settings .modal-content.settings-modal {
-    width: 100%;
-    max-height: 100%;
-    margin: 0;
-    padding: var(--ui-space-5) var(--ui-space-5) var(--ui-space-4);
-    background: var(--ui-glass-3);
-    border: 1px solid var(--ui-border-base);
-    border-radius: var(--ui-radius-lg);
-    box-shadow: var(--ui-elev-4), var(--ui-inset-highlight);
-    backdrop-filter: blur(var(--ui-blur-lg));
-    -webkit-backdrop-filter: blur(var(--ui-blur-lg));
-    color: var(--ui-text-90);
-    /* Neutralise any legacy linear-gradient / heavy outline. */
-    background-image: none;
-    overflow: hidden;
-    overflow: clip;
-    display: flex;
-    flex-direction: column;
-    gap: var(--ui-space-3);
+#modal-settings.modal {
+    --pause-ink: #eff5ff;
+    --pause-accent: #75f4ff;
+    --pause-rule: #354862;
+    background: #03071b9e;
+    backdrop-filter:none;
+    -webkit-backdrop-filter:none;
 }
-
-
-/* ──────────────────────────────────────────────────────────
- * 3. TITLE + TABS
- * ────────────────────────────────────────────────────────── */
-#modal-settings .settings-title.neon-text-white {
-    margin: 0 0 var(--ui-space-2);
-    padding: 0;
-    font-family: var(--ui-font-display);
-    font-weight: var(--ui-weight-heavy);
-    font-size: var(--ui-text-title);
-    letter-spacing: var(--ui-tracking-tight);
-    color: var(--ui-text-100);
-    text-shadow: 0 0 18px rgba(74, 216, 255, 0.32);
-    text-align: center;
+#modal-settings[data-page="quick"] {
+    align-items:flex-end;
+    background:linear-gradient(#04071b47,#04082170 35%,#04071bd0);
 }
-
-#modal-settings .settings-tabs {
-    --_indicator-x: 0px;
-    --_indicator-w: 0px;
-    position: relative;
-    display: flex;
-    align-items: stretch;
-    gap: 0;
-    margin: 0 0 var(--ui-space-3);
-    padding: 0;
-    border-bottom: 1px solid var(--ui-border-subtle);
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
+#modal-settings .pause-sheet {
+    width:100%;
+    max-height:100%;
+    padding:clamp(10px,3.8cqw,18px) clamp(12px,4.8cqw,23px) 12px !important;
+    background:linear-gradient(147deg,#17263d,#0d162b 48%,#0c1226);
+    border:1px solid var(--pause-rule);
+    border-top-color:#4d919f;
+    box-shadow:0 0 28px #04051952;
+    border-radius:clamp(12px,4.8cqw,22px);
+    color:var(--pause-ink);
+    overflow:clip;
+    gap:8px !important;
+    font:600 calc(clamp(16px,4.6cqw,21px) * var(--text-scale-multiplier))/1.15 var(--ui-font-body);
 }
-#modal-settings .settings-tabs::-webkit-scrollbar { display: none; }
-#modal-settings .settings-tabs::after {
-    content: '';
-    position: absolute;
-    bottom: -1px;
-    left: 0;
-    width: var(--_indicator-w);
-    height: 2px;
-    background: var(--ui-brand);
-    border-radius: var(--ui-radius-pill);
-    box-shadow: var(--ui-glow-brand);
-    transform: translateX(var(--_indicator-x));
-    transition:
-        transform var(--ui-duration-base) var(--ui-ease-spring),
-        width var(--ui-duration-base) var(--ui-ease-spring);
-    pointer-events: none;
+#modal-settings .pause-sheet [hidden] { display:none !important; }
+#modal-settings .pause-heading {
+    display:flex;
+    flex:none;
+    align-items:center;
+    gap:6px;
 }
-#modal-settings .settings-tab {
-    flex: 0 0 auto;
-    padding: var(--ui-space-3) var(--ui-space-4);
-    background: transparent;
-    color: var(--ui-text-50);
-    font-family: var(--ui-font-display);
-    font-size: var(--ui-text-caption);
-    font-weight: var(--ui-weight-semibold);
-    letter-spacing: var(--ui-tracking-cyber);
-    text-transform: uppercase;
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-    cursor: pointer;
-    transition: color var(--ui-duration-fast) var(--ui-ease-standard);
-    /* Override legacy `.btn` background-image gradients if they
-       leaked here. */
-    background-image: none;
+#modal-settings #settings-title {
+    margin:0;
+    text-align:left;
+    overflow-wrap:anywhere;
+    color:var(--pause-ink);
+    font:700 calc(clamp(17px,5.3cqw,25px) * var(--text-scale-multiplier))/1.17 var(--ui-font-display);
+    letter-spacing:.025em;
+    flex:1;
 }
-#modal-settings .settings-tab:hover { color: var(--ui-text-90); }
-#modal-settings .settings-tab.active {
-    color: var(--ui-brand);
-    text-shadow: 0 0 8px rgba(74, 216, 255, 0.45);
+#modal-settings .pause-sheet button:not(.btn,.btn-inline) {
+    min-height:44px;
+    min-width:44px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    background:none;
+    border:none;
+    border-radius:9px;
+    font:inherit;
+    text-align:left;
+    color:inherit;
+    box-shadow:none;
+    text-shadow:none;
+    text-transform:none;
+    letter-spacing:normal;
+    cursor:pointer;
+    padding:0;
+    transition:background-color .14s, color .14s;
+    touch-action:manipulation;
 }
-#modal-settings .settings-tab .settings-tab-full,
-#modal-settings .settings-tab .settings-tab-short {
-    line-height: 1;
+#modal-settings .pause-sheet :is(button,input,select,summary):focus-visible {
+    outline:2px solid var(--pause-accent);
+    outline-offset:-2px;
 }
-
+#modal-settings .pause-sheet button:not(:disabled):active { background-color:#264363; }
+#modal-settings :is(.pause-heading,.pause-option,.pause-actions,#quick-levels) svg {
+    display:block;
+    flex:none;
+    width:clamp(20px,5.6cqw,25px);
+    height:clamp(20px,5.6cqw,25px);
+    stroke:currentColor;
+    fill:none;
+    stroke-width:1.7;
+    stroke-linecap:round;
+    stroke-linejoin:round;
+}
+#modal-settings .pause-sheet .pause-option:not(.btn) {
+    justify-content:flex-start;
+    gap:clamp(9px,3.8cqw,18px);
+    width:100%;
+    min-height:clamp(50px,14cqw,65px);
+    padding:9px 6px;
+    border-radius:0;
+    border-bottom:1px solid var(--pause-rule);
+}
+#modal-settings .pause-option>span { flex:1; min-width:0; overflow-wrap:anywhere; }
+#modal-settings .pause-option small {
+    display:block;
+    color:#bdcde4;
+    font-weight:500;
+    font-size:.86em;
+    margin-top:3px;
+}
+#modal-settings .pause-option::after {
+    content:'';
+    display:block;
+    width:8px;
+    height:8px;
+    border:solid #b2c6df;
+    border-width:1.5px 1.5px 0 0;
+    transform:rotate(45deg);
+    margin-right:4px;
+}
+#modal-settings .pause-option svg,#modal-settings #quick-levels svg { color:var(--pause-accent); }
+#modal-settings .pause-actions { flex:none; }
+#modal-settings .pause-actions #btn-glossary {
+    margin:0 0 6px;
+    border:0;
+    font:inherit;
+    padding:7px 6px;
+    background:none;
+    text-shadow:none;
+    color:inherit;
+}
+#modal-settings .pause-actions #btn-stay {
+    color:#071726;
+    background:linear-gradient(110deg,#92ffff,#47dff0);
+    width:100%;
+    min-height:clamp(48px,13.5cqw,66px);
+    border-radius:10px;
+    font:800 .86em/1.2 var(--ui-font-display);
+    text-transform:uppercase;
+    letter-spacing:.07em;
+}
+#modal-settings[data-page="quick"] #btn-stay::before {
+    content:'';
+    width:0; height:0;
+    border:6px solid transparent;
+    border-left:10px solid currentColor;
+}
+#modal-settings .pause-actions #btn-quit {
+    width:100%;
+    color:#d2e1f7;
+    margin:5px 0 0;
+    font-size:.94em;
+    gap:7px;
+    text-shadow:none;
+}
+#modal-settings .pause-sheet #btn-abandon-run {
+    color:#ff9caf;
+    width:100%;
+    margin-top:6px;
+    border:1px solid #a2526d;
+}
+#modal-settings .pause-sheet .settings-pane { gap:4px; }
+#modal-settings .pause-sheet [data-pane="directory"] { gap:0; }
 
 /* ──────────────────────────────────────────────────────────
  * 4. SETTINGS PANES
@@ -198,16 +242,11 @@
     scrollbar-width: thin;
     scrollbar-color: var(--ui-border-strong) transparent;
 }
-#modal-settings .settings-tabs,
-#modal-settings #btn-glossary,
 #modal-glossary :is(.modal-glossary-head, .glossary-tabs) {
     flex-shrink: 0;
 }
-#modal-settings .settings-pane,
-#modal-settings .settings-run-actions {
-    flex-shrink: 0;
-}
 #modal-settings .settings-pane {
+    flex-shrink: 0;
     display: none;
     flex-direction: column;
     gap: var(--ui-space-3);
@@ -259,7 +298,7 @@
     min-width: 0;
     overflow-wrap: anywhere;
     font-family: var(--ui-font-body);
-    font-size: var(--ui-text-body);
+    font-size: calc(clamp(16px,4.5cqw,20px) * var(--text-scale-multiplier));
     font-weight: var(--ui-weight-medium);
     color: var(--ui-text-90);
     letter-spacing: var(--ui-tracking-normal);
@@ -366,7 +405,8 @@
     -webkit-appearance: none;
     appearance: none;
     width: 100%;
-    height: 18px;
+    height: 44px;
+    min-width: 0;
     background: transparent;
     margin: 0;
     cursor: pointer;
@@ -457,6 +497,76 @@
     grid-column: 2;
     grid-row: 2;
 }
+#modal-settings .settings-pane:not([data-pane="quick"]) .setting-slider :is(.quick-mute,svg) {
+    display:none;
+}
+#modal-settings #quick-levels .setting-slider {
+    display:grid;
+    grid-template-columns:44px minmax(max-content,26%) minmax(48px,1fr) auto;
+    grid-template-rows:auto;
+    align-items:center;
+    gap:5px;
+    padding:2px 0;
+    border:0;
+    min-height:clamp(48px,13cqw,64px);
+}
+#modal-settings #quick-levels .setting-slider>* {
+    grid-column:auto;
+    grid-row:1;
+}
+#modal-settings #quick-levels .setting-slider>svg { justify-self:center; }
+#modal-settings #quick-levels .setting-slider label { min-height:0; }
+#modal-settings #quick-levels .setting-slider.muted svg { color:#bacde6; }
+#modal-settings #quick-levels .muted .quick-mute::after {
+    content:"";
+    position:absolute;
+    background:var(--pause-ink);
+    box-shadow:0 0 0 2px #15233a;
+    height:2px;
+    width:26px;
+    transform:rotate(-45deg);
+}
+#modal-settings #quick-levels .muted input { opacity:.55; }
+#modal-settings #quick-levels .setting-value {
+    text-align:right;
+    padding:0;
+    margin:0;
+    color:var(--pause-ink);
+    font:700 calc(clamp(11px,3.25cqw,16px) * var(--text-scale-multiplier))/1.2 var(--ui-font-display);
+    min-width:3.9em;
+    border:0;
+    text-shadow:none;
+    background:none;
+}
+#modal-settings #quick-levels .setting-value:not([data-for="sld-combat-pace"])::after { content:"%"; }
+#modal-settings .pause-sheet .setting-row.setting-select {
+    flex-direction:column;
+    align-items:stretch;
+    gap:6px;
+}
+#modal-settings .pause-sheet .setting-row.setting-select select {
+    width:100%;
+    min-height:44px;
+    font-size:max(16px, 1em);
+    color:var(--pause-ink);
+    background-color:#0c1629;
+}
+#modal-settings .pause-sheet #btn-offline-audio-download {
+    width:100%;
+    min-height:44px;
+    margin:0;
+    padding:8px 10px;
+    white-space:normal;
+    font:700 1em/1.18 var(--ui-font-body);
+}
+#modal-settings .pause-sheet .setting-row:has(> input[type="checkbox"]) { padding:4px 0; }
+#modal-settings .setting-row:has(> input[type="checkbox"])>label {
+    min-height:44px;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    align-items:flex-start;
+}
 
 
 /* ──────────────────────────────────────────────────────────
@@ -468,7 +578,7 @@
     flex: 0 1 auto;
     min-width: 0;
     max-width: 100%;
-    padding: var(--ui-space-2) var(--ui-space-7) var(--ui-space-2) var(--ui-space-3);
+    padding: var(--ui-space-2) var(--ui-space-8) var(--ui-space-2) var(--ui-space-3);
     background: var(--ui-surface-2);
     color: var(--ui-text-90);
     border: 1px solid var(--ui-border-base);
@@ -628,48 +738,8 @@
 
 
 /* ──────────────────────────────────────────────────────────
- * 12. FOOTER BUTTONS (RESUME / ABORT / GLOSSARY)
- *
- * Replace the legacy `.btn.primary` cyan-gradient + `.btn.danger`
- * magenta-gradient with the v2 component palette: ghost glossary,
- * primary cyan resume, destructive abort. The action row is
- * sticky-bottom so the buttons stay reachable on long settings
- * panes.
+ * Quick Rules sits above the pause sheet.
  * ────────────────────────────────────────────────────────── */
-#modal-settings :is(#btn-glossary, #btn-quit) {
-    width: 100%;
-    margin: 0;
-    padding: var(--ui-space-3) var(--ui-space-4);
-    border: 1px solid var(--ui-border-base);
-    border-radius: var(--ui-radius-md);
-    font-family: var(--ui-font-display);
-    font-size: var(--ui-text-body);
-    font-weight: var(--ui-weight-semibold);
-    letter-spacing: var(--ui-tracking-cyber);
-    text-transform: uppercase;
-    cursor: pointer;
-    transition:
-        background var(--ui-duration-fast) var(--ui-ease-standard),
-        border-color var(--ui-duration-fast) var(--ui-ease-standard),
-        transform var(--ui-duration-base) var(--ui-ease-spring),
-        box-shadow var(--ui-duration-base) var(--ui-ease-standard);
-    /* Strip legacy gradient backgrounds. */
-    background-image: none;
-    box-shadow: var(--ui-elev-1), var(--ui-inset-highlight);
-}
-/* QUICK RULES — ghost (low emphasis tertiary). */
-#modal-settings #btn-glossary {
-    background: transparent;
-    border-color: var(--ui-border-base);
-    color: var(--ui-text-70);
-    box-shadow: none;
-}
-#modal-settings #btn-glossary:hover {
-    background: rgba(255, 255, 255, 0.06);
-    color: var(--ui-text-90);
-    border-color: var(--ui-border-strong);
-}
-
 
 /* ──────────────────────────────────────────────────────────
  * 13. QUICK RULES / GLOSSARY MODAL
@@ -1021,7 +1091,12 @@ body.reduced-motion #modal-glossary .modal-glossary {
 #modal-settings #settings-pane-audio .setting-slider .setting-value::after { content:'%'; }
 #modal-settings :is(.credits-name,.credits-role) { line-height:1.28; overflow-wrap:anywhere; }
 #modal-settings #settings-pane-credits .credits-role { color:#c0d1e1; }
-#modal-settings .settings-tab { min-width:0; overflow-wrap:anywhere; }
+#modal-settings .settings-pane :is(.credits-entry, .credits-role) {
+    align-items:flex-start;
+    flex-direction:column;
+    gap:4px;
+    text-align:left;
+}
 #modal-glossary .glossary-item-head { flex-flow:row nowrap; align-items:center; min-width:0; }
 #modal-glossary .glossary-item-name { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
 #modal-glossary .glossary-tabs { grid-template-columns:repeat(3,minmax(0,1fr)); }

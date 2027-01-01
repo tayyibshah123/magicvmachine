@@ -43,6 +43,8 @@ class Enemy extends Entity {
         super(540, 550, template.name, hp);
         this.baseDmg = dmg;
         this.isBoss = !!template.actionsPerTurn;
+        // Reserve headroom for the articulated crowns, wings and their status strip.
+        if (this.isBoss) this.radius = 137;
         // Phase changes can increase the active boss's actions without
         // changing the template used by later encounters in the same tab.
         this.bossData = { ...template };

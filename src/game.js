@@ -1,18 +1,23 @@
+import { drawEncounter } from './services/encounter-roster.js';
+import { paintEnemy, paintEnemyArena, enemyDesign, bossWidth } from './effects/enemy-art.js';
+import { createEnemyAction, drawEnemyAction, enemyMotion } from './effects/enemy-actions.js';
 import { Progress } from './services/class-progress.js';
 import { renderClassReward, showAbilityPreview } from './ui/ability-preview.js';
-import { ImpactTimeline, deferImpact, beginReaction, reactionPose, drawContact, drawGuard, drawRicochet, drawReturnResult } from './effects/impact.js';
+import { ImpactTimeline, atImpact, deferImpact, beginReaction, reactionPose, drawContact, drawGuard, drawRicochet, drawReturnResult } from './effects/impact.js';
 import { CONFIG, COLORS, IMPACT_COLORS, SECTOR_CONFIG, SECTOR_MECHANICS, STATE, LORE_DATABASE, TUTORIAL_PAGES, POST_TUTORIAL_PAGES, TUTORIAL_NARRATION, PLAYER_CLASSES, DICE_TYPES, META_UPGRADES, SPARKS_UPGRADES, UPGRADES_POOL, CORRUPTED_RELICS, GLITCH_MODIFIERS, DICE_UPGRADES, SIGNATURE_DICE, ENEMIES, BOSS_DATA, EVENTS_DB, SYNERGIES, MODULE_FUSIONS, CUSTOM_RUN_MODIFIERS, FEATURE_CUSTOM_RUNS, DMG_TYPES, SECTOR_DMG_TYPE, FIREWALL } from './constants.js';
 import { REFLECT_DAMAGE, SKILL_DAMAGE } from './constants.js';
 import { AudioMgr } from './audio.js';
-import { intelFile, operatorPortrait, showEnemyCodex, showResidents, showSpecialisations, healthPreview, showStockSections, rewardComparison } from './ui/progression.js';
+import { intelFile, operatorPortrait, showEnemyCodex, showResidents, showSpecialisations, healthPreview, showStockSections, reviewPurchase, showShopTransfer, rewardComparison } from './ui/progression.js';
 import { Entity, registerEntityClasses } from './entities/entity.js';
 import { Player } from './entities/player.js';
 import { Minion } from './entities/minion.js';
 import { Enemy } from './entities/enemy.js';
 import { paintOperator, paintSignature, signatureTime, signatureLaunch, signatureImpact, paintBackdrop, mountSectorLight, tickSectorLights, paintMachine } from './effects/facets.js';
 import { ParticleSys } from './effects/particles.js';
-import { chooseRoute, showRoutes } from './ui/route-choice.js';
+import { showRoutes } from './ui/route-choice.js';
 import { prepareRest, confirmAction, recovery, classStanding } from './ui/station.js';
+import { challenges, drawChallenge, limit } from './services/fabricator.js';
+import { playFabricator } from './ui/fabricator.js';
 import { TooltipMgr } from './ui/tooltip.js';
 import { IntelModal } from './ui/intel-modal.js';
 import { getIntelEntry, getHiddenEntries } from './data/intel-codex.js';
@@ -181,7 +186,7 @@ const labelTiles = new WeakMap();
 function drawStableLabel(game, entity, visible, x, y, width, height, hero, showMana, pct, lagPct) {
     const {ctx, canvas} = game;
     if (!canvas?.width || !canvas.height || ctx.canvas !== canvas || ctx.globalAlpha !== 1 || game.shakeTime ||
-        game.archiveMode || game._endlessActive || Perf.tier !== 'high' ||
+        ((game.archiveMode || game._endlessActive) && !hero && !entity.isPlayerSide) || Perf.tier !== 'high' ||
         (hero && pct < .15) || lagPct > pct + .001 ||
         !Number.isFinite(pct) || pct > 1 || visible.shield >= 1000 || visible.mana >= 1000 ||
         (entity instanceof Minion && entity.name?.includes('Bomb')) ||
@@ -221,6 +226,201 @@ function drawStableLabel(game, entity, visible, x, y, width, height, hero, showM
     const {tile, left, top} = label;
     ctx.drawImage(tile, left / sx, top / sy, tile.width / sx, tile.height / sy);
     return true;
+}
+
+// Every Pawn has the same body animation at a given scene time. Share one
+// transparent frame at screen resolution. Position, targeting, shields and
+// hit reactions still belong to each individual Pawn.
+let pawnFrame;
+function drawPawn(game, ctx, time, color) {
+    const matrix = ctx.getTransform?.();
+    const shadow = Object.getOwnPropertyDescriptor(ctx, 'shadowBlur');
+    if (!matrix || !shadow?.set || game.ctx !== ctx || ctx.globalAlpha !== 1 ||
+        matrix.b || matrix.c || !(matrix.a > 0 && matrix.d > 0) ||
+        !(game._visibleVitals(game.player)?.minions?.length >= 2)) {
+        return paintPawn.call(game, ctx, time, color);
+    }
+    const {a: sx, d: sy} = matrix;
+    const glow = game._canvasShadowScale;
+    // Include the tether and the outside of the brightest glow. Round up to
+    // whole backing pixels so each copy is a one-to-one blit.
+    const w = Math.ceil(38 * sx + 24 * glow);
+    const h = Math.ceil(48 * sy + 24 * glow);
+    let frame = pawnFrame;
+    if (!frame || frame.owner !== ctx || frame.tile.width < 2 * w || frame.tile.height < 2 * h) {
+        const tile = document.createElement('canvas');
+        tile.width = Math.max(128, 2 * w);
+        tile.height = Math.max(128, 2 * h);
+        const pen = tile.getContext('2d');
+        if (!pen) return paintPawn.call(game, ctx, time, color);
+        Object.defineProperty(pen, 'shadowBlur', shadow);
+        pawnFrame = frame = { tile, pen, owner: ctx };
+    }
+    const { tile, pen } = frame;
+    const x = tile.width / 2, y = tile.height / 2;
+    if (frame.time !== time || frame.color !== color || frame.sx !== sx || frame.sy !== sy || frame.glow !== glow) {
+        pen.clearRect(0, 0, tile.width, tile.height);
+        pen.save();
+        pen.setTransform(sx, 0, 0, sy, x, y);
+        pen.lineCap = pen.lineJoin = 'round';
+        paintPawn.call(game, pen, time, color);
+        pen.restore();
+        Object.assign(frame, {time, color, sx, sy, glow});
+    }
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.drawImage(tile, -x / sx, -y / sy, tile.width / sx, tile.height / sy);
+    ctx.restore();
+}
+
+function paintPawn(ctx, time, color) {
+    const cyan = '#00f3ff';
+
+    // 1. Holographic ground grid — 2 isometric ellipse rings
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0, 243, 255, 0.22)';
+    ctx.lineWidth = 1; ctx.shadowBlur = 0;
+    for (let r = 18; r <= 30; r += 6) {
+        ctx.beginPath();
+        ctx.ellipse(0, 22, r, r * 0.3, 0, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+    ctx.restore();
+
+    // 2. Soft pulse aura behind the body — gradient cached at
+    // mid alpha; pulse now lives in globalAlpha (was rebuilding
+    // a radial gradient for every Pawn every frame).
+    const auraPulse = 0.55 + Math.sin(time * 2.2) * 0.25;
+    ctx.save();
+    ctx.globalAlpha = auraPulse;
+    ctx.fillStyle = this._cachedGradient('tactician_pawn_aura', () => {
+        const g = ctx.createRadialGradient(0, 0, 6, 0, 0, 34);
+        g.addColorStop(0, 'rgba(0, 243, 255, 0.35)');
+        g.addColorStop(1, 'rgba(0, 243, 255, 0)');
+        return g;
+    });
+    ctx.beginPath(); ctx.arc(0, 0, 34, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // 3. Cyan tether ribbon behind (extends down, now glowing)
+    ctx.save();
+    ctx.strokeStyle = `rgba(0, 243, 255, ${0.3 + 0.25 * auraPulse})`;
+    ctx.lineWidth = 1.5; ctx.shadowColor = cyan; ctx.shadowBlur = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, 16);
+    for (let t = 0; t <= 1; t += 0.1) {
+        const y = 16 + t * 30;
+        const x = Math.sin(time * 3 + t * 6) * 3 * t;
+        ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // 4. Outer rotating hex frame with corner notches (tech feel)
+    ctx.save();
+    ctx.rotate(time * 0.3);
+    ctx.strokeStyle = color; ctx.lineWidth = 1.2;
+    ctx.shadowColor = color; ctx.shadowBlur = 8;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3;
+        ctx.lineTo(Math.cos(a) * 21, Math.sin(a) * 21);
+    }
+    ctx.closePath(); ctx.stroke();
+    // Corner notches pointing outward
+    ctx.shadowBlur = 0;
+    for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3;
+        const nx = Math.cos(a), ny = Math.sin(a);
+        ctx.beginPath();
+        ctx.moveTo(nx * 21, ny * 21);
+        ctx.lineTo(nx * 25, ny * 25);
+        ctx.stroke();
+    }
+    ctx.restore();
+
+    // 5. Inner hex chassis (counter-rotating, filled)
+    ctx.save();
+    ctx.rotate(-time * 0.5);
+    ctx.fillStyle = '#050510'; ctx.strokeStyle = color; ctx.lineWidth = 2;
+    ctx.shadowColor = color; ctx.shadowBlur = 12;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3;
+        ctx.lineTo(Math.cos(a) * 15, Math.sin(a) * 15);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    // Panel seams — three radial lines from center suggest folded plating
+    ctx.strokeStyle = 'rgba(0, 243, 255, 0.35)'; ctx.lineWidth = 0.6;
+    ctx.shadowBlur = 0;
+    for (let i = 0; i < 3; i++) {
+        const a = (i * 2 * Math.PI / 3);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * 14, Math.sin(a) * 14);
+        ctx.stroke();
+    }
+    ctx.restore();
+
+    // 6. 3 command-track pips orbiting slowly (echoes the player's Command Track)
+    for (let i = 0; i < 3; i++) {
+        const pa = time * 0.9 + i * (Math.PI * 2 / 3);
+        const px = Math.cos(pa) * 18, py = Math.sin(pa) * 18;
+        const glow = 0.6 + Math.sin(time * 3 + i) * 0.35;
+        ctx.fillStyle = `rgba(0, 243, 255, ${glow})`;
+        ctx.shadowColor = cyan; ctx.shadowBlur = 6;
+        ctx.beginPath(); ctx.arc(px, py, 1.6, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // 7. Crosshair reticle eye (replaces plain dot)
+    ctx.save();
+    ctx.shadowColor = cyan; ctx.shadowBlur = 10;
+    ctx.fillStyle = '#000';
+    ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = cyan; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.stroke();
+    // Crosshair ticks
+    ctx.shadowBlur = 0; ctx.strokeStyle = cyan; ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(-7, 0);  ctx.lineTo(-4, 0);
+    ctx.moveTo( 4, 0);  ctx.lineTo( 7, 0);
+    ctx.moveTo(0, -7);  ctx.lineTo(0, -4);
+    ctx.moveTo(0,  4);  ctx.lineTo(0,  7);
+    ctx.stroke();
+    // Pupil
+    ctx.fillStyle = '#fff'; ctx.shadowColor = cyan; ctx.shadowBlur = 8;
+    ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // 8. Antenna beacon — thin mast with a blinking tip
+    ctx.save();
+    ctx.strokeStyle = color; ctx.lineWidth = 1;
+    ctx.shadowColor = cyan; ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.moveTo(0, -15);
+    ctx.lineTo(0, -23);
+    ctx.stroke();
+    const blink = 0.5 + 0.5 * Math.sin(time * 5);
+    ctx.fillStyle = `rgba(255, 255, 255, ${blink})`;
+    ctx.shadowColor = '#fff'; ctx.shadowBlur = 8;
+    ctx.beginPath(); ctx.arc(0, -24, 1.6, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // 9. Dual orbital drones — one CW, one CCW on offset orbits
+    const drawDrone = (a, rx, ry) => {
+        const dx = Math.cos(a) * rx, dy = Math.sin(a) * ry;
+        ctx.save(); ctx.translate(dx, dy); ctx.rotate(a + Math.PI / 2);
+        ctx.fillStyle = '#050510'; ctx.strokeStyle = color; ctx.lineWidth = 1.2;
+        ctx.shadowColor = color; ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.moveTo(0, -4); ctx.lineTo(3, 0); ctx.lineTo(0, 4); ctx.lineTo(-3, 0); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = color; ctx.shadowBlur = 4;
+        ctx.beginPath(); ctx.arc(0, 0, 0.9, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+    };
+    drawDrone( time * 1.6,  28, 11);
+    drawDrone(-time * 1.3 + Math.PI, 24, 8);
 }
 
 const Game = {
@@ -602,11 +802,9 @@ const Game = {
             const resumeCampaign = this.shouldAutoResumeCampaign();
             const isNewPlayer = this.shouldStartFirstLaunchTutorial();
             const resumeLesson = isNewPlayer && this.hasFirstLaunchCheckpoint();
-            const action = document.getElementById('btn-intro-continue');
             const chooseClass = resumeLesson && this.firstClassPending();
-            OperatorMenu.launch(this, resumeCampaign, isNewPlayer, resumeLesson, chooseClass);
-            action.textContent = resumeCampaign ? 'Resume run' : chooseClass ? 'Choose class'
-                : resumeLesson ? 'Resume lesson' : isNewPlayer ? 'Learn to play' : 'Continue';
+            const autoDelay = OperatorMenu.launch(this, resumeCampaign, isNewPlayer, resumeLesson, chooseClass,
+                resumeLesson && FirstLaunch.readProgress()?.roomIndex);
             const dismissIntro = () => {
                 if (intro.dataset.dismissed) return;
                 intro.dataset.dismissed = '1';
@@ -622,7 +820,7 @@ const Game = {
             // A real button supplies keyboard/touch activation. The cover
             // also accepts a tap while its launch animation is playing.
             intro.addEventListener('click', dismissIntro);
-            if (resumeCampaign || resumeLesson) setTimeout(dismissIntro, 850);
+            if (autoDelay) setTimeout(dismissIntro, autoDelay);
         }
 
         this.bindEvents();
@@ -649,17 +847,9 @@ const Game = {
         this._EnemyClass = Enemy;
         this._PlayerClass = Player;
         if (!intro) this.changeState(STATE.MENU);
-        // Process login streak. The streak service grants any milestone
-        // Sparks itself (via Game.grantSparks). The legacy bonusFragments
-        // value used to drop into techFragments here, but fragments are
-        // run-only now and would be wiped at the next run start — so we
-        // surface the streak banner without re-granting them. Sparks
-        // already cover the meaningful daily reward.
+        // Milestone Sparks are granted by the service, independent of the menu.
         try {
             const s = Streak.tick();
-            if (s.claimedReward) {
-                this._streakBonusPending = { streak: s.newStreak, bonus: s.bonusFragments };
-            }
             // Streak-tier achievements
             if (typeof Achievements !== 'undefined') {
                 if (s.newStreak >= 30) Achievements.unlock('STREAK_30');
@@ -779,6 +969,11 @@ const Game = {
         // --- BUTTON BINDINGS ---
         attachButtonEvent('btn-load-save', () => this.loadGame());
         OperatorMenu.wire(this);
+        // A swipe through the classes can suppress the next synthetic click.
+        // Share combat's release, cancellation and duplicate-click handling.
+        for (const button of d.querySelectorAll('#screen-start .home-deck button')) {
+            this._bindCombatButtonTouch(button);
+        }
         attachButtonEvent('btn-resume', () => this._closeSettings());
         // v1.8.5 — settings-side Copy Diag button. Lets the user dump
         // mid-run from any state (combat, map, sanctuary), not just on
@@ -801,22 +996,29 @@ const Game = {
         attachButtonEvent('btn-cipher-practice', () => this.startHexBreach({ practice: true }));
         attachButtonEvent('btn-hex-exit', () => this.changeState(STATE.INTEL));
         if (!Game._origRandom) Game._origRandom = Math.random;
-        attachButtonEvent('btn-start', () => {
-            if (this.shouldStartFirstLaunchTutorial() && this.startFirstLaunchTutorial()) return;
-            if (OperatorMenu.confirmReplacement(this, 'btn-start')) return;
-            const startLabelEl = document.getElementById('btn-start-label');
-            if (startLabelEl) startLabelEl.textContent = 'INITIATE RUN';
-            const startWarnEl = document.getElementById('btn-start-warn');
-            if (startWarnEl) startWarnEl.classList.add('hidden');
-            // Standard run — make sure no Challenge state leaks from a prior
-            // attempt (active flag, challengeMode toggle).
+        const standardCampaign = () => {
             Math.random = Game._origRandom;
             Challenge.markActive(false);
             this.challengeMode = false;
             this.archiveMode = false;
-            this.seenFlags['intro_cinematic'] = true;
-            localStorage.setItem('mvm_seen', JSON.stringify(this.seenFlags));
-            this.playIntro();
+        };
+        attachButtonEvent('btn-start', () => {
+            if (this.currentState !== STATE.MENU || this._saveProblem) return;
+            if (this.shouldStartFirstLaunchTutorial()) {
+                this.startFirstLaunchTutorial();
+                return;
+            }
+            if (OperatorMenu.confirmReplacement(this, 'btn-start')) return;
+            standardCampaign();
+            // With a save, keep it intact until the replacement class is confirmed.
+            if (!this._readSaveRaw() && this._homeClass) this.selectClass(this._homeClass);
+            else this.changeState(STATE.CHAR_SELECT);
+        });
+        attachButtonEvent('btn-browse-classes', () => {
+            if (this.currentState !== STATE.MENU || this.shouldStartFirstLaunchTutorial()) return;
+            const browse = !!this._readSaveRaw();
+            if (!browse) standardCampaign();
+            this.changeState(STATE.CHAR_SELECT, { browse });
         });
         attachButtonEvent('btn-gauntlet-preset', () => {
             window.location.assign(gauntletPresetUrl(window.location.href));
@@ -852,14 +1054,7 @@ const Game = {
         for (const id of ['btn-char-detail-back', 'btn-char-detail-confirm', 'btn-view-operator', 'operator-prev', 'operator-next', 'btn-class-guide', 'btn-replay-class']) {
             this._bindCombatButtonTouch(d.getElementById(id));
         }
-        // btn-tutorial-mode removed — tutorial only fires from the storyboard's TUTORIAL button.
         attachButtonEvent('btn-tutorial-skip', () => this.skipFirstRunTutorial());
-        // Main-menu TUTORIAL tile — practice flow. Spawns the scripted
-        // tutorial fight WITHOUT starting a real run; the
-        // `_tutorialReturnToMenu` flag routes openPostTutorial /
-        // skipFirstRunTutorial back to STATE.MENU on completion instead
-        // of dropping the player into Sector 1.
-        attachButtonEvent('btn-menu-tutorial', () => FirstLaunch.choosePractice(this));
         attachButtonEvent('btn-finish-story', () => { 
             AudioMgr.startMusic(); 
             this.changeState(STATE.MENU); 
@@ -952,8 +1147,7 @@ const Game = {
         // Use the same release and duplicate-click guard as End Turn.
         this._bindCombatButtonTouch(d.getElementById('btn-settings'));
         attachButtonEvent('btn-settings-main', handleSettings);
-        attachButtonEvent('btn-quit', () => this.saveAndReturn());
-        attachButtonEvent('btn-map-return', () => this.saveAndReturn());
+        attachButtonEvent('btn-quit', () => OperatorMenu.confirmReturn(this));
         attachButtonEvent('btn-map-settings', handleSettings);
         attachButtonEvent('btn-abandon-run', () => OperatorMenu.confirmAbandon(this));
         attachButtonEvent('btn-menu', () => this.changeState(STATE.MENU));
@@ -991,32 +1185,6 @@ const Game = {
             }
         };
 
-        const settingsTabs = [...d.querySelectorAll('#modal-settings .settings-tab')];
-        settingsTabs.forEach(tab => {
-            tab.onclick = () => {
-                if (tab.hidden) return;
-                settingsTabs.forEach(item => {
-                    const active = item === tab;
-                    item.classList.toggle('active', active);
-                    item.setAttribute('aria-selected', String(active));
-                    item.tabIndex = active ? 0 : -1;
-                    d.getElementById(item.getAttribute('aria-controls'))?.classList.toggle('active', active);
-                });
-                d.querySelector('#modal-settings .settings-body').scrollTop = 0;
-            };
-            tab.onkeydown = e => {
-                const tabs = settingsTabs.filter(item => !item.hidden);
-                let index = tabs.indexOf(tab);
-                if (e.key === 'ArrowRight') index = (index + 1) % tabs.length;
-                else if (e.key === 'ArrowLeft') index = (index + tabs.length - 1) % tabs.length;
-                else if (e.key === 'Home') index = 0;
-                else if (e.key === 'End') index = tabs.length - 1;
-                else return;
-                e.preventDefault();
-                tabs[index].click();
-                tabs[index].focus();
-            };
-        });
         // Refresh sliders' visual fills the moment the modal opens
         // (the legacy code uses `display: none → flex` toggles so
         // input events haven't run yet — we seed --_val from current
@@ -1044,7 +1212,7 @@ const Game = {
             try { _mo.observe(_settingsModal, { attributes: true, attributeFilter: ['class'] }); } catch (_) {}
             _settingsModal.addEventListener('keydown', event => {
                 if (event.key !== 'Tab') return;
-                const stops = [..._settingsModal.querySelectorAll('button, input, select, a[href]')]
+                const stops = [..._settingsModal.querySelectorAll('button, input, select, summary, a[href]')]
                     .filter(control => !control.disabled && control.tabIndex >= 0 && control.getClientRects().length);
                 const edge = event.shiftKey ? stops[0] : stops.at(-1);
                 if (d.activeElement !== edge) return;
@@ -1259,7 +1427,15 @@ const Game = {
 
         attachButtonEvent('btn-tut-next', () => this.nextTutorial());
         attachButtonEvent('btn-tut-prev', () => this.prevTutorial());
-        attachButtonEvent('btn-leave-shop', () => this.leaveShop());
+        attachButtonEvent('btn-leave-shop', () => {
+            const stock = this.shopInventory;
+            if (this.currentState !== STATE.SHOP || !stock || this._shopMaze || this._saveProblem) return;
+            confirmAction({ id: 'shop-exit', title: 'Leave shop?', action: 'Return to map',
+                body: `Continue with ${this.techFragments} Fragments. You cannot revisit this shop.`,
+                accept: () => { if (this.shopInventory === stock) this.leaveShop(); }
+            });
+        });
+        attachButtonEvent('btn-shop-modules', () => this.openLoadout());
         attachButtonEvent('btn-loadout', () => this.openLoadout());
         attachButtonEvent('btn-loadout-close', () => this.closeLoadout());
         this._bindCombatButtonTouch(d.getElementById('btn-loadout'));
@@ -2418,6 +2594,12 @@ startDrag(e, die, el) {
                 return ent;
             }
         }
+        // Let a wide wing or claw accept a drop, after testing every live unit.
+        const foe = this.enemy;
+        if (foe?.isBoss && foe.currentHp > 0) {
+            const reach = 162 * bossWidth(foe.minions.length);
+            if (Math.abs(this.mouseX - foe.x) <= reach && Math.abs(this.mouseY - foe.y) <= 157) return foe;
+        }
         return null;
     },
 
@@ -2561,7 +2743,7 @@ startDrag(e, die, el) {
             startGauntletRolls(preset);
             this.selectClass(PLAYER_CLASSES.find(cls => cls.id === preset.classId));
 
-            for (const id of ['btn-map-return', 'btn-menu', 'btn-quit', 'btn-victory-sanctuary']) {
+            for (const id of ['btn-menu', 'btn-quit', 'btn-victory-sanctuary']) {
                 const button = document.getElementById(id);
                 if (button) button.textContent = 'RETURN TO CLASSIC';
             }
@@ -2611,10 +2793,14 @@ startDrag(e, die, el) {
         const BACKWARD = new Set([STATE.MENU, STATE.GAMEOVER]);
         const prev = this.currentState;
         if (newState !== prev) {
+            if (prev === STATE.BREAKOUT) AudioMgr.setBossMusic(null);
             DieActions.close(false);
             this.closeLoadout(false);
         }
-        if (prev === STATE.SHOP && newState !== prev) ModuleExchangePanel.close();
+        if (prev === STATE.SHOP && newState !== prev) {
+            ModuleExchangePanel.close();
+            document.querySelector('#shop-purchase, #shop-exit, #hack-preview')?.remove();
+        }
         // Drain combat-scoped tracked timers when leaving combat so a long
         // run doesn't accumulate stuck setTimeouts. Combat-internal flow
         // states (REWARD, COMBAT_WIN) keep timers — they're transient
@@ -2815,10 +3001,6 @@ startDrag(e, die, el) {
         switch(newState) {
             case STATE.MENU: {
                 this._newRunConsent = null;
-                const startLabel = document.getElementById('btn-start-label');
-                if (startLabel) startLabel.textContent = this.hasFirstLaunchCheckpoint()
-                    ? (this.firstClassPending() ? 'CHOOSE CLASS' : 'RESUME LESSON')
-                    : this.shouldStartFirstLaunchTutorial() ? 'LEARN TO PLAY' : 'INITIATE RUN';
                 activate('screen-start');
                 if (this._retiredRefundNotice > 0) {
                     this.showHintToast?.(`${this._retiredRefundNotice} Sparks refunded for retired upgrades. Permanent earnings are unchanged.`, 6500);
@@ -2837,38 +3019,6 @@ startDrag(e, die, el) {
                 // this is the catch-all. startMusic is idempotent.
                 AudioMgr.clearSectorMusic();
                 try { AudioMgr.startMusic && AudioMgr.startMusic(); } catch (_) {}
-                // Personalize the menu subtitle with the operator callsign.
-                {
-                    const subEl = document.querySelector('#screen-start .subtitle');
-                    if (subEl && !this.corruptionLevel) {
-                        const op = (Onboarding.getName && Onboarding.getName()) || 'OPERATOR';
-                        subEl.textContent = op === 'OPERATOR' ? op : `OPERATOR ${op}`;
-                        subEl.style.color = '';
-                    }
-                }
-                const btnIntel = document.getElementById('btn-intel');
-                if (btnIntel) {
-                    if (this.encryptedFiles > 0) {
-                        btnIntel.classList.add('intel-alert');
-                    } else {
-                        btnIntel.classList.remove('intel-alert');
-                    }
-                    // Drop Bay menu owns the count rendering via the
-                    // .db-tab-count child below — never overwrite the
-                    // button's whole innerText (it would wipe the tab's
-                    // pip / icon / label spans). The legacy menu had a
-                    // single-text button so the wipe was harmless there.
-                    const countEl = document.getElementById('btn-intel-count');
-                    if (countEl) {
-                        countEl.textContent = this.encryptedFiles > 0
-                            ? `[${this.encryptedFiles}]` : '';
-                    }
-                }
-                // Drop Bay menu — operator chip always reads the
-                // operator callsign; ascension lives in the RESUME
-                // button's subtext (see _renderMenuDropBay). Skip the
-                // legacy "ASCENSION LEVEL N" overwrite that re-coloured
-                // the operator chip red on every menu visit.
                 this._refreshMenuChips();
                 break;
             }
@@ -3013,10 +3163,7 @@ startDrag(e, die, el) {
         }
     },
 
-    // Main-menu TUTORIAL practice mode. Doesn't start a real run —
-    // boots the scripted tutorial fight with a mock Tactician player
-    // and routes back to STATE.MENU on completion (or skip). Useful
-    // for veterans refreshing mechanics without burning a save slot.
+    // Keep isolated replay available for diagnostics without a menu entry.
     startMenuTutorial(lesson = null) {
         return this.startFirstLaunchTutorial({ replay: true, lesson });
     },
@@ -4359,7 +4506,8 @@ startDrag(e, die, el) {
             this._bindCombatButtonTouch(card);
             grid.appendChild(card);
         });
-        OperatorMenu.preview(this, PLAYER_CLASSES[0]);
+        const selected = !first && !this.challengeMode && this._homeClass;
+        OperatorMenu.preview(this, selected || PLAYER_CLASSES[0]);
 
     },
 
@@ -4386,9 +4534,8 @@ startDrag(e, die, el) {
         try {
             ctx.save();
             ctx.translate(canvas.width / 2, canvas.height / 2);
-            const sector = this._spireSector() ? enemy.bossData?.spireBossVisualSector : this.sector;
-            const span = enemy.isBoss ? [0, 430, 440, 440, 460, 840][sector] || 540 : 300;
-            const scale = Math.min(canvas.width, canvas.height) / span;
+            const scale = enemy.isBoss ? Math.min(canvas.width / 965, canvas.height / 392)
+                : Math.min(canvas.width / 490, canvas.height / 320);
             ctx.scale(scale, scale);
             this.drawEntity(portrait, true);
         } catch (err) {
@@ -4621,8 +4768,8 @@ startDrag(e, die, el) {
         this.sector = 1;
         this._endlessActive = false;
         this.bossDefeated = false;
-        // Persist last-played class so the Drop Bay menu portrait paints
-        // the right sprite next time the player visits the menu.
+        // A run started from the detailed picker supersedes a home preview.
+        this._homeClass = null;
         try { localStorage.setItem('mvm_last_class', cls.id); } catch (_) {}
         // Reset the Archivist gate flag so a fresh run can route into the
         // Sector X arena after Sector 5 even if the prior run already did.
@@ -4655,9 +4802,7 @@ startDrag(e, die, el) {
         // Custom run modifiers applied here so every downstream spawn
         // (first combat, starting HP, trait overrides) sees the change.
         this._applyCustomRunModifiers();
-        // Per-run flag: first hack minigame of the run is always normal
-        // difficulty so new players aren't immediately face-planted.
-        this._hasHackedThisRun = false;
+        this._fabricator = this._shopChallenge = null;
 
         // Oracle's banked rerolls — consume the entire bank on run start
         // and stash as bonus rerolls for the player's first turn. Each
@@ -5402,8 +5547,6 @@ triggerPhaseGlitch() {
                     <button type="button" class="btn primary">Resume fight</button>
                 </div>
             `;
-            const container = document.getElementById('game-container') || document.body;
-            container.appendChild(host);
             // Keep a held touch away from game-level handlers. Resume on a
             // completed button activation only, including keyboard input.
             host.addEventListener('touchstart', event => event.stopPropagation(), { passive: true });
@@ -5414,6 +5557,10 @@ triggerPhaseGlitch() {
             });
         }
         const maze = !!this._shopMaze;
+        // Place the resume button over the active puzzle. Raising the entire
+        // game container above it also exposed the shop and startup screen.
+        const parent = document.getElementById(maze ? 'hack-minigame-overlay' : 'game-container') || document.body;
+        if (host.parentElement !== parent) parent.appendChild(host);
         const hex = this.currentState === STATE.HEX;
         host.querySelector('.pause-overlay-tag').textContent = maze ? 'Hack paused' : hex ? 'Hex Breach paused' : 'Combat paused';
         const resume = host.querySelector('button');
@@ -5504,7 +5651,7 @@ triggerPhaseGlitch() {
         const hasActiveRun = this._isInActiveRun() && !!this.player;
         const hasSavedRun = !this._firstLaunchSession && !!this._readSaveRaw();
         const saveActions = document.getElementById('settings-save-actions');
-        OperatorMenu.refreshSettings(this, hasActiveRun, hasSavedRun);
+        OperatorMenu.refreshSettings(this, hasActiveRun);
         if (saveActions) saveActions.hidden = !hasActiveRun;
         const abandonActions = document.getElementById('settings-abandon-actions');
         if (abandonActions) {
@@ -5514,7 +5661,6 @@ triggerPhaseGlitch() {
         const dev = document.getElementById('settings-tab-dev');
         if (dev) {
             dev.hidden = !this._debugToolsEnabled || !!this._practiceSession || !!this._sharedGauntletStarted;
-            if (dev.hidden && dev.classList.contains('active')) document.getElementById('settings-tab-audio')?.click();
         }
         document.getElementById('reset-progress-confirm')?.classList.add('hidden');
 
@@ -5546,6 +5692,11 @@ triggerPhaseGlitch() {
     },
 
     dismissOpenOverlay() {
+        const shopPrompt = document.querySelector('#shop-purchase[open], #shop-exit[open], #hack-preview[open]');
+        if (shopPrompt) {
+            shopPrompt.querySelector('.secondary')?.click();
+            return true;
+        }
         if (OperatorMenu.dismiss()) return true;
         if (DieActions.close()) return true;
         if (Share.closeFallback()) return true;
@@ -5579,7 +5730,7 @@ triggerPhaseGlitch() {
             if (btn) btn.click(); else glossary.classList.add('hidden');
             return true;
         }
-        if (this._closeSettings()) return true;
+        if (OperatorMenu.backInSettings() || this._closeSettings()) return true;
         if (this.closeLoadout()) return true;
         const customRun = document.getElementById('custom-run-modal');
         if (customRun && !customRun.classList.contains('hidden')) {
@@ -5754,6 +5905,7 @@ triggerPhaseGlitch() {
         // Android WebView shutdowns). Persist the current checkpoint.
         window.addEventListener('pagehide', () => {
             this._cancelDrag();
+            this._freezeMaze?.();
             if (this._isInActiveRun && this._isInActiveRun()) {
                 try { this.saveGame && this.saveGame(); } catch (_) {}
             }
@@ -8041,12 +8193,7 @@ triggerSystemCrash() {
             }
         ];
 
-        // Render stage + controls. The TUTORIAL / SKIP TO GAME pair on
-        // the last scene was removed — the tutorial moved to a dedicated
-        // main-menu tile (#btn-menu-tutorial), and the storyboard now
-        // ends with a single CONTINUE that drops the player straight
-        // into character select. Back-arrow lets the player rewind a
-        // scene at a time without restarting from scene 1.
+        // The storyboard ends with a single Continue action.
         content.innerHTML = `
             <div class="sb-stage">
                 <div class="sb-scene-wrap" id="sb-scene-wrap"></div>
@@ -8104,9 +8251,7 @@ triggerSystemCrash() {
             if (sceneIdx > 0) showScene(sceneIdx - 1);
         };
         btnBegin.onclick = () => {
-            // Storyboard's only end CTA — the standalone tutorial lives
-            // on the main menu now, so the storyboard always drops the
-            // player straight into character select.
+            // Legacy storyboard resumes at class selection.
             try { localStorage.setItem('mvm_first_run_done', '1'); } catch (e) {}
             AudioMgr.startMusic();
             this.goToCharSelect();
@@ -8116,6 +8261,9 @@ triggerSystemCrash() {
     },
 
     generateMap() {
+        // Connection IDs repeat across sectors. Never carry a hazard into a fresh graph.
+        delete this.map.icedEdges;
+        delete this.map.glitchedEdges;
         // A legacy mid-sector save has no trustworthy ATTACK history. Begin
         // tracking at the next fresh map, never on restore or encounter retry.
         if (this.runStats && this.runStats.pacifistSector !== this.sector) {
@@ -8253,7 +8401,6 @@ triggerSystemCrash() {
         }
 
         this.map.currentIdx = 'start';
-        delete this.map.icedEdges;
         if (this.sector === 2) this._applySectorMapSpecials();
     },
 
@@ -8560,19 +8707,6 @@ triggerSystemCrash() {
         `).join('');
     },
 
-    _renderLoginStreak() {
-        const el = document.getElementById('login-streak');
-        if (!el) return;
-        const streak = Streak.current();
-        if (streak <= 0) { el.classList.add('hidden'); return; }
-        const flame = streak >= 7 ? '🔥' : streak >= 3 ? '⚡' : '·';
-        const bonus = this._streakBonusPending;
-        el.innerHTML = `<span class="ls-flame">${flame}</span>STREAK ${streak} ${bonus ? `· +${bonus.bonus} FRAG` : ''}`;
-        el.classList.remove('hidden');
-        // Clear the pending bonus chip after first show
-        this._streakBonusPending = null;
-    },
-
     // During gameplay, show a small "CHALLENGE" chip stacked under the
     // sector display. Lives inside .sector-turn-group so it never escapes
     // the game-container on narrow phones (the previous fixed-position
@@ -8624,219 +8758,15 @@ triggerSystemCrash() {
     },
 
     _refreshMenuChips() {
-        // Archivist cosmetic frame (Roadmap Part 24.2). Reveal the brass /
-        // silver / gold / obsidian frame around the menu title based on the
-        // highest Ascension level the Archivist has been killed on. Reads
-        // mvm_archivist_slain (any kill) and mvm_archivist_best_asc (tier).
-        const frame = document.getElementById('title-frame');
-        if (frame) {
-            const slain = localStorage.getItem('mvm_archivist_slain') === 'true';
-            if (slain) {
-                let bestAsc = 0;
-                try { bestAsc = parseInt(localStorage.getItem('mvm_archivist_best_asc') || '0', 10) || 0; }
-                catch (_) { bestAsc = 0; }
-                frame.dataset.archivistTier = String(Math.max(0, bestAsc));
-                frame.classList.add('shown');
-            } else {
-                frame.classList.remove('shown');
-            }
-        }
-
-        // Challenge status — written to a sub-line BELOW the button so
-        // the button label itself stays uncluttered and never clips.
-        const statusEl = document.getElementById('challenge-status-line');
-        const challengeBtn = document.getElementById('btn-challenge');
-        if (statusEl && challengeBtn) {
-            const history = Challenge.getHistory();
-            const last = history && history[0];
-            if (last) {
-                statusEl.textContent = `LAST · ${last.fragments || 0} FRAG · ${last.turns || 0}T`;
-            } else {
-                statusEl.textContent = 'READY';
-            }
-            challengeBtn.style.opacity = '1';
-        }
-        // Daily Twist removed from menu. The Challenge button still
-        // exists; the rotating modifier is no longer surfaced as a
-        // card. If a stale `#challenge-daily-twist` survived from a
-        // pre-removal session, drop it.
-        const _staleTwist = document.getElementById('challenge-daily-twist');
-        if (_staleTwist) _staleTwist.remove();
-        // Personal-best line. On the v2 menu this lives inside the
-        // challenge tile's status row so it doesn't break the grid;
-        // on legacy screens it falls back to a sibling-after-button
-        // pill. The challenge tile's status text already shows
-        // "READY" / "LAST · X FRAG · Y T", so the PB layers as a
-        // second small line beneath it.
-        const pb = Challenge.personalBest && Challenge.personalBest();
-        const pbStatus = document.getElementById('challenge-status-line');
-        const onV2Menu = !!document.querySelector('#screen-start.menu-v2');
-        if (pb && onV2Menu && pbStatus) {
-            // Re-write the status line to combine LAST + BEST.
-            const baseStatus = pbStatus.textContent || 'READY';
-            // Strip any prior "· BEST" suffix so re-renders don't pile up.
-            const cleaned = baseStatus.replace(/\s+·\s+BEST:.*$/, '');
-            pbStatus.textContent = `${cleaned} · BEST ${pb.fragments || 0}F`;
-            // Drop the legacy pb pill if it survived from a prior render.
-            const stalePb = document.getElementById('challenge-personal-best');
-            if (stalePb) stalePb.remove();
-        } else if (pb) {
-            // Legacy menu — keep the original sibling-pill behaviour.
-            let pbEl = document.getElementById('challenge-personal-best');
-            if (!pbEl && challengeBtn && challengeBtn.parentNode) {
-                pbEl = document.createElement('div');
-                pbEl.id = 'challenge-personal-best';
-                pbEl.style.cssText = 'font-size:0.65rem; letter-spacing:0.12em; color:#ff9e00; opacity:0.85; margin-top:4px; text-align:center;';
-                challengeBtn.parentNode.insertBefore(pbEl, challengeBtn.nextSibling);
-            }
-            if (pbEl) {
-                pbEl.textContent = `BEST: ${pb.fragments || 0} FRAG · ${pb.turns || 0}T · A${pb.ascension || 0}`;
-            }
-        }
-        // Login streak chip
-        if (typeof this._renderLoginStreak === 'function') this._renderLoginStreak();
-
-        // Drop Bay menu — paint portrait, ops cells, resume bar, status pips
-        if (typeof this._renderMenuDropBay === 'function') this._renderMenuDropBay();
-    },
-
-    /* Drop Bay menu refresh (Roadmap Part 32 — main menu redesign).
-     * Paints the live data the new layout depends on: class portrait
-     * canvas (last-played class), class identity strip below the
-     * portrait, 3-cell ops readout (last sector / sparks / files),
-     * RESUME bar (only shown when a save exists, with a 5-dot sector
-     * progress strip), Ascension chip level + LED state, and the
-     * status pips on each instrument tab. Safe to call from any
-     * code path; no-ops cleanly when the dropbay markup isn't in
-     * the DOM (e.g. older saves whose index.html predates this
-     * change). */
-    _renderMenuDropBay() {
-        const root = document.querySelector('#screen-start.dropbay');
-        if (!root) return;
-
-        // ── Last-played class lookup. Prefer mvm_last_class (written
-        // each time selectClass fires); fall back to whatever the
-        // current save blob carries; null means "no history yet".
+        const raw = this._readSaveRaw?.();
+        let save = null;
         let lastClassId = null;
-        try { lastClassId = localStorage.getItem('mvm_last_class') || null; } catch (_) { lastClassId = null; }
-        let saveBlob = null;
         try {
-            const raw = this._readSaveRaw && this._readSaveRaw();
-            saveBlob = (raw && raw !== 'null') ? JSON.parse(raw) : null;
-        } catch (_) { saveBlob = null; }
-        if (saveBlob?.player?.classId) {
-            lastClassId = saveBlob.player.classId;
-        }
-        const cls = (lastClassId && typeof PLAYER_CLASSES !== 'undefined')
-            ? PLAYER_CLASSES.find(c => c.id === lastClassId) : null;
-
-        // ── Class accent — drives the entire menu palette via
-        // --db-accent + --db-accent-rgb CSS vars. Sentinel's pure
-        // white (#ffffff) is replaced with a slightly tinted
-        // off-white so chrome backgrounds still read against it.
-        OperatorMenu.home(this, saveBlob, cls);
-        const rawColor = (cls && cls.color) || '#4ad8ff';
-        const accent = (rawColor.toLowerCase() === '#ffffff') ? '#e6fbff' : rawColor;
-        const hex = accent.replace('#', '');
-        const r = parseInt(hex.length === 3 ? hex[0] + hex[0] : hex.substr(0, 2), 16) || 74;
-        const g = parseInt(hex.length === 3 ? hex[1] + hex[1] : hex.substr(2, 2), 16) || 216;
-        const b = parseInt(hex.length === 3 ? hex[2] + hex[2] : hex.substr(4, 2), 16) || 255;
-        root.style.setProperty('--db-accent', accent);
-        root.style.setProperty('--db-accent-rgb', `${r}, ${g}, ${b}`);
-
-        // Ops cells: LAST · SPARKS · FILES
-        const opsLast = document.getElementById('menu-ops-last');
-        if (opsLast) {
-            if (saveBlob && saveBlob.sector && saveBlob.player
-                && typeof saveBlob.player.hp === 'number'
-                && typeof saveBlob.player.maxHp === 'number'
-                && saveBlob.player.maxHp > 0) {
-                const pct = Math.max(0, Math.round(100 * saveBlob.player.hp / saveBlob.player.maxHp));
-                opsLast.textContent = `S${saveBlob.sector} · ${pct}%`;
-            } else {
-                opsLast.textContent = '—';
-            }
-        }
-        const opsSparks = document.getElementById('menu-ops-sparks');
-        if (opsSparks) opsSparks.textContent = String(this.sparks || 0);
-        const opsFiles = document.getElementById('menu-ops-files');
-        if (opsFiles) opsFiles.textContent = String(this.encryptedFiles || 0);
-
-        // ── RESUME bar visibility + content. Hide when no save; show
-        // primary "RESUME RUN" label with a sub-line carrying
-        // ASCENSION · SECTOR · CLASS so the difficulty + run state
-        // is legible without a separate header chip.
-        const resumeBtn  = document.getElementById('btn-load-save');
-        const resumeMeta = document.getElementById('db-resume-meta');
-        const resumeSub  = document.getElementById('db-resume-sub');
-        const resumeProg = document.getElementById('db-resume-progress');
-        if (resumeBtn) {
-            if (saveBlob && saveBlob.player && saveBlob.player.classId) {
-                const sector = saveBlob.sector || 1;
-                const saveCls = (typeof PLAYER_CLASSES !== 'undefined')
-                    ? PLAYER_CLASSES.find(c => c.id === saveBlob.player.classId) : null;
-                const className = saveCls ? saveCls.name.toUpperCase()
-                    : String(saveBlob.player.classId || '').toUpperCase();
-                const ascLvl = validRunRules(saveBlob.runRules) ? saveBlob.runRules.ascension : Ascension.getSelected();
-                if (resumeMeta) resumeMeta.textContent = 'RESUME RUN';
-                if (resumeSub) {
-                    const segments = [];
-                    if (ascLvl > 0) segments.push(`A${ascLvl}`);
-                    segments.push(`SECTOR ${sector}`);
-                    segments.push(className);
-                    resumeSub.textContent = segments.join(' · ');
-                }
-                if (resumeProg) {
-                    const dots = resumeProg.querySelectorAll('span');
-                    const lit  = Math.min(5, Math.max(0, sector));
-                    dots.forEach((dot, i) => dot.classList.toggle('on', i < lit));
-                }
-                resumeBtn.classList.remove('hidden');
-                resumeBtn.style.display = '';
-            } else {
-                resumeBtn.classList.add('hidden');
-            }
-        }
-
-        // ── Tab status pips
-        // Sanctuary: gold "new" pip if any unspent sparks
-        const sancPip = document.getElementById('db-pip-sanctuary');
-        if (sancPip) {
-            sancPip.classList.remove('on', 'new', 'alert');
-            if ((this.sparks || 0) > 0) sancPip.classList.add('new');
-        }
-        // Intel: red "alert" pip if encrypted files present
-        const intelPip = document.getElementById('db-pip-intel');
-        if (intelPip) {
-            intelPip.classList.remove('on', 'new', 'alert');
-            if ((this.encryptedFiles || 0) > 0) intelPip.classList.add('alert');
-        }
-        // Challenge: gold "new" pip if today's twist hasn't been played;
-        // mint "on" once it has. History entries stamp `date` per
-        // todayString() in services/dailies.js.
-        const chalPip = document.getElementById('db-pip-challenge');
-        if (chalPip) {
-            chalPip.classList.remove('on', 'new', 'alert');
-            try {
-                const history = (typeof Challenge !== 'undefined' && Challenge.getHistory)
-                    ? Challenge.getHistory() : [];
-                const today = new Date().toISOString().slice(0, 10);
-                const playedToday = Array.isArray(history)
-                    && history.some(h => h && h.date === today);
-                chalPip.classList.add(playedToday ? 'on' : 'new');
-            } catch (_) { /* no pip if anything throws */ }
-        }
-
-        // ── Ascension chip — text + data-level (CSS gates LED blink
-        // on level > 0 via [data-level="0"] selector).
-        const ascChip  = document.getElementById('btn-ascension');
-        const ascLabel = document.getElementById('ascension-status-line');
-        if (ascChip && ascLabel) {
-            const lvl = (typeof Ascension !== 'undefined' && Ascension.getSelected)
-                ? Ascension.getSelected() : 0;
-            ascLabel.textContent = `A${lvl}`;
-            ascChip.dataset.level = String(lvl);
-        }
+            save = raw && raw !== 'null' ? JSON.parse(raw) : null;
+            lastClassId = localStorage.getItem('mvm_last_class');
+        } catch (_) { /* Keep recovery available even if storage is unavailable. */ }
+        const previous = PLAYER_CLASSES.find(cls => cls.id === lastClassId);
+        OperatorMenu.home(this, save, previous);
     },
 
     _renderAscensionPicker() {
@@ -8925,215 +8855,17 @@ triggerSystemCrash() {
     },
 
     renderMap() {
-        const titleEl = document.getElementById('map-sector-display');
-        const titleTextEl = document.getElementById('map-title-text');
         const spire = this._spireSector();
-        const spireModifier = spire && SPIRE_MODIFIERS[spire.modifier];
-        // Challenge Mode rebrands the whole title so the player can never
-        // confuse a Boss Gauntlet run with a normal sector. Subtitle reads
-        // BOSS SECTOR <n> to keep progress legible without leaning on the
-        // story-mode "// SECTOR n" wording.
-        if (this.challengeMode) {
-            if (titleTextEl) titleTextEl.innerText = 'CHALLENGE MAP';
-            if (titleEl) titleEl.innerText = `// BOSS SECTOR ${this.sector || 1}`;
-        } else if (this.archiveMode) {
-            if (titleTextEl) titleTextEl.innerText = 'THE ARCHIVE';
-            if (titleEl) titleEl.innerText = '// SECTOR X';
-        } else if (spire) {
-            if (titleTextEl) titleTextEl.innerText = 'ENDLESS SPIRE';
-            if (titleEl) titleEl.innerText = `// SECTOR ${this.sector}`;
-        } else {
-            if (titleTextEl) titleTextEl.innerText = 'SECTOR MAP';
-            if (titleEl) titleEl.innerText = `// SECTOR ${this.sector}`;
-        }
-
-        // Tag the map screen with the active sector so CSS can layer in
-        // sector-specific animated backdrops (city / ice / forge / hive / source).
+        const modifier = spire && SPIRE_MODIFIERS[spire.modifier];
         const screen = document.getElementById('screen-map');
-        if (screen) {
-            screen.dataset.sector = String(this.sector);
-            // Flag Challenge Mode for CSS so the backdrop and chrome can
-            // shift to the ominous gauntlet theme regardless of which
-            // sector boss is currently in play.
-            if (this.challengeMode) screen.dataset.challenge = 'true';
-            else delete screen.dataset.challenge;
-            this._injectSectorMapBackdrop(screen, this.sector);
-            const routeHelp = screen.querySelector('.map-route-help');
-            SpecialRoutes.map(this, routeHelp, spire, spireModifier);
-        }
-
-        const container = document.getElementById('map-nodes');
-        container.innerHTML = `<div class="map-motes" aria-hidden="true"><span></span></div>
-            <div class="map-beam" aria-hidden="true"></div>
-            <div class="map-svg-layer" id="map-svg"></div>`;
-
-        // Phase 8: figure out the current node id — the completed node at the end of our path.
-        // "currentIdx" tracks the node most recently entered; if we've left combat it's completed.
-        const currentNodeId = this.map.currentIdx;
-
-        // Stagger Challenge's dense route so adjacent touch targets have room.
-        // Apply at render time so existing gauntlet checkpoints get the same layout.
-        const mapX = node => {
-            if (!this.challengeMode) return node.x;
-            if (node.type === 'start') return 22;
-            if (node.type === 'pact') return 73;
-            if (node.type === 'rest') return node.layer % 3 === 2 ? 22 : 47;
-            return node.x;
-        };
-
-        // Group nodes by layer for richer typed icons + shifting indicator.
-        this.map.nodes.forEach((node, idx) => {
-            const available = node.status === 'available';
-            const frozen = available && this.map.icedEdges instanceof Set
-                && this.map.icedEdges.has(`${currentNodeId}|${node.id}`);
-            const el = document.createElement(available ? 'button' : 'div');
-            if (available) el.type = 'button';
-            const isCurrent = node.id === currentNodeId && node.status === 'completed';
-            // Per-sector map specials (Part 30.4) — append the marker
-            // class so CSS can layer the sector-themed decoration on
-            // top of the node. Only one of these will ever apply
-            // (sector-gated upstream) but the OR-chain is harmless.
-            const sectorSpecialClass =
-                (node.watched  ? ' map-special-watched'  : '') +
-                (node.hot      ? ' map-special-hot'      : '') +
-                (node.infested ? ' map-special-infested' : '');
-            const extraClass = (node.shifting ? ' shifting' : '') + (node.justShifted ? ' just-shifted' : '') + sectorSpecialClass;
-            el.className = `map-node-abs ${node.status}${isCurrent ? ' current' : ''}${extraClass} node-entering`;
-            el.classList.toggle('path-frozen', frozen);
-            el.style.left = `${mapX(node)}%`;
-            el.style.top = `${node.y}%`;
-            // Stagger the reveal based on node order.
-            setTimeout(() => el.classList.remove('node-entering'), 20 + idx * 28);
-            if (node.justShifted) setTimeout(() => el.classList.remove('just-shifted'), 1400);
-
-            el.dataset.type = node.type;
-            el.innerHTML = `<span class="map-node-icon" aria-hidden="true">${this.mapNodeSvg(node.type)}</span><span class="map-node-glow" aria-hidden="true"></span>`;
-            if (isCurrent) el.innerHTML += `<div class="map-here-arrow">▾</div>`;
-            if (node.shifting) el.innerHTML += `<div class="map-shift-ring"></div>`;
-
-            if (available) {
-                el.disabled = frozen;
-                el.onclick = () => chooseRoute(this, node);
-            }
-
-            // Tooltip prefixes — accumulate any active sector specials
-            // so the player reads "WATCHED · COMBAT" / "HOT · EVENT"
-            // before committing the route.
-            let tipPrefix = '';
-            if (node.shifting) tipPrefix += 'SHIFTING · ';
-            if (node.watched)  tipPrefix += 'WATCHED · ';
-            if (node.hot)      tipPrefix += 'HOT · ';
-            if (node.infested) tipPrefix += 'INFESTED · ';
-            const nodeLabel = tipPrefix + node.type.toUpperCase();
-            const modifierLabel = spireModifier && ['combat', 'elite'].includes(node.type)
-                ? `. ${spireModifier.label}` : '';
-            const tipText = frozen ? `FROZEN PATH · ${nodeLabel}` : nodeLabel + modifierLabel + (available ? '. Select to enter' : '');
-            if (available) el.setAttribute('aria-label', frozen ? `Frozen path, ${nodeLabel}` : `Enter ${nodeLabel}${modifierLabel}`);
-            if (isCurrent) {
-                el.setAttribute('role', 'img');
-                el.setAttribute('aria-label', `You are here, ${nodeLabel}`);
-            }
-            el.onmouseenter = (e) => TooltipMgr.show(tipText, e.clientX, e.clientY);
-            el.onmouseleave = () => TooltipMgr.hide();
-
-            container.appendChild(el);
-
-            // Rendering a map must not add transient flags to untouched
-            // nodes. Consume the flash only when one was requested.
-            if (node.justShifted) delete node.justShifted;
-        });
-
-        const svg = document.getElementById('map-svg');
-        const completedIds = new Set(this.map.nodes.filter(n => n.status === 'completed').map(n => n.id));
-        const availableIds = new Set(this.map.nodes.filter(n => n.status === 'available').map(n => n.id));
-
-        // Build SVG with a blur-based glow filter so every path reads as a luminous
-        // wire. Each connection is drawn twice — a wide soft-glow underlay then a
-        // thin crisp top line — giving the neon-wire effect without needing CSS drop-shadow.
-        let svgHTML = `<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" class="map-svg-root">`;
-        svgHTML += `
-            <defs>
-                <filter id="map-line-glow" x="-40%" y="-40%" width="180%" height="180%">
-                    <feGaussianBlur stdDeviation="2.4" result="blur1"/>
-                    <feMerge>
-                        <feMergeNode in="blur1"/>
-                        <feMergeNode in="blur1"/>
-                        <feMergeNode in="SourceGraphic"/>
-                    </feMerge>
-                </filter>
-            </defs>`;
-
-        // Helper to build one connection path string
-        const pathD = (node, target) => {
-            const midX = (mapX(node) + mapX(target)) / 2;
-            const midY = (node.y + target.y) / 2;
-            const perpOffset = ((node.id.charCodeAt(0) || 0) % 2 === 0 ? 1 : -1) * 3;
-            return `M ${mapX(node)} ${node.y} Q ${midX + perpOffset} ${midY} ${mapX(target)} ${target.y}`;
-        };
-
-        // Pass 1 — dim base lines for all connections (structural "map wire")
-        this.map.nodes.forEach(node => {
-            node.connections.forEach(targetId => {
-                const target = this.map.nodes.find(n => n.id === targetId);
-                if (!target) return;
-                const d = pathD(node, target);
-                // Thin grey underlay so all routes are visible as blueprint
-                svgHTML += `<path d="${d}" fill="none" stroke="rgba(180, 200, 230, 0.18)" stroke-width="1" stroke-dasharray="2,3" stroke-linecap="round"/>`;
-            });
-        });
-
-        // Pass 2 — glowing highlighted paths (available + completed routes) drawn on top
-        this.map.nodes.forEach(node => {
-            node.connections.forEach(targetId => {
-                const target = this.map.nodes.find(n => n.id === targetId);
-                if (!target) return;
-                let color = null, width = 1.2, dasharray = '', opacity = 1;
-
-                let pathClass = '';
-                if (completedIds.has(node.id) && completedIds.has(target.id)) {
-                    color = '#00ff99'; width = 1.6;
-                    pathClass = 'map-path-completed';
-                } else if (completedIds.has(node.id) && availableIds.has(target.id)) {
-                    color = '#00f3ff'; width = 1.8; dasharray = '6,4';
-                    // Day 7 — animated dash offset on available routes only.
-                    // Reads as data-packet flow toward the next reachable
-                    // node, drawing the player's eye to legal moves.
-                    pathClass = 'map-path-active';
-                } else if (availableIds.has(node.id) || availableIds.has(target.id)) {
-                    color = 'rgba(200, 210, 255, 0.55)'; width = 1.2; dasharray = '3,4'; opacity = 0.9;
-                }
-                if (!color) return;
-                // Per-sector edge specials (Part 30.4). ICED edges (S2)
-                // get a frosted overlay + map-path-iced class which CSS
-                // disables animation on, since they can't be traversed.
-                // GLITCHED edges (S5) keep their base colour but pick up
-                // map-path-glitched which CSS flickers cyan↔magenta.
-                const _edgeKey = `${node.id}|${target.id}`;
-                const _iced     = this.map.icedEdges     && this.map.icedEdges.has(_edgeKey);
-                const _glitched = this.map.glitchedEdges && this.map.glitchedEdges.has(_edgeKey);
-                if (_iced) {
-                    color = '#88eaff';
-                    width = 1.6;
-                    dasharray = '4,5';
-                    opacity = 0.85;
-                    pathClass = 'map-path-iced';
-                } else if (_glitched) {
-                    pathClass = (pathClass ? pathClass + ' ' : '') + 'map-path-glitched';
-                }
-                const d = pathD(node, target);
-                // Outer glow underlay (wide, blurred)
-                svgHTML += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width * 2}" stroke-linecap="round" opacity="0.35" filter="url(#map-line-glow)"/>`;
-                // Crisp top line
-                svgHTML += `<path class="${pathClass}" d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-dasharray="${dasharray}" stroke-linecap="round" opacity="${opacity}"/>`;
-            });
-        });
-
-        svgHTML += `</svg>`;
-        svg.innerHTML = svgHTML;
-
-        // Legend rendered once into the dedicated top bar (not inside the map container).
+        if (!screen) return;
+        screen.dataset.sector = String(this.sector);
+        if (this.challengeMode) screen.dataset.challenge = 'true';
+        else delete screen.dataset.challenge;
+        this._injectSectorMapBackdrop(screen, this.sector);
+        SpecialRoutes.map(this, screen.querySelector('.map-route-help'), spire, modifier);
         this.renderMapLegend();
-        showRoutes(this);
+        showRoutes(this, spire, modifier);
     },
 
     renderMapLegend() {
@@ -9601,7 +9333,8 @@ triggerSystemCrash() {
         modal.classList.remove('hidden');
         this.renderRelics();
         body.scrollTop = 0;
-        document.getElementById('btn-loadout')?.setAttribute('aria-expanded', 'true');
+        const source = this.currentState === STATE.SHOP ? 'btn-shop-modules' : 'btn-loadout';
+        document.getElementById(source)?.setAttribute('aria-expanded', 'true');
         document.getElementById('btn-loadout-close')?.focus({ preventScroll: true });
     },
 
@@ -9609,7 +9342,7 @@ triggerSystemCrash() {
         const modal = document.getElementById('loadout-modal');
         if (!modal || modal.classList.contains('hidden')) return false;
         modal.classList.add('hidden');
-        const button = document.getElementById('btn-loadout');
+        const button = document.querySelector('#btn-shop-modules[aria-expanded="true"]') || document.getElementById('btn-loadout');
         button?.setAttribute('aria-expanded', 'false');
         if (restoreFocus && button?.getClientRects().length) button.focus({ preventScroll: true });
         return true;
@@ -10230,6 +9963,7 @@ triggerSystemCrash() {
 
         const data = {
             v: this.SAVE_SCHEMA_VERSION,
+            fabricator: this._fabricator || null,
             completedNode: this._completedNode || null,
             starterClaim: this._starterClaim || null,
             opening: this._opening || null,
@@ -10294,7 +10028,7 @@ triggerSystemCrash() {
                     purchased: !!item.purchased, isDiscount: !!item.isDiscount,
                     hackOutcome: item.hackOutcome || null
                 })), hacked: !!this._shopHacked, outcome: this._shopHackOutcome || null,
-                    hasHacked: !!this._hasHackedThisRun, exchange: this._shopExchange || null,
+                    challenge: this._shopChallenge, exchange: this._shopExchange || null,
                     ...(this._shopMaze && { maze: this._shopMaze }) };
             }
             if (data.checkpoint.type === 'event') data.checkpoint.eventTitle = this._currentEventTitle || null;
@@ -10439,6 +10173,20 @@ triggerSystemCrash() {
         {
             from: 13, to: 14,
             migrate(data) { data.lastClassAward = null; }
+        },
+        {
+            from: 14, to: 15,
+            migrate(data) {
+                // An already open shop promised a maze, even before the
+                // player accepted it. Keep its exact board and prices.
+                const shop = data.checkpoint?.shop;
+                if (!shop) return;
+                data.fabricator = { last: 'maze', remaining: ['circuit','echo','twins'],
+                    attempted: !!(shop.hasHacked || shop.hacked || shop.maze) };
+                shop.challenge = { key: 'maze', hard: shop.maze?.hard ?? false };
+                if (shop.maze) shop.maze.key = 'maze';
+                delete shop.hasHacked;
+            }
         }
         // Future migrations append here. Example:
         // { from: 2, to: 3, migrate(data) { data.player.bloodTier = data.player.bloodTier || 0; } }
@@ -10503,6 +10251,8 @@ triggerSystemCrash() {
                 return false;
             }
             this._completedNode = data.completedNode || null;
+            this._fabricator = data.fabricator || null;
+            this._shopChallenge = null;
             this._opening = data.opening || null;
             this.firedFusions = new Set(data.firedFusions || data.player.relics?.filter(r => r.id.startsWith('fusion_')).map(r => r.id));
             this._ghostCacheUsed = !!data.ghostCacheUsed;
@@ -11003,31 +10753,42 @@ triggerSystemCrash() {
             this._shopMaze = saved.maze || null;
             this._shopHacked = !!saved.hacked;
             this._shopHackOutcome = saved.outcome || null;
-            this._hasHackedThisRun = !!saved.hasHacked;
+        }
+        if (saved?.challenge) this._shopChallenge = saved.challenge;
+        else {
+            const { challenge, history } = drawChallenge(this._fabricator);
+            this._shopChallenge = challenge;
+            this._fabricator = history;
         }
     },
 
+    _fabricatorName() {
+        return challenges[this._shopChallenge?.key]?.title || 'Light trail';
+    },
+
     // A hack starts only after a deliberate decision. Never generate a new
-    // maze when returning to an interrupted attempt.
+    // board when returning to an interrupted attempt.
     async hackShop({ confirmed = false, resume = false } = {}) {
         if (this.currentState !== STATE.SHOP || !this.shopInventory || this._saveProblem || !this._ownsCampaign()) return;
         const stock = this.shopInventory;
-        if (this._freezeMaze || (resume ? !this._shopMaze : this._shopHacked)) return;
+        if (!this._shopChallenge || this._freezeMaze || (resume ? !this._shopMaze : this._shopHacked)) return;
         if (!resume) {
             const item = stock.find(candidate => !candidate.purchased);
             if (!item || this.techFragments < 100) return;
             if (!confirmed) {
-                return confirmAction({ id: 'hack-preview', title: 'Hack Fabricator?', action: 'Start hack',
-                    body: `Reach the exit before time runs out. Touch a wall or fail and all unsold prices double. Win for 25% off.\n\n${item.name} · ${item.cost} Fragments now. Win ${Math.max(1, Math.floor(item.cost * 0.75))}, lose ${item.cost * 2}.\n\nRequires 100 Fragments. Starting is free.`,
+                const { key, hard } = this._shopChallenge;
+                const amount = limit(this._shopChallenge);
+                const budget = key === 'twins' ? amount + ' turns' : (amount / 1000) + ' seconds';
+                return confirmAction({ id: 'hack-preview', title: this._fabricatorName(), action: 'Start hack',
+                    body: `${challenges[key].rule}\n${hard ? 'Hard · ' : ''}${budget} · One free attempt\n\nWin 25% off remaining items or pay double.\n${item.name} · ${item.cost} Fragments now. Win ${Math.max(1, Math.floor(item.cost * 0.75))}, lose ${item.cost * 2}.`,
                     accept: () => { if (stock === this.shopInventory) this.hackShop({ confirmed: true }); }
                 });
             }
             this._shopHacked = true;
+            this._fabricator.attempted = true;
             this._refreshHackButton();
         }
-        const hard = resume ? this._shopMaze.hard : !!this._hasHackedThisRun && gameplayRandom() < 0.25;
-        this._hasHackedThisRun = true;
-        const won = await this._playHackMinigame(hard);
+        const won = await playFabricator(this, AudioMgr);
         if (this.currentState !== STATE.SHOP || stock !== this.shopInventory || !this._ownsCampaign()) return;
         this._shopMaze = null;
         this._freezeMaze = this._resumeMaze = this._abortMaze = null;
@@ -11056,8 +10817,11 @@ triggerSystemCrash() {
             if (this.shake) this.shake(14);
             if (this.triggerScreenFlash) this.triggerScreenFlash('rgba(255, 40, 80, 0.4)', 220);
         }
-        this.saveGame();
-        this._playShopHackElectrocution(won, affected);
+        const present = () => {
+            if (this.currentState === STATE.SHOP && stock === this.shopInventory) this._playShopHackElectrocution(won, affected);
+        };
+        if (this.saveGame() === false) this._afterSaveRetry(present);
+        else present();
     },
 
     // Post-hack electrocution cue — all shop cards shake + buzz in the
@@ -11089,351 +10853,8 @@ triggerSystemCrash() {
         }, 900);
     },
 
-    // 9×9 with 12.5 seconds, or 11×11 with 17.5 seconds on hard.
-    _playHackMinigame(hard) {
-        return new Promise(resolve => {
-            const overlay = document.getElementById('hack-minigame-overlay');
-            if (!overlay) { resolve(false); return; }
-            const canvas = document.getElementById('hack-maze');
-            const subEl = document.getElementById('hack-subtitle');
-            const statusEl = document.getElementById('hack-status');
-            const timerWrap = overlay.querySelector('.hack-timer');
-            const timerValEl = document.getElementById('hack-timer-value');
-            const resultEl = document.getElementById('hack-result');
-            const dpadBtns = Array.from(overlay.querySelectorAll('.hack-dpad[data-dir]'));
 
-            // Maze dimensions (odd numbers so carved cells + walls alternate).
-            // Timers halved (was 25/35s) so the minigame actually pressures
-            // the player — the prior values left huge headroom and the
-            // distraction VFX added in this pass are designed around the
-            // tighter window. Hard-mode keeps a slight bonus on top.
-            const cols = hard ? 11 : 9;
-            const rows = hard ? 11 : 9;
-            const timeMs = hard ? 17500 : 12500;
-
-            // Reset UI
-            overlay.classList.toggle('is-hard', !!hard);
-            overlay.classList.remove('hidden');
-            resultEl.textContent = '';
-            resultEl.className = 'hack-result';
-            if (subEl) subEl.textContent = hard
-                ? 'FIREWALL HARDENED. Larger maze, one touch = lockout.'
-                : 'Reach the exit before the timer expires. One wall touch = lockout.';
-            if (statusEl) { statusEl.textContent = 'RUN'; statusEl.className = 'hack-status is-play'; }
-            if (timerWrap) timerWrap.classList.remove('is-danger');
-
-            // Carve a perfect maze using randomized DFS.
-            // grid[r][c]: 0 = wall, 1 = passage.
-            const grid = [];
-            for (let r = 0; r < rows; r++) {
-                const row = [];
-                for (let c = 0; c < cols; c++) row.push(0);
-                grid.push(row);
-            }
-            const shuffle = (arr) => {
-                for (let i = arr.length - 1; i > 0; i--) {
-                    const j = Math.floor(gameplayRandom() * (i + 1));
-                    [arr[i], arr[j]] = [arr[j], arr[i]];
-                }
-            };
-            const carve = (cr, cc) => {
-                grid[cr][cc] = 1;
-                const dirs = [[-2, 0], [2, 0], [0, -2], [0, 2]];
-                shuffle(dirs);
-                for (const [dr, dc] of dirs) {
-                    const nr = cr + dr, nc = cc + dc;
-                    if (nr > 0 && nr < rows - 1 && nc > 0 && nc < cols - 1 && grid[nr][nc] === 0) {
-                        grid[cr + dr / 2][cc + dc / 2] = 1; // knock down wall between
-                        carve(nr, nc);
-                    }
-                }
-            };
-            const saved = this._shopMaze;
-            if (saved) grid.splice(0, grid.length, ...saved.grid);
-            else carve(1, 1);
-            const startR = 1, startC = 1;
-            const endR = rows - 2, endC = cols - 2;
-            grid[endR][endC] = 1;
-
-            // Render setup — canvas-internal pixel dimensions.
-            const cellPx = hard ? 28 : 36;
-            canvas.width = cols * cellPx;
-            canvas.height = rows * cellPx;
-            const ctx = canvas.getContext('2d');
-
-            // Player state
-            const player = this._shopMaze = saved || { grid, hard, r: startR, c: startC, left: timeMs };
-            const trail = []; // recent player positions for fading neon trail
-            let deadline = performance.now() + player.left;
-            let frozen = !!saved;
-            const sample = () => {
-                if (!frozen) player.left = Math.max(0, deadline - performance.now());
-                return player.left;
-            };
-            this._freezeMaze = () => { sample(); frozen = true; };
-            this._resumeMaze = () => {
-                deadline = performance.now() + player.left;
-                frozen = false;
-                dpadBtns[0]?.focus({ preventScroll: true });
-            };
-            const save = () => {
-                sample();
-                if (this.saveGame() === false) {
-                    this._freezeMaze();
-                    this._afterSaveRetry(() => { if (!this.paused && !document.hidden) this._resumeMaze?.(); });
-                }
-            };
-            if (!saved) save();
-            let rafId = 0;
-            let cancelled = false;
-            // Floating data particles — decorative drifters layered on the
-            // maze so the panel reads as live and chaotic. Reset each
-            // minigame run.
-            const particles = [];
-            for (let i = 0; i < 18; i++) {
-                particles.push({
-                    x: Math.random() * cols * cellPx,
-                    y: Math.random() * rows * cellPx,
-                    vx: (Math.random() - 0.5) * 0.6,
-                    vy: (Math.random() - 0.5) * 0.6,
-                    a: 0.15 + Math.random() * 0.5,
-                    r: 0.6 + Math.random() * 1.2,
-                    color: Math.random() < 0.5 ? '#00f3ff' : '#ff3377'
-                });
-            }
-
-            const draw = () => {
-                const now = performance.now();
-                const remainingMs = sample();
-                const danger = remainingMs < 5000;
-                const W = canvas.width, H = canvas.height;
-                ctx.fillStyle = '#08060f';
-                ctx.fillRect(0, 0, W, H);
-
-                // Background data static — vertical scanlines drifting up
-                // for a tense "data feed" feel beneath the maze. Spread
-                // tier-gated only by remaining time so it doesn't tax low
-                // devices when the player can read calmly.
-                ctx.save();
-                ctx.globalAlpha = 0.18 + (danger ? 0.18 : 0);
-                ctx.fillStyle = '#ff0055';
-                const scanOffset = (now * 0.12) % 8;
-                for (let y = -scanOffset; y < H; y += 8) {
-                    ctx.fillRect(0, y, W, 1);
-                }
-                ctx.restore();
-
-                // Walls — pulsing neon pink with rolling glow intensity.
-                const wallPulse = 0.7 + Math.sin(now / 220) * 0.25;
-                ctx.fillStyle = `rgba(255, 0, 85, ${0.78 + 0.18 * wallPulse})`;
-                ctx.shadowColor = 'rgba(255, 0, 85, 0.7)';
-                ctx.shadowBlur = 6 + 6 * wallPulse;
-                for (let r = 0; r < rows; r++) {
-                    for (let c = 0; c < cols; c++) {
-                        if (grid[r][c] === 0) ctx.fillRect(c * cellPx, r * cellPx, cellPx, cellPx);
-                    }
-                }
-                ctx.shadowBlur = 0;
-
-                // Walking interference band — sweeps top→bottom over the
-                // maze adding a horizontal flicker line. Pure decoration,
-                // brighter when the timer's in danger mode.
-                const bandY = (now * 0.18) % (H + 60) - 30;
-                ctx.save();
-                ctx.globalAlpha = danger ? 0.55 : 0.32;
-                ctx.fillStyle = '#00f3ff';
-                ctx.fillRect(0, bandY, W, 2);
-                ctx.fillStyle = 'rgba(0, 243, 255, 0.18)';
-                ctx.fillRect(0, bandY - 6, W, 12);
-                ctx.restore();
-
-                // Floating data particles — drift and wrap edges.
-                ctx.save();
-                ctx.globalCompositeOperation = 'screen';
-                particles.forEach(p => {
-                    p.x += p.vx; p.y += p.vy;
-                    if (p.x < 0) p.x = W; else if (p.x > W) p.x = 0;
-                    if (p.y < 0) p.y = H; else if (p.y > H) p.y = 0;
-                    ctx.fillStyle = p.color;
-                    ctx.globalAlpha = p.a * (0.5 + 0.5 * Math.sin(now / 400 + p.x));
-                    ctx.beginPath();
-                    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-                    ctx.fill();
-                });
-                ctx.restore();
-
-                // Exit marker — pulsing green square
-                const pulse = 0.55 + Math.sin(now / 180) * 0.35;
-                ctx.fillStyle = `rgba(0, 255, 153, ${pulse})`;
-                ctx.shadowColor = '#00ff99'; ctx.shadowBlur = 12 + 6 * pulse;
-                ctx.fillRect(endC * cellPx + 2, endR * cellPx + 2, cellPx - 4, cellPx - 4);
-                // Exit glyph
-                ctx.fillStyle = '#fff';
-                ctx.font = `bold ${Math.floor(cellPx * 0.45)}px Orbitron, monospace`;
-                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                ctx.fillText('E', endC * cellPx + cellPx / 2, endR * cellPx + cellPx / 2);
-                ctx.shadowBlur = 0;
-
-                // Player trail — last few positions painted with a fade.
-                trail.forEach((t, i) => {
-                    const fade = (i + 1) / (trail.length + 1);
-                    const tx = t.c * cellPx + cellPx / 2;
-                    const ty = t.r * cellPx + cellPx / 2;
-                    ctx.fillStyle = `rgba(0, 243, 255, ${0.25 * fade})`;
-                    ctx.shadowColor = '#00f3ff'; ctx.shadowBlur = 8 * fade;
-                    ctx.beginPath();
-                    ctx.arc(tx, ty, cellPx * 0.18 * fade, 0, Math.PI * 2);
-                    ctx.fill();
-                });
-                ctx.shadowBlur = 0;
-
-                // Player — neon-cyan dot with glow + outer halo
-                const px = player.c * cellPx + cellPx / 2;
-                const py = player.r * cellPx + cellPx / 2;
-                ctx.fillStyle = 'rgba(0, 243, 255, 0.22)';
-                ctx.shadowColor = '#00f3ff'; ctx.shadowBlur = 22;
-                ctx.beginPath();
-                ctx.arc(px, py, cellPx * 0.45, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = '#00f3ff';
-                ctx.shadowBlur = 14;
-                ctx.beginPath();
-                ctx.arc(px, py, cellPx * 0.32, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = '#fff';
-                ctx.shadowBlur = 4;
-                ctx.beginPath();
-                ctx.arc(px, py, cellPx * 0.15, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.shadowBlur = 0;
-
-                // Random noise blocks under danger — staccato red sparks
-                // across the maze for the final 5 seconds so the player
-                // FEELS the pressure even while standing still.
-                if (danger) {
-                    ctx.save();
-                    ctx.globalAlpha = 0.45;
-                    for (let i = 0; i < 4; i++) {
-                        const nx = Math.random() * W;
-                        const ny = Math.random() * H;
-                        ctx.fillStyle = '#ff0055';
-                        ctx.fillRect(nx, ny, 6, 1.5);
-                    }
-                    ctx.restore();
-                }
-            };
-
-            const cleanup = (result) => {
-                if (cancelled) return;
-                cancelled = true;
-                if (rafId) cancelAnimationFrame(rafId);
-                document.removeEventListener('keydown', onKey);
-                dpadBtns.forEach(b => { b.onclick = null; b.ontouchstart = null; b.disabled = true; });
-                if (result) {
-                    resultEl.textContent = 'ACCESS GRANTED';
-                    resultEl.classList.add('is-win');
-                    if (statusEl) { statusEl.textContent = 'WIN'; statusEl.className = 'hack-status is-win'; }
-                    AudioMgr.playSound('upgrade');
-                } else {
-                    resultEl.textContent = 'LOCKOUT';
-                    resultEl.classList.add('is-fail');
-                    if (statusEl) { statusEl.textContent = 'FAIL'; statusEl.className = 'hack-status is-fail'; }
-                    AudioMgr.playSound('defend');
-                }
-                // Settle before the exit flourish. Reload must never reroll an outcome.
-                resolve(result);
-                setTimeout(() => {
-                    overlay.classList.add('hidden');
-                    overlay.classList.remove('is-hard');
-                    if (this.currentState === STATE.SHOP) document.getElementById('btn-leave-shop')?.focus({ preventScroll: true });
-                }, 450);
-            };
-
-            this._abortMaze = () => { if (!frozen && !this.paused) cleanup(false); };
-            const tryMove = (dr, dc) => {
-                if (cancelled || frozen || this.paused || document.hidden || this._saveProblem) return;
-                if (!sample()) return cleanup(false);
-                const nr = player.r + dr, nc = player.c + dc;
-                // Attempting to leave the maze bounds = touching the
-                // outer firewall. Instant fail.
-                if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) {
-                    AudioMgr.playSound && AudioMgr.playSound('hit');
-                    cleanup(false);
-                    return;
-                }
-                if (grid[nr][nc] === 0) {
-                    // Touched a wall — instant lockout (no bonk-and-stay).
-                    AudioMgr.playSound && AudioMgr.playSound('hit');
-                    cleanup(false);
-                    return;
-                }
-                // Trail capture before the move so the fading neon stays
-                // behind the player. Cap at 6 entries so it doesn't grow
-                // unbounded on long paths.
-                trail.unshift({ r: player.r, c: player.c });
-                if (trail.length > 6) trail.length = 6;
-                player.r = nr; player.c = nc;
-                AudioMgr.playSound && AudioMgr.playSound('click');
-                if (nr === endR && nc === endC) cleanup(true);
-                else save();
-            };
-
-            const onKey = (e) => {
-                if (cancelled) return;
-                const k = e.key;
-                if (k === 'ArrowUp' || k === 'w' || k === 'W')    { e.preventDefault(); tryMove(-1, 0); }
-                else if (k === 'ArrowDown' || k === 's' || k === 'S') { e.preventDefault(); tryMove(1, 0); }
-                else if (k === 'ArrowLeft' || k === 'a' || k === 'A') { e.preventDefault(); tryMove(0, -1); }
-                else if (k === 'ArrowRight' || k === 'd' || k === 'D'){ e.preventDefault(); tryMove(0, 1); }
-            };
-            document.addEventListener('keydown', onKey);
-
-            // D-pad wiring (touch + click).
-            dpadBtns.forEach(btn => {
-                const fire = (ev) => {
-                    if (ev && ev.preventDefault) ev.preventDefault();
-                    const dir = btn.dataset.dir;
-                    if (dir === 'up')    tryMove(-1, 0);
-                    else if (dir === 'down')  tryMove(1, 0);
-                    else if (dir === 'left')  tryMove(0, -1);
-                    else if (dir === 'right') tryMove(0, 1);
-                };
-                btn.onclick = fire;
-                // Let native scrolling and cancelled touches leave the board unchanged.
-                btn.disabled = false;
-            });
-
-            // Timer + render loop
-            const loop = () => {
-                if (cancelled) return;
-                if (frozen || this.paused || document.hidden) {
-                    rafId = requestAnimationFrame(loop);
-                    return;
-                }
-                const remaining = sample();
-                if (timerValEl) {
-                    const secs = Math.ceil(remaining / 1000);
-                    timerValEl.textContent = `${secs}s`;
-                }
-                if (timerWrap) {
-                    timerWrap.classList.toggle('is-danger', remaining < 5000);
-                    timerWrap.style.setProperty('--remaining', String(remaining / timeMs));
-                }
-                draw();
-                if (remaining <= 0) { cleanup(false); return; }
-                rafId = requestAnimationFrame(loop);
-            };
-            if (saved) {
-                draw();
-                this._suspendScene();
-                this._showPauseOverlay();
-            } else dpadBtns[0]?.focus({ preventScroll: true });
-            loop();
-        });
-    },
-
-    // Keep the HACK FABRICATOR button state in sync with the current shop
-    // state — disabled when below 100 frags, marked "used" once this visit.
+    // Keep the risk visible before the player chooses to review a challenge.
     _refreshHackButton() {
         const btn = document.getElementById('btn-hack-shop');
         if (!btn) return;
@@ -11443,22 +10864,17 @@ triggerSystemCrash() {
         }
         const canAfford = (this.techFragments || 0) >= 100;
         const used = !!this._shopHacked;
-        btn.disabled = !canAfford || used || !this.shopInventory?.some(item => !item.purchased);
+        const hasStock = this.shopInventory?.some(item => !item.purchased);
+        btn.disabled = !canAfford || used || !hasStock;
         btn.classList.toggle('is-used', used);
-        const label = btn.querySelector('.hack-label');
-        const sub = btn.querySelector('.hack-sub');
-        if (label) label.textContent = 'HACK FABRICATOR';
-        if (used) {
-            if (label) label.textContent = 'HACK ATTEMPTED';
-            if (sub)   sub.textContent = 'Fabricator firewall locked for this visit';
-        } else if (!canAfford) {
-            if (sub) sub.textContent = `NEED 100+ FRAGMENTS (${this.techFragments || 0})`;
-        } else {
-            const stock = this.shopInventory?.find(it => !it.purchased);
-            if (sub) sub.textContent = stock
-                ? `${stock.name} · ${stock.cost} now · Win −25% (${Math.max(1, Math.floor(stock.cost * 0.75))}) · Lose ×2 (${stock.cost * 2})`
-                : 'Win 25% off unsold items or double their prices.';
-        }
+        const game = btn.querySelector('.hack-game'), sub = btn.querySelector('.hack-sub');
+        if (game) game.textContent = this._fabricatorName();
+        if (sub) sub.textContent = used
+            ? ({ 'hack-win': 'Success · 25% off stock', 'hack-fail': 'Failed · Prices doubled' }[this._shopHackOutcome] || 'Attempt used')
+            : !hasStock ? 'Sold out'
+            : !canAfford ? 'Requires 100 Fragments'
+            : 'Win 25% off or pay double';
+        btn.dataset.outcome = this._shopHackOutcome || '';
     },
 
     // Class-aware dice-upgrade filter. Returns keys of DICE_UPGRADES the
@@ -11559,6 +10975,8 @@ triggerSystemCrash() {
     },
 
     renderShop() {
+        const sector = document.getElementById('shop-sector');
+        if (sector) sector.textContent = 'Sector ' + String(this.sector || 1).padStart(2, '0');
         const shopFragEl = document.getElementById('shop-frag-count');
         if(shopFragEl) shopFragEl.innerText = this.techFragments;
 
@@ -11598,33 +11016,34 @@ triggerSystemCrash() {
             const shortfall = Math.max(0, item.cost - this.techFragments);
             const button = document.createElement('button');
             button.type = 'button';
-            button.className = `shop-item ${upgrade ? 'neon-border-pink' : 'neon-border-gold'}`;
+            button.className = 'shop-item';
+            button.classList.toggle('on-sale', !!item.isDiscount);
+            button.setAttribute('aria-haspopup', 'dialog');
             button.disabled = !available || shortfall > 0;
             button.classList.toggle('unaffordable', button.disabled);
             button.dataset.shelf = upgrade ? 'upgrade' : 'item';
             const sourceDie = upgrade ? (DICE_TYPES[item.key]?.name || item.key) : null;
             const gain = upgrade && DICE_UPGRADES[item.key]?.gain;
             const repair = item.id === 'repair' && healthPreview(this.player, 0.3);
+            const tier = REWARD_TIERS[getRewardTier(item)];
+            const cost = item.cost;
             button.innerHTML = `
-                ${item.isDiscount ? '<span class="discount-badge">-40%</span>' : ''}
-                <span class="shop-icon" aria-hidden="true">${item.icon}</span>
+                <span class="shop-icon" aria-hidden="true">${item.icon || ICONS.unknown}</span>
                 <span class="shop-info">
-                    ${rewardTierBadge(getRewardTier(item))}
-                    <span class="${upgrade ? 'neon-text-gold' : 'neon-text-blue'} shop-title">${item.name}</span>
-                    ${sourceDie ? `<span class="shop-upgrades-line">UPGRADES · <b>${sourceDie}</b></span>` : ''}
-                    ${gain ? `<strong class="shop-gain">${gain}</strong>` : ''}
-                    <span class="shop-desc">${item.desc}</span>
-                    ${repair ? `<strong class="shop-gain">${repair}</strong>` : ''}
-                    ${available && !shortfall ? `<span class="shop-balance">${this.techFragments - item.cost} Fragments left${repair ? ' after repair' : ''}</span>` : ''}
-                </span>
-                <span class="shop-price">
+                    <span class="shop-title">${item.name}</span>
+                    <span class="shop-desc">${repair || gain || item.desc}</span>
                     ${!available ? '<span class="shop-shortfall">No longer available</span>'
                         : shortfall ? `<span class="shop-shortfall">Need ${shortfall} more</span>` : ''}
-                    <span class="cost-tag">${item.cost} FRAGS</span>
+                </span>
+                <span class="shop-price">
+                    <span class="cost-tag" aria-label="${cost} Fragments">${ICONS.fragmentShard}${cost}</span>
+                    ${item.isDiscount ? '<span class="shop-deal">40% off</span>' : ''}
                 </span>`;
-            button.onclick = () => {
-                if (this.currentState !== STATE.SHOP || this._shopMaze || !grid.contains(button) || item.purchased
-                    || !canBuy(item) || this.techFragments < item.cost || this._saveProblem || !this._ownsCampaign()) return;
+            const valid = () => this.currentState === STATE.SHOP && !this._shopMaze && grid.contains(button)
+                && !item.purchased && item.cost === cost && canBuy(item) && this.techFragments >= cost
+                && !this._saveProblem && this._ownsCampaign();
+            const purchase = () => {
+                if (!valid()) return;
                 const restoreFocus = document.activeElement === button;
                 this.techFragments -= item.cost;
                 if (upgrade) this.player.diceUpgrades.push(item.key);
@@ -11633,8 +11052,14 @@ triggerSystemCrash() {
                 if (this.runStats) this.runStats.shopPurchases = (this.runStats.shopPurchases || 0) + 1;
                 AudioMgr.playSound(upgrade ? 'upgrade' : 'buy');
                 this.saveGame();
+                if (!upgrade && !['hp_up', 'repair', 'mana_up'].includes(item.id)) showShopTransfer(button);
                 this.renderShop();
                 if (restoreFocus) (grid.querySelector('.shop-item:enabled:not(.stock-filtered)') || document.getElementById('btn-leave-shop'))?.focus();
+            };
+            button.onclick = () => {
+                if (!valid()) return;
+                const description = [tier.label + (sourceDie ? ' · Upgrades ' + sourceDie : ''), item.desc, repair || gain];
+                reviewPurchase(this, { title: item.name, details: description.filter(Boolean).join('\n'), cost, accept: purchase });
             };
             grid.appendChild(button);
         });
@@ -11699,24 +11124,21 @@ triggerSystemCrash() {
             const shortfall = Math.max(0, cost - this.techFragments);
             const button = document.createElement('button');
             button.type = 'button';
-            button.className = 'shop-item shop-fuse neon-border-gold';
+            button.className = 'shop-item shop-fuse';
+            button.setAttribute('aria-haspopup', 'dialog');
             button.classList.toggle('unaffordable', shortfall > 0);
             button.disabled = shortfall > 0;
             button.innerHTML = `
-                <span class="shop-icon" aria-hidden="true" style="position:relative;">
-                    ${sample.icon || ICONS.unknown}
-                    <span style="position:absolute; bottom:-6px; right:-6px; background:var(--neon-gold); color:#000; border-radius:999px; padding:0 6px; font-family:var(--font-cyber); font-size:0.7rem; font-weight:900;">×2→★</span>
-                </span>
+                <span class="shop-icon" aria-hidden="true">${moduleIcon(relicId, sample.icon)}</span>
                 <span class="shop-info">
-                    <span class="neon-text-gold shop-title">FUSE: ${sample.name}</span>
-                    <span class="shop-desc">Trade 2 copies for 1 worth 4 stacks. ${flavor} The base module won't be offered again this run.</span>
-                </span>
-                <span class="shop-price">
+                    <span class="shop-title">Fuse ${sample.name}</span>
+                    <span class="shop-desc">2 copies become 4 stacks. ${flavor}</span>
                     ${shortfall ? `<span class="shop-shortfall">Need ${shortfall} more</span>` : ''}
-                    <span class="cost-tag">${cost} FRAGS</span>
-                </span>`;
-            button.onclick = () => {
-                if (this.currentState !== STATE.SHOP || !grid.contains(button) || this.techFragments < cost) return;
+                </span>
+                <span class="shop-price"><span class="cost-tag" aria-label="${cost} Fragments">${ICONS.fragmentShard}${cost}</span></span>`;
+            const fuse = () => {
+                if (this.currentState !== STATE.SHOP || this._shopMaze || this._saveProblem || !grid.contains(button)
+                    || this.techFragments < cost || !this._ownsCampaign()) return;
                 const copies = this.player.relics.filter(r => r.id === relicId && !r.fused);
                 if (copies.length < 2) return;
                 const restoreFocus = document.activeElement === button;
@@ -11730,9 +11152,12 @@ triggerSystemCrash() {
                 ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "FUSED", COLORS.GOLD);
                 this.renderRelics();
                 this.saveGame();
+                showShopTransfer(button);
                 this.renderShop();
                 if (restoreFocus) (grid.querySelector('.shop-item:enabled:not(.stock-filtered)') || document.getElementById('btn-leave-shop'))?.focus();
             };
+            button.onclick = () => reviewPurchase(this, { title: 'Fuse ' + sample.name, cost, accept: fuse,
+                details: `Trade 2 copies for 1 worth 4 stacks. ${flavor} The base module won't be offered again this run.` });
             grid.appendChild(button);
         });
     },
@@ -13546,6 +12971,7 @@ updateHexBreach(dt) {
         // before it. Earlier rooms cycle one scripted intent at a
         // time so the player has space to read each beat.
         const isGuardian = (room.enemy.name === 'CAGE GUARDIAN');
+        AudioMgr.setBossMusic(isGuardian || this.enemy.name === 'WATCH DRONE' ? 7 : null);
         this.enemy.bossData = Object.assign({}, this.enemy.bossData || {}, {
             actionsPerTurn: isGuardian ? 2 : 1,
             moves: ['attack'],
@@ -13654,7 +13080,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         this.player._fortressCarry = false;
         
         const sectorDisplay = document.getElementById('sector-display');
-        if(sectorDisplay) sectorDisplay.innerText = `SECTOR ${this.sector}`;
+        if (sectorDisplay) sectorDisplay.innerText = this.archiveMode ? 'SECTOR X' : `SECTOR ${this.sector}`;
 
         this.turnCount = 0;
         this.deadMinionsThisTurn = 0;
@@ -13683,11 +13109,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         else if (isBoss) {
             template = BOSS_DATA[spire?.boss || this.sector] || BOSS_DATA[1];
         } else {
-            const spirePool = isElite ? spire?.elite : spire?.regular;
-            let pool = spirePool ? ENEMIES.filter(e => spirePool.includes(e.name)) : ENEMIES.filter(e => e.sector === this.sector);
-            if (pool.length === 0) pool = ENEMIES.filter(e => e.sector === 3); 
-            if (pool.length === 0) pool = ENEMIES.filter(e => e.sector === 1); 
-            template = pool[Math.floor(gameplayRandom() * pool.length)];
+            template = drawEncounter(this.sector, isElite, spire);
         }
 
         this._campaignCheckpoint = { kind: 'combat', nodeId: this.map.currentIdx,
@@ -13734,6 +13156,7 @@ async startCombat(type, { eventTitle = null } = {}) {
 
         // Create New Enemy
         this.enemy = opponent;
+        AudioMgr.setBossMusic(isBoss ? enemyDesign(opponent, this.sector)?.b : null);
         this.enemy.beaconAmbush = eventTitle === 'BROKEN BEACON' && isElite;
         if (isBoss && spire) {
             this.enemy.bossData.spireBossVisualSector = Number(Object.keys(BOSS_DATA).find(key => BOSS_DATA[key] === template));
@@ -14081,7 +13504,6 @@ async startCombat(type, { eventTitle = null } = {}) {
                 }
             });
 
-            AudioMgr.setBossSilence(true);
         }
         AudioMgr.startSectorAmbient(this.sector);
 
@@ -14136,12 +13558,16 @@ async startCombat(type, { eventTitle = null } = {}) {
                 kind: 'hive',
                 invincibleWhileAnyAlive: false,
                 isMember: (m) => !!(m && m._isHiveDrone),
-                onMinionKill: (boss) => {
+                onMinionKill: (boss, drone) => {
                     if (boss.currentHp <= 0 || boss.currentHp >= boss.maxHp) return;
                     const heal = this._hiveRepair(boss);
                     if (!heal) return;
                     if (boss._hiveRepairLeft !== undefined) boss._hiveRepairLeft -= heal;
                     boss.currentHp += heal;
+                    if (drone?._isHiveDrone) atImpact(() => {
+                        if (this.enemy !== boss) return;
+                        this.effects.push(createEnemyAction(this, 'assimilate', drone, boss, { minion: true }));
+                    });
                     ParticleSys.createFloatingText(boss.x, boss.y - 130,
                         `ASSIMILATE +${heal}`, '#32cd32');
                     ParticleSys.createShockwave(boss.x, boss.y, '#32cd32', 30);
@@ -14784,7 +14210,7 @@ async startCombat(type, { eventTitle = null } = {}) {
             if (!current()) { presentation.finish(false); return; }
             if (hit > 0 && !await this._delayCombatPresentation(presentation, this._combatDelay(200))) return;
             if (!current()) { presentation.finish(false); return; }
-            const hitOptions = opts.guards ? { guarded: opts.guards[hit] } : opts;
+            const hitOptions = opts.guards ? { ...opts, hit, count, guarded: opts.guards[hit] } : opts;
             this._captureCombatPresentation(presentation, () => this.triggerVFX(type, source, target, null, hitOptions));
         }
         const minion = type === 'nature_dart' || type === 'micro_laser';
@@ -14847,8 +14273,12 @@ async startCombat(type, { eventTitle = null } = {}) {
             if (immolate) ParticleSys.createExplosion(enemy.x, enemy.y, 80, color);
             // Every target gets a visual even if the resolved strike killed
             // it. Impact callbacks never own the already committed damage.
+            const startMs = performance.now();
             const strikes = [player, ...minions].map(target => this._presentCombatHits(
-                'glitch_spike', enemy, target, 1, live, { guarded: target === player && (block.absorbed || block.prevented) }));
+                'glitch_spike', enemy, target, 1, live, {
+                    enemyAction: intent.type, startMs, area: true, secondary: target !== player,
+                    guarded: target === player && (block.absorbed || block.prevented)
+                }));
             await Promise.all(strikes);
             if (counters.length && live()) await this._presentBombCounters(counters, enemy, live);
         });
@@ -14986,57 +14416,24 @@ async startTurn() {
                 if (this.enemy.voidCrushTurns <= 0) {
                     await this.showPhaseBanner("VOID CRUSH", "REALITY COLLAPSES", 'boss');
                     if (settleDeath()) return;
-                    // v1.9.32 — telegraph expansion. Three magenta hex
-                    // rings rotate inward around the boss for 800ms
-                    // before the actual crush lands so the moment reads
-                    // as a deliberate buildup, not a sudden whoosh.
-                    const lowTier = (typeof Perf !== 'undefined' && Perf.tier === 'low');
-                    if (!lowTier) {
-                        for (let r = 0; r < 3; r++) {
-                            this.effects.push({
-                                type: 'reality_aura',
-                                x: this.enemy.x, y: this.enemy.y,
-                                life: 32 - r * 4, maxLife: 32 - r * 4,
-                                color: r === 0 ? '#ff00ff' : (r === 1 ? '#bc13fe' : '#aa0088')
-                            });
-                        }
-                        if (this.triggerScreenFlash) {
-                            this.triggerScreenFlash('rgba(255, 0, 255, 0.25)', 800);
-                        }
-                    }
-                    AudioMgr.playSound('siren', { playbackRate: 0.55, volume: 0.9, duration: 0.7, fadeOut: 0.3 });
-                    await this.sleep(700);
-                    if (settleDeath()) return;
-                    // Impact — existing payload kept intact for damage
-                    Game.shake(lowTier ? 24 : 40);
-                    ParticleSys.createExplosion(this.player.x, this.player.y, 120, '#ff00ff');
-                    ParticleSys.createShockwave(this.player.x, this.player.y, '#ff00ff', 80);
-                    AudioMgr.playSound('grid_fracture');
-                    if (this.triggerScreenFlash) {
-                        this.triggerScreenFlash('rgba(255, 0, 255, 0.6)', 180);
-                    }
-                    this.player.mana = 0;
-                    ClassAbility.refreshMana();
-                    if (this.player.takeDamage(100, this.enemy, false) && this.player.currentHp <= 0) { this.gameOver(); return; }
-                    // Post-impact black vortex — magenta sparkles spiraling
-                    // back into the boss as the rift closes. Reads as the
-                    // void retracting after the strike.
-                    if (!lowTier) {
-                        for (let s = 0; s < 18; s++) {
-                            const ang = (s / 18) * Math.PI * 2;
-                            const sp = 4 + Math.random() * 3;
-                            const p = ParticleSys._acquire();
-                            p.x = this.player.x + Math.cos(ang) * 80;
-                            p.y = this.player.y + Math.sin(ang) * 80;
-                            p.vx = -Math.cos(ang) * sp;
-                            p.vy = -Math.sin(ang) * sp;
-                            p.gravity = 0;
-                            p.drag = 0.96;
-                            p.life = 0.5 + Math.random() * 0.2;
-                            p.size = 3 + Math.random() * 2;
-                            p.color = s % 2 === 0 ? '#ff00ff' : '#000000';
-                        }
-                    }
+                    // Settle once and reveal the loss as the vortex closes,
+                    // roughly 700 ms into the cast at normal speed.
+                    const continued = await this._runCombatAction(() => {
+                        player.mana = 0;
+                        player.takeDamage(100, enemy, false);
+                    }, () => {
+                        AudioMgr.playSound('siren', { playbackRate: 0.55, volume: 0.9, duration: 0.7, fadeOut: 0.3 });
+                        const contact = this._impactContact('hit', () => {
+                            ClassAbility.refreshMana();
+                            if (!this._isReducedMotion()) {
+                                this.shake(Perf.tier === 'low' ? 24 : 40);
+                                ParticleSys.createShockwave(player.x, player.y, '#ff00ff', 80);
+                            }
+                            AudioMgr.playSound('grid_fracture');
+                        });
+                        this.effects.push(createEnemyAction(this, 'void_crush', enemy, player, { contact }));
+                    });
+                    if (!continued || settleDeath()) return;
                 } else {
                     ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 220, `VOID CRUSH: ${this.enemy.voidCrushTurns}`, "#ff00ff");
                     AudioMgr.playSound('siren');
@@ -15810,8 +15207,12 @@ async startTurn() {
                 this._cullPlayerMinions(counters);
             }
         }, async current => {
-            await this._presentCombatHits('micro_laser', minion, target, 1, current,
-                block.absorbed || block.prevented ? { settledDamage: true, guarded: true } : { settledDamage: true });
+            const enemyAction = voidDrain ? 'void_drain' : minion._isHiveDrone ? 'stinger'
+                : minion._archivistWraith ? 'wraith' : null;
+            const options = { settledDamage: true };
+            if (block.absorbed || block.prevented) options.guarded = true;
+            if (enemyAction) Object.assign(options, { minion: true, enemyAction });
+            await this._presentCombatHits('micro_laser', minion, target, 1, current, options);
             if (counters.length && current()) await this._presentBombCounters(counters, enemy, current);
         });
     },
@@ -16866,6 +16267,20 @@ async startTurn() {
         // Combo detection — reward natural variety / repeats.
         this._detectAndApplyCombos();
         this.renderDiceUI();
+        if (this.enemy?.name === 'THE ARCHIVIST' && this.dicePool.some(die => die.archived)) {
+            // The sealed die is a DOM element. Map its actual slot into the
+            // logical canvas, including browser letterboxing and tablet scale.
+            const canvas = this.canvas?.getBoundingClientRect();
+            if (canvas?.width && canvas.height) {
+                for (const die of document.querySelectorAll('#dice-container .die-archived')) {
+                    const slot = die.getBoundingClientRect();
+                    if (!slot.width || !slot.height) continue;
+                    const x = (slot.left + slot.width / 2 - canvas.left) * CONFIG.CANVAS_WIDTH / canvas.width;
+                    const y = (slot.top + slot.height / 2 - canvas.top) * CONFIG.CANVAS_HEIGHT / canvas.height;
+                    this.effects.push(createEnemyAction(this, 'archive', this.enemy, { x, y }, { support: true }));
+                }
+            }
+        }
     },
 
     _rerollCandidates() {
@@ -19394,6 +18809,20 @@ async startTurn() {
                 feedback?.(contacts);
             } : feedback);
         };
+        if (opts.enemyAction && source && target && !this._stagedOnboarding) {
+            // A single travelling effect both drives the rig and reveals the
+            // settled hit. Never layer the legacy projectile over it.
+            this.effects.push(createEnemyAction(this, opts.enemyAction, source, target, {
+                ...opts, contact: contact()
+            }));
+            if (!opts.area) {
+                const cue = type === 'orbital_strike' ? 'orbital_strike'
+                    : type === 'reality_shift_strike' ? 'grid_fracture'
+                    : type === 'observer_strike' || opts.minion ? 'laser' : 'glitch_attack';
+                AudioMgr.playSound(cue);
+            }
+            return;
+        }
         if (type === 'digital_sever') {
             contact()?.();
             this.effects.push({
@@ -20211,14 +19640,12 @@ async startTurn() {
         else if (type === 'glitch_spike' && this._stagedOnboarding && source === this.enemy && target === this.player) {
             // A single red bolt visibly meets the edge of the shield. The
             // scripted hit settled above; reveal its result here just once.
-            this.effects.push({
-                type: 'attack_blade', sx: source.x, sy: source.y,
-                tx: target.x, ty: target.y - target.radius, color: '#ff4867',
-                startMs: performance.now(), duration: this._combatDelay(500),
-                onContact: contact(() => {
+            const edge = { x: target.x, y: target.y - target.radius };
+            this.effects.push(createEnemyAction(this, 'watchtower', source, edge, {
+                contact: contact(() => {
                     if (this._escapeScene) this._escapeScene.blockedAt = this._sceneMs;
                 })
-            });
+            }));
         }
         else if (type === 'glitch_spike') {
             // Enemy-originated glitch spike: tint by sector. Player/minion
@@ -20317,15 +19744,10 @@ async startTurn() {
             AudioMgr.playSound('laser');
         }
         else if (type === 'void_tendril') {
-            // Eldritch dark tendrils reach from source, wrap target, then retract.
-            this.effects.push({
-                onContact: contact(),
-                type: 'void_tendril',
-                sx: source.x, sy: source.y,
-                tx: target.x, ty: target.y,
-                targetRef: target,
-                life: 48, maxLife: 48
-            });
+            const returned = this._impactContact('siphon');
+            this.effects.push(createEnemyAction(this, 'consume', source, target, {
+                contact: contact(), returned, heal: !!returned
+            }));
             AudioMgr.playSound('grid_fracture');
         }
         else if (type === 'bomb_missile') {
@@ -20365,6 +19787,10 @@ drawEffects(dt = 1 / 60) {
         for(let i = this.effects.length - 1; i >= 0; i--) {
             const e = this.effects[i];
             
+            if (e.type === 'enemy_action') {
+                if (drawEnemyAction(ctx, e, this._isReducedMotion())) this.effects.splice(i, 1);
+                continue;
+            }
             if (e.type === 'attack_blade' || e.type === 'shield_wall' || e.type === 'ricochet') {
                 const t = Math.max(0, (performance.now() - e.startMs) / e.duration);
                 if (t >= 1) {
@@ -22072,6 +21498,9 @@ drawEffects(dt = 1 / 60) {
                 }
             }
 
+            // A summon may be capped or only fill one empty slot. Animate
+            // exactly the actors that entered play for this intent.
+            const firstNewSlot = this.enemy.minions?.length || 0;
             // 2. Primary Intent Execution
             if (intent.type === 'buff') {
                 this.enemy.addShield(20);
@@ -22089,7 +21518,7 @@ drawEffects(dt = 1 / 60) {
                         this.player.takeDamage(dmgVal, this.enemy, true, false, { block });
                         this._recordFullBlock(block);
                     }, current => this._presentCombatHits('glitch_spike', this.enemy, this.player, 1, current,
-                        { guarded: !!(block.absorbed || block.prevented) }));
+                        { enemyAction: 'debuff', guarded: !!(block.absorbed || block.prevented) }));
                     if (!survived || !stillLive()) return;
                 }
                 this.player.addEffect('weak', 2, 0, '🦠', "Deals 50% less DMG.");
@@ -22122,11 +21551,6 @@ drawEffects(dt = 1 / 60) {
                 // when the player plays their first die next turn (see useDie).
                 this.player._panopticonNullifyFirst = true;
                 if (this.enemy) this.enemy.analyzing = true;
-                // v1.9.32 — sweeping surveillance beam replaces the plain
-                // beam call. Cyan wedge rotates from -45 to +45 degrees over
-                // its lifetime, with a sustained background flash so the
-                // player feels the gaze as it locks on.
-                this.triggerVFX && this.triggerVFX('panopticon_analyse_beam', this.enemy, this.player);
                 ParticleSys.createFloatingText(this.player.x, this.player.y - 140, "ANALYSED", "#00f3ff");
                 ParticleSys.createFloatingText(this.enemy.x, this.enemy.y + 80, "MOVE CATALOGUED", "#00f3ff");
             }
@@ -22137,12 +21561,13 @@ drawEffects(dt = 1 / 60) {
                     const continued = await this._runCombatAction(() => {
                         this.player.minions.shift();
                         const restored = Math.min(boss.maxHp - boss.currentHp, Math.floor(boss.maxHp * 0.3));
-                        boss.currentHp += restored;
+                        ParticleSys.createFloatingText(snack.x, snack.y, 'CONSUMED!', '#ff0000');
                         if (restored > 0) {
+                            this._activeCombatPresentation?.impacts?.next('siphon');
+                            boss.currentHp += restored;
                             ParticleSys.createFloatingText(boss.x, boss.y - 80, '+' + restored, '#0f0');
                             AudioMgr.playSound('mana');
                         }
-                        ParticleSys.createFloatingText(boss.x, boss.y, 'CONSUMED!', '#ff0000');
                     }, () => {
                         AudioMgr.playSound('chains', { playbackRate: 0.55, volume: 1.0 });
                         this.triggerVFX('void_tendril', boss, snack);
@@ -22205,14 +21630,6 @@ drawEffects(dt = 1 / 60) {
                 const summonColor = isArchivistSummon ? '#ffd76a' : '#ff00ff';
                 const summonLabel = isArchivistSummon ? 'WRAITH BOUND' : 'GLITCH SPAWNED';
                 ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 100, summonLabel, summonColor);
-                // Full summon impact — rift opens at the spawn point with
-                // shockwave + sparks + materialize VFX so the new minion
-                // visibly arrives, not just appears in the line. Audio
-                // upgraded from mana sting to a layered grid_fracture +
-                // mana so the summon reads as a corrupted intrusion.
-                ParticleSys.createShockwave(m.x, m.y, summonColor, 36);
-                ParticleSys.createSparks(m.x, m.y, summonColor, 16);
-                if (this.triggerVFX) this.triggerVFX('materialize', null, m);
                 if (this.shake) this.shake(8);
                 AudioMgr.playSound('mana');
                 AudioMgr.playSound('grid_fracture');
@@ -22244,9 +21661,6 @@ drawEffects(dt = 1 / 60) {
                     m.dmgType = 'electric';
                     m.spawnTimer = 1.0;
                     this.enemy.minions.push(m);
-                    ParticleSys.createShockwave(m.x, m.y, '#7fff00', 24);
-                    ParticleSys.createSparks(m.x, m.y, '#7fff00', 10);
-                    if (this.triggerVFX) this.triggerVFX('materialize', null, m);
                 }
                 if (need > 0) {
                     ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 100,
@@ -22265,7 +21679,7 @@ drawEffects(dt = 1 / 60) {
                 // cap from 0). Phase 1 / 3 still pass count: 1 (single
                 // summon). Loop respects the existing 2-voidling cap.
                 const want = Math.max(1, Math.min(2, intent.count || 1));
-                let spawnedAny = false;
+                let spawned = 0;
                 for (let i = 0; i < want && this.enemy.minions.length < 2; i++) {
                     const m = new Minion(this.enemy.x, this.enemy.y, this.enemy.minions.length + 1, false, 1);
                     m.name = "Void Spawn";
@@ -22274,15 +21688,12 @@ drawEffects(dt = 1 / 60) {
                     m.isVoidSpawn = true;
                     m.spawnTimer = 1.0;
                     this.enemy.minions.push(m);
-                    ParticleSys.createShockwave(m.x, m.y, '#ff00ff', 36);
-                    ParticleSys.createSparks(m.x, m.y, '#ff00ff', 14);
-                    if (this.triggerVFX) this.triggerVFX('materialize', null, m);
-                    spawnedAny = true;
+                    spawned++;
                 }
-                if (spawnedAny) {
-                    const label = (want === 2) ? "VOID SURGE × 2" : "VOID SPAWN";
+                if (spawned) {
+                    const label = (spawned === 2) ? "VOID SURGE × 2" : "VOID SPAWN";
                     ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 100, label, "#ff00ff");
-                    if (this.shake) this.shake(want === 2 ? 8 : 6);
+                    if (this.shake) this.shake(spawned === 2 ? 8 : 6);
                     AudioMgr.playSound('mana');
                     AudioMgr.playSound('grid_fracture');
                 }
@@ -22566,7 +21977,9 @@ drawEffects(dt = 1 / 60) {
                                     return;
                                 }
                             }
-                            if (validTarget.takeDamage(dmg, this.enemy, true, false, { block }) && validTarget === this.player) { chainBroken = true; this.gameOver(); return; }
+                            // _runCombatAction owns the terminal transition.
+                            // Stop settling damage, then finish every shot.
+                            if (validTarget.takeDamage(dmg, this.enemy, true, false, { block })) chainBroken = true;
 
                     } else {
                             if (!thornsFiredThisIntent && validTarget.tempThorns > 0 && !this._tesseractCountersPaused()) {
@@ -22598,38 +22011,9 @@ drawEffects(dt = 1 / 60) {
                     block.prevented = guards.some(Boolean);
                     this._recordFullBlock(block);
                 }, async current => {
-                // v1.9.39 — multi-hit chain linkage. For chains of 2+ hits,
-                // spawn an energy tether from the boss to the target that
-                // pulses on each hit and persists through the inter-hit
-                // gaps so the chain reads as a single sustained assault
-                // rather than three isolated bursts. Lifetime covers the
-                // whole chain (200ms gap × hits + 200ms tail). The pulse
-                // colour matches the boss-attack signature where one
-                // applies (Compiler orange, Tesseract magenta, Hive lime,
-                // Panopticon cyan), defaulting to white for generic
-                // enemies.
-                if (hits > 1 && validTarget === this.player) {
-                    let chainColor = '#ffffff';
-                    if (this.enemy && this.enemy.name === 'THE COMPILER') chainColor = '#ff8800';
-                    else if (this.enemy && this.enemy.name === 'TESSERACT PRIME') chainColor = '#bc13fe';
-                    else if (this.enemy && this.enemy.name === 'HIVE PROTOCOL') chainColor = '#7fff00';
-                    else if (this.enemy && this.enemy.name === 'THE PANOPTICON') chainColor = '#00f3ff';
-                    const tetherLifeMs = 200 * hits + 220;
-                    const tetherFrames = Math.ceil(tetherLifeMs / 16);
-                    this.effects.push({
-                        type: 'multi_chain_tether',
-                        sx: this.enemy ? this.enemy.x : 0,
-                        sy: this.enemy ? this.enemy.y : 0,
-                        tx: validTarget.x,
-                        ty: validTarget.y,
-                        life: tetherFrames,
-                        maxLife: tetherFrames,
-                        startMs: performance.now(),
-                        durationMs: tetherLifeMs,
-                        color: chainColor
+                    await this._presentCombatHits(vfxType, attackSource, validTarget, hits, current, {
+                        guards, enemyAction: intent._archivistHeat ? 'heat' : intent.type
                     });
-                }
-                    await this._presentCombatHits(vfxType, attackSource, validTarget, hits, current, { guards });
                     if (counters.length && current()) await this._presentBombCounters(counters, attackSource, current);
                 });
                 if (!continued || !stillLive()) return;
@@ -22664,13 +22048,7 @@ drawEffects(dt = 1 / 60) {
 
                     this.enemy.minions.push(m);
                     ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 100, "REINFORCING", "#fff");
-                    // Generic enemy reinforcements get the same materialize
-                    // burst as the special summons — keeps every "a new
-                    // enemy entered the field" moment legible at the same
-                    // visual fidelity, regardless of summon type.
-                    ParticleSys.createShockwave(m.x, m.y, '#88eaff', 32);
-                    ParticleSys.createSparks(m.x, m.y, '#88eaff', 12);
-                    if (this.triggerVFX) this.triggerVFX('materialize', null, m);
+
                     if (this.shake) this.shake(5);
                     AudioMgr.playSound('mana');
                 }
@@ -22680,6 +22058,21 @@ drawEffects(dt = 1 / 60) {
             // Support and summon actions still need time for their own cues.
             const presentedAttack = intent.type === 'attack' || intent.type === 'multi_attack'
                 || intent.type === 'purge_attack';
+            if (intent.type?.startsWith('summon')) {
+                const spawned = this.enemy.minions.slice(firstNewSlot);
+                if (spawned.length) {
+                    // Detaching from a socket replaces the generic fade and
+                    // sparks at the destination, which is still empty.
+                    for (const actor of spawned) actor.spawnTimer = 0;
+                    this.effects.push(createEnemyAction(this, intent.type, this.enemy,
+                        spawned[0], { spawned, support: true }));
+                }
+            } else if (['shield', 'buff', 'dispel', 'heal', 'charge', 'reality_overwrite',
+                'analyse', 'buff_voidlings'].includes(intent.type)) {
+                const hostile = intent.type === 'analyse' || intent.type === 'reality_overwrite';
+                this.effects.push(createEnemyAction(this, intent.type, this.enemy,
+                    hostile ? this.player : this.enemy, { support: true }));
+            }
             await this.sleep(presentedAttack ? 150 : 1200);
             if (!stillLive()) return;
         }
@@ -22737,10 +22130,11 @@ drawEffects(dt = 1 / 60) {
                     const continued = await this._runCombatAction(() => {
                         victim.currentHp = 0;
                         this.player.minions = this.player.minions.filter(ally => ally !== victim);
-                        boss.currentHp += restored;
                         ParticleSys.createFloatingText(victim.x, victim.y, 'CONSUMED', '#bc13fe');
                         ParticleSys.createShockwave(victim.x, victim.y, '#1a0025', 40);
                         if (restored > 0) {
+                            this._activeCombatPresentation?.impacts?.next('siphon');
+                            boss.currentHp += restored;
                             ParticleSys.createFloatingText(boss.x, boss.y - 80, `+${restored}`, '#00ff00');
                             AudioMgr.playSound('mana');
                         }
@@ -23296,6 +22690,7 @@ drawEffects(dt = 1 / 60) {
         // fragment payout and routes back to the menu without the run-end
         // cinematic that's reserved for the canonical Sector 5 win.
         if (this.enemy && this.enemy.name === "THE ARCHIVIST" && !this._spireSector()) {
+            AudioMgr.setBossMusic(null);
             this.techFragments += 500;
             this._logRunHistory('win');
             this.encryptedFiles += 1;
@@ -23417,7 +22812,7 @@ drawEffects(dt = 1 / 60) {
             // fresh run starts clean instead of inheriting the final
             // sector's theme on the menu.
             AudioMgr.clearSectorMusic && AudioMgr.clearSectorMusic();
-            AudioMgr.setBossSilence(false, { resume: false });
+            AudioMgr.setBossMusic(null, { resume: false });
 
             // ── ARCHIVIST GATE. Ascension 20 requires the Archivist without
             // buying a key. Other standard runs retain optional key access.
@@ -23462,7 +22857,7 @@ drawEffects(dt = 1 / 60) {
         }
         // -----------------------------------------------------
 
-        AudioMgr.setBossSilence(false);
+        AudioMgr.setBossMusic(null);
         AudioMgr.startMusic();
 
         let frags = 0;
@@ -24174,7 +23569,7 @@ drawEffects(dt = 1 / 60) {
         this._rewardCampaignProgress();
         // RESET BOSS SILENCE
         AudioMgr.clearSectorMusic();
-        AudioMgr.setBossSilence(false);
+        AudioMgr.setBossMusic(null);
 
         // Week 2 — class-fantasy death cinematic (Roadmap Part 26.3).
         // Plays at the player's last x/y BEFORE the screen transitions
@@ -24820,7 +24215,7 @@ drawEffects(dt = 1 / 60) {
         }
         AudioMgr.stopSectorAmbient();
         AudioMgr.clearSectorMusic();
-        AudioMgr.setBossSilence(false);
+        AudioMgr.setBossMusic(null);
         this.restoreCombatButtons();
         ClassAbility.endCombat();
         this._newRunConsent = null;
@@ -24840,7 +24235,7 @@ drawEffects(dt = 1 / 60) {
         this._logRunHistory('abandoned');
         AudioMgr.stopSectorAmbient();
         AudioMgr.clearSectorMusic();
-        AudioMgr.setBossSilence(false);
+        AudioMgr.setBossMusic(null);
         this.restoreCombatButtons();
         ClassAbility.endCombat();
         if (Game._origRandom) Math.random = Game._origRandom;
@@ -25078,13 +24473,13 @@ drawEffects(dt = 1 / 60) {
             if (!m) continue;
             const side = i % 2 ? 1 : -1;
             if (foe.minions.length <= 2) {
-                m.x = foe.x + side * 280;
+                m.x = foe.x + side * (foe.isBoss ? 405 : 310);
                 m.y = foe.y;
             } else if (i < 2) {
-                m.x = foe.x + side * 367;
+                m.x = foe.x + side * 413;
                 m.y = foe.y + 65;
             } else if (i < 4) {
-                m.x = foe.x + side * 213;
+                m.x = foe.x + side * 273;
                 m.y = foe.y - 20;
             } else {
                 m.x = foe.x + side * 438;
@@ -25315,7 +24710,7 @@ drawEffects(dt = 1 / 60) {
     },
 
     drawHealthBar(entity, dt = 1 / 60) {
-        if (!entity) return;
+        if (!entity || (entity instanceof Minion && enemyMotion(this.effects, entity, this._isReducedMotion()).scale < .8)) return;
         const visible = this._visibleVitals(entity);
 
         const ctx = this.ctx;
@@ -27213,6 +26608,14 @@ drawEffects(dt = 1 / 60) {
 
     drawEnvironment(dt) {
         if (this.currentState === STATE.META) return;
+        if (this.enemy?.isBoss) {
+            const design = enemyDesign(this.enemy, this.sector, this._visibleVitals(this.enemy));
+            if (design) {
+                paintEnemyArena(this.ctx, design, this._isReducedMotion() ? 0 : (this._sceneMs || 0) / 1000,
+                    CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
+                return;
+            }
+        }
         const sector = this.currentState === STATE.BREAKOUT ? 0 : this.archiveMode ? 5 : this.sector || 1;
         if (!this._spireSector() && paintBackdrop(this.ctx, sector, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT,
             this._isReducedMotion() ? 0 : (this._sceneMs || 1), {
@@ -28328,12 +27731,15 @@ drawEffects(dt = 1 / 60) {
             }
         }
         
+        const hostile = entity instanceof Enemy || (entity instanceof Minion && !entity.isPlayerSide);
+        const design = hostile && enemyDesign(entity, this.sector, vitals);
+        const motion = enemyMotion(portraitOnly ? [] : this.effects, entity, still);
         const reaction = !portraitOnly && reactionPose(this, entity, still);
         const renderX = entity.x + animX + (reaction?.x || 0);
         const renderY = entity.y + animY + (reaction?.y || 0);
 
         ctx.save(); 
-        ctx.translate(renderX, renderY);
+        ctx.translate(renderX + motion.dx, renderY + motion.dy);
         if (reaction) {
             ctx.globalAlpha *= reaction.alpha;
             if (reaction.compression) {
@@ -28344,8 +27750,8 @@ drawEffects(dt = 1 / 60) {
         }
         
         // --- SCALE APPLICATION ---
-        let finalScale = scale;
-        if (entity instanceof Enemy || (entity instanceof Minion && !entity.isPlayerSide)) {
+        let finalScale = scale * motion.scale;
+        if (hostile && !design) {
             finalScale *= 1.6; 
         }
         ctx.scale(finalScale, finalScale);
@@ -28648,153 +28054,7 @@ drawEffects(dt = 1 / 60) {
             // and a pulsing cyan aura. Matches the player Tactician's
             // "holographic command core" language at minion scale.
             else if (classId === 'tactician' || entity.name.includes('Pawn')) {
-                const cyan = '#00f3ff';
-
-                // 1. Holographic ground grid — 2 isometric ellipse rings
-                ctx.save();
-                ctx.strokeStyle = 'rgba(0, 243, 255, 0.22)';
-                ctx.lineWidth = 1; ctx.shadowBlur = 0;
-                for (let r = 18; r <= 30; r += 6) {
-                    ctx.beginPath();
-                    ctx.ellipse(0, 22, r, r * 0.3, 0, 0, Math.PI * 2);
-                    ctx.stroke();
-                }
-                ctx.restore();
-
-                // 2. Soft pulse aura behind the body — gradient cached at
-                // mid alpha; pulse now lives in globalAlpha (was rebuilding
-                // a radial gradient for every Pawn every frame).
-                const auraPulse = 0.55 + Math.sin(time * 2.2) * 0.25;
-                ctx.save();
-                ctx.globalAlpha = auraPulse;
-                ctx.fillStyle = this._cachedGradient('tactician_pawn_aura', () => {
-                    const g = ctx.createRadialGradient(0, 0, 6, 0, 0, 34);
-                    g.addColorStop(0, 'rgba(0, 243, 255, 0.35)');
-                    g.addColorStop(1, 'rgba(0, 243, 255, 0)');
-                    return g;
-                });
-                ctx.beginPath(); ctx.arc(0, 0, 34, 0, Math.PI * 2); ctx.fill();
-                ctx.restore();
-
-                // 3. Cyan tether ribbon behind (extends down, now glowing)
-                ctx.save();
-                ctx.strokeStyle = `rgba(0, 243, 255, ${0.3 + 0.25 * auraPulse})`;
-                ctx.lineWidth = 1.5; ctx.shadowColor = cyan; ctx.shadowBlur = 4;
-                ctx.beginPath();
-                ctx.moveTo(0, 16);
-                for (let t = 0; t <= 1; t += 0.1) {
-                    const y = 16 + t * 30;
-                    const x = Math.sin(time * 3 + t * 6) * 3 * t;
-                    ctx.lineTo(x, y);
-                }
-                ctx.stroke();
-                ctx.restore();
-
-                // 4. Outer rotating hex frame with corner notches (tech feel)
-                ctx.save();
-                ctx.rotate(time * 0.3);
-                ctx.strokeStyle = color; ctx.lineWidth = 1.2;
-                ctx.shadowColor = color; ctx.shadowBlur = 8;
-                ctx.beginPath();
-                for (let i = 0; i < 6; i++) {
-                    const a = i * Math.PI / 3;
-                    ctx.lineTo(Math.cos(a) * 21, Math.sin(a) * 21);
-                }
-                ctx.closePath(); ctx.stroke();
-                // Corner notches pointing outward
-                ctx.shadowBlur = 0;
-                for (let i = 0; i < 6; i++) {
-                    const a = i * Math.PI / 3;
-                    const nx = Math.cos(a), ny = Math.sin(a);
-                    ctx.beginPath();
-                    ctx.moveTo(nx * 21, ny * 21);
-                    ctx.lineTo(nx * 25, ny * 25);
-                    ctx.stroke();
-                }
-                ctx.restore();
-
-                // 5. Inner hex chassis (counter-rotating, filled)
-                ctx.save();
-                ctx.rotate(-time * 0.5);
-                ctx.fillStyle = '#050510'; ctx.strokeStyle = color; ctx.lineWidth = 2;
-                ctx.shadowColor = color; ctx.shadowBlur = 12;
-                ctx.beginPath();
-                for (let i = 0; i < 6; i++) {
-                    const a = i * Math.PI / 3;
-                    ctx.lineTo(Math.cos(a) * 15, Math.sin(a) * 15);
-                }
-                ctx.closePath(); ctx.fill(); ctx.stroke();
-                // Panel seams — three radial lines from center suggest folded plating
-                ctx.strokeStyle = 'rgba(0, 243, 255, 0.35)'; ctx.lineWidth = 0.6;
-                ctx.shadowBlur = 0;
-                for (let i = 0; i < 3; i++) {
-                    const a = (i * 2 * Math.PI / 3);
-                    ctx.beginPath();
-                    ctx.moveTo(0, 0);
-                    ctx.lineTo(Math.cos(a) * 14, Math.sin(a) * 14);
-                    ctx.stroke();
-                }
-                ctx.restore();
-
-                // 6. 3 command-track pips orbiting slowly (echoes the player's Command Track)
-                for (let i = 0; i < 3; i++) {
-                    const pa = time * 0.9 + i * (Math.PI * 2 / 3);
-                    const px = Math.cos(pa) * 18, py = Math.sin(pa) * 18;
-                    const glow = 0.6 + Math.sin(time * 3 + i) * 0.35;
-                    ctx.fillStyle = `rgba(0, 243, 255, ${glow})`;
-                    ctx.shadowColor = cyan; ctx.shadowBlur = 6;
-                    ctx.beginPath(); ctx.arc(px, py, 1.6, 0, Math.PI * 2); ctx.fill();
-                }
-
-                // 7. Crosshair reticle eye (replaces plain dot)
-                ctx.save();
-                ctx.shadowColor = cyan; ctx.shadowBlur = 10;
-                ctx.fillStyle = '#000';
-                ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
-                ctx.strokeStyle = cyan; ctx.lineWidth = 1;
-                ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.stroke();
-                // Crosshair ticks
-                ctx.shadowBlur = 0; ctx.strokeStyle = cyan; ctx.lineWidth = 0.8;
-                ctx.beginPath();
-                ctx.moveTo(-7, 0);  ctx.lineTo(-4, 0);
-                ctx.moveTo( 4, 0);  ctx.lineTo( 7, 0);
-                ctx.moveTo(0, -7);  ctx.lineTo(0, -4);
-                ctx.moveTo(0,  4);  ctx.lineTo(0,  7);
-                ctx.stroke();
-                // Pupil
-                ctx.fillStyle = '#fff'; ctx.shadowColor = cyan; ctx.shadowBlur = 8;
-                ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, Math.PI * 2); ctx.fill();
-                ctx.restore();
-
-                // 8. Antenna beacon — thin mast with a blinking tip
-                ctx.save();
-                ctx.strokeStyle = color; ctx.lineWidth = 1;
-                ctx.shadowColor = cyan; ctx.shadowBlur = 0;
-                ctx.beginPath();
-                ctx.moveTo(0, -15);
-                ctx.lineTo(0, -23);
-                ctx.stroke();
-                const blink = 0.5 + 0.5 * Math.sin(time * 5);
-                ctx.fillStyle = `rgba(255, 255, 255, ${blink})`;
-                ctx.shadowColor = '#fff'; ctx.shadowBlur = 8;
-                ctx.beginPath(); ctx.arc(0, -24, 1.6, 0, Math.PI * 2); ctx.fill();
-                ctx.restore();
-
-                // 9. Dual orbital drones — one CW, one CCW on offset orbits
-                const drawDrone = (a, rx, ry) => {
-                    const dx = Math.cos(a) * rx, dy = Math.sin(a) * ry;
-                    ctx.save(); ctx.translate(dx, dy); ctx.rotate(a + Math.PI / 2);
-                    ctx.fillStyle = '#050510'; ctx.strokeStyle = color; ctx.lineWidth = 1.2;
-                    ctx.shadowColor = color; ctx.shadowBlur = 6;
-                    ctx.beginPath();
-                    ctx.moveTo(0, -4); ctx.lineTo(3, 0); ctx.lineTo(0, 4); ctx.lineTo(-3, 0); ctx.closePath();
-                    ctx.fill(); ctx.stroke();
-                    ctx.fillStyle = color; ctx.shadowBlur = 4;
-                    ctx.beginPath(); ctx.arc(0, 0, 0.9, 0, Math.PI * 2); ctx.fill();
-                    ctx.restore();
-                };
-                drawDrone( time * 1.6,  28, 11);
-                drawDrone(-time * 1.3 + Math.PI, 24, 8);
+                drawPawn(this, ctx, time, color);
 
                 // 10. Radar sweep line to enemy (existing) — now with a trailing dotted wake
                 if (this.enemy) {
@@ -29025,6 +28285,28 @@ drawEffects(dt = 1 / 60) {
         // ============================================================
         // 3. ENEMIES
         // ============================================================
+        else if (design) {
+            paintEnemy(ctx, design, time, motion, portraitOnly ? 0 : vitals.minions?.length || 0, entity instanceof Minion);
+            if (this.enemy?._markedDrone === entity && vitals.currentHp > 0 && this.enemy.showIntent !== false) {
+                ctx.save();
+                ctx.scale(1.55, 1.55);
+                ctx.strokeStyle = '#ffd76a';
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                for (const x of [-1,1]) for (const y of [-1,1]) {
+                    ctx.moveTo(x*48,y*28);
+                    ctx.lineTo(x*48,y*48);
+                    ctx.lineTo(x*28,y*48);
+                }
+                ctx.stroke();
+                ctx.fillStyle = '#ffd76a';
+                ctx.font = 'bold 25px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('▲', entity.x < 540 ? 60 : -60, 10);
+                ctx.restore();
+            }
+        }
+        // Legacy encounters can still exist in older checkpoints.
         else if (entity instanceof Enemy) {
 
             // --- DETERMINE SECTOR COLOR PALETTE ---

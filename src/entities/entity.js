@@ -1,4 +1,5 @@
 import { atImpact, deferImpact, recordImpact, settleRicochet } from '../effects/impact.js';
+import { createEnemyAction } from '../effects/enemy-actions.js';
 import { Progress } from '../services/class-progress.js';
 import { gameplayRandom } from '../services/gauntlet-preset.js';
 import { COLORS, FIREWALL, REFLECT_DAMAGE, STATE } from '../constants.js';
@@ -474,6 +475,9 @@ class Entity {
             const cap = Math.floor(this.maxHp * 0.3);
             const restore = Math.min(cap, actualDmg);
             this.currentHp = Math.min(this.maxHp, this.currentHp + restore);
+            atImpact(() => {
+                if (Game.enemy === this) Game.effects.push(createEnemyAction(Game, 'rewind', this, this, { support: true }));
+            });
             ParticleSys.createFloatingText(this.x, this.y - 140, `REWIND +${restore}`, '#ffd76a');
             ParticleSys.createShockwave(this.x, this.y, '#ffd76a', 36);
             AudioMgr.playSound && AudioMgr.playSound('hex_barrier');

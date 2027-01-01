@@ -1,4 +1,5 @@
 import { deferImpact } from './effects/impact.js';
+import { BOSS_THEME_URLS, BossScore } from './services/boss-score.js';
 /* =========================================
    2. AUDIO MANAGER
    ========================================= */
@@ -88,6 +89,7 @@ const AudioMgr = {
         } else {
             this.resumeContext();
             if (this.bgm) this._syncMusic({ swapDelay: 0, fadeInMs: 500 });
+            else if (this._musicBoss) this.startMusic();
         }
     },
 
@@ -97,8 +99,8 @@ const AudioMgr = {
         this._cancelFade();
         if (!this.bgm) return;
         this.bgm.pause();
-        this.bgm.removeAttribute('src');
-        this.bgm.load();
+        this.bgm.removeAttribute?.('src');
+        this.bgm.load?.();
         this.bgm = null;
         this._bgmSceneSource = null;
     },
@@ -116,6 +118,16 @@ const AudioMgr = {
         this._syncAmbient();
         if (enabled) this.fadeMusicOut(600);
         else if (resume) this.startMusic();
+    },
+
+    setBossMusic(boss, { resume = true } = {}) {
+        const next = Number.isInteger(boss) && BOSS_THEME_URLS[boss - 1] ? boss : null;
+        if (next === this._musicBoss) return;
+        this._musicBoss = next;
+        this._syncAmbient();
+        if (next) this.startMusic();
+        else if (resume) this._syncMusic({ allowCreate: true });
+        else this.fadeMusicOut();
     },
 
     // Soft music transitions — used for combat start/end, boss silence, and
@@ -167,6 +179,7 @@ const AudioMgr = {
     },
     _cancelMusicSwap() {
         clearTimeout(this._musicSwap?.timer);
+        this._musicSwap?.controller?.abort();
         this._musicSwap = null;
     },
     _clearMusicDuck() {
@@ -205,7 +218,8 @@ const AudioMgr = {
         this._fadingOut = false;
         const startVol = bgm.paused ? 0 : bgm.volume;
         this._setBgmVolume(startVol);
-        if (bgm.paused) bgm.play().catch(() => {});
+        // Some embedded media implementations return void from play().
+        if (bgm.paused) bgm.play()?.catch(() => {});
         const start = performance.now();
         this._fadeInterval = this._setFadeInterval(() => {
             const t = Math.min(1, (performance.now() - start) / durationMs);
@@ -244,11 +258,12 @@ const AudioMgr = {
     },
     currentTrack: 'synth',
     _musicSector: null,
+    _musicBoss: null,
     _sceneSuspended: false,
     _musicSwap: null,
 
     musicSources() {
-        return Object.values(this.TRACKS).flatMap(track => [track.src, ...(track.sources || [])]);
+        return [...BOSS_THEME_URLS, ...Object.values(this.TRACKS).flatMap(track => [track.src, ...(track.sources || [])])];
     },
 
     // Pick an alternate file extension for environments that can't play OGG
@@ -303,7 +318,8 @@ const AudioMgr = {
         if (!this._musicMayPlay() || typeof Audio !== 'function') return;
         const bgm = this.bgm;
         if (!bgm && !allowCreate) return;
-        const src = this._resolveTrackSrc(this._sceneMusicSource());
+        const boss = this._musicBoss;
+        const src = this._resolveTrackSrc(boss ? BOSS_THEME_URLS[boss - 1] : this._sceneMusicSource());
         if (this._musicSwap?.src === src) return;
         this._cancelMusicSwap();
         if (bgm && this._bgmSceneSource === src) {
@@ -311,31 +327,51 @@ const AudioMgr = {
             return;
         }
 
-        const swap = () => {
+        const swap = (track = new Audio(src)) => {
             this._cancelFade();
             bgm?.pause();
-            this.bgm = new Audio(src);
+            this.bgm = track;
             this._bgmSceneSource = src;
             this.bgm.loop = true;
             this.bgm.muted = this._baseVol === 0;
             this._setBgmVolume(0);
             this.fadeMusicIn(fadeInMs);
         };
-        if (!bgm || bgm.paused || !swapDelay) {
-            swap();
+        const begin = track => {
+            if (!bgm || bgm.paused || !swapDelay) {
+                swap(track);
+                return;
+            }
+            // Only the latest scene may install its score after the fade.
+            this.fadeMusicOut(swapDelay - 30);
+            const request = { src, timer: null };
+            this._musicSwap = request;
+            request.timer = setTimeout(() => {
+                if (this._musicSwap !== request) return;
+                this._musicSwap = null;
+                if (this._musicMayPlay()) swap(track);
+            }, swapDelay);
+        };
+        if (!boss || !this.ctx?.decodeAudioData || typeof fetch !== 'function') {
+            begin();
             return;
         }
 
-        // A scene change can outlive a combat state. Only the current request
-        // may install a new media element when the departing fade finishes.
-        this.fadeMusicOut(swapDelay - 30);
-        const request = { src, timer: null };
+        // Keep the previous score audible during slow downloads. The scene
+        // may change during either fetch or decode, including on a retry.
+        const request = { src, controller: new AbortController() };
         this._musicSwap = request;
-        request.timer = setTimeout(() => {
+        BossScore.load(this.ctx, src, boss, request.controller.signal).then(score => {
             if (this._musicSwap !== request) return;
             this._musicSwap = null;
-            if (this._musicMayPlay()) swap();
-        }, swapDelay);
+            if (this._musicMayPlay()) begin(score);
+        }, () => {
+            if (this._musicSwap !== request) return;
+            this._musicSwap = null;
+            // An incomplete offline download can lack this particular score.
+            // Restore the regular playlist rather than silencing the battle.
+            this.setBossMusic(null);
+        });
     },
 
     startMusic() {
@@ -480,7 +516,7 @@ const AudioMgr = {
     _syncAmbient() {
         const sector = this._requestedAmbientSector;
         const profile = this._AMBIENT_PROFILES[sector];
-        if (!profile || !this._musicMayPlay() || !this._ambientVolume || this.ctx?.state !== 'running') {
+        if (!profile || this._musicBoss || !this._musicMayPlay() || !this._ambientVolume || this.ctx?.state !== 'running') {
             this._stopAmbientNodes();
             return;
         }

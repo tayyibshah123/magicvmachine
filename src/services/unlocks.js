@@ -70,14 +70,14 @@ export const Unlocks = {
     },
 
     // Apply gating to the main menu. Called when the menu opens.
-    // New players see ONLY the INITIATE RUN button + settings gear.
+    // New players see Play and Settings. Modes holds both daily routes.
     // Other entries reveal as their unlock conditions trigger so the
     // first-run experience is uncluttered. Each unlock plays a brief
     // "just-unlocked" pulse the next time the menu is reached.
     applyMenuVisibility() {
         const map = {
             // Legacy `daily` unlock key now drives the CHALLENGE entry.
-            daily:     'btn-challenge',
+            daily:     'btn-modes',
             intel:     'btn-intel',
             sanctuary: 'btn-upgrades'
         };
@@ -92,8 +92,9 @@ export const Unlocks = {
             el.classList.toggle('feature-locked-hidden', !unlocked);
             el.classList.toggle('locked-feature', !unlocked); // legacy hook for any styling
         }
-        const preset = document.getElementById('btn-gauntlet-preset');
-        preset?.classList.toggle('feature-locked-hidden', !this.has('daily'));
+        for (const id of ['btn-challenge', 'btn-gauntlet-preset']) {
+            document.getElementById(id)?.classList.toggle('feature-locked-hidden', !this.has('daily'));
+        }
         // Daily-twist pill is conditional on Challenge being unlocked.
         const twist = document.getElementById('challenge-daily-twist');
         if (twist) twist.classList.toggle('feature-locked-hidden', !this.has('daily'));

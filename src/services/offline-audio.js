@@ -1,7 +1,7 @@
 import { AudioMgr } from '../audio.js';
 
 // Rounded sizes of the complete published soundtrack, in decimal MB.
-const FORMATS = { ogg: 'About 99 MB in Ogg Vorbis.', m4a: 'About 65 MB in AAC.' };
+const FORMATS = { ogg: 'About 105 MB in Ogg Vorbis.', m4a: 'About 72 MB in AAC.' };
 
 function activatedWorker(registration) {
     return new Promise((resolve, reject) => {

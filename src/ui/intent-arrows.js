@@ -49,7 +49,8 @@ function arrow(root, game, hit) {
     const top = target.y - target.radius - 46;
     // Back-row allies receive side arrows so no path covers a front-row HP bar.
     const x = rear ? player.x + side * 430 : middle ? player.x - 130 : target.x;
-    const y = rear ? target.y - 91 : middle ? target.y : top - (game._stagedOnboarding ? 190 : 127);
+    // Lift the rear badges clear of the reroll and end turn buttons on short phones.
+    const y = rear ? target.y - 130 : middle ? target.y : top - (game._stagedOnboarding ? 190 : 127);
     const sx = enemy.x + (x - enemy.x) * .12;
     const sy = enemy.y + enemy.radius * .78;
     const path = 'M' + sx + ' ' + sy + ' C' + (rear ? x + side * 65 : sx + (x - sx) * .15)
@@ -61,7 +62,7 @@ function arrow(root, game, hit) {
     const badge = pill(root, 'intent-hit', x, y, width, text, null, font);
     badge.dataset.target = hero ? 'player' : 'ally-' + index;
     const tip = sign ? (rear ? 176 : 96) : 80;
-    const axis = svg(badge, 'g', { transform: 'rotate(' + sign * (rear ? 68 : 90) + ')' });
+    const axis = svg(badge, 'g', { transform: 'rotate(' + sign * (rear ? 61 : 90) + ')' });
     if (sign) svg(axis, 'path', { class: 'intent-route', d: 'M0 ' + Math.min(width / 2, 90) + ' V' + (tip - 16) });
     svg(axis, 'path', { class: 'intent-tip', d: 'M-26 ' + (tip - 37) + ' l26 15 26 -15 v13 l-26 24 -26 -24Z' });
 }
@@ -89,6 +90,20 @@ function phaseNote(game) {
     return { kind: 'info', text: title };
 }
 
+// Long combinations (especially the Archive) share two lines. The full
+// descriptions stay on the accessible parent, including timing and targets.
+const shortWarnings = new Map([
+    ['Next turn · Attacks heal. Healing hurts.', 'Next turn · Hits heal, heals hurt'],
+    ['First die cancelled next turn', 'Next turn · Die 1 lost'],
+    ['Your attacks deal half damage', 'Deal half damage'],
+    ['You take extra damage', 'Take more damage'],
+    ['Your next die is cancelled', 'Next die lost'],
+    ['Hits a random target', 'Random hit'],
+    ['First hit of 80+ heals the boss', 'First 80+ hit heals boss'],
+    ['Break the fragments first', 'Break fragments first'],
+    ['Attacks heal. Healing hurts.', 'Hits heal, heals hurt'],
+]);
+
 function details(root, notes, support, enemy) {
     // Use the band below the toolbar. Put support on the same line when
     // existing shields, enemy allies or several effects occupy the HP row.
@@ -108,6 +123,31 @@ function details(root, notes, support, enemy) {
             band.push({ ...effect, text, width: width + (ally ? 94 : 0), type: 'intent-support' });
         }
     }
+    if (band.length >= 3) {
+        // Fit each line independently. No DOM measurement in the frame loop.
+        const lines = [{ width: 0, items: [] }, { width: 0, items: [] }];
+        for (const item of band) {
+            item.text = shortWarnings.get(item.text) || item.text;
+            item.width = 100 + item.text.length * 20;
+        }
+        for (const item of band.sort((a, b) => b.width - a.width)) {
+            const line = lines[0].width <= lines[1].width ? lines[0] : lines[1];
+            line.items.push(item);
+            line.width += item.width + 12;
+        }
+        lines.forEach((line, i) => {
+            const scale = Math.min(.84, 1010 / (line.width - 12));
+            const y = 246 + i * 70;
+            const left = (CONFIG.CANVAS_WIDTH - (line.width - 12) * scale) / 2;
+            const strip = svg(root, 'g', { transform: 'translate(' + left + ' ' + y + ') scale(' + scale + ')' });
+            let x = 0;
+            for (const item of line.items) {
+                pill(strip, item.type, x + item.width / 2, 0, item.width, item.text, item.kind);
+                x += item.width + 12;
+            }
+        });
+        return;
+    }
     const rows = [];
     for (const item of band) {
         let row = rows.find(r => r.width + item.width + 12 < 1030);
@@ -123,7 +163,7 @@ function details(root, notes, support, enemy) {
     const scale = gap / 84;
     rows.forEach((row, i) => {
         let x = (CONFIG.CANVAS_WIDTH - row.width * scale) / 2;
-        const y = (rows.length === 1 ? 336 : 358) - gap / 2 - (rows.length - 1 - i) * gap;
+        const y = (rows.length === 1 ? 336 : enemy.isBoss ? 349 : 358) - gap / 2 - (rows.length - 1 - i) * gap;
         const strip = svg(root, 'g', { transform: 'translate(' + x + ' ' + y + ') scale(' + scale + ')' });
         x = 0;
         for (const item of row.items) {

@@ -19,7 +19,7 @@
 // This keeps cloud integration a one-day swap instead of a refactor.
 
 import { Progress } from './class-progress.js';
-import { validMaze } from '../ui/station.js';
+import { validFabricator } from './fabricator.js';
 const PREFIX = 'mvm_';
 import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_UPGRADES, SPIRE_MODIFIERS, ELITE_AFFIXES, GLITCH_MODIFIERS } from '../constants.js';
 import { validRunRules } from './run-rules.js';
@@ -28,7 +28,7 @@ const RECOVERY_KEY = 'mvm_import_recovery_v1';
 const WALLET_KEY = 'mvm_wallet_pending_v1';
 const walletFields = new Set(['sparks', 'sparks_lifetime', 'upgrades', 'start_relic', 'start_receipt', 'encrypted', 'lore',
     'achievements_v1', 'spark_receipts_v1', 'first_loss_support_v1', 'frag_to_spark_migrated']);
-export const CAMPAIGN_SCHEMA_VERSION = 14;
+export const CAMPAIGN_SCHEMA_VERSION = 15;
 const regularRewardIds = new Set(UPGRADES_POOL.map(item => item.id));
 const rewardIds = new Set([...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS].map(item => item.id));
 const plain = value => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -99,7 +99,7 @@ function validate(blob) {
             const completed = save.completedNode;
             if (completed != null && !SaveSync.validCompletedNode(save)) return false;
             const checkpoint = save.checkpoint;
-            if (checkpoint?.shop?.maze != null && !validMaze(checkpoint.shop.maze)) return false;
+            if (!validFabricator(save.fabricator, checkpoint?.shop)) return false;
             if (save.lastClassAward != null && (!Progress.validAward(save.lastClassAward)
                 || save.player.classId !== save.lastClassAward.classId)) return false;
             const opening = save.opening;
@@ -313,7 +313,9 @@ export const SaveSync = {
         if (!career) return false;
         const save = JSON.parse(blob.data.save_v1__A || 'null');
         const receipt = save?.lastClassAward;
-        return (!save || save.v === CAMPAIGN_SCHEMA_VERSION) && (!receipt ||
+        // v14 introduced the current XP receipt. Its saved maze migrates
+        // when the run is loaded, with the same career checks as v15.
+        return (!save || save.v === 14 || save.v === CAMPAIGN_SCHEMA_VERSION) && (!receipt ||
             (career.run === receipt.run && career.wins.includes(receipt.id) && career.xp[receipt.classId] === receipt.after));
     },
     importAll(blob) {

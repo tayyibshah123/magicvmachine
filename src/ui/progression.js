@@ -118,32 +118,74 @@ export function showStockSections(grid, inventory, canTrade) {
     if (!nav) return;
     const buttons = Array.from(nav.querySelectorAll('[data-stock]'));
     const trade = document.getElementById('shop-exchange-actions');
-    const hack = document.getElementById('btn-hack-shop');
+    const swap = document.querySelector('#screen-shop .shop-footer [data-stock="trade"]');
     const stock = new Set(inventory.map(item => item.type === 'upgrade' ? 'upgrade' : 'item'));
+    const available = canTrade || !!grid.querySelector('.shop-fuse');
+    const filters = stock.size > 1;
     const select = key => {
+        const trading = key === 'trade';
+        nav.hidden = trading || !filters;
+        if (swap) {
+            swap.hidden = !available;
+            swap.querySelector('span').textContent = trading ? 'Stock' : 'Trade';
+            swap.setAttribute('aria-pressed', String(trading));
+        }
         for (const button of buttons) {
             button.setAttribute('aria-pressed', String(key === button.dataset.stock));
         }
-        if (trade) trade.hidden = !canTrade || key !== 'trade';
-        if (hack) hack.hidden = key !== 'trade';
+        if (trade) trade.hidden = !canTrade || !trading;
         for (const item of grid.children) {
-            item.classList.toggle('stock-filtered', key !== 'all' && key !== (item.dataset.shelf || 'trade'));
+            const shelf = item.dataset.shelf || 'trade';
+            item.classList.toggle('stock-filtered', key !== 'all' && shelf !== key);
         }
         grid.dataset.section = key;
         grid.scrollTop = 0;
     };
     for (const button of buttons) {
         const key = button.dataset.stock;
-        button.hidden = key === 'trade' ? !hack && !canTrade && !grid.querySelector(':scope > :not([data-shelf])')
-            : key !== 'all' && !stock.has(key);
+        button.hidden = key !== 'all' && !stock.has(key);
         button.onclick = () => select(key);
     }
-    nav.hidden = buttons.filter(button => !button.hidden).length < 2;
+    if (swap) swap.onclick = () => select(grid.dataset.section === 'trade' ? 'all' : 'trade');
     const previous = buttons.find(button => !button.hidden && button.dataset.stock === grid.dataset.section);
-    select(!nav.hidden && previous ? previous.dataset.stock : 'all');
+    if (grid.dataset.section === 'trade' && available) select('trade');
+    else select(filters && previous ? previous.dataset.stock : 'all');
 }
 
-import { recovery } from './station.js';
+import { confirmAction, recovery } from './station.js';
+
+// Keep price, ability and purchase result together. Returning to stock never
+// calls the action, and a refreshed price or shelf invalidates an old quote.
+export function reviewPurchase(game, { title, details, cost, accept }) {
+    const balance = game.techFragments;
+    const stock = game.shopInventory;
+    confirmAction({
+        id: 'shop-purchase', title, action: 'Buy for ' + cost + ' Fragments',
+        body: details + '\n\n' + balance + ' now · ' + (balance - cost) + ' Fragments left',
+        accept: () => {
+            if (game.techFragments === balance && game.shopInventory === stock) accept();
+        }
+    });
+}
+
+export function showShopTransfer(button) {
+    const target = document.getElementById('btn-shop-modules');
+    const from = button.querySelector('.shop-icon');
+    if (!target || !from?.animate || !from.getClientRects().length
+        || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const a = from.getBoundingClientRect(), b = target.getBoundingClientRect();
+    const x = b.x - a.x + (b.width - a.width) / 2, y = b.y - a.y + (b.height - a.height) / 2;
+    const icon = from.cloneNode(true);
+    icon.className = 'shop-transfer';
+    Object.assign(icon.style, { left: a.left + 'px', top: a.top + 'px', width: a.width + 'px', height: a.height + 'px' });
+    document.body.append(icon);
+    const motion = icon.animate([
+        { transform: 'translate(0,0)' },
+        { transform: 'translate(' + x + 'px,' + y + 'px) scale(.42)', opacity: .25 }
+    ], { duration: 440, easing: 'cubic-bezier(.2,.62,.4,1)' });
+    motion.onfinish = motion.oncancel = () => icon.remove();
+    target.animate([{ borderColor: '#73f7c5', backgroundColor: '#145149' }, {}], { delay: 350, duration: 450 });
+}
 
 export function healthPreview(player, fraction) {
     return recovery(player, fraction).text;

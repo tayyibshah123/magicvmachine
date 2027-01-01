@@ -1,8 +1,8 @@
-import { classStanding } from './station.js';
 import { STATE, PLAYER_CLASSES, getSpireSector } from '../constants.js';
 import { Progress } from '../services/class-progress.js';
 import { SaveSync } from '../services/save-sync.js';
 import { bindPortrait } from './operator-motion.js';
+import { showLaunch, skyline, wordmark } from './launch.js';
 
 const byId = id => document.getElementById(id);
 const setText = (id, value) => { const el = byId(id); if (el) el.textContent = value; };
@@ -53,7 +53,8 @@ function show(title, kicker, body, actions, cancel = 'Cancel', cancelId = 'btn-m
     dialog.setAttribute('aria-labelledby', 'operator-sheet-title');
     const heading = element('h2', title);
     heading.id = 'operator-sheet-title';
-    dialog.append(element('div', kicker, 'menu-kicker'), heading, ...body);
+    if (kicker) dialog.append(element('div', kicker, 'menu-kicker'));
+    dialog.append(heading, ...body);
     const addButton = ({id, label, desc, tone = 'secondary', run}) => {
         const button = element('button', label, 'btn ' + tone);
         button.id = id;
@@ -97,16 +98,27 @@ function stale(game) {
 export const OperatorMenu = {
     paint(id, classId) { draw(byId(id), classId); },
 
-    launch(game, resume, fresh, lesson, chooseClass) {
-        const summary = resume ? describe(decode(game._readSaveRaw())) : null;
-        this.paint('launch-portrait', summary?.cls.id || 'tactician');
-        if (chooseClass) {
-            setText('launch-title', 'Training complete');
-            setText('launch-sub', 'Choose your class for Sector 1.');
-            return;
+    launch(game, resume, fresh, lesson, chooseClass, roomIndex) {
+        const save = resume ? decode(game._readSaveRaw()) : null;
+        const summary = describe(save);
+        let lead = summary?.cls || PLAYER_CLASSES[0];
+        if (!fresh && !resume) {
+            let previous;
+            try { previous = localStorage.getItem('mvm_last_class'); } catch (_) {}
+            lead = PLAYER_CLASSES.find(cls => cls.id === previous) || lead;
         }
-        setText('launch-title', summary?.place || (lesson ? 'Back to the prison' : fresh ? 'Escape the prison' : 'Welcome back'));
-        setText('launch-sub', summary?.label || (lesson ? 'Continue your last lesson.' : fresh ? 'Break the lock. Escape the prison.' : 'A cyber roguelite'));
+        this.paint('launch-portrait', lead.id);
+        // The formation introduces the neighbouring classes only when
+        // returning to class choice or the home carousel without a save.
+        if (chooseClass || (!fresh && !resume && !lesson)) {
+            byId('intro-overlay')?.classList.add('launch-formation');
+            const index = PLAYER_CLASSES.indexOf(lead);
+            for (const [side, step] of [['left', -1], ['right', 1]]) {
+                const neighbour = PLAYER_CLASSES[(index + step + PLAYER_CLASSES.length) % PLAYER_CLASSES.length];
+                bindPortrait(byId('launch-' + side), neighbour.id, 82);
+            }
+        }
+        return showLaunch({ save, summary, resume, fresh, lesson, chooseClass, roomIndex });
     },
 
     home(game, save, previous) {
@@ -114,34 +126,66 @@ export const OperatorMenu = {
         if (!root) return;
         const summary = describe(save);
         const lesson = game.hasFirstLaunchCheckpoint();
-        const fresh = !summary && (lesson || game.shouldStartFirstLaunchTutorial());
+        const fresh = !save && (lesson || game.shouldStartFirstLaunchTutorial());
+        const choose = fresh && game.firstClassPending();
         root.classList.toggle('first-visit', fresh);
-        root.classList.toggle('has-checkpoint', !!summary);
-        const cls = summary?.cls || previous;
-        this.paint('menu-portrait', cls?.id || 'tactician');
-        const xp = byId('menu-standing');
-        if (xp) {
-            xp.hidden = !cls || fresh;
-            if (!xp.hidden) classStanding(Progress, cls, xp);
+        root.classList.toggle('has-checkpoint', !!save);
+        byId('btn-intel')?.classList.toggle('intel-alert', game.encryptedFiles > 0);
+        const title = byId('home-title');
+        if (title && !title.childElementCount) title.innerHTML = wordmark();
+        skyline(byId('home-city'));
+        const resume = byId('btn-load-save');
+        if (resume) {
+            resume.classList.toggle('hidden', !save);
+            resume.style.display = '';
+            resume.textContent = 'Resume run';
         }
-        const browse = byId('btn-browse-classes');
-        if (browse) {
-            browse.hidden = !summary;
-            browse.onclick = () => game.changeState(STATE.CHAR_SELECT, { browse: true });
-        }
-        if (lesson && game.firstClassPending()) {
-            setText('menu-operator', 'Training complete');
-            setText('menu-location', 'Choose your class for Sector 1');
-            setText('btn-start-label', 'CHOOSE CLASS');
-            return;
-        }
-        setText('menu-operator', summary?.label || (fresh ? 'Prison' : previous?.name || 'Campaign'));
-        setText('menu-location', summary?.place || (fresh ? lesson ? 'Continue your lesson' : 'Start with one attack die' : 'Choose your next run'));
-        if (summary) {
-            setText('btn-start-label', 'NEW RUN');
-            const place = save.pendingReward ? 'Choose an upgrade' : save.checkpoint?.enemyName || save.checkpoint?.type;
-            if (place) setText('menu-location', summary.place + ' · ' + place);
-        }
+        const sparks = byId('menu-sparks-pill');
+        if (sparks) sparks.hidden = fresh || byId('btn-upgrades')?.classList.contains('feature-locked-hidden');
+        setText('menu-sparks', String(game.sparks || 0));
+        const switchable = !save && !fresh;
+        const canvas = byId('home-operator');
+        const initial = summary?.cls || (fresh ? null : game._homeClass || previous) || PLAYER_CLASSES[0];
+        const select = cls => {
+            if (canvas) {
+                canvas.dataset.classId = cls.id;
+                bindPortrait(canvas, cls.id, 174);
+            }
+            root.style.setProperty('--pilot', cls.color);
+            game._homeClass = switchable ? cls : null;
+            setText('menu-operator', fresh ? '' : summary?.label || cls.name);
+            setText('menu-location', summary ? (save.pendingReward ? 'Choose your reward' : summary.place) : '');
+            setText('btn-start-label', choose ? 'CHOOSE CLASS' : fresh ? lesson ? 'Resume escape' : 'Play'
+                : save ? 'New run' : 'Play as ' + cls.name);
+        };
+        select(initial);
+        const stage = byId('home-stage');
+        if (!stage) return;
+        const move = delta => {
+            if (!switchable || game.currentState !== STATE.MENU || root.inert) return;
+            const index = PLAYER_CLASSES.indexOf(game._homeClass);
+            select(PLAYER_CLASSES[(index + delta + PLAYER_CLASSES.length) % PLAYER_CLASSES.length]);
+        };
+        byId('home-class-prev').onclick = () => move(-1);
+        byId('home-class-next').onclick = () => move(1);
+        stage.onkeydown = event => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            if (!event.repeat) move(event.key === 'ArrowLeft' ? -1 : 1);
+        };
+        let start;
+        stage.onpointerdown = event => {
+            if (!switchable || !event.isPrimary || event.target.closest('button')) return;
+            start = { id: event.pointerId, x: event.clientX, y: event.clientY };
+            stage.setPointerCapture?.(event.pointerId);
+        };
+        stage.onpointercancel = () => { start = null; };
+        stage.onpointerup = event => {
+            if (event.pointerId !== start?.id) return;
+            const dx = event.clientX - start.x, dy = event.clientY - start.y;
+            start = null;
+            if (Math.abs(dx) > Math.max(32, Math.abs(dy) * 1.4)) move(dx < 0 ? 1 : -1);
+        };
     },
 
     preview(game, cls) {
@@ -208,17 +252,66 @@ export const OperatorMenu = {
         const modes = byId('btn-modes');
         if (modes) modes.onclick = () => {
             const routes = [
-                ['btn-start', 'Campaign', 'Build your deck across five sectors.'],
                 ['btn-challenge', 'Challenge', 'Five bosses and a daily twist.'],
-                ['btn-gauntlet-preset', 'Tactician Gauntlet', 'Replay a fixed setup with friends.'],
-                ['btn-menu-tutorial', 'Tutorial', 'Practise outside your campaign.']
+                ['btn-gauntlet-preset', 'Tactician Gauntlet', 'Play a fixed setup with friends.']
             ];
             const choices = routes.filter(([id]) => byId(id) && !byId(id).classList.contains('feature-locked-hidden'))
                 .map(([id, label, desc]) => ({id:'route-' + id, label, desc, run: () => byId(id).click()}));
-            show('Choose a route', 'Modes', [element('p', 'Beyond Sector 5, the Archivist Key opens Sector X. Endless Spire lets you continue into Sector 6.')], choices, 'Back');
+            if (choices.length) show('Modes', '', [], choices, 'Back');
         };
-        const stay = byId('btn-stay');
-        if (stay) stay.onclick = () => game._closeSettings();
+        const settings = byId('modal-settings');
+        if (settings?.querySelector('#quick-levels')) {
+            // Move the live controls between quick pause and their category.
+            // There must only be one source of truth for each saved preference.
+            const levels = [
+                ['sld-music-vol', 'chk-music', 'M9 17V5L19 3V15M9 17A3 3 0 1 1 3 17A3 3 0 1 1 9 17M19 15A3 3 0 1 1 13 15A3 3 0 1 1 19 15'],
+                ['sld-sfx-vol', 'chk-sfx', 'M2 9V15M7 5V19M12 2V22M17 8V16M22 10V14'],
+                ['sld-combat-pace', null, 'M3 18A10 10 0 1 1 21 18M12 14L18 7M12 13A1 1 0 1 0 12 15A1 1 0 1 0 12 13']
+            ];
+            this._levels = levels.map(([id, toggle, path]) => {
+                const input = byId(id);
+                const row = input.closest('.setting-row');
+                const home = document.createComment(id);
+                row.before(home);
+                const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                icon.setAttribute('aria-hidden', 'true');
+                icon.setAttribute('viewBox', '0 0 24 24');
+                const shape = document.createElementNS(icon.namespaceURI, 'path');
+                shape.setAttribute('d', path);
+                icon.append(shape);
+                if (toggle) {
+                    const button = element('button', '', 'quick-mute');
+                    button.type = 'button';
+                    button.append(icon);
+                    row.prepend(button);
+                    const checkbox = byId(toggle);
+                    const label = row.querySelector('label').textContent;
+                    const sync = () => {
+                        button.setAttribute('aria-label', (checkbox.checked ? 'Mute ' : 'Enable ') + label.toLowerCase());
+                        row.classList.toggle('muted', !checkbox.checked);
+                    };
+                    button.onclick = () => checkbox.click();
+                    checkbox.addEventListener('change', sync);
+                    return { row, home, sync };
+                }
+                row.prepend(icon);
+                return { row, home };
+            });
+            for (const button of settings.querySelectorAll('[data-settings-page]')) {
+                button.onclick = () => this.settingsPage(button.dataset.settingsPage);
+            }
+            const directory = settings.querySelector('[data-pane="directory"]');
+            directory.onkeydown = event => {
+                const choices = [...directory.querySelectorAll('button:not([hidden])')];
+                const i = choices.indexOf(event.target);
+                const to = { ArrowDown:i+1, ArrowRight:i+1, ArrowUp:i-1, ArrowLeft:i-1, Home:0, End:choices.length-1 }[event.key];
+                if (i < 0 || typeof to !== 'number') return;
+                event.preventDefault();
+                choices[(to + choices.length) % choices.length].focus();
+            };
+            byId('btn-settings-back').onclick = () => this.backInSettings();
+            byId('btn-stay').onclick = () => game._closeSettings();
+        }
         const backup = byId('backup-before-reset');
         if (backup) backup.onclick = () => byId('btn-export-save')?.click();
         const replay = byId('preview-impact');
@@ -255,6 +348,17 @@ export const OperatorMenu = {
             byId(source).click();
         }}], 'Keep current run');
         return true;
+    },
+
+    confirmReturn(game) {
+        if (game._sharedGauntletStarted) return game.saveAndReturn();
+        const note = game._firstLaunchReplay ? 'Leave practice and return to the menu?'
+            : game._firstLaunchSession ? 'You can resume from this lesson.'
+            : game.currentState === STATE.COMBAT ? 'When you resume, this fight starts again from the beginning.'
+            : 'You can resume from your saved checkpoint.';
+        show('Save and return?', 'Pause', [element('p', note)],
+            [{ id:'btn-save-confirm', label:'Save and return', run: () => game.saveAndReturn() }],
+            'Keep playing', 'btn-save-cancel');
     },
 
     confirmAbandon(game) {
@@ -320,14 +424,58 @@ export const OperatorMenu = {
         if (card && byId('sel-handedness')) card.dataset.hand = byId('sel-handedness').value;
     },
 
-    refreshSettings(game, active, saved) {
-        const actions = byId('session-actions');
-        if (actions) actions.hidden = !(active || saved);
-        setText('session-heading', game._firstLaunchSession ? 'Leave the lesson?' : active ? 'Leave this run?' : 'Saved campaign');
-        setText('btn-stay', active ? 'Back to game' : 'Back to menu');
+    refreshSettings(game, active) {
+        const modal = byId('modal-settings');
+        if (!modal?.querySelector('#quick-levels')) return;
+        modal.dataset.home = active ? 'quick' : 'directory';
+        setText('btn-stay', active ? 'Resume' : 'Done');
         this.describeTouch();
-        const scroller = document.querySelector('#modal-settings .settings-body');
-        if (scroller) scroller.scrollTop = 0;
+        this.settingsPage(modal.dataset.home, false);
+    },
+
+    settingsPage(page, focus = true) {
+        const modal = byId('modal-settings');
+        const quick = page === 'quick';
+        const home = page === modal.dataset.home;
+        const source = byId('settings-tab-' + page);
+        if (source?.hidden) return;
+        const previous = modal.dataset.page;
+        modal.dataset.page = page;
+        for (const { row, home: anchor, sync } of this._levels || []) {
+            if (quick) byId('quick-levels').append(row);
+            else anchor.after(row);
+            sync?.();
+        }
+        for (const pane of modal.querySelectorAll('.settings-pane')) {
+            pane.hidden = pane.dataset.pane !== page;
+            pane.classList.toggle('active', !pane.hidden);
+        }
+        byId('btn-settings-back').hidden = home;
+        byId('session-actions').hidden = !home;
+        byId('reset-progress-confirm').classList.add('hidden');
+        byId('settings-troubleshooting').open = false;
+        setText('settings-title', quick ? 'Paused' : source?.querySelector('span').firstChild.textContent || 'Settings');
+        modal.querySelector('.settings-body').scrollTop = 0;
+        if (focus) {
+            const from = previous === 'directory' ? byId('btn-all-settings') : byId('settings-tab-' + previous);
+            const back = byId('btn-settings-back');
+            (from?.closest('.settings-pane.active') ? from : back).focus({ preventScroll: true });
+        }
+    },
+
+    backInSettings() {
+        const modal = byId('modal-settings');
+        if (!modal || modal.classList.contains('hidden')) return false;
+        const { page, home } = modal.dataset;
+        if (!page || page === home) return false;
+        if (page === 'more' && !byId('reset-progress-confirm').classList.contains('hidden')) {
+            byId('btn-reset-cancel').click();
+            byId('btn-reset-progress').focus();
+        } else {
+            this.settingsPage(page === 'directory' ? 'quick'
+                : ['credits', 'dev'].includes(page) ? 'more' : 'directory');
+        }
+        return true;
     },
 
     modifiers(game, all) {

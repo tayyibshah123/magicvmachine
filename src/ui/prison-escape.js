@@ -1,3 +1,6 @@
+import { paintWatchTower } from '../effects/enemy-art.js';
+import { enemyMotion } from '../effects/enemy-actions.js';
+
 // Vector artwork from the approved escape storyboard. Cache each moving part
 // once, then composite in the combat render loop at the real contact frame.
 const definitions = `<defs>
@@ -12,7 +15,6 @@ const definitions = `<defs>
   <radialGradient id="ce-glow"><stop stop-color="#eaffff"/><stop offset=".13" stop-color="#adffff" stop-opacity=".86"/><stop offset=".3" stop-color="#19e8ff" stop-opacity=".5"/><stop offset="1" stop-color="#00cfff" stop-opacity="0"/></radialGradient>
   <radialGradient id="ce-sun"><stop stop-color="#ffefe2"/><stop offset=".38" stop-color="#ffbf83"/><stop offset=".42" stop-color="#ff8b76" stop-opacity=".84"/><stop offset="1" stop-color="#ff4a91" stop-opacity="0"/></radialGradient>
   <linearGradient id="ce-ray" x2="0" y2="1"><stop stop-color="#78ffff"/><stop offset="1" stop-color="#3fffff" stop-opacity="0"/></linearGradient>
-  <linearGradient id="ce-redray" x2="0" y2="1"><stop stop-color="#fc284f" stop-opacity="0"/><stop offset="1" stop-color="#ff836d"/></linearGradient>
   <filter id="ce-halo" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
   <pattern id="ce-hatch" width="8" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><path d="M2 0V7" stroke="#fd5262" stroke-width="3"/></pattern>
   <pattern id="ce-slats" width="9" height="5" patternUnits="userSpaceOnUse"><path d="M0 1H9" stroke="#414360" stroke-width=".75"/></pattern>
@@ -41,7 +43,6 @@ const definitions = `<defs>
     <path d="M51 156H114" stroke="#fd134e" stroke-width="2.4" filter="url(#ce-halo)"/>
     <path d="M61 140L69 134H84L90 140V179L84 185H69L61 179Z" fill="url(#ce-steel)" stroke="#78505f"/><path d="M70 140V179M77 140V179M84 140V179" stroke="#fb435f" stroke-width="1"/>
   </g>
-  <g id="ce-drone-arm"><path d="M-14 -6L-37 -13 -51 -4 -40 13 -23 9Z" fill="url(#ce-steel)" stroke="#ff5770" stroke-width="1.4"/><path d="M-41 -6L-36 7M-34 -4L-30 6M-27 -2L-24 5" stroke="#ff566c" stroke-width="2"/><path d="M-43 -11L-28 -23 -6 -18 -10 -14 -29 -17Z" fill="#23162b" stroke="#ff8f7a"/></g>
 </defs>`;
 const parts = {
     skyline: `<rect width="320" height="568" fill="#050918"/>
@@ -76,16 +77,7 @@ const parts = {
     <path d="M118 144V136H131M202 144V136H189M118 185V194H131M202 185V194H189" fill="none" stroke="#ff6873" stroke-width="2.25"/>
     <ellipse cx="160" cy="162" rx="49" ry="48" fill="url(#ce-hot)"/>
     <path d="M154 165A12 12 0 1 1 166 165L171 185H149Z" fill="#ffe6b2" stroke="#ff6958" stroke-width="2.5" filter="url(#ce-halo)"/>
-    <path d="M120 125H201" stroke="#fff0c7" stroke-width="2.5"/>`,
-    drone: `  <ellipse cx="0" cy="0" rx="76" ry="68" fill="url(#ce-hot)"/>
-  <path d="M0 1L-35 124H35Z" fill="url(#ce-redray)" opacity=".13"/>
-  <use href="#ce-drone-arm"/><use href="#ce-drone-arm" transform="scale(-1 1)"/>
-  <path d="M-17 -19H17L26 0 13 20 0 28 -13 20 -26 0Z" fill="#1a0e25" stroke="#ff8587" stroke-width="1.4"/>
-  <path d="M-17 -19H17L10 -10H-10Z" fill="#b93453"/><path d="M-13 20H13L0 28Z" fill="#fb395a"/>
-  <circle r="14" fill="#630e37" stroke="#f72567" stroke-width="2"/>
-  <circle r="8" fill="#ff3c47" stroke="#ff9a6b" stroke-width="1.4" filter="url(#ce-halo)"/>
-  <path d="M-9 0H9M0 -5V5" stroke="#fff3bd" stroke-width="2"/>
-  <path d="M-42 13L-40 24 -35 13M42 13L40 24 35 13" fill="#fb507a" filter="url(#ce-halo)"/>`
+    <path d="M120 125H201" stroke="#fff0c7" stroke-width="2.5"/>`
 };
 
 function city() {
@@ -111,7 +103,7 @@ function city() {
 let art;
 const frames = {
     skyline: [0,0,320,568], gate: [0,0,160,320], bolt: [25,125,120,72],
-    loop: [100,54,120,95], lock: [88,109,144,118], drone: [-80,-70,160,195]
+    loop: [100,54,120,95], lock: [88,109,144,118]
 };
 export function prepareEscape() {
     if (art || typeof Image === 'undefined') return;
@@ -138,7 +130,7 @@ const recoil = 1.4;
 export function acceptsEscapeDrop(enemy, x, y) {
     const dx = Math.abs(x - enemy.x), dy = y - enemy.y;
     return enemy.shape === 'lock' ? dx <= 208 && dy >= -320 && dy <= 187
-        : dx <= 183 && Math.abs(dy) <= 112;
+        : dx <= 327 && Math.abs(dy) <= 191;
 }
 
 // No timer can skip the end of an opening or flight on a stalled frame.
@@ -239,13 +231,14 @@ export function drawEscape(game, width, height, onOpen) {
             ctx.rotate(.45*die);
             ctx.scale(size,size);
         }
-        paint('drone');
+        paintWatchTower(ctx, reduced ? 0 : now / 1000, enemyMotion(game.effects, enemy, reduced));
         ctx.restore();
         ctx.restore();
     }
     if (!dead && game.dragState?.active && game.dragState.hoverTarget === enemy) {
         ctx.strokeStyle = '#80ffef'; ctx.lineWidth = 2;
-        ctx.strokeRect(96,door?62:125,128,door?160:70);
+        if (door) ctx.strokeRect(96,62,128,160);
+        else ctx.strokeRect(60,enemy.y/sy-57,200,114);
     }
     ctx.restore();
     return flight;

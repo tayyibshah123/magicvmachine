@@ -1,0 +1,196 @@
+/* The city is painted once. The portrait uses the same clock as the class picker. */
+#screen-start.skyport {
+    padding: 0;
+    background: #070b1b;
+    overflow: hidden;
+    backdrop-filter: none;
+}
+#screen-start.skyport::before, #screen-start.skyport::after,
+#screen-start.skyport :is([hidden], .feature-locked-hidden, .hidden),
+#screen-start.first-visit :is(#home-caption, #home-class-prev, #home-class-next, #btn-browse-classes, #btn-upgrades, #home-links),
+#screen-start.has-checkpoint :is(#home-class-prev, #home-class-next) { display: none !important; }
+#screen-start #home-city {
+    position: absolute;
+    z-index: 0;
+    width: 103%;
+    height: 95%;
+    left: -1.5%;
+    top: -10%;
+    pointer-events: none;
+}
+#screen-start .home-deck {
+    display: grid;
+    grid-template-rows: auto auto minmax(29cqh, 1fr) auto;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    padding: max(10px, 2.6cqh) 5cqw 1.6cqh;
+    overflow: auto;
+    scrollbar-width: none;
+    background: linear-gradient(transparent 47%, #060b1d55 55%, #060b1df5 68%, #060917);
+}
+#screen-start #home-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+#screen-start #home-title {
+    width: 95%;
+    margin: 3.7cqh auto 1.8cqh;
+    animation: skyport-glow 5s infinite ease-in-out;
+}
+@keyframes skyport-glow { 0%, 100% { opacity: .88; } 50% { opacity: 1; } }
+#screen-start.skyport button {
+    appearance: none;
+    cursor: pointer;
+    touch-action: manipulation;
+    font: 700 calc(clamp(15px, 4.5cqw, 24px) * var(--text-scale-multiplier, 1))/1.1 var(--font-main);
+    letter-spacing: .01em;
+    text-transform: none;
+    color: #e9f6ff;
+    min-height: max(46px, 7.3cqh);
+    min-width: 46px;
+    margin: 0;
+    padding: 5px 8px;
+    display: flex;
+    flex-direction: row;
+    gap: 1.7cqw;
+    align-items: center;
+    justify-content: center;
+    background: #101c32;
+    border: 1px solid #365673;
+    border-radius: 3cqw;
+    box-shadow: none;
+    text-shadow: none;
+    filter: none;
+    transition: transform .16s ease, background-color .2s ease;
+}
+#screen-start.skyport button svg, #menu-sparks-pill svg {
+    width: 5.3cqw;
+    height: 5.3cqw;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+    color: #63f2ff;
+}
+#screen-start.skyport #btn-settings-main,
+#screen-start #menu-sparks-pill, #screen-start #home-stage button {
+    background: #070d1ecc;
+    min-height: max(46px, 6.9cqh);
+    border-radius: 999px;
+    border: 1px solid #425777;
+}
+#screen-start.skyport #btn-settings-main, #screen-start #home-stage button {
+    margin-left: auto;
+    width: max(46px, 6.9cqh);
+    aspect-ratio: 1;
+    padding: 0;
+}
+#screen-start.skyport #btn-settings-main svg, #screen-start #home-stage button svg { color: #d7f4ff; width: 6cqw; height: 6cqw; }
+#screen-start #menu-sparks-pill {
+    display: flex;
+    align-items: center;
+    padding: 0 3.6cqw;
+    gap: 1.4cqw;
+    font: 700 clamp(15px, 4.7cqw, 24px)/1 var(--font-main);
+    color: #ffda8b;
+    border-color: #675141;
+}
+#menu-sparks-pill svg { color: inherit; width: 4.2cqw; }
+#home-stage {
+    position: relative;
+    display: grid;
+    align-items: center;
+    justify-items: center;
+    touch-action: pan-y;
+}
+#screen-start #home-stage button { position: absolute; top: 51%; z-index: 1; }
+#home-class-prev { left: 0; }
+#home-class-next { right: 0; }
+#home-operator {
+    display: block;
+    position: absolute;
+    width: 68cqw;
+    max-width: 76%;
+    height: auto;
+    max-height: 90%;
+    object-fit: contain;
+    top: 52%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+#home-platform {
+    position: absolute;
+    width: 48cqw;
+    top: min(calc(52% + 11cqw), calc(102% - 21.12cqw));
+    color: color-mix(in srgb, var(--pilot), #d1f8ff 42%);
+    pointer-events: none;
+}
+#home-platform svg { display: block; width: 100%; stroke: currentColor; fill: none; }
+#home-platform::after {
+    content: "";
+    position: absolute;
+    inset: 0 8% 22%;
+    background: radial-gradient(ellipse, currentColor, transparent 65%);
+    opacity: .33;
+}
+#home-actions { display: grid; align-content: start; padding: 0 2cqw; }
+#home-caption {
+    min-height: 5.2cqh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: .45cqh;
+    align-items: center;
+    text-align: center;
+    padding-bottom: 1.7cqh;
+    color: #e7faff;
+    font: 700 clamp(17px, 5.3cqw, 28px)/1.12 var(--font-main);
+    text-shadow: 0 1px 4px #050a17;
+}
+#menu-location { color: #c2d5ef; font: 600 clamp(14px, 4.3cqw, 24px)/1.1 var(--font-main); }
+#menu-location:empty { display: none; }
+#home-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: max(8px, 1.55cqh) 2cqw; }
+#screen-start #home-controls #btn-load-save,
+#screen-start:not(.has-checkpoint) #home-controls #btn-start {
+    grid-column: 1 / -1;
+    min-height: max(52px, 9cqh);
+    background: #70f2ff;
+    color: #031127;
+    box-shadow: 0 0 26px #36e3ff24;
+    font: 800 calc(clamp(15px, 4.45cqw, 24px) * min(1.22, var(--text-scale-multiplier, 1)))/1.15 'Orbitron', var(--font-main);
+    justify-content: space-between;
+    padding-inline: 5cqw;
+    border: none;
+    text-shadow: none;
+    animation: none;
+}
+#screen-start #home-controls #btn-load-save::after,
+#screen-start:not(.has-checkpoint) #home-controls #btn-start::after {
+    content: "";
+    flex: none;
+    width: 5cqw;
+    height: 5cqw;
+    background: currentColor;
+    clip-path: polygon(0 45%, 80% 45%, 43% 8%, 50% 1%, 99% 50%, 50% 99%, 43% 92%, 80% 55%, 0 55%);
+}
+#screen-start #home-controls #btn-upgrades, #screen-start #home-links #btn-intel { box-shadow: none; text-shadow: none; }
+#screen-start.has-checkpoint #home-controls #btn-upgrades { grid-column: 1 / -1; }
+#screen-start:not(.has-checkpoint) #home-controls:has(#btn-upgrades.feature-locked-hidden) #btn-browse-classes { grid-column: 1 / -1; }
+#home-links { display: flex; gap: 2cqw; justify-content: center; margin-top: 1cqh; }
+#screen-start #home-links button { background: transparent; border: 0; padding: 4px 3cqw; box-shadow: none; text-shadow: none; }
+#home-footer { text-align: center; color: #889eb9; font: 600 clamp(10px, 2.8cqw, 16px)/1.25 var(--font-main); letter-spacing: .18em; margin: 1cqh auto 0; }
+#screen-start.first-visit #home-footer { margin-top: 6cqh; }
+#screen-start.skyport button:active { transform: scale(.96); }
+#screen-start.skyport button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+#screen-start.skyport .intel-alert::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #ffbc74;
+}
