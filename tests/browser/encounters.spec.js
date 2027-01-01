@@ -43,24 +43,28 @@ for (const width of [360, 390]) {
     await page.setViewportSize({ width, height: width === 360 ? 740 : 844 });
     await page.goto(width === 360 ? '/?encounter=unknown-v99' : '/?drill=hive-v1');
     await expect(page).toHaveURL(/\/$/);
-    await page.getByRole('button', { name: 'Learn to play' }).tap();
+    await page.getByRole('button', { name: 'Play', exact: true }).tap();
     await expect(page.locator('#first-launch-coach')).toContainText('LESSON 1 OF 2');
     await page.evaluate(() => Game.saveAndReturn());
     const menu = page.locator('#screen-start');
     await expect(menu).toHaveCSS('opacity', '1');
-    const tutorial = menu.getByRole('button', { name: /^Tutorial/ });
+    const resume = menu.getByRole('button', { name: /resume escape/i });
     const settings = menu.getByRole('button', { name: 'Settings' });
-    await expect(tutorial).toBeVisible();
+    await expect(resume).toBeVisible();
     await expect(settings).toBeVisible();
-    await expect(page.locator('#btn-short-encounter, #btn-encounter-practice, #btn-defeat-drill, #analytics-consent-banner')).toHaveCount(0);
+    await expect(page.locator('#btn-menu-tutorial, #btn-short-encounter, #btn-encounter-practice, #btn-defeat-drill, #analytics-consent-banner')).toHaveCount(0);
+    await expect(menu.getByRole('button', { name: /tutorial|lesson|practice/i })).toHaveCount(0);
+    await expect(menu.locator('#btn-browse-classes, #btn-modes').filter({ visible: true })).toHaveCount(0);
     const measure = locator => locator.evaluate(element => {
       const rect = element.getBoundingClientRect();
       const top = document.elementFromPoint(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
       return { bounds: rect.toJSON(), viewport: { width: innerWidth, height: innerHeight }, reachable: element.contains(top) };
     });
-    await expect.poll(async () => (await measure(tutorial)).reachable && (await measure(settings)).reachable).toBe(true);
-    const bounds = { tutorial: await measure(tutorial), settings: await measure(settings) };
+    await expect.poll(async () => (await measure(resume)).reachable && (await measure(settings)).reachable).toBe(true);
+    const bounds = { resume: await measure(resume), settings: await measure(settings) };
     for (const { bounds: rect, viewport } of Object.values(bounds)) {
+      expect(rect.width).toBeGreaterThanOrEqual(44);
+      expect(rect.height).toBeGreaterThanOrEqual(44);
       expect(rect.left).toBeGreaterThanOrEqual(0);
       expect(rect.top).toBeGreaterThanOrEqual(0);
       expect(rect.right).toBeLessThanOrEqual(viewport.width);
@@ -72,30 +76,18 @@ for (const width of [360, 390]) {
     await info.attach('retired-modes-menu-' + width + '-bounds', { body: JSON.stringify(bounds), contentType: 'application/json' });
     await settings.tap();
     await page.getByRole('button', { name: 'Close settings' }).tap();
-    await tutorial.tap();
-    const picker = page.getByRole('dialog', { name: 'Replay the tutorial' });
-    await expect(picker.locator('button:not(.practice-cancel)')).toHaveCount(2);
-    const lesson = width === 360 ? 1 : 2;
-    await picker.getByRole('button', {name: new RegExp('^' + lesson + '\\s')}).tap();
-    await expect(page.locator('#first-launch-coach')).toContainText('LESSON ' + lesson + ' OF 2');
+    await resume.tap();
+    await expect(page.locator('#first-launch-coach')).toContainText('LESSON 1 OF 2');
     await expect(page.locator('#btn-settings')).toBeHidden();
-    const exit = page.locator('.first-launch-exit');
-    await expect(exit).toHaveCSS('opacity', '1');
-    const boundsExit = await measure(exit);
-    expect(boundsExit.reachable).toBe(true);
-    expect(boundsExit.bounds.height).toBeGreaterThanOrEqual(44);
-    await page.screenshot({ path: info.outputPath('exit-practice-' + width + '.png') });
-    await exit.tap();
-    await expect(menu).toHaveCSS('opacity', '1');
-    await expect(settings).toBeVisible();
-    await expect(exit).toHaveCount(0);
+    await expect(page.locator('.first-launch-exit')).toHaveCount(0);
+    await expect(menu).toBeHidden();
   });
 }
 
 test('touch selection in the first lesson keeps every other action gated', async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem('mvm_settings_v1', JSON.stringify({ selectAndApply: true })));
   await page.goto('/');
-  await page.getByRole('button', { name: 'Learn to play' }).tap();
+  await page.getByRole('button', { name: 'Play', exact: true }).tap();
   await expect(page.locator('#first-launch-coach')).toContainText('Tap ATTACK, then Apply.');
   const die = page.locator('#dice-container [data-die-id="0"]');
   await die.tap();

@@ -259,7 +259,7 @@ async function play({
         if (!initialEmptyProfile) throw new Error('Expected clean browser profile: ' + JSON.stringify(initialSave));
         await page.locator('#btn-intro-continue').waitFor({ state: 'visible' });
         await short(480);
-        await screenshot('00-learn-to-play');
+        await screenshot('00-prison-splash');
         await click('#btn-intro-continue');
     }
 

@@ -1,8 +1,8 @@
-import { classStanding } from './station.js';
 import { STATE, PLAYER_CLASSES, getSpireSector } from '../constants.js';
 import { Progress } from '../services/class-progress.js';
 import { SaveSync } from '../services/save-sync.js';
 import { bindPortrait } from './operator-motion.js';
+import { showLaunch, skyline, wordmark } from './launch.js';
 
 const byId = id => document.getElementById(id);
 const setText = (id, value) => { const el = byId(id); if (el) el.textContent = value; };
@@ -53,7 +53,8 @@ function show(title, kicker, body, actions, cancel = 'Cancel', cancelId = 'btn-m
     dialog.setAttribute('aria-labelledby', 'operator-sheet-title');
     const heading = element('h2', title);
     heading.id = 'operator-sheet-title';
-    dialog.append(element('div', kicker, 'menu-kicker'), heading, ...body);
+    if (kicker) dialog.append(element('div', kicker, 'menu-kicker'));
+    dialog.append(heading, ...body);
     const addButton = ({id, label, desc, tone = 'secondary', run}) => {
         const button = element('button', label, 'btn ' + tone);
         button.id = id;
@@ -97,16 +98,27 @@ function stale(game) {
 export const OperatorMenu = {
     paint(id, classId) { draw(byId(id), classId); },
 
-    launch(game, resume, fresh, lesson, chooseClass) {
-        const summary = resume ? describe(decode(game._readSaveRaw())) : null;
-        this.paint('launch-portrait', summary?.cls.id || 'tactician');
-        if (chooseClass) {
-            setText('launch-title', 'Training complete');
-            setText('launch-sub', 'Choose your class for Sector 1.');
-            return;
+    launch(game, resume, fresh, lesson, chooseClass, roomIndex) {
+        const save = resume ? decode(game._readSaveRaw()) : null;
+        const summary = describe(save);
+        let lead = summary?.cls || PLAYER_CLASSES[0];
+        if (!fresh && !resume) {
+            let previous;
+            try { previous = localStorage.getItem('mvm_last_class'); } catch (_) {}
+            lead = PLAYER_CLASSES.find(cls => cls.id === previous) || lead;
         }
-        setText('launch-title', summary?.place || (lesson ? 'Back to the prison' : fresh ? 'Escape the prison' : 'Welcome back'));
-        setText('launch-sub', summary?.label || (lesson ? 'Continue your last lesson.' : fresh ? 'Break the lock. Escape the prison.' : 'A cyber roguelite'));
+        this.paint('launch-portrait', lead.id);
+        // The formation introduces the neighbouring classes only when
+        // returning to class choice or the home carousel without a save.
+        if (chooseClass || (!fresh && !resume && !lesson)) {
+            byId('intro-overlay')?.classList.add('launch-formation');
+            const index = PLAYER_CLASSES.indexOf(lead);
+            for (const [side, step] of [['left', -1], ['right', 1]]) {
+                const neighbour = PLAYER_CLASSES[(index + step + PLAYER_CLASSES.length) % PLAYER_CLASSES.length];
+                bindPortrait(byId('launch-' + side), neighbour.id, 82);
+            }
+        }
+        return showLaunch({ save, summary, resume, fresh, lesson, chooseClass, roomIndex });
     },
 
     home(game, save, previous) {
@@ -114,34 +126,66 @@ export const OperatorMenu = {
         if (!root) return;
         const summary = describe(save);
         const lesson = game.hasFirstLaunchCheckpoint();
-        const fresh = !summary && (lesson || game.shouldStartFirstLaunchTutorial());
+        const fresh = !save && (lesson || game.shouldStartFirstLaunchTutorial());
+        const choose = fresh && game.firstClassPending();
         root.classList.toggle('first-visit', fresh);
-        root.classList.toggle('has-checkpoint', !!summary);
-        const cls = summary?.cls || previous;
-        this.paint('menu-portrait', cls?.id || 'tactician');
-        const xp = byId('menu-standing');
-        if (xp) {
-            xp.hidden = !cls || fresh;
-            if (!xp.hidden) classStanding(Progress, cls, xp);
+        root.classList.toggle('has-checkpoint', !!save);
+        byId('btn-intel')?.classList.toggle('intel-alert', game.encryptedFiles > 0);
+        const title = byId('home-title');
+        if (title && !title.childElementCount) title.innerHTML = wordmark();
+        skyline(byId('home-city'));
+        const resume = byId('btn-load-save');
+        if (resume) {
+            resume.classList.toggle('hidden', !save);
+            resume.style.display = '';
+            resume.textContent = 'Resume run';
         }
-        const browse = byId('btn-browse-classes');
-        if (browse) {
-            browse.hidden = !summary;
-            browse.onclick = () => game.changeState(STATE.CHAR_SELECT, { browse: true });
-        }
-        if (lesson && game.firstClassPending()) {
-            setText('menu-operator', 'Training complete');
-            setText('menu-location', 'Choose your class for Sector 1');
-            setText('btn-start-label', 'CHOOSE CLASS');
-            return;
-        }
-        setText('menu-operator', summary?.label || (fresh ? 'Prison' : previous?.name || 'Campaign'));
-        setText('menu-location', summary?.place || (fresh ? lesson ? 'Continue your lesson' : 'Start with one attack die' : 'Choose your next run'));
-        if (summary) {
-            setText('btn-start-label', 'NEW RUN');
-            const place = save.pendingReward ? 'Choose an upgrade' : save.checkpoint?.enemyName || save.checkpoint?.type;
-            if (place) setText('menu-location', summary.place + ' · ' + place);
-        }
+        const sparks = byId('menu-sparks-pill');
+        if (sparks) sparks.hidden = fresh || byId('btn-upgrades')?.classList.contains('feature-locked-hidden');
+        setText('menu-sparks', String(game.sparks || 0));
+        const switchable = !save && !fresh;
+        const canvas = byId('home-operator');
+        const initial = summary?.cls || (fresh ? null : game._homeClass || previous) || PLAYER_CLASSES[0];
+        const select = cls => {
+            if (canvas) {
+                canvas.dataset.classId = cls.id;
+                bindPortrait(canvas, cls.id, 174);
+            }
+            root.style.setProperty('--pilot', cls.color);
+            game._homeClass = switchable ? cls : null;
+            setText('menu-operator', fresh ? '' : summary?.label || cls.name);
+            setText('menu-location', summary ? (save.pendingReward ? 'Choose your reward' : summary.place) : '');
+            setText('btn-start-label', choose ? 'CHOOSE CLASS' : fresh ? lesson ? 'Resume escape' : 'Play'
+                : save ? 'New run' : 'Play as ' + cls.name);
+        };
+        select(initial);
+        const stage = byId('home-stage');
+        if (!stage) return;
+        const move = delta => {
+            if (!switchable || game.currentState !== STATE.MENU || root.inert) return;
+            const index = PLAYER_CLASSES.indexOf(game._homeClass);
+            select(PLAYER_CLASSES[(index + delta + PLAYER_CLASSES.length) % PLAYER_CLASSES.length]);
+        };
+        byId('home-class-prev').onclick = () => move(-1);
+        byId('home-class-next').onclick = () => move(1);
+        stage.onkeydown = event => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            if (!event.repeat) move(event.key === 'ArrowLeft' ? -1 : 1);
+        };
+        let start;
+        stage.onpointerdown = event => {
+            if (!switchable || !event.isPrimary || event.target.closest('button')) return;
+            start = { id: event.pointerId, x: event.clientX, y: event.clientY };
+            stage.setPointerCapture?.(event.pointerId);
+        };
+        stage.onpointercancel = () => { start = null; };
+        stage.onpointerup = event => {
+            if (event.pointerId !== start?.id) return;
+            const dx = event.clientX - start.x, dy = event.clientY - start.y;
+            start = null;
+            if (Math.abs(dx) > Math.max(32, Math.abs(dy) * 1.4)) move(dx < 0 ? 1 : -1);
+        };
     },
 
     preview(game, cls) {
@@ -208,14 +252,12 @@ export const OperatorMenu = {
         const modes = byId('btn-modes');
         if (modes) modes.onclick = () => {
             const routes = [
-                ['btn-start', 'Campaign', 'Build your deck across five sectors.'],
                 ['btn-challenge', 'Challenge', 'Five bosses and a daily twist.'],
-                ['btn-gauntlet-preset', 'Tactician Gauntlet', 'Replay a fixed setup with friends.'],
-                ['btn-menu-tutorial', 'Tutorial', 'Practise outside your campaign.']
+                ['btn-gauntlet-preset', 'Tactician Gauntlet', 'Play a fixed setup with friends.']
             ];
             const choices = routes.filter(([id]) => byId(id) && !byId(id).classList.contains('feature-locked-hidden'))
                 .map(([id, label, desc]) => ({id:'route-' + id, label, desc, run: () => byId(id).click()}));
-            show('Choose a route', 'Modes', [element('p', 'Beyond Sector 5, the Archivist Key opens Sector X. Endless Spire lets you continue into Sector 6.')], choices, 'Back');
+            if (choices.length) show('Modes', '', [], choices, 'Back');
         };
         const settings = byId('modal-settings');
         if (settings?.querySelector('#quick-levels')) {

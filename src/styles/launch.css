@@ -1,0 +1,247 @@
+/* Shared vector wordmark. Its host sets placement and width. */
+.mvm-brand {
+    display: flex;
+    align-items: center;
+    gap: 2.4%;
+    color: #f6faff;
+    filter: drop-shadow(0 3px 8px #070a1ccc);
+    pointer-events: none;
+    margin: 0;
+}
+.mvm-brand > svg { display: block; flex: none; height: auto; overflow: visible; }
+.mvm-brand > svg:first-child { width: 35.74%; }
+.mvm-brand > svg:nth-child(2) { width: 9%; filter: drop-shadow(0 0 5px #4cf7ffa1); }
+.mvm-brand > svg:last-child { width: 50.46%; }
+.mvm-brand.mvm-stacked { flex-direction: column; gap: 0; }
+.mvm-brand.mvm-stacked > svg:first-child { width: 71.7%; }
+.mvm-brand.mvm-stacked > svg:nth-child(2) { width: 12%; margin: .85cqw 0; }
+.mvm-brand.mvm-stacked > svg:last-child { width: 100%; }
+.mvm-brand.mvm-stacked::before, .mvm-brand.mvm-stacked::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    width: 33%;
+    height: 1px;
+    left: 6%;
+    background: linear-gradient(90deg, transparent, #61f2ff);
+}
+.mvm-brand.mvm-stacked::after { left: 61%; background: linear-gradient(90deg, #ff6187, transparent); }
+
+/* Skyline Ascent. The unmounted cover leaves no independent animation loop. */
+#intro-overlay:not(.launch) :is(#launch-sky, #btn-intro-sound, .launch-actions) { visibility: hidden; }
+#intro-overlay.launch { background: radial-gradient(ellipse at 50% 35%, #112342, #070b1b 65%); }
+#launch-sky { position: absolute; inset: 0; pointer-events: none; }
+#launch-brand { position: absolute; top: 10.9%; left: 13.5%; width: 73%; }
+#launch-brand.mvm-stacked > svg:first-child { animation: mvm-lift .92s cubic-bezier(.2,.86,.42,1) both; }
+#launch-brand.mvm-stacked > svg:last-child { animation: mvm-settle .87s .08s cubic-bezier(.2,.86,.42,1) both; }
+#launch-brand.mvm-stacked > svg:nth-child(2) { animation: mvm-bloom .95s ease-out both, mvm-shimmer 3s 1s ease-in-out infinite; }
+#launch-city { animation: mvm-pan 1.35s cubic-bezier(.2,.8,.42,1) both; }
+.launch-window { display: none; }
+.launch-flare {
+    position: absolute;
+    top: 31%;
+    left: 8%;
+    width: 84%;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, #63ecff 46%, #eff 64%, transparent);
+    animation: mvm-shimmer 4s ease-in-out infinite;
+}
+.launch-flare::after {
+    content: "";
+    position: absolute;
+    top: -1cqw;
+    width: 3cqw;
+    height: 2.4cqw;
+    background: #f5ffff;
+    clip-path: polygon(0 50%,44% 40%,50% 0,56% 40%,100% 50%,56% 60%,50% 100%,44% 60%);
+    animation: mvm-glint 5s ease-in-out infinite alternate;
+}
+#intro-overlay #launch-sky #launch-portrait {
+    position: absolute !important;
+    inset: 48.4% auto auto 50% !important;
+    width: 93% !important;
+    height: auto !important;
+    transform: translate(-50%, -50%);
+    animation: mvm-rise 1.1s cubic-bezier(.2,.86,.42,1) both;
+}
+.launch-pad {
+    position: absolute;
+    top: calc(48.4% + 11.4cqw);
+    left: 25.65%;
+    width: 48.7%;
+    color: #55e9fc;
+    background: radial-gradient(ellipse 35% 22% at 50% 32%, #60f5ff7a, transparent);
+}
+.launch-pad path[fill] { fill-opacity: .42; }
+#intro-overlay.launch #btn-intro-sound {
+    top: 2.6%;
+    right: 4.5%;
+    display: grid;
+    place-content: center;
+    min-width: 44px;
+    width: 11.5cqw;
+    height: 11.5cqw;
+    padding: 0;
+    font-size: 0;
+    border-radius: 50%;
+    border-color: #476c88;
+    background: #091426;
+}
+#btn-intro-sound::before, #btn-intro-continue::after {
+    content: "";
+    width: max(20px, 5.5cqw);
+    height: max(20px, 5.5cqw);
+    background: center / contain no-repeat;
+}
+#btn-intro-sound[aria-pressed=true]::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23e4faff' fill='none' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9H7L12 5V19L7 15H3ZM16 8Q20 12 16 16M19 5Q26 12 19 19'/%3E%3C/svg%3E");
+}
+#btn-intro-sound[aria-pressed=false]::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23ffd39a' fill='none' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9H7L12 5V19L7 15H3ZM16 9L22 15M22 9L16 15'/%3E%3C/svg%3E");
+}
+.launch-actions {
+    position: absolute;
+    bottom: 6.5%;
+    left: 9%;
+    width: 82%;
+}
+#intro-overlay .launch-info { display: none; }
+.launch-actions::after {
+    content: "";
+    display: block;
+    height: 1px;
+    width: 52%;
+    background: #61f2ff;
+    margin: 2cqw auto 0;
+    box-shadow: 0 0 12px #61f2ff;
+}
+.launch-actions #btn-intro-continue {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 2.5cqw;
+    width: 100%;
+    min-height: max(48px,14cqw);
+    font: 800 max(14px,4cqw)/1.15 Orbitron, sans-serif;
+    letter-spacing: .02em;
+    background: #69efff;
+    color: #071427;
+    border: 0;
+    clip-path: polygon(0 0,96% 0,100% 26%,100% 100%,4% 100%,0 74%);
+    cursor: pointer;
+    touch-action: manipulation;
+    position: relative;
+    overflow: hidden;
+}
+.launch:not(.launch-resume) #btn-intro-continue::before {
+    content: "";
+    position: absolute;
+    inset: 0 48% 0 0;
+    background: linear-gradient(105deg, transparent, #ffffff80, transparent);
+    animation: mvm-sweep .95s .32s ease-out both;
+}
+#btn-intro-continue::after {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23071427' fill='none' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12H20M13 5L20 12L13 19'/%3E%3C/svg%3E");
+}
+.launch-actions #btn-intro-continue:focus-visible { outline: 3px solid #ffcf72; outline-offset: -4px; }
+.launch:not(.launch-resume) #btn-intro-continue:active { background-color: #c6ffff; }
+
+/* Sector Window uses the same six atlas cells as the route and combat. */
+.launch-resume #launch-brand {
+    left: 7%;
+    top: 4.9%;
+    width: 63%;
+    animation: mvm-lift .6s ease-out both;
+}
+.launch-resume :is(#launch-city,.launch-flare) { display: none; }
+.launch-resume .launch-window {
+    display: block;
+    position: absolute;
+    left: 11%;
+    top: 39.6%;
+    transform: translateY(-50%);
+    width: 78%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: linear-gradient(#070b1b20, #070b1b05 50%, #070b1bbb), url("../assets/sectors.png") var(--window-tile) / 300% 200% no-repeat;
+    box-shadow: inset 0 0 0 1px #77ecffba, 0 0 5cqw #56cffd19;
+}
+.launch-window::after {
+    content: "";
+    position: absolute;
+    inset: -1.6%;
+    border-radius: 50%;
+    border: 1px dashed #69edff85;
+    animation: mvm-compass 60s linear infinite;
+}
+#intro-overlay.launch-resume #launch-sky #launch-portrait {
+    top: 39.6% !important;
+    width: 79% !important;
+    animation-duration: .6s;
+}
+.launch-resume .launch-pad { top: calc(39.6% + 9.9cqw); width: 40%; left: 30%; }
+#launch-left, #launch-right { display: none; }
+.launch-formation :is(#launch-left, #launch-right) {
+    display: block;
+    width: 41%;
+    height: auto;
+    position: absolute;
+    left: 16%;
+    top: 58%;
+    transform: translate(-50%, -50%);
+    animation: mvm-rise .65s .12s cubic-bezier(.2,.86,.42,1) both;
+    filter: drop-shadow(0 3px 6px #080a18);
+}
+.launch-formation #launch-right { left: 84%; animation-delay: .2s; }
+.launch-formation.launch-resume :is(#launch-left, #launch-right) { top: 47%; width: 37%; }
+.launch-resume .launch-actions {
+    bottom: 7%;
+    width: 86%;
+    left: 7%;
+    padding: 4.5cqw;
+    background: #0d1a2d;
+    border-radius: 3.5cqw;
+    box-shadow: inset 0 1px 0 #72e6ffc4;
+}
+#intro-overlay.launch-resume .launch-info {
+    display: grid;
+    gap: .8cqw;
+    text-align: left;
+    font: 600 max(14px,4.5cqw)/1.2 var(--font-main);
+    color: #c7d8ef;
+}
+#intro-overlay.launch-resume .launch-info strong {
+    font: 700 max(16px,5.2cqw)/1.2 var(--font-main);
+    color: #f7faff;
+}
+.launch-resume #btn-intro-continue {
+    color: #69efff;
+    font: 700 max(15px,4.9cqw)/1.1 var(--font-main);
+    background: transparent;
+    min-height: max(44px,11cqw);
+    margin-top: 2cqw;
+    padding: 0;
+    clip-path: none;
+}
+.launch-resume #btn-intro-continue::after { display: none; }
+.launch-resume .launch-actions::after {
+    width: 44%;
+    height: 2px;
+    margin-top: 0;
+    transform-origin: left;
+    animation: mvm-progress var(--launch-delay) ease-out both;
+}
+
+@keyframes mvm-progress { from { transform: scaleX(0); } }
+@keyframes mvm-sweep { from { transform: translateX(-105%); } to { transform: translateX(195%); } }
+@keyframes mvm-compass { to { transform: rotate(360deg); } }
+@keyframes mvm-glint { from { transform: translateX(420%); } to { transform: translateX(2350%); } }
+@keyframes mvm-rise { from { transform: translate(-50%,-26%) scale(.74); } }
+@keyframes mvm-pan { from { transform: scale(1.075); } }
+@keyframes mvm-lift { from { opacity: 0; transform: translateY(48%); } }
+@keyframes mvm-settle { from { opacity: 0; transform: translateY(-48%); } }
+@keyframes mvm-bloom { from { transform: scale(.3); } 38% { transform: scale(1.28); } }
+@keyframes mvm-shimmer { 0%, 100% { opacity: .68; } 50% { opacity: 1; } }
+@container (max-width: 308px) {
+    #launch-brand.mvm-stacked { top: max(54px, 11%); width: 69%; left: 15.5%; }
+}

@@ -1,5 +1,5 @@
-// The tutorial opens class selection directly. Later attempts reach the
-// same picker through New Run, the story and difficulty selection.
+// The prison opens class selection directly. Later attempts use the
+// full class picker to select the requested class and difficulty.
 import { rewardScore } from './strategy.mjs';
 
 export function createJourney({ page, requestedClass, controls, log, screenshot }) {
@@ -15,13 +15,7 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
             await short(350);
             await screenshot('choose-first-class');
         } else {
-            await click('#btn-start');
-            await page.locator('#sb-btn-next').waitFor();
-            for (let scene = 0; scene < 10 && (await visible('#sb-btn-next')); scene++) {
-                await click('#sb-btn-next');
-                await short(160);
-            }
-            await click('#sb-btn-begin');
+            await click('#btn-browse-classes');
             await click(`.diff-frame[data-tier="operator"]`);
         }
         await click(`.char-card[data-class-id="${requestedClass}"]`);

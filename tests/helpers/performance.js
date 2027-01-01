@@ -13,8 +13,9 @@ export async function installPerformanceProbe(ios) {
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const find = selector => document.querySelector(selector);
-  const title = () => find('#screen-start.active h1.title, #screen-reward.active h2.neon-text-gold')
-    ?.getAnimations().find(a => ['menu-title-glow', 'rewardSectorClearedPulse'].includes(a.animationName));
+  // The separate iPhone candidate can still have the earlier menu.
+  const title = () => find('#screen-start.active #home-title, #screen-start.active h1.title, #screen-reward.active h2.neon-text-gold')
+    ?.getAnimations().find(a => ['skyport-glow', 'menu-title-glow', 'rewardSectorClearedPulse'].includes(a.animationName));
   const mode = () => !pace ? 'web' : pace.adaptive ? 'adaptive' : 'premium';
   const render = () => ({
     state: game.currentState, tier: Perf.tier, quality: ParticleSys.quality,

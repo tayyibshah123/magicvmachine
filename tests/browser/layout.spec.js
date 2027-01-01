@@ -5,8 +5,8 @@ import { UPGRADES_POOL } from '../../src/constants.js';
 import { readPaint } from '../helpers/paint.js';
 
 const menuActions = [
-  '#btn-settings-main', '#btn-start', '#btn-challenge', '#btn-upgrades',
-  '#btn-intel', '#btn-menu-tutorial', '#btn-gauntlet-preset'
+  '#btn-settings-main', '#home-class-prev', '#home-class-next', '#btn-start',
+  '#btn-browse-classes', '#btn-modes', '#btn-upgrades', '#btn-intel'
 ];
 const settingsActions = [
   '#btn-resume', '#settings-tab-audio', '#settings-tab-display',
@@ -386,6 +386,150 @@ const profiles = [
   { width: 1280, height: 720 }
 ];
 
+async function captureHome(page, info, name, actions = menuActions) {
+  await expect(page.locator('#screen-start.active')).toHaveCSS('opacity', '1');
+  await expect(page.locator('#home-footer')).toHaveText('ALPHA V1');
+  await expect.poll(() => page.locator('.home-deck').evaluate(element => element.getAnimations({ subtree: true }).every(
+    animation => animation.playState === 'finished' || animation.effect.getTiming().iterations === Infinity))).toBe(true);
+  const captions = actions.includes('#btn-load-save') ? ['#menu-operator', '#menu-location'] : ['#menu-operator'];
+  const artwork = ['#home-title', '#home-operator', '#home-actions', '#home-footer'];
+  const bounds = await capture(page, info, name, ['#game-container', ...artwork, ...captions, ...actions]);
+  for (const id of [...artwork, ...captions]) expectInside(bounds[id], bounds['#game-container']);
+  for (const id of captions) expectTextInside(bounds[id]);
+  expect(bounds['#home-operator'].top - bounds['#home-title'].bottom).toBeGreaterThanOrEqual(4);
+  expect(bounds['#home-actions'].top - bounds['#home-operator'].bottom).toBeGreaterThanOrEqual(0);
+  for (const [index, selector] of actions.entries()) {
+    const target = bounds[selector];
+    expectTapTarget(target, bounds['#game-container']);
+    expect(target.labelLeft).toBeGreaterThanOrEqual(target.left - 1);
+    expect(target.labelRight).toBeLessThanOrEqual(target.right + 1);
+    for (const other of actions.slice(0, index)) {
+      const rect = bounds[other];
+      const gap = Math.max(rect.top - target.bottom, target.top - rect.bottom,
+        rect.left - target.right, target.left - rect.right);
+      expect(gap, selector + ' to ' + other).toBeGreaterThanOrEqual(4);
+    }
+  }
+  await expect(page.locator('#screen-start button').filter({ hasText: /tutorial|lesson|practice/i })).toHaveCount(0);
+  await expect(page.locator('#btn-menu-tutorial, #btn-challenge, #btn-gauntlet-preset').filter({ visible: true })).toHaveCount(0);
+}
+
+for (const width of [360, 390]) {
+  const quick = width === 360 ? ' @quick' : '';
+  test(`home carousel starts the shown class and protects a saved route at ${width}px${quick}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 360 ? 640 : 844 });
+    await page.addInitScript(({ prefix, width }) => {
+      if (sessionStorage.getItem('qa_home')) return;
+      sessionStorage.setItem('qa_home', '1');
+      const store = (key, value) => localStorage.setItem(prefix + 'mvm_' + key, JSON.stringify(value));
+      store('onboarding_done', 1);
+      store('first_run_done', 1);
+      store('unlocks_v1', { daily: true, sanctuary: true, intel: true });
+      store('settings_v1', { textScale: width === 360 ? 140 : 100 });
+    }, { prefix: storagePrefix, width });
+    await page.goto('/');
+    const press = selector => page.locator(selector).tap();
+    const checkpoint = () => page.evaluate(() => Game._readSaveRaw());
+    await expect(page.locator('#btn-intro-continue')).toHaveText('Continue');
+    await expect(page.locator('#launch-brand')).toBeVisible();
+    await expect(page.locator('#launch-city')).toHaveAttribute('data-painted', '1');
+    await page.locator('#launch-brand').evaluate(title => Promise.all(title.getAnimations({ subtree: true })
+      .filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished)));
+    const splash = await capture(page, info, 'welcome-back-' + width,
+      ['#game-container', '#launch-brand', '#btn-intro-sound', '#btn-intro-continue']);
+    expectInside(splash['#launch-brand'], splash['#game-container']);
+    for (const id of ['#btn-intro-sound', '#btn-intro-continue']) expectTapTarget(splash[id], splash['#game-container']);
+    await press('#btn-intro-continue');
+    await expect(page.locator('#intro-overlay')).toHaveCount(0);
+    await expect(page.locator('#btn-load-save')).toBeHidden();
+    await press('#btn-modes');
+    const choices = ['#route-btn-challenge', '#route-btn-gauntlet-preset', '#btn-menu-cancel'];
+    await expect(page.locator('#operator-sheet button')).toHaveCount(choices.length);
+    await expect(page.locator('#operator-sheet')).toHaveCSS('opacity', '1');
+    const routes = await capture(page, info, 'extra-modes-' + width, ['#game-container', '#operator-sheet', ...choices]);
+    expectInside(routes['#operator-sheet'], routes['#game-container']);
+    for (const id of choices) expectTapTarget(routes[id], routes['#operator-sheet']);
+    await press('#btn-menu-cancel');
+    await expect(page.locator('#operator-sheet')).toHaveCount(0);
+    const portrait = page.locator('#home-operator');
+    const start = await portrait.getAttribute('data-class-id');
+    expect(start).toBeTruthy();
+    await expect.poll(() => page.locator('#home-title').evaluate(title => title.getAnimations().some(
+      animation => animation.animationName === 'skyport-glow' && animation.playState === 'running'))).toBe(true);
+    await press('#home-class-prev');
+    await expect(portrait).not.toHaveAttribute('data-class-id', start);
+    await press('#home-class-next');
+    await expect(portrait).toHaveAttribute('data-class-id', start);
+    const cdp = await page.context().newCDPSession(page);
+    const box = await portrait.boundingBox();
+    const points = [{ x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 }];
+    try {
+      for (const type of ['touchCancel', 'touchEnd']) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...points[0], x: points[0].x - 62 }] });
+        await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [] });
+        if (type === 'touchCancel') await expect(portrait).toHaveAttribute('data-class-id', start);
+      }
+    } finally { await cdp.detach(); }
+    await expect(portrait).not.toHaveAttribute('data-class-id', start);
+    const choice = await portrait.getAttribute('data-class-id');
+    expect(choice).toBeTruthy();
+    expect(choice).not.toEqual(start);
+    await expect(page.locator('#btn-start-label')).toHaveText('Play as ' + choice, { ignoreCase: true });
+    expect(await checkpoint()).toBeFalsy();
+    await press('#btn-start');
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    expect(JSON.parse(await checkpoint())).toMatchObject({ sector: 1, player: { classId: choice } });
+    await press('#btn-map-settings');
+    await press('#btn-quit');
+    await press('#btn-save-confirm');
+    const savedActions = menuActions.filter(id => !id.startsWith('#home-class-')).concat('#btn-load-save');
+    await captureHome(page, info, 'saved-run-' + width, savedActions);
+    if (width === 360) {
+      await page.setViewportSize({ width: 320, height: 568 });
+      await captureHome(page, info, 'saved-run-large-text-320', savedActions);
+      await page.setViewportSize({ width, height: 640 });
+    }
+    await expect(page.locator('#btn-start-label')).toHaveText('New run', { ignoreCase: true });
+    await expect(portrait).toHaveAttribute('data-class-id', choice);
+    await expect(page.locator('#home-class-prev, #home-class-next').filter({ visible: true })).toHaveCount(0);
+    const before = await checkpoint();
+    await press('#btn-modes');
+    await press('#route-btn-challenge');
+    await expect(page.locator('#btn-replace-run')).toBeVisible();
+    await press('#btn-menu-cancel');
+    expect(await checkpoint()).toBe(before);
+    await press('#btn-browse-classes');
+    await expect(page.locator('#screen-char-select.active')).toBeVisible();
+    await press('#operator-next');
+    await expect(page.locator('#btn-view-operator')).toBeHidden();
+    await press('#btn-back-char');
+    await press('#btn-start');
+    await expect(page.locator('#btn-replace-run')).toBeVisible();
+    await press('#btn-menu-cancel');
+    expect(await checkpoint()).toBe(before);
+    await press('#btn-start');
+    await press('#btn-replace-run');
+    await expect(page.locator('#screen-char-select.active #btn-view-operator')).toBeVisible();
+    await press('#btn-back-char');
+    expect(await checkpoint()).toBe(before);
+    await press('#btn-load-save');
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#btn-intro-continue')).toHaveText('Opening map');
+    await expect(page.locator('#launch-title')).toHaveText(/Sector 1 .* Map/);
+    const resume = await capture(page, info, 'resume-map-' + width,
+      ['#game-container', '#launch-title', '#launch-sub', '#btn-intro-continue']);
+    for (const id of ['#launch-title', '#launch-sub', '#btn-intro-continue']) {
+      expectInside(resume[id], resume['#game-container']);
+      expectTextInside(resume[id]);
+    }
+    await expect(page.locator('#intro-overlay')).toHaveCount(0);
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    expect(JSON.parse(await checkpoint())).toMatchObject({ sector: 1, player: { classId: choice } });
+  });
+}
+
 for (const viewport of profiles) {
   const { width, height } = viewport;
   test.describe(`shell layout at ${width} × ${height}`, () => {
@@ -404,13 +548,7 @@ for (const viewport of profiles) {
       await expect(page.locator('#btn-intro-continue')).toHaveText('Continue', { ignoreCase: true });
       await activate('#btn-intro-continue');
       await expect(page.locator('#intro-overlay')).toHaveCount(0);
-      await expect(page.locator('#screen-start')).toHaveCSS('opacity', '1');
-      await expect.poll(() => page.locator('.db-footer').evaluate(element => element.getAnimations().every(
-        animation => animation.playState === 'finished' || animation.effect.getTiming().iterations === Infinity))).toBe(true);
-      const menu = await capture(page, testInfo, `unlocked-menu-${width}`,
-        ['#game-container', '.db-orb-stage', '.db-orb', '.db-bottom-block', ...menuActions]);
-      for (const selector of menuActions) expectTapTarget(menu[selector], menu['#game-container']);
-      expect(menu['.db-bottom-block'].top - menu['.db-orb'].bottom).toBeGreaterThanOrEqual(0);
+      await captureHome(page, testInfo, `unlocked-menu-${width}`);
 
       await activate('#btn-settings-main');
       await expect(page.locator('[data-pane="directory"]')).toHaveCSS('opacity', '1');
@@ -487,13 +625,7 @@ for (const viewport of profiles) {
       await activate('#btn-resume');
       await expect(page.locator('#modal-settings')).toBeHidden();
 
-      const enlargedMenu = await capture(page, testInfo, `unlocked-menu-large-text-${width}`, ['#game-container', ...menuActions]);
-      for (const selector of menuActions) {
-        const target = enlargedMenu[selector];
-        expectTapTarget(target, enlargedMenu['#game-container']);
-        expect(target.labelLeft).toBeGreaterThanOrEqual(target.left - 1);
-        expect(target.labelRight).toBeLessThanOrEqual(target.right + 1);
-      }
+      await captureHome(page, testInfo, `unlocked-menu-large-text-${width}`);
     });
   });
 }
@@ -509,9 +641,7 @@ test('operator selection, class details and Custom Run fit small touch screens',
   await page.goto('/');
   await page.locator('#btn-intro-continue').tap();
   await expect(page.locator('#screen-start')).toHaveCSS('opacity', '1');
-  await page.locator('#btn-start').tap();
-  for (let scene = 1; scene <= 5; scene++) await page.locator('#sb-btn-next').tap();
-  await page.locator('#sb-btn-begin').tap();
+  await page.locator('#btn-browse-classes').tap();
   await expect(page.locator('#screen-char-select')).toHaveCSS('opacity', '1');
 
   // Check the real animation tracks, independent of the runner's frame rate.

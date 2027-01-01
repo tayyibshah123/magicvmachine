@@ -129,33 +129,6 @@ export const FirstLaunch = {
         return game._saveFailure(() => this.saveProgress(progress));
     },
 
-    choosePractice(game) {
-        if (game.currentState !== STATE.MENU || this.active || game._saveProblem || document.getElementById('practice-picker')) return;
-        const dialog = document.createElement('dialog');
-        dialog.id = 'practice-picker';
-        dialog.setAttribute('aria-labelledby','practice-title');
-        const title = text('h2','practice-title','Replay the tutorial');
-        title.id = 'practice-title';
-        dialog.append(title, text('p','','Start at any lesson. Your campaign stays safe.'));
-        const close = () => { dialog.close(); dialog.remove(); };
-        for (const lesson of Breakout.practiceLessons()) {
-            const button = text('button','', (lesson.roomIndex + 1) + '   ' + lesson.title);
-            button.type = 'button';
-            button.onclick = () => {
-                close();
-                game.startMenuTutorial(lesson);
-            };
-            dialog.append(button);
-        }
-        const cancel = text('button','practice-cancel','Back');
-        cancel.type = 'button';
-        cancel.onclick = close;
-        dialog.oncancel = event => { event.preventDefault(); close(); };
-        dialog.append(cancel);
-        document.body.append(dialog);
-        dialog.showModal();
-    },
-
     start(game, { replay = false, lesson = null } = {}) {
         if (this.active || game._saveProblem || game._combatActionDepth > 0 || game._endTurnRunning) return false;
         if (![STATE.BOOT, STATE.MENU, STATE.MAP, STATE.CHAR_SELECT].includes(game.currentState)) return false;

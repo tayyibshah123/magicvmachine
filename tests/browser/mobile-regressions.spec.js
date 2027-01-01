@@ -1129,7 +1129,7 @@ test('reset from a live run returns to a clean first launch', async ({ page }) =
   await tap(page, '#settings-tab-more');
   await tap(page, '#btn-reset-progress');
   await tap(page, '#btn-reset-confirm');
-  await page.waitForFunction(() => window.Game?.canvas && document.getElementById('btn-intro-continue')?.textContent === 'Learn to play');
+  await page.waitForFunction(() => window.Game?.canvas && document.getElementById('btn-intro-continue')?.textContent === 'Play');
   expect(await page.evaluate(() => ({
     save: Game._readSaveRaw(), legacy: localStorage.getItem('mvm_save_v1__B'),
     lesson: localStorage.getItem('mvm_first_launch_v1'), wallet: localStorage.getItem('mvm_sparks'),

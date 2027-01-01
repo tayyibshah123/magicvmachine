@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { Game } from '../game.js';
 import { STATE, PLAYER_CLASSES, DICE_TYPES, SIGNATURE_DICE } from '../constants.js';
 import { FirstLaunch } from '../services/first-launch.js';
+import { OperatorMenu } from '../ui/operator-menu.js';
 import { Achievements } from '../services/achievements.js';
 import { Breakout } from '../services/breakout.js';
 import { Onboarding } from '../services/onboarding.js';
@@ -83,6 +84,38 @@ afterEach(() => {
     delete window.Game;
     vi.unstubAllGlobals();
     teardownCombatFixture();
+});
+
+describe('launch and resume presentation', () => {
+    it.each([
+        [{}, 'Map', 'Opening map'],
+        [{ checkpoint: { kind: 'combat', type: 'boss' } }, 'Boss', 'Restarting fight'],
+        [{ checkpoint: { kind: 'combat', type: 'elite' } }, 'Battle', 'Restarting fight'],
+        [{ checkpoint: { type: 'shop', shop: { maze: {} } } }, 'Fabricator', 'Restoring hack'],
+        [{ checkpoint: { type: 'shop' } }, 'Shop', 'Returning to shop'],
+        [{ checkpoint: { kind: 'combat' }, pendingReward: { cards: [] } }, 'Reward', 'Restoring reward'],
+        [{ opening: { pending: true } }, 'Rematch', 'Returning to your first fight'],
+        [{ finale: { stage: 'victory' } }, 'Finale', 'Restoring ending']
+    ])('identifies the saved destination without modifying it for %j', (fields, area, action) => {
+        const save = JSON.stringify({ player: { classId: 'sentinel', hp: 21 }, sector: 2, ...fields });
+        const game = { _readSaveRaw: () => save };
+        expect(OperatorMenu.launch(game, true, false, false, false)).toBe(1050);
+        expect(document.getElementById('launch-title').textContent).toBe('Sector 2 · ' + area);
+        expect(document.getElementById('launch-sub').textContent).toBe('Sentinel · Cryo Docks');
+        expect(document.getElementById('btn-intro-continue').textContent).toBe(action);
+        expect(document.getElementById('intro-overlay').classList.contains('launch-formation')).toBe(false);
+        expect(Game._readSaveRaw()).toBeNull();
+    });
+
+    it('shows the formation when reopening class choice, and keeps a first visit focused on Play', () => {
+        const cover = document.getElementById('intro-overlay');
+        expect(OperatorMenu.launch(Game, false, true, false, false)).toBe(0);
+        expect(cover.classList.contains('launch-formation')).toBe(false);
+        expect(document.getElementById('btn-intro-continue').textContent).toBe('Play');
+        expect(OperatorMenu.launch(Game, false, true, true, true)).toBe(1050);
+        expect(cover.classList.contains('launch-formation')).toBe(true);
+        expect(document.getElementById('launch-title').textContent).toBe('Escape complete');
+    });
 });
 
 describe('first-launch eligibility and durable room checkpoints', () => {

@@ -604,11 +604,9 @@ const Game = {
             const resumeCampaign = this.shouldAutoResumeCampaign();
             const isNewPlayer = this.shouldStartFirstLaunchTutorial();
             const resumeLesson = isNewPlayer && this.hasFirstLaunchCheckpoint();
-            const action = document.getElementById('btn-intro-continue');
             const chooseClass = resumeLesson && this.firstClassPending();
-            OperatorMenu.launch(this, resumeCampaign, isNewPlayer, resumeLesson, chooseClass);
-            action.textContent = resumeCampaign ? 'Resume run' : chooseClass ? 'Choose class'
-                : resumeLesson ? 'Resume lesson' : isNewPlayer ? 'Learn to play' : 'Continue';
+            const autoDelay = OperatorMenu.launch(this, resumeCampaign, isNewPlayer, resumeLesson, chooseClass,
+                resumeLesson && FirstLaunch.readProgress()?.roomIndex);
             const dismissIntro = () => {
                 if (intro.dataset.dismissed) return;
                 intro.dataset.dismissed = '1';
@@ -624,7 +622,7 @@ const Game = {
             // A real button supplies keyboard/touch activation. The cover
             // also accepts a tap while its launch animation is playing.
             intro.addEventListener('click', dismissIntro);
-            if (resumeCampaign || resumeLesson) setTimeout(dismissIntro, 850);
+            if (autoDelay) setTimeout(dismissIntro, autoDelay);
         }
 
         this.bindEvents();
@@ -651,17 +649,9 @@ const Game = {
         this._EnemyClass = Enemy;
         this._PlayerClass = Player;
         if (!intro) this.changeState(STATE.MENU);
-        // Process login streak. The streak service grants any milestone
-        // Sparks itself (via Game.grantSparks). The legacy bonusFragments
-        // value used to drop into techFragments here, but fragments are
-        // run-only now and would be wiped at the next run start — so we
-        // surface the streak banner without re-granting them. Sparks
-        // already cover the meaningful daily reward.
+        // Milestone Sparks are granted by the service, independent of the menu.
         try {
             const s = Streak.tick();
-            if (s.claimedReward) {
-                this._streakBonusPending = { streak: s.newStreak, bonus: s.bonusFragments };
-            }
             // Streak-tier achievements
             if (typeof Achievements !== 'undefined') {
                 if (s.newStreak >= 30) Achievements.unlock('STREAK_30');
@@ -781,6 +771,11 @@ const Game = {
         // --- BUTTON BINDINGS ---
         attachButtonEvent('btn-load-save', () => this.loadGame());
         OperatorMenu.wire(this);
+        // A swipe through the classes can suppress the next synthetic click.
+        // Share combat's release, cancellation and duplicate-click handling.
+        for (const button of d.querySelectorAll('#screen-start .home-deck button')) {
+            this._bindCombatButtonTouch(button);
+        }
         attachButtonEvent('btn-resume', () => this._closeSettings());
         // v1.8.5 — settings-side Copy Diag button. Lets the user dump
         // mid-run from any state (combat, map, sanctuary), not just on
@@ -803,22 +798,29 @@ const Game = {
         attachButtonEvent('btn-cipher-practice', () => this.startHexBreach({ practice: true }));
         attachButtonEvent('btn-hex-exit', () => this.changeState(STATE.INTEL));
         if (!Game._origRandom) Game._origRandom = Math.random;
-        attachButtonEvent('btn-start', () => {
-            if (this.shouldStartFirstLaunchTutorial() && this.startFirstLaunchTutorial()) return;
-            if (OperatorMenu.confirmReplacement(this, 'btn-start')) return;
-            const startLabelEl = document.getElementById('btn-start-label');
-            if (startLabelEl) startLabelEl.textContent = 'INITIATE RUN';
-            const startWarnEl = document.getElementById('btn-start-warn');
-            if (startWarnEl) startWarnEl.classList.add('hidden');
-            // Standard run — make sure no Challenge state leaks from a prior
-            // attempt (active flag, challengeMode toggle).
+        const standardCampaign = () => {
             Math.random = Game._origRandom;
             Challenge.markActive(false);
             this.challengeMode = false;
             this.archiveMode = false;
-            this.seenFlags['intro_cinematic'] = true;
-            localStorage.setItem('mvm_seen', JSON.stringify(this.seenFlags));
-            this.playIntro();
+        };
+        attachButtonEvent('btn-start', () => {
+            if (this.currentState !== STATE.MENU || this._saveProblem) return;
+            if (this.shouldStartFirstLaunchTutorial()) {
+                this.startFirstLaunchTutorial();
+                return;
+            }
+            if (OperatorMenu.confirmReplacement(this, 'btn-start')) return;
+            standardCampaign();
+            // With a save, keep it intact until the replacement class is confirmed.
+            if (!this._readSaveRaw() && this._homeClass) this.selectClass(this._homeClass);
+            else this.changeState(STATE.CHAR_SELECT);
+        });
+        attachButtonEvent('btn-browse-classes', () => {
+            if (this.currentState !== STATE.MENU || this.shouldStartFirstLaunchTutorial()) return;
+            const browse = !!this._readSaveRaw();
+            if (!browse) standardCampaign();
+            this.changeState(STATE.CHAR_SELECT, { browse });
         });
         attachButtonEvent('btn-gauntlet-preset', () => {
             window.location.assign(gauntletPresetUrl(window.location.href));
@@ -854,14 +856,7 @@ const Game = {
         for (const id of ['btn-char-detail-back', 'btn-char-detail-confirm', 'btn-view-operator', 'operator-prev', 'operator-next', 'btn-class-guide', 'btn-replay-class']) {
             this._bindCombatButtonTouch(d.getElementById(id));
         }
-        // btn-tutorial-mode removed — tutorial only fires from the storyboard's TUTORIAL button.
         attachButtonEvent('btn-tutorial-skip', () => this.skipFirstRunTutorial());
-        // Main-menu TUTORIAL tile — practice flow. Spawns the scripted
-        // tutorial fight WITHOUT starting a real run; the
-        // `_tutorialReturnToMenu` flag routes openPostTutorial /
-        // skipFirstRunTutorial back to STATE.MENU on completion instead
-        // of dropping the player into Sector 1.
-        attachButtonEvent('btn-menu-tutorial', () => FirstLaunch.choosePractice(this));
         attachButtonEvent('btn-finish-story', () => { 
             AudioMgr.startMusic(); 
             this.changeState(STATE.MENU); 
@@ -2801,10 +2796,6 @@ startDrag(e, die, el) {
         switch(newState) {
             case STATE.MENU: {
                 this._newRunConsent = null;
-                const startLabel = document.getElementById('btn-start-label');
-                if (startLabel) startLabel.textContent = this.hasFirstLaunchCheckpoint()
-                    ? (this.firstClassPending() ? 'CHOOSE CLASS' : 'RESUME LESSON')
-                    : this.shouldStartFirstLaunchTutorial() ? 'LEARN TO PLAY' : 'INITIATE RUN';
                 activate('screen-start');
                 if (this._retiredRefundNotice > 0) {
                     this.showHintToast?.(`${this._retiredRefundNotice} Sparks refunded for retired upgrades. Permanent earnings are unchanged.`, 6500);
@@ -2823,38 +2814,6 @@ startDrag(e, die, el) {
                 // this is the catch-all. startMusic is idempotent.
                 AudioMgr.clearSectorMusic();
                 try { AudioMgr.startMusic && AudioMgr.startMusic(); } catch (_) {}
-                // Personalize the menu subtitle with the operator callsign.
-                {
-                    const subEl = document.querySelector('#screen-start .subtitle');
-                    if (subEl && !this.corruptionLevel) {
-                        const op = (Onboarding.getName && Onboarding.getName()) || 'OPERATOR';
-                        subEl.textContent = op === 'OPERATOR' ? op : `OPERATOR ${op}`;
-                        subEl.style.color = '';
-                    }
-                }
-                const btnIntel = document.getElementById('btn-intel');
-                if (btnIntel) {
-                    if (this.encryptedFiles > 0) {
-                        btnIntel.classList.add('intel-alert');
-                    } else {
-                        btnIntel.classList.remove('intel-alert');
-                    }
-                    // Drop Bay menu owns the count rendering via the
-                    // .db-tab-count child below — never overwrite the
-                    // button's whole innerText (it would wipe the tab's
-                    // pip / icon / label spans). The legacy menu had a
-                    // single-text button so the wipe was harmless there.
-                    const countEl = document.getElementById('btn-intel-count');
-                    if (countEl) {
-                        countEl.textContent = this.encryptedFiles > 0
-                            ? `[${this.encryptedFiles}]` : '';
-                    }
-                }
-                // Drop Bay menu — operator chip always reads the
-                // operator callsign; ascension lives in the RESUME
-                // button's subtext (see _renderMenuDropBay). Skip the
-                // legacy "ASCENSION LEVEL N" overwrite that re-coloured
-                // the operator chip red on every menu visit.
                 this._refreshMenuChips();
                 break;
             }
@@ -2999,10 +2958,7 @@ startDrag(e, die, el) {
         }
     },
 
-    // Main-menu TUTORIAL practice mode. Doesn't start a real run —
-    // boots the scripted tutorial fight with a mock Tactician player
-    // and routes back to STATE.MENU on completion (or skip). Useful
-    // for veterans refreshing mechanics without burning a save slot.
+    // Keep isolated replay available for diagnostics without a menu entry.
     startMenuTutorial(lesson = null) {
         return this.startFirstLaunchTutorial({ replay: true, lesson });
     },
@@ -4345,7 +4301,8 @@ startDrag(e, die, el) {
             this._bindCombatButtonTouch(card);
             grid.appendChild(card);
         });
-        OperatorMenu.preview(this, PLAYER_CLASSES[0]);
+        const selected = !first && !this.challengeMode && this._homeClass;
+        OperatorMenu.preview(this, selected || PLAYER_CLASSES[0]);
 
     },
 
@@ -4607,8 +4564,8 @@ startDrag(e, die, el) {
         this.sector = 1;
         this._endlessActive = false;
         this.bossDefeated = false;
-        // Persist last-played class so the Drop Bay menu portrait paints
-        // the right sprite next time the player visits the menu.
+        // A run started from the detailed picker supersedes a home preview.
+        this._homeClass = null;
         try { localStorage.setItem('mvm_last_class', cls.id); } catch (_) {}
         // Reset the Archivist gate flag so a fresh run can route into the
         // Sector X arena after Sector 5 even if the prior run already did.
@@ -8032,12 +7989,7 @@ triggerSystemCrash() {
             }
         ];
 
-        // Render stage + controls. The TUTORIAL / SKIP TO GAME pair on
-        // the last scene was removed — the tutorial moved to a dedicated
-        // main-menu tile (#btn-menu-tutorial), and the storyboard now
-        // ends with a single CONTINUE that drops the player straight
-        // into character select. Back-arrow lets the player rewind a
-        // scene at a time without restarting from scene 1.
+        // The storyboard ends with a single Continue action.
         content.innerHTML = `
             <div class="sb-stage">
                 <div class="sb-scene-wrap" id="sb-scene-wrap"></div>
@@ -8095,9 +8047,7 @@ triggerSystemCrash() {
             if (sceneIdx > 0) showScene(sceneIdx - 1);
         };
         btnBegin.onclick = () => {
-            // Storyboard's only end CTA — the standalone tutorial lives
-            // on the main menu now, so the storyboard always drops the
-            // player straight into character select.
+            // Legacy storyboard resumes at class selection.
             try { localStorage.setItem('mvm_first_run_done', '1'); } catch (e) {}
             AudioMgr.startMusic();
             this.goToCharSelect();
@@ -8553,19 +8503,6 @@ triggerSystemCrash() {
         `).join('');
     },
 
-    _renderLoginStreak() {
-        const el = document.getElementById('login-streak');
-        if (!el) return;
-        const streak = Streak.current();
-        if (streak <= 0) { el.classList.add('hidden'); return; }
-        const flame = streak >= 7 ? '🔥' : streak >= 3 ? '⚡' : '·';
-        const bonus = this._streakBonusPending;
-        el.innerHTML = `<span class="ls-flame">${flame}</span>STREAK ${streak} ${bonus ? `· +${bonus.bonus} FRAG` : ''}`;
-        el.classList.remove('hidden');
-        // Clear the pending bonus chip after first show
-        this._streakBonusPending = null;
-    },
-
     // During gameplay, show a small "CHALLENGE" chip stacked under the
     // sector display. Lives inside .sector-turn-group so it never escapes
     // the game-container on narrow phones (the previous fixed-position
@@ -8617,219 +8554,15 @@ triggerSystemCrash() {
     },
 
     _refreshMenuChips() {
-        // Archivist cosmetic frame (Roadmap Part 24.2). Reveal the brass /
-        // silver / gold / obsidian frame around the menu title based on the
-        // highest Ascension level the Archivist has been killed on. Reads
-        // mvm_archivist_slain (any kill) and mvm_archivist_best_asc (tier).
-        const frame = document.getElementById('title-frame');
-        if (frame) {
-            const slain = localStorage.getItem('mvm_archivist_slain') === 'true';
-            if (slain) {
-                let bestAsc = 0;
-                try { bestAsc = parseInt(localStorage.getItem('mvm_archivist_best_asc') || '0', 10) || 0; }
-                catch (_) { bestAsc = 0; }
-                frame.dataset.archivistTier = String(Math.max(0, bestAsc));
-                frame.classList.add('shown');
-            } else {
-                frame.classList.remove('shown');
-            }
-        }
-
-        // Challenge status — written to a sub-line BELOW the button so
-        // the button label itself stays uncluttered and never clips.
-        const statusEl = document.getElementById('challenge-status-line');
-        const challengeBtn = document.getElementById('btn-challenge');
-        if (statusEl && challengeBtn) {
-            const history = Challenge.getHistory();
-            const last = history && history[0];
-            if (last) {
-                statusEl.textContent = `LAST · ${last.fragments || 0} FRAG · ${last.turns || 0}T`;
-            } else {
-                statusEl.textContent = 'READY';
-            }
-            challengeBtn.style.opacity = '1';
-        }
-        // Daily Twist removed from menu. The Challenge button still
-        // exists; the rotating modifier is no longer surfaced as a
-        // card. If a stale `#challenge-daily-twist` survived from a
-        // pre-removal session, drop it.
-        const _staleTwist = document.getElementById('challenge-daily-twist');
-        if (_staleTwist) _staleTwist.remove();
-        // Personal-best line. On the v2 menu this lives inside the
-        // challenge tile's status row so it doesn't break the grid;
-        // on legacy screens it falls back to a sibling-after-button
-        // pill. The challenge tile's status text already shows
-        // "READY" / "LAST · X FRAG · Y T", so the PB layers as a
-        // second small line beneath it.
-        const pb = Challenge.personalBest && Challenge.personalBest();
-        const pbStatus = document.getElementById('challenge-status-line');
-        const onV2Menu = !!document.querySelector('#screen-start.menu-v2');
-        if (pb && onV2Menu && pbStatus) {
-            // Re-write the status line to combine LAST + BEST.
-            const baseStatus = pbStatus.textContent || 'READY';
-            // Strip any prior "· BEST" suffix so re-renders don't pile up.
-            const cleaned = baseStatus.replace(/\s+·\s+BEST:.*$/, '');
-            pbStatus.textContent = `${cleaned} · BEST ${pb.fragments || 0}F`;
-            // Drop the legacy pb pill if it survived from a prior render.
-            const stalePb = document.getElementById('challenge-personal-best');
-            if (stalePb) stalePb.remove();
-        } else if (pb) {
-            // Legacy menu — keep the original sibling-pill behaviour.
-            let pbEl = document.getElementById('challenge-personal-best');
-            if (!pbEl && challengeBtn && challengeBtn.parentNode) {
-                pbEl = document.createElement('div');
-                pbEl.id = 'challenge-personal-best';
-                pbEl.style.cssText = 'font-size:0.65rem; letter-spacing:0.12em; color:#ff9e00; opacity:0.85; margin-top:4px; text-align:center;';
-                challengeBtn.parentNode.insertBefore(pbEl, challengeBtn.nextSibling);
-            }
-            if (pbEl) {
-                pbEl.textContent = `BEST: ${pb.fragments || 0} FRAG · ${pb.turns || 0}T · A${pb.ascension || 0}`;
-            }
-        }
-        // Login streak chip
-        if (typeof this._renderLoginStreak === 'function') this._renderLoginStreak();
-
-        // Drop Bay menu — paint portrait, ops cells, resume bar, status pips
-        if (typeof this._renderMenuDropBay === 'function') this._renderMenuDropBay();
-    },
-
-    /* Drop Bay menu refresh (Roadmap Part 32 — main menu redesign).
-     * Paints the live data the new layout depends on: class portrait
-     * canvas (last-played class), class identity strip below the
-     * portrait, 3-cell ops readout (last sector / sparks / files),
-     * RESUME bar (only shown when a save exists, with a 5-dot sector
-     * progress strip), Ascension chip level + LED state, and the
-     * status pips on each instrument tab. Safe to call from any
-     * code path; no-ops cleanly when the dropbay markup isn't in
-     * the DOM (e.g. older saves whose index.html predates this
-     * change). */
-    _renderMenuDropBay() {
-        const root = document.querySelector('#screen-start.dropbay');
-        if (!root) return;
-
-        // ── Last-played class lookup. Prefer mvm_last_class (written
-        // each time selectClass fires); fall back to whatever the
-        // current save blob carries; null means "no history yet".
+        const raw = this._readSaveRaw?.();
+        let save = null;
         let lastClassId = null;
-        try { lastClassId = localStorage.getItem('mvm_last_class') || null; } catch (_) { lastClassId = null; }
-        let saveBlob = null;
         try {
-            const raw = this._readSaveRaw && this._readSaveRaw();
-            saveBlob = (raw && raw !== 'null') ? JSON.parse(raw) : null;
-        } catch (_) { saveBlob = null; }
-        if (saveBlob?.player?.classId) {
-            lastClassId = saveBlob.player.classId;
-        }
-        const cls = (lastClassId && typeof PLAYER_CLASSES !== 'undefined')
-            ? PLAYER_CLASSES.find(c => c.id === lastClassId) : null;
-
-        // ── Class accent — drives the entire menu palette via
-        // --db-accent + --db-accent-rgb CSS vars. Sentinel's pure
-        // white (#ffffff) is replaced with a slightly tinted
-        // off-white so chrome backgrounds still read against it.
-        OperatorMenu.home(this, saveBlob, cls);
-        const rawColor = (cls && cls.color) || '#4ad8ff';
-        const accent = (rawColor.toLowerCase() === '#ffffff') ? '#e6fbff' : rawColor;
-        const hex = accent.replace('#', '');
-        const r = parseInt(hex.length === 3 ? hex[0] + hex[0] : hex.substr(0, 2), 16) || 74;
-        const g = parseInt(hex.length === 3 ? hex[1] + hex[1] : hex.substr(2, 2), 16) || 216;
-        const b = parseInt(hex.length === 3 ? hex[2] + hex[2] : hex.substr(4, 2), 16) || 255;
-        root.style.setProperty('--db-accent', accent);
-        root.style.setProperty('--db-accent-rgb', `${r}, ${g}, ${b}`);
-
-        // Ops cells: LAST · SPARKS · FILES
-        const opsLast = document.getElementById('menu-ops-last');
-        if (opsLast) {
-            if (saveBlob && saveBlob.sector && saveBlob.player
-                && typeof saveBlob.player.hp === 'number'
-                && typeof saveBlob.player.maxHp === 'number'
-                && saveBlob.player.maxHp > 0) {
-                const pct = Math.max(0, Math.round(100 * saveBlob.player.hp / saveBlob.player.maxHp));
-                opsLast.textContent = `S${saveBlob.sector} · ${pct}%`;
-            } else {
-                opsLast.textContent = '—';
-            }
-        }
-        const opsSparks = document.getElementById('menu-ops-sparks');
-        if (opsSparks) opsSparks.textContent = String(this.sparks || 0);
-        const opsFiles = document.getElementById('menu-ops-files');
-        if (opsFiles) opsFiles.textContent = String(this.encryptedFiles || 0);
-
-        // ── RESUME bar visibility + content. Hide when no save; show
-        // primary "RESUME RUN" label with a sub-line carrying
-        // ASCENSION · SECTOR · CLASS so the difficulty + run state
-        // is legible without a separate header chip.
-        const resumeBtn  = document.getElementById('btn-load-save');
-        const resumeMeta = document.getElementById('db-resume-meta');
-        const resumeSub  = document.getElementById('db-resume-sub');
-        const resumeProg = document.getElementById('db-resume-progress');
-        if (resumeBtn) {
-            if (saveBlob && saveBlob.player && saveBlob.player.classId) {
-                const sector = saveBlob.sector || 1;
-                const saveCls = (typeof PLAYER_CLASSES !== 'undefined')
-                    ? PLAYER_CLASSES.find(c => c.id === saveBlob.player.classId) : null;
-                const className = saveCls ? saveCls.name.toUpperCase()
-                    : String(saveBlob.player.classId || '').toUpperCase();
-                const ascLvl = validRunRules(saveBlob.runRules) ? saveBlob.runRules.ascension : Ascension.getSelected();
-                if (resumeMeta) resumeMeta.textContent = 'RESUME RUN';
-                if (resumeSub) {
-                    const segments = [];
-                    if (ascLvl > 0) segments.push(`A${ascLvl}`);
-                    segments.push(`SECTOR ${sector}`);
-                    segments.push(className);
-                    resumeSub.textContent = segments.join(' · ');
-                }
-                if (resumeProg) {
-                    const dots = resumeProg.querySelectorAll('span');
-                    const lit  = Math.min(5, Math.max(0, sector));
-                    dots.forEach((dot, i) => dot.classList.toggle('on', i < lit));
-                }
-                resumeBtn.classList.remove('hidden');
-                resumeBtn.style.display = '';
-            } else {
-                resumeBtn.classList.add('hidden');
-            }
-        }
-
-        // ── Tab status pips
-        // Sanctuary: gold "new" pip if any unspent sparks
-        const sancPip = document.getElementById('db-pip-sanctuary');
-        if (sancPip) {
-            sancPip.classList.remove('on', 'new', 'alert');
-            if ((this.sparks || 0) > 0) sancPip.classList.add('new');
-        }
-        // Intel: red "alert" pip if encrypted files present
-        const intelPip = document.getElementById('db-pip-intel');
-        if (intelPip) {
-            intelPip.classList.remove('on', 'new', 'alert');
-            if ((this.encryptedFiles || 0) > 0) intelPip.classList.add('alert');
-        }
-        // Challenge: gold "new" pip if today's twist hasn't been played;
-        // mint "on" once it has. History entries stamp `date` per
-        // todayString() in services/dailies.js.
-        const chalPip = document.getElementById('db-pip-challenge');
-        if (chalPip) {
-            chalPip.classList.remove('on', 'new', 'alert');
-            try {
-                const history = (typeof Challenge !== 'undefined' && Challenge.getHistory)
-                    ? Challenge.getHistory() : [];
-                const today = new Date().toISOString().slice(0, 10);
-                const playedToday = Array.isArray(history)
-                    && history.some(h => h && h.date === today);
-                chalPip.classList.add(playedToday ? 'on' : 'new');
-            } catch (_) { /* no pip if anything throws */ }
-        }
-
-        // ── Ascension chip — text + data-level (CSS gates LED blink
-        // on level > 0 via [data-level="0"] selector).
-        const ascChip  = document.getElementById('btn-ascension');
-        const ascLabel = document.getElementById('ascension-status-line');
-        if (ascChip && ascLabel) {
-            const lvl = (typeof Ascension !== 'undefined' && Ascension.getSelected)
-                ? Ascension.getSelected() : 0;
-            ascLabel.textContent = `A${lvl}`;
-            ascChip.dataset.level = String(lvl);
-        }
+            save = raw && raw !== 'null' ? JSON.parse(raw) : null;
+            lastClassId = localStorage.getItem('mvm_last_class');
+        } catch (_) { /* Keep recovery available even if storage is unavailable. */ }
+        const previous = PLAYER_CLASSES.find(cls => cls.id === lastClassId);
+        OperatorMenu.home(this, save, previous);
     },
 
     _renderAscensionPicker() {

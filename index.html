@@ -89,6 +89,8 @@
          event, pact, story, ending. Combat HUD intentionally
          excluded (state-cue colours stay legible). -->
     <link rel="stylesheet" href="src/styles/bracket-screens.css">
+    <link rel="stylesheet" href="src/styles/launch.css">
+    <link rel="stylesheet" href="src/styles/skyport.css">
     <!-- VFX layer — non-combat ambient particle / beam / spark /
          aurora field. Mounted to body via src/services/vfx.js and
          retinted per screen (purple, blue, gold, green, pink). -->
@@ -141,41 +143,26 @@
             <!-- CRT Scanline & Vignette Overlay -->
             <div id="crt-overlay"></div>
 
-            <!-- Intro splash (first thing shown on launch). V2 rework:
-                 every size is authored in container-query units (cqw / cqh /
-                 cqmin) so the layout renders identically on mobile and
-                 desktop. Decorative layers are kept minimal so the brand
-                 moment is clean, not cluttered. -->
+            <!-- One launch control, shared by first play and checkpoint restores. -->
             <div id="intro-overlay" class="intro-v2">
                 <button type="button" id="btn-intro-sound" aria-label="Sound" aria-pressed="true">Sound on</button>
-                <!-- Layered backgrounds — all use container-percent dimensions
-                     so they track the container box identically across sizes. -->
-                <div class="introv2-bg"></div>
-                <div class="introv2-vignette"></div>
-                <div class="introv2-scanlines"></div>
-                <div class="introv2-gridfloor"></div>
-
-                <!-- Centered brand block -->
-                <div class="introv2-center">
-                    <div class="introv2-pulse" aria-hidden="true"></div>
-                    <div class="introv2-brand">
-                        <h1 class="introv2-title">
-                            <span class="introv2-word">MAGIC</span>
-                            <span class="introv2-vs" aria-hidden="true">v</span>
-                            <span class="introv2-word">MACHINE</span>
-                        </h1>
-                        </div>
+                <div id="launch-sky" aria-hidden="true">
+                    <canvas id="launch-city"></canvas>
+                    <div class="launch-window"></div>
+                    <div class="launch-flare"></div>
+                    <svg class="launch-pad" viewBox="0 0 190 96" fill="none" stroke="currentColor">
+                        <path opacity=".2" d="m2 38 93 30 93-30M2 46l93 30 93-30M2 54l93 30 93-30M2 62l93 30 93-30"/>
+                        <path fill="#0b2037" d="M2 31 95 2l93 29-93 30Z"/>
+                    </svg>
                     <canvas class="op-portrait" id="launch-portrait" width="640" height="500" aria-hidden="true"></canvas>
-                    <div class="launch-info"><strong id="launch-title">Escape the prison</strong><span id="launch-sub">Break the lock. Escape the prison.</span></div>
-                    <button id="btn-intro-continue" class="btn primary" type="button">Learn to play</button>
+                    <canvas id="launch-left" width="320" height="250" aria-hidden="true"></canvas>
+                    <canvas id="launch-right" width="320" height="250" aria-hidden="true"></canvas>
                 </div>
-
-                <!-- Corner tech brackets — pure CSS, scale via cqmin so they
-                     stay the same visual weight on any device. -->
-                <span class="introv2-corner introv2-corner-tl" aria-hidden="true"></span>
-                <span class="introv2-corner introv2-corner-tr" aria-hidden="true"></span>
-                <span class="introv2-corner introv2-corner-bl" aria-hidden="true"></span>
-                <span class="introv2-corner introv2-corner-br" aria-hidden="true"></span>
+                <h1 class="mvm-brand" id="launch-brand" aria-label="Magic v Machine"></h1>
+                <div class="launch-actions">
+                    <div class="launch-info"><strong id="launch-title"></strong><span id="launch-sub"></span></div>
+                    <button id="btn-intro-continue" type="button"></button>
+                </div>
             </div>
 
             <template id="gauntlet-intro-template">
@@ -241,205 +228,67 @@
     </div>
 </div>
 
-            <!-- Main Menu -->
-            <div id="screen-start" class="screen hidden menu-v2 dropbay">
-                <!-- Ambient backdrop — single full-bleed canvas-grade
-                     parallax. Replaces the legacy 7-element chrome
-                     (lattice / scans / radar / glyphs / hud-tags) which
-                     stacked into a chatty CPU-paint mess. The new layer
-                     is one fixed-position full-viewport `.mv2-bg` with
-                     three very-low-opacity gradient sub-layers that
-                     drift on transform-only animations.
-                     Compositor handles every frame; CPU paint is zero. -->
-                <!-- DROP BAY backdrop — radials + perspective floor +
-                     drifting dust motes + scan sweep + drifting cyber
-                     glyphs + vignette. Pure CSS, transform-only
-                     animations, zero CPU paint per frame. -->
-                <div class="db-bg" aria-hidden="true">
-                    <div class="db-bg-radial-a"></div>
-                    <div class="db-bg-radial-b"></div>
-                    <div class="db-bg-floor"></div>
-                    <div class="db-bg-scan"></div>
-                    <div class="db-bg-particles">
-                        <i></i><i></i><i></i><i></i><i></i><i></i>
-                        <i></i><i></i><i></i><i></i><i></i><i></i>
-                    </div>
-                    <!-- Drifting glyphs — 8 abstract symbols rising
-                         through the empty edges of the screen at
-                         varied speeds + opacities. Adds living motion
-                         to the upper third where the chrome is sparse. -->
-                    <div class="db-bg-glyphs">
-                        <i style="left: 4%;  --gd: 0s;  --gs: 22s;">⬡</i>
-                        <i style="left: 12%; --gd: -7s; --gs: 18s;">◇</i>
-                        <i style="left: 22%; --gd: -3s; --gs: 26s;">⬢</i>
-                        <i style="left: 88%; --gd: -12s;--gs: 24s;">▲</i>
-                        <i style="left: 78%; --gd: -5s; --gs: 19s;">◆</i>
-                        <i style="left: 92%; --gd: -16s;--gs: 28s;">⬡</i>
-                        <i style="left: 8%;  --gd: -10s;--gs: 30s;">⬣</i>
-                        <i style="left: 94%; --gd: -2s; --gs: 21s;">◈</i>
-                    </div>
-                    <div class="db-bg-vignette"></div>
-                </div>
-
-                <!-- DROP BAY shell — title / hero / console / tabs / footer.
-                     Header strip removed — the operator chip now lives as a
-                     subtitle directly under the wordmark and the settings
-                     gear is absolute-positioned in the top-right corner of
-                     the shell. -->
-                <div class="db-shell">
-
-                    <!-- Floating settings gear — pinned to the top-right
-                         of the shell so it stays out of the title's flow. -->
-                    <button id="btn-settings-main" class="db-gear db-gear-floating" aria-label="Settings">
-                        <svg viewBox="0 0 24 24" class="game-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 2 L12 5 M12 19 L12 22 M2 12 L5 12 M19 12 L22 12 M4.6 4.6 L6.7 6.7 M17.3 17.3 L19.4 19.4 M19.4 4.6 L17.3 6.7 M4.6 19.4 L6.7 17.3"/></svg>
-                    </button>
-
-                    <!-- Hidden sparks pill — kept so any code path binding
-                         to #menu-sparks still resolves. Pill is no longer
-                         visually rendered in a header strip. -->
-                    <div id="menu-sparks-pill" class="db-chip db-sparks-chip feature-locked-hidden hidden" aria-hidden="true">
-                        <span class="meta-sparks-glyph" aria-hidden="true">✦</span>
-                        <span id="menu-sparks">0</span>
-                    </div>
-
-                    <!-- TITLE — big, dynamic wordmark. The Archivist Slain
-                         cosmetic frame is mounted but rendered behind/at
-                         the wordmark's level for the post-archive-kill
-                         brass reveal. Operator callsign now sits as the
-                         subtitle directly under the wordmark. -->
-                    <div class="db-title-row">
-                        <div class="title-frame mv2-title-frame db-title-frame" id="title-frame" data-archivist-tier="0" aria-hidden="true">
-                            <span class="title-frame-corner tl"></span>
-                            <span class="title-frame-corner tr"></span>
-                            <span class="title-frame-corner bl"></span>
-                            <span class="title-frame-corner br"></span>
-                            <span class="title-frame-badge" id="title-frame-badge">ARCHIVIST SLAIN</span>
+            <!-- Skyport -->
+            <div id="screen-start" class="screen hidden skyport">
+                <canvas id="home-city" width="780" height="1388" aria-hidden="true"></canvas>
+                <div class="home-deck">
+                    <header id="home-header">
+                        <div id="menu-sparks-pill" hidden>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12 1 15 9 23 12 15 15 12 23 9 15 1 12 9 9Z"/></svg>
+                            <span id="menu-sparks">0</span><span class="sr-only"> Sparks</span>
                         </div>
-                        <h1 class="title mv2-wordmark db-wordmark">MAGIC <span class="vs">v</span> MACHINE</h1>
-                        <div class="subtitle db-chip mv2-operator-chip db-operator-subtitle" aria-label="Operator callsign"></div>
-                    </div>
-
-                    <!-- TICKER removed (was rendering as a small bar
-                         under the wordmark that read as visual noise) -->
-
-                    <!-- ORB — centerpiece. Layered animated emblem
-                         (halo + rotating rings + crosshair + corner
-                         brackets + orbiting motes + radial spark
-                         bursts + centre core + class label). -->
-                    <div class="db-orb-stage">
-                        <div class="db-orb" aria-hidden="true">
-                            <canvas class="op-portrait" id="menu-portrait" width="640" height="500" aria-hidden="true"></canvas>
-                        </div>
-                    </div>
-
-                    <!-- 1fr spacer — eats leftover vertical space so
-                         the title/orb cluster sits at the top of the
-                         frame and the ops/console/cluster/footer
-                         block anchors against the bottom. Prevents
-                         the orb halo from bleeding into the title
-                         and gives the bottom controls thumb-room. -->
-                    <div class="db-spacer" aria-hidden="true"></div>
-
-                    <!-- BOTTOM BLOCK — wraps ops/console/energy/cluster/
-                         footer so the cluster can be locked to the canvas
-                         bottom via `margin-top: auto` on the flex shell.
-                         Ensures the streak/version footer stays flush with
-                         the canvas bottom edge regardless of internal
-                         spacing changes. -->
-                    <div class="db-bottom-block">
-
-                    <!-- OPS — 3-cell readout strip (last sector,
-                         sparks, encrypted files). -->
-                    <div class="db-ops">
-                        <div class="db-ops-cell"><div class="lbl">LAST</div><div class="val" id="menu-ops-last">—</div></div>
-                        <div class="db-ops-cell"><div class="lbl">SPARKS</div><div class="val" id="menu-ops-sparks">0</div></div>
-                        <div class="db-ops-cell"><div class="lbl">FILES</div><div class="val" id="menu-ops-files">0</div></div>
-                    </div>
-
-                    <!-- CONSOLE — RESUME (with Ascension + Sector + class
-                         subtext) above INITIATE. -->
-                    <div class="return-summary"><span id="menu-operator"></span><strong id="menu-location"></strong></div>
-                    <div id="menu-standing" class="class-standing" hidden></div>
-                    <div class="db-console">
-                        <button id="btn-load-save" class="db-resume hidden">
-                            <div class="db-resume-meta-block">
-                                <div class="ey">CONTINUE</div>
-                                <div class="meta" id="db-resume-meta">RESUME RUN</div>
-                                <div class="db-resume-sub" id="db-resume-sub" aria-hidden="true"></div>
-                            </div>
-                            <div class="progress" id="db-resume-progress" aria-hidden="true">
-                                <span></span><span></span><span></span><span></span><span></span>
-                            </div>
-                            <span class="icn" aria-hidden="true">↻</span>
+                        <button id="btn-settings-main" aria-label="Settings">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7zM3 7l5.5 3m7 4 5.5 3M12 2v6"/><circle cx="12" cy="12" r="4"/></svg>
                         </button>
-
-                        <button id="btn-start" class="db-deploy">
-                            <span class="eyebrow">// READY TO DROP</span>
-                            <span id="btn-start-label" class="label">INITIATE RUN</span>
-                            <span id="btn-start-warn" class="btn-start-warn hidden">DISCARDS CURRENT RUN</span>
+                    </header>
+                    <h1 class="mvm-brand" id="home-title" aria-label="Magic v Machine"></h1>
+                    <div id="home-stage" role="group" aria-label="Campaign class">
+                        <button type="button" id="home-class-prev" aria-label="Previous class"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+                        <div id="home-platform" aria-hidden="true">
+                            <svg viewBox="0 0 200 88">
+                                <path d="M7 48 100 78 193 48M7 55 100 85 193 55M7 41 100 71 193 41" opacity=".38"/>
+                                <path d="M8 34 100 5 192 34 100 63Z" fill="#091c33"/>
+                                <ellipse cx="100" cy="34" rx="60" ry="17" opacity=".45"/>
+                                <ellipse cx="100" cy="34" rx="48" ry="13"/>
+                            </svg>
+                        </div>
+                        <canvas id="home-operator" width="640" height="500" aria-hidden="true"></canvas>
+                        <button type="button" id="home-class-next" aria-label="Next class"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+                    </div>
+                    <div id="home-actions">
+                        <div id="home-caption" aria-live="polite" aria-atomic="true">
+                            <strong id="menu-operator"></strong>
+                            <span id="menu-location"></span>
+                        </div>
+                        <div id="home-controls">
+                            <button id="btn-load-save" class="hidden">Resume run</button>
+                            <button id="btn-start"><span id="btn-start-label">Play</span></button>
+                            <button id="btn-browse-classes">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 17 3-9 5 5 2-10 3 10 5-5 2 9-10 4z"/></svg>
+                                Classes
                             </button>
-                        <button type="button" class="db-route" id="btn-modes">Modes</button>
-                        <button type="button" class="db-route" id="btn-browse-classes" hidden>View classes</button>
+                            <button id="btn-upgrades" class="feature-locked-hidden">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M6 18l-2-7 8-8 8 8-2 7M12 10l3 4-3 4-3-4z"/></svg>
+                                Sanctuary
+                            </button>
+                        </div>
+                        <div id="home-links">
+                            <button id="btn-intel" class="feature-locked-hidden">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V6l3-3h13v18zM8 9h8M8 13h8M8 17h4"/></svg>
+                                Intel
+                            </button>
+                            <button id="btn-modes" class="feature-locked-hidden">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+                                Modes
+                            </button>
+                        </div>
+                        <footer id="home-footer">ALPHA V1</footer>
                     </div>
-
-                    <!-- ENERGY BAR — class-color pulse sweep above the
-                         footer. Adds movement to the lower third
-                         without crowding the tabs. -->
-                    <div class="db-energy" aria-hidden="true">
-                        <span class="db-energy-tick"></span>
-                        <span class="db-energy-tick"></span>
-                        <span class="db-energy-tick"></span>
-                        <span class="db-energy-sweep"></span>
-                    </div>
-
-                    <!-- Hidden ascension button — kept alive so the
-                         existing click handler (which opens the picker)
-                         can still be invoked programmatically if needed. -->
-                    <button id="btn-ascension" class="hidden feature-locked-hidden" aria-hidden="true" title="Pick a difficulty tier">
-                        <span id="ascension-status-line">A0</span>
-                    </button>
-
-                    <!-- INSTRUMENT DOCK — 5 minimal icon+label tabs.
-                         All inherit the run accent from --db-accent so
-                         the dock feels like a single instrument cluster
-                         instead of a rainbow palette. CHAL is always
-                         shown; SANC/INTEL/SAVES gated by the Unlocks
-                         system. The optional .pip carries status (new /
-                         alert / on); the legacy challenge-status-line
-                         + intel count survive as hidden / count-slot
-                         children so the existing JS stays compatible. -->
-                    <div class="db-cluster">
-                        <button id="btn-challenge" class="db-tab" aria-label="Challenge — daily boss-rush mode">
-                            <span class="pip" id="db-pip-challenge" aria-hidden="true"></span>
-                            <span class="icon" aria-hidden="true">⚔</span>
-                            <span class="ttl">CHALLENGE</span>
-                            <span id="challenge-status-line" class="db-tab-status hidden"></span>
-                        </button>
-                        <button id="btn-upgrades" class="db-tab feature-locked-hidden" aria-label="Sanctuary — spend Sparks on permanent upgrades">
-                            <span class="pip" id="db-pip-sanctuary" aria-hidden="true"></span>
-                            <span class="icon" aria-hidden="true">✦</span>
-                            <span class="ttl">SANCTUARY</span>
-                        </button>
-                        <button id="btn-intel" class="db-tab feature-locked-hidden" aria-label="Intel — review decrypted files">
-                            <span class="pip" id="db-pip-intel" aria-hidden="true"></span>
-                            <span class="icon" aria-hidden="true">▤</span>
-                            <span class="ttl">INTEL<span id="btn-intel-count" class="db-tab-count"></span></span>
-                        </button>
-                        <button id="btn-menu-tutorial" class="db-tab" aria-label="Tutorial — practice combat without committing to a run">
-                            <span class="pip" aria-hidden="true"></span>
-                            <span class="icon" aria-hidden="true">▶</span>
-                            <span class="ttl">TUTORIAL</span>
-                        </button>
-                    </div>
-
-                    <button id="btn-gauntlet-preset" class="db-gauntlet-preset feature-locked-hidden" type="button">TACTICIAN GAUNTLET</button>
-
-                    <!-- FOOTER — streak chip + version stamp. -->
-                    <div class="db-footer">
-                        <div id="login-streak" class="login-streak db-streak hidden"></div>
-                        <span class="db-version">ALPHA V1</span>
-                    </div>
-                    </div><!-- /db-bottom-block -->
+                </div>
+                <!-- The Modes sheet invokes these existing, save-aware actions. -->
+                <div hidden>
+                    <button id="btn-challenge" type="button">Challenge</button>
+                    <button id="btn-gauntlet-preset" type="button">Tactician Gauntlet</button>
                 </div>
             </div>
 

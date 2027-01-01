@@ -6,7 +6,7 @@
 // worker context that can't import ES modules, so the version string is
 // duplicated by design. Old caches are deleted on activate.
 const CACHE_PREFIX = 'mvm-stable-shell-v';
-const CACHE_NAME = 'mvm-stable-shell-v1-16-0';
+const CACHE_NAME = 'mvm-stable-shell-v1-16-1';
 const SCOPE = new URL(self.registration.scope);
 const ACTIVE_CACHE = SCOPE.pathname + '|' + CACHE_NAME;
 const SHELL_ASSETS = [
@@ -28,6 +28,8 @@ const SHELL_ASSETS = [
     './src/styles/tokens.css',
     './src/styles/components.css',
     './src/styles/menu.css',
+    './src/styles/launch.css',
+    './src/styles/skyport.css',
     './src/styles/settings.css',
     './src/styles/snap.css',
     './src/styles/glass.css',
@@ -46,6 +48,7 @@ const SHELL_ASSETS = [
     './src/effects/impact.js',
     './src/assets/sectors.png',
     './src/ui/operator-menu.js',
+    './src/ui/launch.js',
     './src/ui/operator-motion.js',
     './src/ui/progression.js',
     './src/ui/special-routes.js',

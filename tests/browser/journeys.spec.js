@@ -188,7 +188,13 @@ for (const width of [360, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/');
     await page.waitForFunction(() => !!window.Game?.canvas);
-    await captureActions(page, testInfo, 'learn-to-play-splash-' + width, ['#btn-intro-continue']);
+    await expect(page.locator('#btn-intro-continue')).toHaveText('Play');
+    await expect(page.locator('#launch-brand svg')).toHaveCount(3);
+    await expect(page.locator('#launch-city')).toHaveAttribute('data-painted', '1');
+    await expect(page.locator('#intro-overlay button')).toHaveCount(2);
+    await page.locator('#launch-brand').evaluate(title => Promise.all(title.getAnimations({ subtree: true })
+      .filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished)));
+    await captureActions(page, testInfo, 'prison-splash-' + width, ['#btn-intro-sound', '#btn-intro-continue']);
     await tap(page, '#btn-intro-continue');
     await expect(page.locator('#intro-overlay')).toHaveCount(0);
     await expect(page.locator('#first-launch-coach')).toBeVisible();
@@ -213,7 +219,9 @@ for (const width of [360, 390]) {
     await expect(page.locator('#tooltip')).toBeHidden();
     expect(await page.evaluate(() => Game.dicePool[0].used)).toBeFalsy();
     await playUntil(page, s => s.breakout && s.room === 1 && s.dice.length === 1 && s.dice[0].type === 'TAC_DEFEND', { timeout: 25000 });
-    await page.reload();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#launch-title')).toHaveText('Watch Drone');
+    await expect(page.locator('#btn-intro-continue')).toHaveText('Resuming escape');
     await expect(page.locator('#intro-overlay')).toHaveCount(0);
     await expect(page.locator('#first-launch-coach')).toContainText('DEFEND');
     await expect(page.locator('#screen-start')).toBeHidden();
@@ -254,7 +262,7 @@ for (const width of [360, 390]) {
       await tap(page, '#btn-settings-back');
       await tap(page, '#btn-quit');
       await tap(page, '#btn-save-confirm');
-      await expect(page.locator('#btn-start-label')).toHaveText('RESUME LESSON');
+      await expect(page.locator('#btn-start-label')).toHaveText('Resume escape', { ignoreCase: true });
       expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_settings_v1'))?.reducedMotion)).toBe(true);
       await tap(page, '#btn-start');
       await expect(page.locator('#first-launch-coach')).toContainText('DEFEND');
@@ -654,8 +662,16 @@ test.describe('save recovery', () => {
     await tap(page, '#btn-class-guide');
     await tap(page, '#btn-char-detail-back');
     expect(await recoverySave(page)).toBeNull();
-    await page.reload();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#launch-title')).toHaveText('Escape complete');
+    await expect(page.locator('#btn-intro-continue')).toHaveText('Opening class selection');
     await expectFirstClassChoice(page, testInfo);
+    await tap(page, '#btn-back-char');
+    await expect(page.locator('#btn-start-label')).toHaveText('Choose class', { ignoreCase: true });
+    await expect(page.locator('#btn-browse-classes, #btn-load-save, #btn-modes').filter({ visible: true })).toHaveCount(0);
+    await tap(page, '#btn-start');
+    await expect(page.locator('#screen-char-select.active')).toBeVisible();
+    expect(await recoverySave(page)).toBeNull();
     await previewClass(page, 'bloodstalker');
     await blockWrite(page, 'save_v1__A');
     await tap(page, '#btn-view-operator');
@@ -868,7 +884,7 @@ for (const width of [360, 390]) {
     test.setTimeout(90000);
     await page.setViewportSize({ width, height: 844 });
     await openGame(page, { returning: true });
-    await tap(page, '#btn-start');
+    await tap(page, '#btn-browse-classes');
     await playUntil(page, s => s.state === s.states.CHAR_SELECT, { timeout: 25000 });
     await page.waitForFunction(() => {
       const screen = document.getElementById('screen-char-select');

@@ -300,7 +300,8 @@ test('default local diagnostics keep the first map and title menu unobstructed',
     await page.evaluate(() => Game.saveAndReturn());
     await expect(page.locator('#screen-start.active')).toBeVisible();
     await expect(page.locator('#analytics-consent-banner')).toHaveCount(0);
-    for (const id of ['btn-load-save', 'btn-start', 'btn-menu-tutorial']) {
+    await expect(page.locator('#btn-menu-tutorial')).toHaveCount(0);
+    for (const id of ['btn-load-save', 'btn-start', 'btn-settings-main']) {
         const action = page.locator(`#${id}`);
         await action.scrollIntoViewIfNeeded();
         await expect.poll(() => action.evaluate(el => {
