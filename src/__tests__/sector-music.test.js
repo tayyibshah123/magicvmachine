@@ -123,6 +123,81 @@ describe('scene music', () => {
     });
 });
 
+describe('boss score playback', () => {
+    beforeEach(() => {
+        audio.ctx = {
+            currentTime: 0, state: 'running', destination: {},
+            createGain: () => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }),
+            createBufferSource: vi.fn(() => ({ start: vi.fn(), stop: vi.fn(), connect: vi.fn(), disconnect: vi.fn() })),
+            decodeAudioData: vi.fn(async () => ({ sampleRate: 32000, length: 60 * 32000 }))
+        };
+        vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) })));
+    });
+
+    it('plays one loop per boss, trims codec padding and restores the latest playlist on victory', async () => {
+        audio.setSectorMusic(1);
+        audio.startMusic();
+        await vi.advanceTimersByTimeAsync(1000);
+        for (let id = 1; id <= 7; id++) {
+            const previous = audio.bgm;
+            audio.setBossMusic(id);
+            audio.startMusic();
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(previous.paused).toBe(true);
+            expect(audio.bgm.src).toBe(`./music/boss-${id}.ogg`);
+            expect(audio.bgm.node.loop).toBe(true);
+            expect(audio.bgm.node.loopEnd).toBeGreaterThanOrEqual(48);
+            expect(audio.bgm.node.loopEnd).toBeLessThan(59);
+            expect(audio.bgm.node.start).toHaveBeenCalledOnce();
+        }
+        expect(fetch).toHaveBeenCalledTimes(7);
+        const last = audio.bgm;
+        audio.setSectorMusic(2);
+        audio.setBossMusic(null);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(last.paused).toBe(true);
+        expect(audio.bgm.src).toBe('./music/synth2.ogg');
+    });
+
+    it('resumes at the audio clock offset and applies live volume without starting a second loop', async () => {
+        audio.setBossMusic(2);
+        await vi.advanceTimersByTimeAsync(1000);
+        const first = audio.bgm.node;
+        audio.ctx.currentTime = 49.25;
+        audio.setSceneSuspended(true);
+        await vi.advanceTimersByTimeAsync(300);
+        expect(first.stop).toHaveBeenCalledOnce();
+        audio.setSceneSuspended(false);
+        await vi.advanceTimersByTimeAsync(600);
+        expect(audio.bgm.node.start).toHaveBeenCalledWith(0, 1.25);
+        expect(fetch).toHaveBeenCalledOnce();
+        audio.setMusicVolume(0);
+        expect(audio.bgm.gain.gain.value).toBe(0);
+        audio.setMusicVolume(.4);
+        expect(audio.bgm.gain.gain.value).toBe(.4);
+        const last = audio.bgm.node;
+        audio.releaseMusicForUpdate();
+        expect(last.stop).toHaveBeenCalledOnce();
+        expect(audio.bgm).toBeNull();
+    });
+
+    it('discards a late decode and keeps the current playlist if an offline theme is unavailable', async () => {
+        audio.setTrack('lofi');
+        audio.startMusic();
+        const original = audio.bgm;
+        audio.setBossMusic(6);
+        audio.setBossMusic(null);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+        expect(audio.ctx.createBufferSource).not.toHaveBeenCalled();
+        fetch.mockRejectedValueOnce(new Error('offline'));
+        audio.setBossMusic(3);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(audio.bgm).toBe(original);
+        expect(original.paused).toBe(false);
+    });
+});
+
 describe('ambient and effects mute', () => {
     it('waits for the visible beat before starting either part of a phase sting', () => {
         const timeline = new ImpactTimeline({}, {});

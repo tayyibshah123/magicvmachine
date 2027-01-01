@@ -285,7 +285,7 @@ it('reveals shield loss and health separately on each of three Compiler impacts'
         const { currentHp, shield } = Game._visibleVitals(player);
         return [currentHp, shield];
     };
-    // At 144 Hz the falling fist takes more than 30 frames to reach the player.
+    // The strike must still take 800 ms at 144 Hz.
     await renderFor(799, 144);
     expect(bars()).toEqual([50, 8]);
     await renderFrames([1]);
@@ -338,7 +338,7 @@ it('discards a cancelled signature without replaying damage feedback in the next
     expect(ParticleSys.createDamageText).not.toHaveBeenCalled();
 });
 
-it('holds a consumed ally and the missing HP until the tendril reaches it', async () => {
+it('shows the lost ally on crush contact and the recovered HP on return contact', async () => {
     const { player, enemy } = battle();
     const ally = new Minion(260, 800, 1, true);
     player.minions = [ally];
@@ -347,13 +347,23 @@ it('holds a consumed ally and the missing HP until the tendril reaches it', asyn
     vi.spyOn(Game, '_resolveAlliedVolley').mockResolvedValue(true);
     vi.spyOn(Game, 'startTurn').mockResolvedValue();
     const turn = Game.endTurn();
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(enemy.currentHp).toBe(100);
     expect(player.minions).toHaveLength(0);
-    await renderFrames(Array(23).fill(16));
+    // The tendril now uses the pause-aware clock. Even on a stalled
+    // frame we wait for contact to be rendered (528 and 688 ms).
+    await renderFor(527, 60);
     expect(Game._visibleVitals(enemy).currentHp).toBe(96);
     expect(Game._visibleVitals(player).minions).toContain(ally);
-    await renderFrames([16]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Game._visibleVitals(player).minions).toContain(ally);
+    await renderFrames([0]);
+    expect(Game._visibleVitals(player).minions).toHaveLength(0);
+    await renderFrames([159]);
+    expect(Game._visibleVitals(enemy).currentHp).toBe(96);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Game._visibleVitals(enemy).currentHp).toBe(96);
+    await renderFrames([0]);
     expect(Game._visibleVitals(enemy).currentHp).toBe(100);
     expect(Game._visibleVitals(player).minions).toHaveLength(0);
     await renderFor(2000, 60);

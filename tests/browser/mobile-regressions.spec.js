@@ -6,6 +6,70 @@ import { readPaint } from '../helpers/paint.js';
 
 const classIds = ['tactician', 'sentinel', 'arcanist', 'summoner', 'bloodstalker', 'annihilator'];
 
+test('every patrol, elite, boss phase and arena draws distinct moving pixels', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => window.Game?.ctx);
+  const failures = await page.evaluate(async () => {
+    const { ENEMIES, BOSS_DATA, ELITE_AFFIXES } = await import('/src/constants.js');
+    const { enemyDesign, paintEnemy, paintEnemyArena, paintWatchTower } = await import('/src/effects/enemy-art.js');
+    const { enemyMotion } = await import('/src/effects/enemy-actions.js');
+    const progress = () => JSON.stringify([Game._readSaveRaw(), Game.sparks, Game.sparksLifetime, Game.techFragments]);
+    const before = progress();
+    const errors = [];
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 192;
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    const idle = enemyMotion([]);
+    function frames(label, zoom, draw) {
+      const [a, b] = [0.2, 1.47].map(t => {
+        g.clearRect(0, 0, 192, 192);
+        g.save();
+        if (zoom) { g.translate(96, 96); g.scale(zoom, zoom); }
+        draw(t);
+        g.restore();
+        return g.getImageData(0, 0, 192, 192).data;
+      });
+      let visible = 0, changed = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        if (Math.min(a[i + 3], b[i + 3]) > 100) visible++;
+        if (Math.max(a[i + 3], b[i + 3]) > 100 && Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1])
+          + Math.abs(a[i + 2] - b[i + 2]) + Math.abs(a[i + 3] - b[i + 3]) > 12) changed++;
+      }
+      if (visible < 100 || changed < 10) errors.push({ label, visible, changed });
+      return a;
+    }
+    for (let sector = 1; sector <= 5; sector++) {
+      const roster = ENEMIES.filter(e => e.sector === sector);
+      if (roster.length !== 18) errors.push({ sector, count: roster.length });
+      roster.forEach(({ name, elite }, i) => {
+        const rig = enemyDesign({ name, isElite: !!elite, affixes: [ELITE_AFFIXES[0]] }, sector);
+        if (rig?.b !== sector || rig.i !== i || rig.boss || !!rig.elite !== (i >= 15)) return errors.push({ name, rig });
+        frames(name, 0.42, t => paintEnemy(g, rig, t, idle, elite ? 2 : 0));
+      });
+    }
+    for (const [sector, variant] of [1, 0, 0, 0, 1, 0, 1].entries()) {
+      const name = BOSS_DATA[sector]?.name || 'WATCH DRONE';
+      let previous;
+      const phases = sector === 0 ? [100] : sector === 6 ? [100, 60, 30, 10] : [100, 45, 15];
+      phases.forEach((currentHp, p) => {
+        const boss = { name, isBoss: sector !== 0, phase: p + 1, currentHp, maxHp: 100 };
+        const rig = enemyDesign(boss, sector);
+        const label = name + ' phase ' + (p + 1);
+        if (!rig?.boss || rig.b !== sector || rig.v !== variant || rig.p !== p) return errors.push({ label, rig });
+        if (p && enemyDesign(boss, sector, { phase: p, currentHp: phases[p - 1], maxHp: 100 }).p !== p - 1)
+          errors.push(label + ' revealed before contact');
+        const body = frames(label, sector ? 0.2 : 0.65, t => sector ? paintEnemy(g, rig, t, idle, 0) : paintWatchTower(g, t, idle));
+        if (previous && !body.some((value, i) => value !== previous[i])) errors.push(label + ' unchanged');
+        previous = body;
+        frames(label + ' arena', 0, t => paintEnemyArena(g, rig, t, 192, 192));
+      });
+    }
+    if (progress() !== before) errors.push('Rendering changed the campaign or currency');
+    return errors;
+  });
+  expect(failures).toEqual([]);
+});
+
 test('defeat keeps the boss portrait, friendly damage, advice and Sanctuary separate', async ({ page }, testInfo) => {
   await openGame(page, { returning: true });
   await configureEncounter(page, { classId: 'summoner', enemyName: 'TESSERACT PRIME', hp: 51,

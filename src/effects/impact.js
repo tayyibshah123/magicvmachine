@@ -68,7 +68,7 @@ function snapshot(sides) {
             if (!actor) continue;
             view.set(actor, {
                 currentHp: actor.currentHp, maxHp: actor.maxHp, shield: actor.shield,
-                mana: actor.mana, thorns: actor.thorns,
+                mana: actor.mana, thorns: actor.thorns, phase: actor.phase,
                 effects: actor.effects?.map(effect => ({ ...effect })),
                 minions: actor === side ? minions : undefined,
                 nextIntents: actor.nextIntents?.map(intent => intent && { ...intent }),

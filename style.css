@@ -2356,6 +2356,9 @@ body[data-transition-dir] .screen.active {
 .sector-mech-pill:empty { display: none; }
 
 #intent-preview { position:absolute; inset:0; pointer-events:none; }
+/* The phase announcement crosses the incoming damage lane. Keep the
+   accessible description in place while the title covers the field. */
+#game-container:has(> .dramatic-banner.boss-banner.active) #intent-preview svg { opacity:0; animation:none; }
 #intent-preview svg { width:100%; height:100%; display:block; overflow:hidden; animation:hud-fade-in .14s ease-out; }
 #intent-preview text { fill:#f8fbff; text-anchor:middle; font-family:var(--font-main); font-weight:700; }
 #intent-preview .intent-hit text { font-family:Orbitron,sans-serif; font-weight:900; }

@@ -104,6 +104,41 @@ async function inspectActualAudio(page, extension) {
                 readyState: bgm.readyState, currentTime: bgm.currentTime, error: bgm.error?.code || null };
         }));
     }
+    for (let boss = 1; boss <= 7; boss++) {
+        await page.evaluate(async id => (await import('/src/audio.js')).AudioMgr.setBossMusic(id), boss);
+        const src = `./music/boss-${boss}${extension}`;
+        await expect.poll(() => page.evaluate(async expected => {
+            const { bgm } = (await import('/src/audio.js')).AudioMgr;
+            return bgm?.src === expected && bgm.node?.loop && bgm.node.buffer === bgm.buffer
+                && bgm.duration >= 48 && bgm.node.loopEnd === bgm.duration && bgm.currentTime > 0;
+        }, src), { timeout: 20000, message: `${src} plays through the audio clock` }).toBe(true);
+        const loop = await page.evaluate(async () => {
+            const { bgm } = (await import('/src/audio.js')).AudioMgr;
+            const { buffer, loopEnd } = bgm.node;
+            // Render across the real, decoded seam without waiting a minute.
+            const rate = buffer.sampleRate;
+            const offline = new OfflineAudioContext(2, rate * 2, rate);
+            const node = offline.createBufferSource();
+            node.buffer = buffer;
+            node.loop = true;
+            node.loopEnd = loopEnd;
+            node.connect(offline.destination);
+            node.start(0, loopEnd - 1);
+            const rendered = await offline.startRendering();
+            let error = 0, step = 0;
+            for (let ch = 0; ch < 2; ch++) {
+                const audio = rendered.getChannelData(ch), start = buffer.getChannelData(ch);
+                step = Math.max(step, Math.abs(audio[rate] - audio[rate - 1]));
+                for (let i = 0; i < rate; i++) error = Math.max(error, Math.abs(audio[rate + i] - start[i]));
+            }
+            return { src: new URL(bgm.src, location.href).pathname, duration: bgm.duration,
+                currentTime: bgm.currentTime, loopEnd, error, step };
+        });
+        expect(loop.error, 'first second repeats without any dropped or inserted samples').toBeLessThan(.00001);
+        expect(loop.step, 'no abrupt amplitude jump at the join').toBeLessThan(.04);
+        tracks.push(loop);
+    }
+    await page.evaluate(async () => (await import('/src/audio.js')).AudioMgr.setBossMusic(null));
     await expect.poll(() => page.evaluate(async () => {
         const { AudioMgr } = await import('/src/audio.js');
         return [...AudioMgr.SFX_IDS].every(id => AudioMgr._sfxStatus[id] === 'loaded'
@@ -159,8 +194,8 @@ test('all three zero volume settings survive a cold reload and only the latest m
     })).toMatch(/\/pondering-sector-5\.ogg$/);
 });
 
-for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceAAC: false, width: 390, size: 'About 99 MB in Ogg Vorbis.' },
-    { name: 'AAC-only codec policy', extension: '.m4a', forceAAC: true, width: 360, size: 'About 65 MB in AAC.' }]) {
+for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceAAC: false, width: 390, size: 'About 105 MB in Ogg Vorbis.' },
+    { name: 'AAC-only codec policy', extension: '.m4a', forceAAC: true, width: 360, size: 'About 72 MB in AAC.' }]) {
     test(`music plays on demand and an explicit soundtrack download survives an offline cold launch (${codec.name})`, async ({ page, context }, testInfo) => {
         await page.setViewportSize({ width: codec.width, height: 844 });
         await prepareProfile(context, codec.forceAAC);
@@ -239,7 +274,7 @@ for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceA
             await expect(page.locator('#offline-audio-status')).toHaveText('The full soundtrack is ready to play offline.');
             await expect(download).toBeDisabled();
             const ready = await page.evaluate(() => window.MVMOfflineAudio.status);
-            expect(ready.cached).toHaveLength(7);
+            expect(ready.cached).toHaveLength(14);
             expect(ready.cached.every(url => url.endsWith(codec.extension))).toBe(true);
             expect(ready.missing).toEqual([]);
             expect([...musicRequests].sort()).toEqual(ready.cached.map(url => new URL(url).pathname).sort());

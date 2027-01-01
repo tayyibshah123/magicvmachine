@@ -104,7 +104,7 @@ describe('published audio and offline codec compatibility', () => {
         ['native WebView', 'probably', 'probably', true, '.m4a']
     ])('%s resolves every actual music and SFX id to an existing valid container', (name, ogg, aac, native, extension) => {
         codecPolicy(ogg, aac, native);
-        expect(media).toHaveLength(37);
+        expect(media).toHaveLength(44);
         expect(media.some(track => track.includes('timing-success'))).toBe(false);
         for (const input of media) {
             const url = AudioMgr._resolveTrackSrc(input);
@@ -218,7 +218,7 @@ describe('published audio and offline codec compatibility', () => {
         const guidedName = '/guided/|mvm-guided-shell-v0-0-0';
         const urls = music.map(input => new URL(input, origin + '/').href);
         const previous = await worker.caches.open(previousName);
-        const alreadyPublished = urls.filter(url => !url.includes('loaben-') && !url.includes('pondering-'));
+        const alreadyPublished = urls.filter(url => !url.includes('loaben-') && !url.includes('pondering-') && !url.includes('/boss-'));
         const newTracks = urls.filter(url => !alreadyPublished.includes(url));
         for (const url of alreadyPublished) await previous.put(url, new Response('old track'));
         await (await worker.caches.open(guidedName)).put(origin + '/guided/music/synth1.ogg', new Response('other edition'));
@@ -316,13 +316,13 @@ describe('page-to-worker music readiness acknowledgement', () => {
         const registration = Object.assign(new EventTarget(), { active: { state: 'activated', postMessage } });
         expect((await OfflineAudio.start(registration)).state).toBe('available');
         expect(postMessage.mock.calls.map(([data]) => data.type)).toEqual(['MUSIC_CACHE_STATUS']);
-        expect(label.textContent).toBe('6 of 7 tracks saved offline.');
+        expect(label.textContent).toBe('13 of 14 tracks saved offline.');
         expect(button).toMatchObject({ disabled: false, textContent: 'Finish download' });
         const resume = OfflineAudio.download();
         expect(label.textContent).toBe('Downloading tracks.');
         expect(button).toMatchObject({ disabled: true, textContent: 'Downloading' });
         expect((await resume).state).toBe('incomplete');
-        expect(label.textContent).toContain('6 of 7 tracks saved offline.');
+        expect(label.textContent).toContain('13 of 14 tracks saved offline.');
         expect(button).toMatchObject({ disabled: false, textContent: 'Retry download' });
         online = true;
         expect((await OfflineAudio.download()).state).toBe('ready');

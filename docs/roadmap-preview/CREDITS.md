@@ -114,6 +114,25 @@ or 96 kbps AAC.
 | `upgrade` | M | 6.42 to 7.9 | 1.47 | -14 | 211 |
 | `zap` | E | 6.17 to 6.7 | 0.8 | -12 | 137 |
 
+### Boss music
+
+These seven original OpenAI Sound recordings were made for Magic v Machine.
+The [OpenAI terms](https://openai.com/policies/terms-of-use/) above apply.
+The files in `music/` use the approved Nightfall stereo loop masters at
+32 kHz and -18 LUFS. Each edit aligns complete bars, blends the splice and
+keeps neighbouring samples at the wrap. Both the Vorbis quality 5 and the
+128 kbps AAC copies were encoded directly from each WAV master.
+
+| File | Encounter | Original recording | Start (s) | Blend (s) | Frames |
+|---|---|---|---:|---:|---:|
+| boss-1 | Sunwatch | music-80s-2e09ed3a78f5.wav | 1.926531 | 0.65 | 1791989 |
+| boss-2 | Siphon Queen | music-80s-c4505eaa8051.wav | 5.922531 | 3 | 1536000 |
+| boss-3 | Blast Giant | music-80s-22e5262c6ca3.wav | 6.623687 | 1.083344 | 1706660 |
+| boss-4 | Needle Queen | music-80s-da0323614933.wav | 4.744719 | 0.52 | 1638400 |
+| boss-5 | Fourth Fold | music-80s-c6a1fc35839d.wav | 1.746125 | 0.590906 | 1861800 |
+| boss-6 | Paper Reaper | music-80s-7c4dbb01d475.wav | 3.672844 | 2.5 | 1800000 |
+| boss-7 | Watch Tower | music-80s-b02bf36b40ce.wav | 6.476063 | 2.181812 | 1675640 |
+
 ## Visual files
 
 | Preview | Original | Suggested use |

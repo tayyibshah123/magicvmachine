@@ -1,6 +1,43 @@
 import { test, expect } from './fixtures.js';
 import { openGame, configureEncounter } from './game-driver.js';
 
+test('four Archive warnings fit two readable lines above the boss', async ({ page }) => {
+  await openGame(page, { returning: true });
+  await configureEncounter(page, {minions:[{hp:20}]});
+  await page.evaluate(() => {
+    Object.assign(Game.enemy, {name:'THE ARCHIVIST', isBoss:true, radius:137, nextIntents:[
+      {type:'reality_overwrite'}, {type:'analyse'}, {type:'frost_aoe', val:12},
+      {type:'attack', val:8, random:true}
+    ]});
+    Game._syncIntentPreview();
+  });
+  const host = page.locator('#intent-preview');
+  await expect(host).toHaveAttribute('aria-label', /Attacks heal. Healing hurts.*First die cancelled.*half damage.*random target/);
+  for (const width of [320,360,390]) {
+    await page.setViewportSize({width, height: Math.ceil(width * 1.9)});
+    await page.waitForTimeout(200);
+    const boxes = await host.locator('.intent-note').evaluateAll(items => items.map(item => {
+      const rect = item.querySelector('rect').getBoundingClientRect();
+      const text = item.querySelector('text');
+      const area = text.getBoundingClientRect();
+      const field = Game.canvas.getBoundingClientRect();
+      return { y: Math.round(rect.y), font: text.getScreenCTM().d * Number(text.getAttribute('font-size')),
+        inside: area.right < rect.right && area.left > rect.left && rect.left >= field.left &&
+          rect.right <= field.right && rect.bottom < field.top + (Game.enemy.y - Game.enemy.radius - 50) * field.height / 1920 };
+    }));
+    expect(boxes).toHaveLength(4);
+    expect(new Set(boxes.map(item => item.y)).size).toBe(2);
+    for (const box of boxes) {
+      expect(box.inside).toBe(true);
+      expect(box.font).toBeGreaterThan(10);
+    }
+  }
+  await page.evaluate(() => { Game.showPhaseBanner('THE ARCHIVIST', 'PHASE 2', {variant:'boss', duration:800}); });
+  await expect(host.locator('svg')).toHaveCSS('opacity', '0');
+  await expect(host).toHaveAttribute('aria-label', /Attacks heal/);
+  await expect(host.locator('svg')).toHaveCSS('opacity', '1');
+});
+
 test('incoming arrows follow the threatened ally, area attacks and hidden values @quick', async ({ page }, testInfo) => {
   await page.setViewportSize({width: 360, height: 740});
   await openGame(page, {returning: true});

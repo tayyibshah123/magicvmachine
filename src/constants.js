@@ -925,7 +925,49 @@ const ENEMIES = [
     // Sector 4 — burrow specialist; rewards intent reading mid-Hive
     { name: "Hive Stalker",      hp: 95,  dmg: 22, sector: 4, shape: 'spider', kind: 'burrow' },
     // Sector 5 — first healer at endgame; chips become liabilities
-    { name: "Void Mender",       hp: 140, dmg: 12, sector: 5, shape: 'drone',  kind: 'healer' }
+    { name: "Void Mender",       hp: 140, dmg: 12, sector: 5, shape: 'drone',  kind: 'healer' },
+
+    // New patrols and sector-exclusive elite designs. These are base stats:
+    // combat still applies its normal elite multiplier and one saved affix.
+    // Downtown Glass
+    { name: "Transit Warden",   hp: 46, dmg: 7, sector: 1, shape: 'tank', kind: 'aoe_sweep' },
+    { name: "Neon Kite",        hp: 26, dmg: 8, sector: 1, shape: 'drone' },
+    { name: "Relay Rider",      hp: 32, dmg: 6, sector: 1, shape: 'spider', kind: 'observer' },
+    { name: "High Constable",   hp: 44, dmg: 6, sector: 1, shape: 'tank', kind: 'aoe_sweep', elite: true },
+    { name: "Ledger Maw",       hp: 30, dmg: 9, sector: 1, shape: 'spider', elite: true },
+    { name: "Glass Harrier",    hp: 30, dmg: 6, sector: 1, shape: 'drone', kind: 'observer', elite: true },
+
+    // Cryo Docks
+    { name: "Sounding Bell",    hp: 64, dmg: 9,  sector: 2, shape: 'wisp', kind: 'clone' },
+    { name: "Brine Harpoon",    hp: 48, dmg: 13, sector: 2, shape: 'sniper' },
+    { name: "Rime Skater",      hp: 62, dmg: 10, sector: 2, shape: 'spider', kind: 'frost' },
+    { name: "Boreal Leviathan", hp: 54, dmg: 10, sector: 2, shape: 'spider', kind: 'burrow', elite: true },
+    { name: "Breakwater King",  hp: 72, dmg: 9,  sector: 2, shape: 'tank', kind: 'armored', elite: true },
+    { name: "Polar Seraph",     hp: 48, dmg: 13, sector: 2, shape: 'sniper', kind: 'frost', elite: true },
+
+    // Foundry Ravine
+    { name: "Rail Viper",       hp: 92,  dmg: 13, sector: 3, shape: 'spider', kind: 'burrow' },
+    { name: "Cinder Kite",      hp: 84,  dmg: 14, sector: 3, shape: 'drone', kind: 'aoe_sweep' },
+    { name: "Chain Hammer",     hp: 130, dmg: 11, sector: 3, shape: 'tank', kind: 'armored' },
+    { name: "Iron Regent",      hp: 122, dmg: 12, sector: 3, shape: 'tank', kind: 'aoe_sweep', elite: true },
+    { name: "Caldera Drake",    hp: 104, dmg: 14, sector: 3, shape: 'drone', elite: true },
+    { name: "Sunbreaker",       hp: 80,  dmg: 12, sector: 3, shape: 'sniper', kind: 'observer', elite: true },
+
+    // Hive Vectors
+    { name: "Thorn Centipede",  hp: 112, dmg: 18, sector: 4, shape: 'spider' },
+    { name: "Prism Moth",       hp: 120, dmg: 14, sector: 4, shape: 'wisp', kind: 'clone' },
+    { name: "Echo Bat",         hp: 127, dmg: 15, sector: 4, shape: 'drone', kind: 'aoe_sweep' },
+    { name: "Jade Basilisk",    hp: 115, dmg: 17, sector: 4, shape: 'spider', kind: 'burrow', elite: true },
+    { name: "Choir Widow",      hp: 130, dmg: 14, sector: 4, shape: 'wisp', kind: 'shielder', elite: true },
+    { name: "Vesper Emperor",   hp: 114, dmg: 16, sector: 4, shape: 'drone', kind: 'buffer', elite: true },
+
+    // The Source
+    { name: "Klein Moth",        hp: 165, dmg: 24, sector: 5, shape: 'drone', kind: 'shield_break' },
+    { name: "Memory Leak",       hp: 194, dmg: 20, sector: 5, shape: 'wisp', kind: 'chaotic' },
+    { name: "Vector Maw",        hp: 154, dmg: 30, sector: 5, shape: 'spider' },
+    { name: "Boundary Seraph",   hp: 175, dmg: 25, sector: 5, shape: 'drone', kind: 'aoe_sweep', elite: true },
+    { name: "Recursion Engine",  hp: 196, dmg: 22, sector: 5, shape: 'wisp', kind: 'chaotic', elite: true },
+    { name: "The Last Equation", hp: 142, dmg: 27, sector: 5, shape: 'sniper', kind: 'observer', elite: true }
 ];
 const BOSS_DATA = {
     1: {

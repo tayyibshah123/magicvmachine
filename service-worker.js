@@ -6,7 +6,7 @@
 // worker context that can't import ES modules, so the version string is
 // duplicated by design. Old caches are deleted on activate.
 const CACHE_PREFIX = 'mvm-stable-shell-v';
-const CACHE_NAME = 'mvm-stable-shell-v1-16-1';
+const CACHE_NAME = 'mvm-stable-shell-v1-17-0';
 const SCOPE = new URL(self.registration.scope);
 const ACTIVE_CACHE = SCOPE.pathname + '|' + CACHE_NAME;
 const SHELL_ASSETS = [
@@ -45,6 +45,10 @@ const SHELL_ASSETS = [
     './src/constants.js',
     './src/audio.js',
     './src/effects/facets.js',
+    './src/effects/enemy-art.js',
+    './src/effects/enemy-actions.js',
+    './src/services/encounter-roster.js',
+    './src/services/boss-score.js',
     './src/effects/impact.js',
     './src/assets/sectors.png',
     './src/ui/operator-menu.js',
@@ -143,6 +147,10 @@ const SHELL_ASSETS = [
 // Music is large and codec-dependent. Install the playable shell first;
 // the page requests only the format selected by the real audio resolver.
 const MUSIC_ASSETS = [
+    './music/boss-1.ogg', './music/boss-2.ogg', './music/boss-3.ogg', './music/boss-4.ogg',
+    './music/boss-5.ogg', './music/boss-6.ogg', './music/boss-7.ogg',
+    './music/boss-1.m4a', './music/boss-2.m4a', './music/boss-3.m4a', './music/boss-4.m4a',
+    './music/boss-5.m4a', './music/boss-6.m4a', './music/boss-7.m4a',
     './music/synth1.ogg', './music/synth2.ogg', './music/synth3.ogg',
     './music/synth4.ogg', './music/downtown-afterglow.ogg',
     './music/synth1.m4a', './music/synth2.m4a', './music/synth3.m4a',
