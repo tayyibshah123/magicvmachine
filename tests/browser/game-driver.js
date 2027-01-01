@@ -206,6 +206,7 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
     }
     if (s.state === s.states.SHOP) {
       await tap(page, '#btn-leave-shop');
+      await tap(page, '#shop-exit-confirm');
       await page.locator('#screen-shop').waitFor({ state:'hidden' });
       continue;
     }
@@ -246,14 +247,14 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
     if (s.state === s.states.MAP) {
       let node;
       for (const type of ['combat', 'rest', 'shop', 'event', 'elite', 'boss']) {
-        const candidates = page.locator('.map-node-abs.available[data-type="' + type + '"]');
+        const candidates = page.locator('.map-node-abs.available:enabled[data-type="' + type + '"]');
         if (await candidates.count()) { node = candidates.first(); break; }
       }
       if (!node) throw new Error('No available combat, shop, rest, event, elite or boss route');
       await page.waitForFunction(selector => {
         const el = document.querySelector(selector);
         return el && !el.classList.contains('node-entering') && el.checkVisibility({ opacityProperty: true });
-      }, '.map-node-abs.available[data-type="' + await node.getAttribute('data-type') + '"]', { timeout: 8000 });
+      }, '.map-node-abs.available:enabled[data-type="' + await node.getAttribute('data-type') + '"]', { timeout: 8000 });
       const box = await node.boundingBox();
       if (!box) throw new Error('Available map node has no native touch target');
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);

@@ -4,15 +4,17 @@ import { ImpactTimeline, deferImpact, beginReaction, reactionPose, drawContact, 
 import { CONFIG, COLORS, IMPACT_COLORS, SECTOR_CONFIG, SECTOR_MECHANICS, STATE, LORE_DATABASE, TUTORIAL_PAGES, POST_TUTORIAL_PAGES, TUTORIAL_NARRATION, PLAYER_CLASSES, DICE_TYPES, META_UPGRADES, SPARKS_UPGRADES, UPGRADES_POOL, CORRUPTED_RELICS, GLITCH_MODIFIERS, DICE_UPGRADES, SIGNATURE_DICE, ENEMIES, BOSS_DATA, EVENTS_DB, SYNERGIES, MODULE_FUSIONS, CUSTOM_RUN_MODIFIERS, FEATURE_CUSTOM_RUNS, DMG_TYPES, SECTOR_DMG_TYPE, FIREWALL } from './constants.js';
 import { REFLECT_DAMAGE, SKILL_DAMAGE } from './constants.js';
 import { AudioMgr } from './audio.js';
-import { intelFile, operatorPortrait, showEnemyCodex, showResidents, showSpecialisations, healthPreview, showStockSections, rewardComparison } from './ui/progression.js';
+import { intelFile, operatorPortrait, showEnemyCodex, showResidents, showSpecialisations, healthPreview, showStockSections, reviewPurchase, showShopTransfer, rewardComparison } from './ui/progression.js';
 import { Entity, registerEntityClasses } from './entities/entity.js';
 import { Player } from './entities/player.js';
 import { Minion } from './entities/minion.js';
 import { Enemy } from './entities/enemy.js';
 import { paintOperator, paintSignature, signatureTime, signatureLaunch, signatureImpact, paintBackdrop, mountSectorLight, tickSectorLights, paintMachine } from './effects/facets.js';
 import { ParticleSys } from './effects/particles.js';
-import { chooseRoute, showRoutes } from './ui/route-choice.js';
+import { showRoutes } from './ui/route-choice.js';
 import { prepareRest, confirmAction, recovery, classStanding } from './ui/station.js';
+import { challenges, drawChallenge, limit } from './services/fabricator.js';
+import { playFabricator } from './ui/fabricator.js';
 import { TooltipMgr } from './ui/tooltip.js';
 import { IntelModal } from './ui/intel-modal.js';
 import { getIntelEntry, getHiddenEntries } from './data/intel-codex.js';
@@ -952,8 +954,7 @@ const Game = {
         // Use the same release and duplicate-click guard as End Turn.
         this._bindCombatButtonTouch(d.getElementById('btn-settings'));
         attachButtonEvent('btn-settings-main', handleSettings);
-        attachButtonEvent('btn-quit', () => this.saveAndReturn());
-        attachButtonEvent('btn-map-return', () => this.saveAndReturn());
+        attachButtonEvent('btn-quit', () => OperatorMenu.confirmReturn(this));
         attachButtonEvent('btn-map-settings', handleSettings);
         attachButtonEvent('btn-abandon-run', () => OperatorMenu.confirmAbandon(this));
         attachButtonEvent('btn-menu', () => this.changeState(STATE.MENU));
@@ -991,32 +992,6 @@ const Game = {
             }
         };
 
-        const settingsTabs = [...d.querySelectorAll('#modal-settings .settings-tab')];
-        settingsTabs.forEach(tab => {
-            tab.onclick = () => {
-                if (tab.hidden) return;
-                settingsTabs.forEach(item => {
-                    const active = item === tab;
-                    item.classList.toggle('active', active);
-                    item.setAttribute('aria-selected', String(active));
-                    item.tabIndex = active ? 0 : -1;
-                    d.getElementById(item.getAttribute('aria-controls'))?.classList.toggle('active', active);
-                });
-                d.querySelector('#modal-settings .settings-body').scrollTop = 0;
-            };
-            tab.onkeydown = e => {
-                const tabs = settingsTabs.filter(item => !item.hidden);
-                let index = tabs.indexOf(tab);
-                if (e.key === 'ArrowRight') index = (index + 1) % tabs.length;
-                else if (e.key === 'ArrowLeft') index = (index + tabs.length - 1) % tabs.length;
-                else if (e.key === 'Home') index = 0;
-                else if (e.key === 'End') index = tabs.length - 1;
-                else return;
-                e.preventDefault();
-                tabs[index].click();
-                tabs[index].focus();
-            };
-        });
         // Refresh sliders' visual fills the moment the modal opens
         // (the legacy code uses `display: none → flex` toggles so
         // input events haven't run yet — we seed --_val from current
@@ -1044,7 +1019,7 @@ const Game = {
             try { _mo.observe(_settingsModal, { attributes: true, attributeFilter: ['class'] }); } catch (_) {}
             _settingsModal.addEventListener('keydown', event => {
                 if (event.key !== 'Tab') return;
-                const stops = [..._settingsModal.querySelectorAll('button, input, select, a[href]')]
+                const stops = [..._settingsModal.querySelectorAll('button, input, select, summary, a[href]')]
                     .filter(control => !control.disabled && control.tabIndex >= 0 && control.getClientRects().length);
                 const edge = event.shiftKey ? stops[0] : stops.at(-1);
                 if (d.activeElement !== edge) return;
@@ -1259,7 +1234,15 @@ const Game = {
 
         attachButtonEvent('btn-tut-next', () => this.nextTutorial());
         attachButtonEvent('btn-tut-prev', () => this.prevTutorial());
-        attachButtonEvent('btn-leave-shop', () => this.leaveShop());
+        attachButtonEvent('btn-leave-shop', () => {
+            const stock = this.shopInventory;
+            if (this.currentState !== STATE.SHOP || !stock || this._shopMaze || this._saveProblem) return;
+            confirmAction({ id: 'shop-exit', title: 'Leave shop?', action: 'Return to map',
+                body: `Continue with ${this.techFragments} Fragments. You cannot revisit this shop.`,
+                accept: () => { if (this.shopInventory === stock) this.leaveShop(); }
+            });
+        });
+        attachButtonEvent('btn-shop-modules', () => this.openLoadout());
         attachButtonEvent('btn-loadout', () => this.openLoadout());
         attachButtonEvent('btn-loadout-close', () => this.closeLoadout());
         this._bindCombatButtonTouch(d.getElementById('btn-loadout'));
@@ -2561,7 +2544,7 @@ startDrag(e, die, el) {
             startGauntletRolls(preset);
             this.selectClass(PLAYER_CLASSES.find(cls => cls.id === preset.classId));
 
-            for (const id of ['btn-map-return', 'btn-menu', 'btn-quit', 'btn-victory-sanctuary']) {
+            for (const id of ['btn-menu', 'btn-quit', 'btn-victory-sanctuary']) {
                 const button = document.getElementById(id);
                 if (button) button.textContent = 'RETURN TO CLASSIC';
             }
@@ -2614,7 +2597,10 @@ startDrag(e, die, el) {
             DieActions.close(false);
             this.closeLoadout(false);
         }
-        if (prev === STATE.SHOP && newState !== prev) ModuleExchangePanel.close();
+        if (prev === STATE.SHOP && newState !== prev) {
+            ModuleExchangePanel.close();
+            document.querySelector('#shop-purchase, #shop-exit, #hack-preview')?.remove();
+        }
         // Drain combat-scoped tracked timers when leaving combat so a long
         // run doesn't accumulate stuck setTimeouts. Combat-internal flow
         // states (REWARD, COMBAT_WIN) keep timers — they're transient
@@ -4655,9 +4641,7 @@ startDrag(e, die, el) {
         // Custom run modifiers applied here so every downstream spawn
         // (first combat, starting HP, trait overrides) sees the change.
         this._applyCustomRunModifiers();
-        // Per-run flag: first hack minigame of the run is always normal
-        // difficulty so new players aren't immediately face-planted.
-        this._hasHackedThisRun = false;
+        this._fabricator = this._shopChallenge = null;
 
         // Oracle's banked rerolls — consume the entire bank on run start
         // and stash as bonus rerolls for the player's first turn. Each
@@ -5402,8 +5386,6 @@ triggerPhaseGlitch() {
                     <button type="button" class="btn primary">Resume fight</button>
                 </div>
             `;
-            const container = document.getElementById('game-container') || document.body;
-            container.appendChild(host);
             // Keep a held touch away from game-level handlers. Resume on a
             // completed button activation only, including keyboard input.
             host.addEventListener('touchstart', event => event.stopPropagation(), { passive: true });
@@ -5414,6 +5396,10 @@ triggerPhaseGlitch() {
             });
         }
         const maze = !!this._shopMaze;
+        // Place the resume button over the active puzzle. Raising the entire
+        // game container above it also exposed the shop and startup screen.
+        const parent = document.getElementById(maze ? 'hack-minigame-overlay' : 'game-container') || document.body;
+        if (host.parentElement !== parent) parent.appendChild(host);
         const hex = this.currentState === STATE.HEX;
         host.querySelector('.pause-overlay-tag').textContent = maze ? 'Hack paused' : hex ? 'Hex Breach paused' : 'Combat paused';
         const resume = host.querySelector('button');
@@ -5504,7 +5490,7 @@ triggerPhaseGlitch() {
         const hasActiveRun = this._isInActiveRun() && !!this.player;
         const hasSavedRun = !this._firstLaunchSession && !!this._readSaveRaw();
         const saveActions = document.getElementById('settings-save-actions');
-        OperatorMenu.refreshSettings(this, hasActiveRun, hasSavedRun);
+        OperatorMenu.refreshSettings(this, hasActiveRun);
         if (saveActions) saveActions.hidden = !hasActiveRun;
         const abandonActions = document.getElementById('settings-abandon-actions');
         if (abandonActions) {
@@ -5514,7 +5500,6 @@ triggerPhaseGlitch() {
         const dev = document.getElementById('settings-tab-dev');
         if (dev) {
             dev.hidden = !this._debugToolsEnabled || !!this._practiceSession || !!this._sharedGauntletStarted;
-            if (dev.hidden && dev.classList.contains('active')) document.getElementById('settings-tab-audio')?.click();
         }
         document.getElementById('reset-progress-confirm')?.classList.add('hidden');
 
@@ -5546,6 +5531,11 @@ triggerPhaseGlitch() {
     },
 
     dismissOpenOverlay() {
+        const shopPrompt = document.querySelector('#shop-purchase[open], #shop-exit[open], #hack-preview[open]');
+        if (shopPrompt) {
+            shopPrompt.querySelector('.secondary')?.click();
+            return true;
+        }
         if (OperatorMenu.dismiss()) return true;
         if (DieActions.close()) return true;
         if (Share.closeFallback()) return true;
@@ -5579,7 +5569,7 @@ triggerPhaseGlitch() {
             if (btn) btn.click(); else glossary.classList.add('hidden');
             return true;
         }
-        if (this._closeSettings()) return true;
+        if (OperatorMenu.backInSettings() || this._closeSettings()) return true;
         if (this.closeLoadout()) return true;
         const customRun = document.getElementById('custom-run-modal');
         if (customRun && !customRun.classList.contains('hidden')) {
@@ -5754,6 +5744,7 @@ triggerPhaseGlitch() {
         // Android WebView shutdowns). Persist the current checkpoint.
         window.addEventListener('pagehide', () => {
             this._cancelDrag();
+            this._freezeMaze?.();
             if (this._isInActiveRun && this._isInActiveRun()) {
                 try { this.saveGame && this.saveGame(); } catch (_) {}
             }
@@ -8116,6 +8107,9 @@ triggerSystemCrash() {
     },
 
     generateMap() {
+        // Connection IDs repeat across sectors. Never carry a hazard into a fresh graph.
+        delete this.map.icedEdges;
+        delete this.map.glitchedEdges;
         // A legacy mid-sector save has no trustworthy ATTACK history. Begin
         // tracking at the next fresh map, never on restore or encounter retry.
         if (this.runStats && this.runStats.pacifistSector !== this.sector) {
@@ -8253,7 +8247,6 @@ triggerSystemCrash() {
         }
 
         this.map.currentIdx = 'start';
-        delete this.map.icedEdges;
         if (this.sector === 2) this._applySectorMapSpecials();
     },
 
@@ -8925,215 +8918,17 @@ triggerSystemCrash() {
     },
 
     renderMap() {
-        const titleEl = document.getElementById('map-sector-display');
-        const titleTextEl = document.getElementById('map-title-text');
         const spire = this._spireSector();
-        const spireModifier = spire && SPIRE_MODIFIERS[spire.modifier];
-        // Challenge Mode rebrands the whole title so the player can never
-        // confuse a Boss Gauntlet run with a normal sector. Subtitle reads
-        // BOSS SECTOR <n> to keep progress legible without leaning on the
-        // story-mode "// SECTOR n" wording.
-        if (this.challengeMode) {
-            if (titleTextEl) titleTextEl.innerText = 'CHALLENGE MAP';
-            if (titleEl) titleEl.innerText = `// BOSS SECTOR ${this.sector || 1}`;
-        } else if (this.archiveMode) {
-            if (titleTextEl) titleTextEl.innerText = 'THE ARCHIVE';
-            if (titleEl) titleEl.innerText = '// SECTOR X';
-        } else if (spire) {
-            if (titleTextEl) titleTextEl.innerText = 'ENDLESS SPIRE';
-            if (titleEl) titleEl.innerText = `// SECTOR ${this.sector}`;
-        } else {
-            if (titleTextEl) titleTextEl.innerText = 'SECTOR MAP';
-            if (titleEl) titleEl.innerText = `// SECTOR ${this.sector}`;
-        }
-
-        // Tag the map screen with the active sector so CSS can layer in
-        // sector-specific animated backdrops (city / ice / forge / hive / source).
+        const modifier = spire && SPIRE_MODIFIERS[spire.modifier];
         const screen = document.getElementById('screen-map');
-        if (screen) {
-            screen.dataset.sector = String(this.sector);
-            // Flag Challenge Mode for CSS so the backdrop and chrome can
-            // shift to the ominous gauntlet theme regardless of which
-            // sector boss is currently in play.
-            if (this.challengeMode) screen.dataset.challenge = 'true';
-            else delete screen.dataset.challenge;
-            this._injectSectorMapBackdrop(screen, this.sector);
-            const routeHelp = screen.querySelector('.map-route-help');
-            SpecialRoutes.map(this, routeHelp, spire, spireModifier);
-        }
-
-        const container = document.getElementById('map-nodes');
-        container.innerHTML = `<div class="map-motes" aria-hidden="true"><span></span></div>
-            <div class="map-beam" aria-hidden="true"></div>
-            <div class="map-svg-layer" id="map-svg"></div>`;
-
-        // Phase 8: figure out the current node id — the completed node at the end of our path.
-        // "currentIdx" tracks the node most recently entered; if we've left combat it's completed.
-        const currentNodeId = this.map.currentIdx;
-
-        // Stagger Challenge's dense route so adjacent touch targets have room.
-        // Apply at render time so existing gauntlet checkpoints get the same layout.
-        const mapX = node => {
-            if (!this.challengeMode) return node.x;
-            if (node.type === 'start') return 22;
-            if (node.type === 'pact') return 73;
-            if (node.type === 'rest') return node.layer % 3 === 2 ? 22 : 47;
-            return node.x;
-        };
-
-        // Group nodes by layer for richer typed icons + shifting indicator.
-        this.map.nodes.forEach((node, idx) => {
-            const available = node.status === 'available';
-            const frozen = available && this.map.icedEdges instanceof Set
-                && this.map.icedEdges.has(`${currentNodeId}|${node.id}`);
-            const el = document.createElement(available ? 'button' : 'div');
-            if (available) el.type = 'button';
-            const isCurrent = node.id === currentNodeId && node.status === 'completed';
-            // Per-sector map specials (Part 30.4) — append the marker
-            // class so CSS can layer the sector-themed decoration on
-            // top of the node. Only one of these will ever apply
-            // (sector-gated upstream) but the OR-chain is harmless.
-            const sectorSpecialClass =
-                (node.watched  ? ' map-special-watched'  : '') +
-                (node.hot      ? ' map-special-hot'      : '') +
-                (node.infested ? ' map-special-infested' : '');
-            const extraClass = (node.shifting ? ' shifting' : '') + (node.justShifted ? ' just-shifted' : '') + sectorSpecialClass;
-            el.className = `map-node-abs ${node.status}${isCurrent ? ' current' : ''}${extraClass} node-entering`;
-            el.classList.toggle('path-frozen', frozen);
-            el.style.left = `${mapX(node)}%`;
-            el.style.top = `${node.y}%`;
-            // Stagger the reveal based on node order.
-            setTimeout(() => el.classList.remove('node-entering'), 20 + idx * 28);
-            if (node.justShifted) setTimeout(() => el.classList.remove('just-shifted'), 1400);
-
-            el.dataset.type = node.type;
-            el.innerHTML = `<span class="map-node-icon" aria-hidden="true">${this.mapNodeSvg(node.type)}</span><span class="map-node-glow" aria-hidden="true"></span>`;
-            if (isCurrent) el.innerHTML += `<div class="map-here-arrow">▾</div>`;
-            if (node.shifting) el.innerHTML += `<div class="map-shift-ring"></div>`;
-
-            if (available) {
-                el.disabled = frozen;
-                el.onclick = () => chooseRoute(this, node);
-            }
-
-            // Tooltip prefixes — accumulate any active sector specials
-            // so the player reads "WATCHED · COMBAT" / "HOT · EVENT"
-            // before committing the route.
-            let tipPrefix = '';
-            if (node.shifting) tipPrefix += 'SHIFTING · ';
-            if (node.watched)  tipPrefix += 'WATCHED · ';
-            if (node.hot)      tipPrefix += 'HOT · ';
-            if (node.infested) tipPrefix += 'INFESTED · ';
-            const nodeLabel = tipPrefix + node.type.toUpperCase();
-            const modifierLabel = spireModifier && ['combat', 'elite'].includes(node.type)
-                ? `. ${spireModifier.label}` : '';
-            const tipText = frozen ? `FROZEN PATH · ${nodeLabel}` : nodeLabel + modifierLabel + (available ? '. Select to enter' : '');
-            if (available) el.setAttribute('aria-label', frozen ? `Frozen path, ${nodeLabel}` : `Enter ${nodeLabel}${modifierLabel}`);
-            if (isCurrent) {
-                el.setAttribute('role', 'img');
-                el.setAttribute('aria-label', `You are here, ${nodeLabel}`);
-            }
-            el.onmouseenter = (e) => TooltipMgr.show(tipText, e.clientX, e.clientY);
-            el.onmouseleave = () => TooltipMgr.hide();
-
-            container.appendChild(el);
-
-            // Rendering a map must not add transient flags to untouched
-            // nodes. Consume the flash only when one was requested.
-            if (node.justShifted) delete node.justShifted;
-        });
-
-        const svg = document.getElementById('map-svg');
-        const completedIds = new Set(this.map.nodes.filter(n => n.status === 'completed').map(n => n.id));
-        const availableIds = new Set(this.map.nodes.filter(n => n.status === 'available').map(n => n.id));
-
-        // Build SVG with a blur-based glow filter so every path reads as a luminous
-        // wire. Each connection is drawn twice — a wide soft-glow underlay then a
-        // thin crisp top line — giving the neon-wire effect without needing CSS drop-shadow.
-        let svgHTML = `<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" class="map-svg-root">`;
-        svgHTML += `
-            <defs>
-                <filter id="map-line-glow" x="-40%" y="-40%" width="180%" height="180%">
-                    <feGaussianBlur stdDeviation="2.4" result="blur1"/>
-                    <feMerge>
-                        <feMergeNode in="blur1"/>
-                        <feMergeNode in="blur1"/>
-                        <feMergeNode in="SourceGraphic"/>
-                    </feMerge>
-                </filter>
-            </defs>`;
-
-        // Helper to build one connection path string
-        const pathD = (node, target) => {
-            const midX = (mapX(node) + mapX(target)) / 2;
-            const midY = (node.y + target.y) / 2;
-            const perpOffset = ((node.id.charCodeAt(0) || 0) % 2 === 0 ? 1 : -1) * 3;
-            return `M ${mapX(node)} ${node.y} Q ${midX + perpOffset} ${midY} ${mapX(target)} ${target.y}`;
-        };
-
-        // Pass 1 — dim base lines for all connections (structural "map wire")
-        this.map.nodes.forEach(node => {
-            node.connections.forEach(targetId => {
-                const target = this.map.nodes.find(n => n.id === targetId);
-                if (!target) return;
-                const d = pathD(node, target);
-                // Thin grey underlay so all routes are visible as blueprint
-                svgHTML += `<path d="${d}" fill="none" stroke="rgba(180, 200, 230, 0.18)" stroke-width="1" stroke-dasharray="2,3" stroke-linecap="round"/>`;
-            });
-        });
-
-        // Pass 2 — glowing highlighted paths (available + completed routes) drawn on top
-        this.map.nodes.forEach(node => {
-            node.connections.forEach(targetId => {
-                const target = this.map.nodes.find(n => n.id === targetId);
-                if (!target) return;
-                let color = null, width = 1.2, dasharray = '', opacity = 1;
-
-                let pathClass = '';
-                if (completedIds.has(node.id) && completedIds.has(target.id)) {
-                    color = '#00ff99'; width = 1.6;
-                    pathClass = 'map-path-completed';
-                } else if (completedIds.has(node.id) && availableIds.has(target.id)) {
-                    color = '#00f3ff'; width = 1.8; dasharray = '6,4';
-                    // Day 7 — animated dash offset on available routes only.
-                    // Reads as data-packet flow toward the next reachable
-                    // node, drawing the player's eye to legal moves.
-                    pathClass = 'map-path-active';
-                } else if (availableIds.has(node.id) || availableIds.has(target.id)) {
-                    color = 'rgba(200, 210, 255, 0.55)'; width = 1.2; dasharray = '3,4'; opacity = 0.9;
-                }
-                if (!color) return;
-                // Per-sector edge specials (Part 30.4). ICED edges (S2)
-                // get a frosted overlay + map-path-iced class which CSS
-                // disables animation on, since they can't be traversed.
-                // GLITCHED edges (S5) keep their base colour but pick up
-                // map-path-glitched which CSS flickers cyan↔magenta.
-                const _edgeKey = `${node.id}|${target.id}`;
-                const _iced     = this.map.icedEdges     && this.map.icedEdges.has(_edgeKey);
-                const _glitched = this.map.glitchedEdges && this.map.glitchedEdges.has(_edgeKey);
-                if (_iced) {
-                    color = '#88eaff';
-                    width = 1.6;
-                    dasharray = '4,5';
-                    opacity = 0.85;
-                    pathClass = 'map-path-iced';
-                } else if (_glitched) {
-                    pathClass = (pathClass ? pathClass + ' ' : '') + 'map-path-glitched';
-                }
-                const d = pathD(node, target);
-                // Outer glow underlay (wide, blurred)
-                svgHTML += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width * 2}" stroke-linecap="round" opacity="0.35" filter="url(#map-line-glow)"/>`;
-                // Crisp top line
-                svgHTML += `<path class="${pathClass}" d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-dasharray="${dasharray}" stroke-linecap="round" opacity="${opacity}"/>`;
-            });
-        });
-
-        svgHTML += `</svg>`;
-        svg.innerHTML = svgHTML;
-
-        // Legend rendered once into the dedicated top bar (not inside the map container).
+        if (!screen) return;
+        screen.dataset.sector = String(this.sector);
+        if (this.challengeMode) screen.dataset.challenge = 'true';
+        else delete screen.dataset.challenge;
+        this._injectSectorMapBackdrop(screen, this.sector);
+        SpecialRoutes.map(this, screen.querySelector('.map-route-help'), spire, modifier);
         this.renderMapLegend();
-        showRoutes(this);
+        showRoutes(this, spire, modifier);
     },
 
     renderMapLegend() {
@@ -9601,7 +9396,8 @@ triggerSystemCrash() {
         modal.classList.remove('hidden');
         this.renderRelics();
         body.scrollTop = 0;
-        document.getElementById('btn-loadout')?.setAttribute('aria-expanded', 'true');
+        const source = this.currentState === STATE.SHOP ? 'btn-shop-modules' : 'btn-loadout';
+        document.getElementById(source)?.setAttribute('aria-expanded', 'true');
         document.getElementById('btn-loadout-close')?.focus({ preventScroll: true });
     },
 
@@ -9609,7 +9405,7 @@ triggerSystemCrash() {
         const modal = document.getElementById('loadout-modal');
         if (!modal || modal.classList.contains('hidden')) return false;
         modal.classList.add('hidden');
-        const button = document.getElementById('btn-loadout');
+        const button = document.querySelector('#btn-shop-modules[aria-expanded="true"]') || document.getElementById('btn-loadout');
         button?.setAttribute('aria-expanded', 'false');
         if (restoreFocus && button?.getClientRects().length) button.focus({ preventScroll: true });
         return true;
@@ -10230,6 +10026,7 @@ triggerSystemCrash() {
 
         const data = {
             v: this.SAVE_SCHEMA_VERSION,
+            fabricator: this._fabricator || null,
             completedNode: this._completedNode || null,
             starterClaim: this._starterClaim || null,
             opening: this._opening || null,
@@ -10294,7 +10091,7 @@ triggerSystemCrash() {
                     purchased: !!item.purchased, isDiscount: !!item.isDiscount,
                     hackOutcome: item.hackOutcome || null
                 })), hacked: !!this._shopHacked, outcome: this._shopHackOutcome || null,
-                    hasHacked: !!this._hasHackedThisRun, exchange: this._shopExchange || null,
+                    challenge: this._shopChallenge, exchange: this._shopExchange || null,
                     ...(this._shopMaze && { maze: this._shopMaze }) };
             }
             if (data.checkpoint.type === 'event') data.checkpoint.eventTitle = this._currentEventTitle || null;
@@ -10439,6 +10236,20 @@ triggerSystemCrash() {
         {
             from: 13, to: 14,
             migrate(data) { data.lastClassAward = null; }
+        },
+        {
+            from: 14, to: 15,
+            migrate(data) {
+                // An already open shop promised a maze, even before the
+                // player accepted it. Keep its exact board and prices.
+                const shop = data.checkpoint?.shop;
+                if (!shop) return;
+                data.fabricator = { last: 'maze', remaining: ['circuit','echo','twins'],
+                    attempted: !!(shop.hasHacked || shop.hacked || shop.maze) };
+                shop.challenge = { key: 'maze', hard: shop.maze?.hard ?? false };
+                if (shop.maze) shop.maze.key = 'maze';
+                delete shop.hasHacked;
+            }
         }
         // Future migrations append here. Example:
         // { from: 2, to: 3, migrate(data) { data.player.bloodTier = data.player.bloodTier || 0; } }
@@ -10503,6 +10314,8 @@ triggerSystemCrash() {
                 return false;
             }
             this._completedNode = data.completedNode || null;
+            this._fabricator = data.fabricator || null;
+            this._shopChallenge = null;
             this._opening = data.opening || null;
             this.firedFusions = new Set(data.firedFusions || data.player.relics?.filter(r => r.id.startsWith('fusion_')).map(r => r.id));
             this._ghostCacheUsed = !!data.ghostCacheUsed;
@@ -11003,31 +10816,42 @@ triggerSystemCrash() {
             this._shopMaze = saved.maze || null;
             this._shopHacked = !!saved.hacked;
             this._shopHackOutcome = saved.outcome || null;
-            this._hasHackedThisRun = !!saved.hasHacked;
+        }
+        if (saved?.challenge) this._shopChallenge = saved.challenge;
+        else {
+            const { challenge, history } = drawChallenge(this._fabricator);
+            this._shopChallenge = challenge;
+            this._fabricator = history;
         }
     },
 
+    _fabricatorName() {
+        return challenges[this._shopChallenge?.key]?.title || 'Light trail';
+    },
+
     // A hack starts only after a deliberate decision. Never generate a new
-    // maze when returning to an interrupted attempt.
+    // board when returning to an interrupted attempt.
     async hackShop({ confirmed = false, resume = false } = {}) {
         if (this.currentState !== STATE.SHOP || !this.shopInventory || this._saveProblem || !this._ownsCampaign()) return;
         const stock = this.shopInventory;
-        if (this._freezeMaze || (resume ? !this._shopMaze : this._shopHacked)) return;
+        if (!this._shopChallenge || this._freezeMaze || (resume ? !this._shopMaze : this._shopHacked)) return;
         if (!resume) {
             const item = stock.find(candidate => !candidate.purchased);
             if (!item || this.techFragments < 100) return;
             if (!confirmed) {
-                return confirmAction({ id: 'hack-preview', title: 'Hack Fabricator?', action: 'Start hack',
-                    body: `Reach the exit before time runs out. Touch a wall or fail and all unsold prices double. Win for 25% off.\n\n${item.name} · ${item.cost} Fragments now. Win ${Math.max(1, Math.floor(item.cost * 0.75))}, lose ${item.cost * 2}.\n\nRequires 100 Fragments. Starting is free.`,
+                const { key, hard } = this._shopChallenge;
+                const amount = limit(this._shopChallenge);
+                const budget = key === 'twins' ? amount + ' turns' : (amount / 1000) + ' seconds';
+                return confirmAction({ id: 'hack-preview', title: this._fabricatorName(), action: 'Start hack',
+                    body: `${challenges[key].rule}\n${hard ? 'Hard · ' : ''}${budget} · One free attempt\n\nWin 25% off remaining items or pay double.\n${item.name} · ${item.cost} Fragments now. Win ${Math.max(1, Math.floor(item.cost * 0.75))}, lose ${item.cost * 2}.`,
                     accept: () => { if (stock === this.shopInventory) this.hackShop({ confirmed: true }); }
                 });
             }
             this._shopHacked = true;
+            this._fabricator.attempted = true;
             this._refreshHackButton();
         }
-        const hard = resume ? this._shopMaze.hard : !!this._hasHackedThisRun && gameplayRandom() < 0.25;
-        this._hasHackedThisRun = true;
-        const won = await this._playHackMinigame(hard);
+        const won = await playFabricator(this, AudioMgr);
         if (this.currentState !== STATE.SHOP || stock !== this.shopInventory || !this._ownsCampaign()) return;
         this._shopMaze = null;
         this._freezeMaze = this._resumeMaze = this._abortMaze = null;
@@ -11056,8 +10880,11 @@ triggerSystemCrash() {
             if (this.shake) this.shake(14);
             if (this.triggerScreenFlash) this.triggerScreenFlash('rgba(255, 40, 80, 0.4)', 220);
         }
-        this.saveGame();
-        this._playShopHackElectrocution(won, affected);
+        const present = () => {
+            if (this.currentState === STATE.SHOP && stock === this.shopInventory) this._playShopHackElectrocution(won, affected);
+        };
+        if (this.saveGame() === false) this._afterSaveRetry(present);
+        else present();
     },
 
     // Post-hack electrocution cue — all shop cards shake + buzz in the
@@ -11089,351 +10916,8 @@ triggerSystemCrash() {
         }, 900);
     },
 
-    // 9×9 with 12.5 seconds, or 11×11 with 17.5 seconds on hard.
-    _playHackMinigame(hard) {
-        return new Promise(resolve => {
-            const overlay = document.getElementById('hack-minigame-overlay');
-            if (!overlay) { resolve(false); return; }
-            const canvas = document.getElementById('hack-maze');
-            const subEl = document.getElementById('hack-subtitle');
-            const statusEl = document.getElementById('hack-status');
-            const timerWrap = overlay.querySelector('.hack-timer');
-            const timerValEl = document.getElementById('hack-timer-value');
-            const resultEl = document.getElementById('hack-result');
-            const dpadBtns = Array.from(overlay.querySelectorAll('.hack-dpad[data-dir]'));
 
-            // Maze dimensions (odd numbers so carved cells + walls alternate).
-            // Timers halved (was 25/35s) so the minigame actually pressures
-            // the player — the prior values left huge headroom and the
-            // distraction VFX added in this pass are designed around the
-            // tighter window. Hard-mode keeps a slight bonus on top.
-            const cols = hard ? 11 : 9;
-            const rows = hard ? 11 : 9;
-            const timeMs = hard ? 17500 : 12500;
-
-            // Reset UI
-            overlay.classList.toggle('is-hard', !!hard);
-            overlay.classList.remove('hidden');
-            resultEl.textContent = '';
-            resultEl.className = 'hack-result';
-            if (subEl) subEl.textContent = hard
-                ? 'FIREWALL HARDENED. Larger maze, one touch = lockout.'
-                : 'Reach the exit before the timer expires. One wall touch = lockout.';
-            if (statusEl) { statusEl.textContent = 'RUN'; statusEl.className = 'hack-status is-play'; }
-            if (timerWrap) timerWrap.classList.remove('is-danger');
-
-            // Carve a perfect maze using randomized DFS.
-            // grid[r][c]: 0 = wall, 1 = passage.
-            const grid = [];
-            for (let r = 0; r < rows; r++) {
-                const row = [];
-                for (let c = 0; c < cols; c++) row.push(0);
-                grid.push(row);
-            }
-            const shuffle = (arr) => {
-                for (let i = arr.length - 1; i > 0; i--) {
-                    const j = Math.floor(gameplayRandom() * (i + 1));
-                    [arr[i], arr[j]] = [arr[j], arr[i]];
-                }
-            };
-            const carve = (cr, cc) => {
-                grid[cr][cc] = 1;
-                const dirs = [[-2, 0], [2, 0], [0, -2], [0, 2]];
-                shuffle(dirs);
-                for (const [dr, dc] of dirs) {
-                    const nr = cr + dr, nc = cc + dc;
-                    if (nr > 0 && nr < rows - 1 && nc > 0 && nc < cols - 1 && grid[nr][nc] === 0) {
-                        grid[cr + dr / 2][cc + dc / 2] = 1; // knock down wall between
-                        carve(nr, nc);
-                    }
-                }
-            };
-            const saved = this._shopMaze;
-            if (saved) grid.splice(0, grid.length, ...saved.grid);
-            else carve(1, 1);
-            const startR = 1, startC = 1;
-            const endR = rows - 2, endC = cols - 2;
-            grid[endR][endC] = 1;
-
-            // Render setup — canvas-internal pixel dimensions.
-            const cellPx = hard ? 28 : 36;
-            canvas.width = cols * cellPx;
-            canvas.height = rows * cellPx;
-            const ctx = canvas.getContext('2d');
-
-            // Player state
-            const player = this._shopMaze = saved || { grid, hard, r: startR, c: startC, left: timeMs };
-            const trail = []; // recent player positions for fading neon trail
-            let deadline = performance.now() + player.left;
-            let frozen = !!saved;
-            const sample = () => {
-                if (!frozen) player.left = Math.max(0, deadline - performance.now());
-                return player.left;
-            };
-            this._freezeMaze = () => { sample(); frozen = true; };
-            this._resumeMaze = () => {
-                deadline = performance.now() + player.left;
-                frozen = false;
-                dpadBtns[0]?.focus({ preventScroll: true });
-            };
-            const save = () => {
-                sample();
-                if (this.saveGame() === false) {
-                    this._freezeMaze();
-                    this._afterSaveRetry(() => { if (!this.paused && !document.hidden) this._resumeMaze?.(); });
-                }
-            };
-            if (!saved) save();
-            let rafId = 0;
-            let cancelled = false;
-            // Floating data particles — decorative drifters layered on the
-            // maze so the panel reads as live and chaotic. Reset each
-            // minigame run.
-            const particles = [];
-            for (let i = 0; i < 18; i++) {
-                particles.push({
-                    x: Math.random() * cols * cellPx,
-                    y: Math.random() * rows * cellPx,
-                    vx: (Math.random() - 0.5) * 0.6,
-                    vy: (Math.random() - 0.5) * 0.6,
-                    a: 0.15 + Math.random() * 0.5,
-                    r: 0.6 + Math.random() * 1.2,
-                    color: Math.random() < 0.5 ? '#00f3ff' : '#ff3377'
-                });
-            }
-
-            const draw = () => {
-                const now = performance.now();
-                const remainingMs = sample();
-                const danger = remainingMs < 5000;
-                const W = canvas.width, H = canvas.height;
-                ctx.fillStyle = '#08060f';
-                ctx.fillRect(0, 0, W, H);
-
-                // Background data static — vertical scanlines drifting up
-                // for a tense "data feed" feel beneath the maze. Spread
-                // tier-gated only by remaining time so it doesn't tax low
-                // devices when the player can read calmly.
-                ctx.save();
-                ctx.globalAlpha = 0.18 + (danger ? 0.18 : 0);
-                ctx.fillStyle = '#ff0055';
-                const scanOffset = (now * 0.12) % 8;
-                for (let y = -scanOffset; y < H; y += 8) {
-                    ctx.fillRect(0, y, W, 1);
-                }
-                ctx.restore();
-
-                // Walls — pulsing neon pink with rolling glow intensity.
-                const wallPulse = 0.7 + Math.sin(now / 220) * 0.25;
-                ctx.fillStyle = `rgba(255, 0, 85, ${0.78 + 0.18 * wallPulse})`;
-                ctx.shadowColor = 'rgba(255, 0, 85, 0.7)';
-                ctx.shadowBlur = 6 + 6 * wallPulse;
-                for (let r = 0; r < rows; r++) {
-                    for (let c = 0; c < cols; c++) {
-                        if (grid[r][c] === 0) ctx.fillRect(c * cellPx, r * cellPx, cellPx, cellPx);
-                    }
-                }
-                ctx.shadowBlur = 0;
-
-                // Walking interference band — sweeps top→bottom over the
-                // maze adding a horizontal flicker line. Pure decoration,
-                // brighter when the timer's in danger mode.
-                const bandY = (now * 0.18) % (H + 60) - 30;
-                ctx.save();
-                ctx.globalAlpha = danger ? 0.55 : 0.32;
-                ctx.fillStyle = '#00f3ff';
-                ctx.fillRect(0, bandY, W, 2);
-                ctx.fillStyle = 'rgba(0, 243, 255, 0.18)';
-                ctx.fillRect(0, bandY - 6, W, 12);
-                ctx.restore();
-
-                // Floating data particles — drift and wrap edges.
-                ctx.save();
-                ctx.globalCompositeOperation = 'screen';
-                particles.forEach(p => {
-                    p.x += p.vx; p.y += p.vy;
-                    if (p.x < 0) p.x = W; else if (p.x > W) p.x = 0;
-                    if (p.y < 0) p.y = H; else if (p.y > H) p.y = 0;
-                    ctx.fillStyle = p.color;
-                    ctx.globalAlpha = p.a * (0.5 + 0.5 * Math.sin(now / 400 + p.x));
-                    ctx.beginPath();
-                    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-                    ctx.fill();
-                });
-                ctx.restore();
-
-                // Exit marker — pulsing green square
-                const pulse = 0.55 + Math.sin(now / 180) * 0.35;
-                ctx.fillStyle = `rgba(0, 255, 153, ${pulse})`;
-                ctx.shadowColor = '#00ff99'; ctx.shadowBlur = 12 + 6 * pulse;
-                ctx.fillRect(endC * cellPx + 2, endR * cellPx + 2, cellPx - 4, cellPx - 4);
-                // Exit glyph
-                ctx.fillStyle = '#fff';
-                ctx.font = `bold ${Math.floor(cellPx * 0.45)}px Orbitron, monospace`;
-                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                ctx.fillText('E', endC * cellPx + cellPx / 2, endR * cellPx + cellPx / 2);
-                ctx.shadowBlur = 0;
-
-                // Player trail — last few positions painted with a fade.
-                trail.forEach((t, i) => {
-                    const fade = (i + 1) / (trail.length + 1);
-                    const tx = t.c * cellPx + cellPx / 2;
-                    const ty = t.r * cellPx + cellPx / 2;
-                    ctx.fillStyle = `rgba(0, 243, 255, ${0.25 * fade})`;
-                    ctx.shadowColor = '#00f3ff'; ctx.shadowBlur = 8 * fade;
-                    ctx.beginPath();
-                    ctx.arc(tx, ty, cellPx * 0.18 * fade, 0, Math.PI * 2);
-                    ctx.fill();
-                });
-                ctx.shadowBlur = 0;
-
-                // Player — neon-cyan dot with glow + outer halo
-                const px = player.c * cellPx + cellPx / 2;
-                const py = player.r * cellPx + cellPx / 2;
-                ctx.fillStyle = 'rgba(0, 243, 255, 0.22)';
-                ctx.shadowColor = '#00f3ff'; ctx.shadowBlur = 22;
-                ctx.beginPath();
-                ctx.arc(px, py, cellPx * 0.45, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = '#00f3ff';
-                ctx.shadowBlur = 14;
-                ctx.beginPath();
-                ctx.arc(px, py, cellPx * 0.32, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = '#fff';
-                ctx.shadowBlur = 4;
-                ctx.beginPath();
-                ctx.arc(px, py, cellPx * 0.15, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.shadowBlur = 0;
-
-                // Random noise blocks under danger — staccato red sparks
-                // across the maze for the final 5 seconds so the player
-                // FEELS the pressure even while standing still.
-                if (danger) {
-                    ctx.save();
-                    ctx.globalAlpha = 0.45;
-                    for (let i = 0; i < 4; i++) {
-                        const nx = Math.random() * W;
-                        const ny = Math.random() * H;
-                        ctx.fillStyle = '#ff0055';
-                        ctx.fillRect(nx, ny, 6, 1.5);
-                    }
-                    ctx.restore();
-                }
-            };
-
-            const cleanup = (result) => {
-                if (cancelled) return;
-                cancelled = true;
-                if (rafId) cancelAnimationFrame(rafId);
-                document.removeEventListener('keydown', onKey);
-                dpadBtns.forEach(b => { b.onclick = null; b.ontouchstart = null; b.disabled = true; });
-                if (result) {
-                    resultEl.textContent = 'ACCESS GRANTED';
-                    resultEl.classList.add('is-win');
-                    if (statusEl) { statusEl.textContent = 'WIN'; statusEl.className = 'hack-status is-win'; }
-                    AudioMgr.playSound('upgrade');
-                } else {
-                    resultEl.textContent = 'LOCKOUT';
-                    resultEl.classList.add('is-fail');
-                    if (statusEl) { statusEl.textContent = 'FAIL'; statusEl.className = 'hack-status is-fail'; }
-                    AudioMgr.playSound('defend');
-                }
-                // Settle before the exit flourish. Reload must never reroll an outcome.
-                resolve(result);
-                setTimeout(() => {
-                    overlay.classList.add('hidden');
-                    overlay.classList.remove('is-hard');
-                    if (this.currentState === STATE.SHOP) document.getElementById('btn-leave-shop')?.focus({ preventScroll: true });
-                }, 450);
-            };
-
-            this._abortMaze = () => { if (!frozen && !this.paused) cleanup(false); };
-            const tryMove = (dr, dc) => {
-                if (cancelled || frozen || this.paused || document.hidden || this._saveProblem) return;
-                if (!sample()) return cleanup(false);
-                const nr = player.r + dr, nc = player.c + dc;
-                // Attempting to leave the maze bounds = touching the
-                // outer firewall. Instant fail.
-                if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) {
-                    AudioMgr.playSound && AudioMgr.playSound('hit');
-                    cleanup(false);
-                    return;
-                }
-                if (grid[nr][nc] === 0) {
-                    // Touched a wall — instant lockout (no bonk-and-stay).
-                    AudioMgr.playSound && AudioMgr.playSound('hit');
-                    cleanup(false);
-                    return;
-                }
-                // Trail capture before the move so the fading neon stays
-                // behind the player. Cap at 6 entries so it doesn't grow
-                // unbounded on long paths.
-                trail.unshift({ r: player.r, c: player.c });
-                if (trail.length > 6) trail.length = 6;
-                player.r = nr; player.c = nc;
-                AudioMgr.playSound && AudioMgr.playSound('click');
-                if (nr === endR && nc === endC) cleanup(true);
-                else save();
-            };
-
-            const onKey = (e) => {
-                if (cancelled) return;
-                const k = e.key;
-                if (k === 'ArrowUp' || k === 'w' || k === 'W')    { e.preventDefault(); tryMove(-1, 0); }
-                else if (k === 'ArrowDown' || k === 's' || k === 'S') { e.preventDefault(); tryMove(1, 0); }
-                else if (k === 'ArrowLeft' || k === 'a' || k === 'A') { e.preventDefault(); tryMove(0, -1); }
-                else if (k === 'ArrowRight' || k === 'd' || k === 'D'){ e.preventDefault(); tryMove(0, 1); }
-            };
-            document.addEventListener('keydown', onKey);
-
-            // D-pad wiring (touch + click).
-            dpadBtns.forEach(btn => {
-                const fire = (ev) => {
-                    if (ev && ev.preventDefault) ev.preventDefault();
-                    const dir = btn.dataset.dir;
-                    if (dir === 'up')    tryMove(-1, 0);
-                    else if (dir === 'down')  tryMove(1, 0);
-                    else if (dir === 'left')  tryMove(0, -1);
-                    else if (dir === 'right') tryMove(0, 1);
-                };
-                btn.onclick = fire;
-                // Let native scrolling and cancelled touches leave the board unchanged.
-                btn.disabled = false;
-            });
-
-            // Timer + render loop
-            const loop = () => {
-                if (cancelled) return;
-                if (frozen || this.paused || document.hidden) {
-                    rafId = requestAnimationFrame(loop);
-                    return;
-                }
-                const remaining = sample();
-                if (timerValEl) {
-                    const secs = Math.ceil(remaining / 1000);
-                    timerValEl.textContent = `${secs}s`;
-                }
-                if (timerWrap) {
-                    timerWrap.classList.toggle('is-danger', remaining < 5000);
-                    timerWrap.style.setProperty('--remaining', String(remaining / timeMs));
-                }
-                draw();
-                if (remaining <= 0) { cleanup(false); return; }
-                rafId = requestAnimationFrame(loop);
-            };
-            if (saved) {
-                draw();
-                this._suspendScene();
-                this._showPauseOverlay();
-            } else dpadBtns[0]?.focus({ preventScroll: true });
-            loop();
-        });
-    },
-
-    // Keep the HACK FABRICATOR button state in sync with the current shop
-    // state — disabled when below 100 frags, marked "used" once this visit.
+    // Keep the risk visible before the player chooses to review a challenge.
     _refreshHackButton() {
         const btn = document.getElementById('btn-hack-shop');
         if (!btn) return;
@@ -11443,22 +10927,17 @@ triggerSystemCrash() {
         }
         const canAfford = (this.techFragments || 0) >= 100;
         const used = !!this._shopHacked;
-        btn.disabled = !canAfford || used || !this.shopInventory?.some(item => !item.purchased);
+        const hasStock = this.shopInventory?.some(item => !item.purchased);
+        btn.disabled = !canAfford || used || !hasStock;
         btn.classList.toggle('is-used', used);
-        const label = btn.querySelector('.hack-label');
-        const sub = btn.querySelector('.hack-sub');
-        if (label) label.textContent = 'HACK FABRICATOR';
-        if (used) {
-            if (label) label.textContent = 'HACK ATTEMPTED';
-            if (sub)   sub.textContent = 'Fabricator firewall locked for this visit';
-        } else if (!canAfford) {
-            if (sub) sub.textContent = `NEED 100+ FRAGMENTS (${this.techFragments || 0})`;
-        } else {
-            const stock = this.shopInventory?.find(it => !it.purchased);
-            if (sub) sub.textContent = stock
-                ? `${stock.name} · ${stock.cost} now · Win −25% (${Math.max(1, Math.floor(stock.cost * 0.75))}) · Lose ×2 (${stock.cost * 2})`
-                : 'Win 25% off unsold items or double their prices.';
-        }
+        const game = btn.querySelector('.hack-game'), sub = btn.querySelector('.hack-sub');
+        if (game) game.textContent = this._fabricatorName();
+        if (sub) sub.textContent = used
+            ? ({ 'hack-win': 'Success · 25% off stock', 'hack-fail': 'Failed · Prices doubled' }[this._shopHackOutcome] || 'Attempt used')
+            : !hasStock ? 'Sold out'
+            : !canAfford ? 'Requires 100 Fragments'
+            : 'Win 25% off or pay double';
+        btn.dataset.outcome = this._shopHackOutcome || '';
     },
 
     // Class-aware dice-upgrade filter. Returns keys of DICE_UPGRADES the
@@ -11559,6 +11038,8 @@ triggerSystemCrash() {
     },
 
     renderShop() {
+        const sector = document.getElementById('shop-sector');
+        if (sector) sector.textContent = 'Sector ' + String(this.sector || 1).padStart(2, '0');
         const shopFragEl = document.getElementById('shop-frag-count');
         if(shopFragEl) shopFragEl.innerText = this.techFragments;
 
@@ -11598,33 +11079,34 @@ triggerSystemCrash() {
             const shortfall = Math.max(0, item.cost - this.techFragments);
             const button = document.createElement('button');
             button.type = 'button';
-            button.className = `shop-item ${upgrade ? 'neon-border-pink' : 'neon-border-gold'}`;
+            button.className = 'shop-item';
+            button.classList.toggle('on-sale', !!item.isDiscount);
+            button.setAttribute('aria-haspopup', 'dialog');
             button.disabled = !available || shortfall > 0;
             button.classList.toggle('unaffordable', button.disabled);
             button.dataset.shelf = upgrade ? 'upgrade' : 'item';
             const sourceDie = upgrade ? (DICE_TYPES[item.key]?.name || item.key) : null;
             const gain = upgrade && DICE_UPGRADES[item.key]?.gain;
             const repair = item.id === 'repair' && healthPreview(this.player, 0.3);
+            const tier = REWARD_TIERS[getRewardTier(item)];
+            const cost = item.cost;
             button.innerHTML = `
-                ${item.isDiscount ? '<span class="discount-badge">-40%</span>' : ''}
-                <span class="shop-icon" aria-hidden="true">${item.icon}</span>
+                <span class="shop-icon" aria-hidden="true">${item.icon || ICONS.unknown}</span>
                 <span class="shop-info">
-                    ${rewardTierBadge(getRewardTier(item))}
-                    <span class="${upgrade ? 'neon-text-gold' : 'neon-text-blue'} shop-title">${item.name}</span>
-                    ${sourceDie ? `<span class="shop-upgrades-line">UPGRADES · <b>${sourceDie}</b></span>` : ''}
-                    ${gain ? `<strong class="shop-gain">${gain}</strong>` : ''}
-                    <span class="shop-desc">${item.desc}</span>
-                    ${repair ? `<strong class="shop-gain">${repair}</strong>` : ''}
-                    ${available && !shortfall ? `<span class="shop-balance">${this.techFragments - item.cost} Fragments left${repair ? ' after repair' : ''}</span>` : ''}
-                </span>
-                <span class="shop-price">
+                    <span class="shop-title">${item.name}</span>
+                    <span class="shop-desc">${repair || gain || item.desc}</span>
                     ${!available ? '<span class="shop-shortfall">No longer available</span>'
                         : shortfall ? `<span class="shop-shortfall">Need ${shortfall} more</span>` : ''}
-                    <span class="cost-tag">${item.cost} FRAGS</span>
+                </span>
+                <span class="shop-price">
+                    <span class="cost-tag" aria-label="${cost} Fragments">${ICONS.fragmentShard}${cost}</span>
+                    ${item.isDiscount ? '<span class="shop-deal">40% off</span>' : ''}
                 </span>`;
-            button.onclick = () => {
-                if (this.currentState !== STATE.SHOP || this._shopMaze || !grid.contains(button) || item.purchased
-                    || !canBuy(item) || this.techFragments < item.cost || this._saveProblem || !this._ownsCampaign()) return;
+            const valid = () => this.currentState === STATE.SHOP && !this._shopMaze && grid.contains(button)
+                && !item.purchased && item.cost === cost && canBuy(item) && this.techFragments >= cost
+                && !this._saveProblem && this._ownsCampaign();
+            const purchase = () => {
+                if (!valid()) return;
                 const restoreFocus = document.activeElement === button;
                 this.techFragments -= item.cost;
                 if (upgrade) this.player.diceUpgrades.push(item.key);
@@ -11633,8 +11115,14 @@ triggerSystemCrash() {
                 if (this.runStats) this.runStats.shopPurchases = (this.runStats.shopPurchases || 0) + 1;
                 AudioMgr.playSound(upgrade ? 'upgrade' : 'buy');
                 this.saveGame();
+                if (!upgrade && !['hp_up', 'repair', 'mana_up'].includes(item.id)) showShopTransfer(button);
                 this.renderShop();
                 if (restoreFocus) (grid.querySelector('.shop-item:enabled:not(.stock-filtered)') || document.getElementById('btn-leave-shop'))?.focus();
+            };
+            button.onclick = () => {
+                if (!valid()) return;
+                const description = [tier.label + (sourceDie ? ' · Upgrades ' + sourceDie : ''), item.desc, repair || gain];
+                reviewPurchase(this, { title: item.name, details: description.filter(Boolean).join('\n'), cost, accept: purchase });
             };
             grid.appendChild(button);
         });
@@ -11699,24 +11187,21 @@ triggerSystemCrash() {
             const shortfall = Math.max(0, cost - this.techFragments);
             const button = document.createElement('button');
             button.type = 'button';
-            button.className = 'shop-item shop-fuse neon-border-gold';
+            button.className = 'shop-item shop-fuse';
+            button.setAttribute('aria-haspopup', 'dialog');
             button.classList.toggle('unaffordable', shortfall > 0);
             button.disabled = shortfall > 0;
             button.innerHTML = `
-                <span class="shop-icon" aria-hidden="true" style="position:relative;">
-                    ${sample.icon || ICONS.unknown}
-                    <span style="position:absolute; bottom:-6px; right:-6px; background:var(--neon-gold); color:#000; border-radius:999px; padding:0 6px; font-family:var(--font-cyber); font-size:0.7rem; font-weight:900;">×2→★</span>
-                </span>
+                <span class="shop-icon" aria-hidden="true">${moduleIcon(relicId, sample.icon)}</span>
                 <span class="shop-info">
-                    <span class="neon-text-gold shop-title">FUSE: ${sample.name}</span>
-                    <span class="shop-desc">Trade 2 copies for 1 worth 4 stacks. ${flavor} The base module won't be offered again this run.</span>
-                </span>
-                <span class="shop-price">
+                    <span class="shop-title">Fuse ${sample.name}</span>
+                    <span class="shop-desc">2 copies become 4 stacks. ${flavor}</span>
                     ${shortfall ? `<span class="shop-shortfall">Need ${shortfall} more</span>` : ''}
-                    <span class="cost-tag">${cost} FRAGS</span>
-                </span>`;
-            button.onclick = () => {
-                if (this.currentState !== STATE.SHOP || !grid.contains(button) || this.techFragments < cost) return;
+                </span>
+                <span class="shop-price"><span class="cost-tag" aria-label="${cost} Fragments">${ICONS.fragmentShard}${cost}</span></span>`;
+            const fuse = () => {
+                if (this.currentState !== STATE.SHOP || this._shopMaze || this._saveProblem || !grid.contains(button)
+                    || this.techFragments < cost || !this._ownsCampaign()) return;
                 const copies = this.player.relics.filter(r => r.id === relicId && !r.fused);
                 if (copies.length < 2) return;
                 const restoreFocus = document.activeElement === button;
@@ -11730,9 +11215,12 @@ triggerSystemCrash() {
                 ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "FUSED", COLORS.GOLD);
                 this.renderRelics();
                 this.saveGame();
+                showShopTransfer(button);
                 this.renderShop();
                 if (restoreFocus) (grid.querySelector('.shop-item:enabled:not(.stock-filtered)') || document.getElementById('btn-leave-shop'))?.focus();
             };
+            button.onclick = () => reviewPurchase(this, { title: 'Fuse ' + sample.name, cost, accept: fuse,
+                details: `Trade 2 copies for 1 worth 4 stacks. ${flavor} The base module won't be offered again this run.` });
             grid.appendChild(button);
         });
     },

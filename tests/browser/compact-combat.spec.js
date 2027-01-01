@@ -280,7 +280,8 @@ for (const width of [360, 390]) {
     if (!selectAndApply) {
       await expect(page.locator('#btn-settings')).toBeHidden();
       await page.keyboard.press('Escape');
-      await page.locator('.settings-tab[data-tab="display"]').tap();
+      await page.locator('#btn-all-settings').tap();
+      await page.locator('#settings-tab-display').tap();
       await page.locator('#sld-text-scale').press('End');
       await expect(page.locator('#sld-text-scale')).toHaveValue('140');
       await page.locator('#btn-resume').tap();

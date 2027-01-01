@@ -235,8 +235,9 @@ test('an existing diagnostics decline stays off until Settings changes it', asyn
     const checked = page.locator('#chk-local-diagnostics');
     const openSettings = async () => {
         await page.locator('#btn-map-settings').tap();
+        await page.locator('#btn-all-settings').tap();
+        await page.locator('#settings-tab-more').tap();
         await expect(page.locator('#settings-tab-dev')).toBeHidden();
-        await page.locator('#settings-tab-gameplay').tap();
         const help = page.locator('#settings-troubleshooting');
         if (!await help.evaluate(panel => panel.open)) await help.locator('summary').tap();
         await expect(checked).toBeVisible();

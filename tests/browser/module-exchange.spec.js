@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
+import { CAMPAIGN_SCHEMA_VERSION } from '../../src/services/save-sync.js';
 
 // A cold Fabricator resume includes the backdrop transition and touch dispatch.
 test.use({ actionTimeout: 15000 });
@@ -51,7 +52,6 @@ test('Fabricator hack previews prices and resumes a saved maze without charging 
     localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(save));
   }, { prefix: storagePrefix, save });
   await page.goto('/');
-  await page.locator('[data-stock="trade"]').tap();
   const hack = page.locator('#btn-hack-shop'), preview = page.locator('#hack-preview');
   await hack.tap();
   await expect(preview).toContainText('40 Fragments now. Win 30, lose 80');
@@ -60,6 +60,7 @@ test('Fabricator hack previews prices and resumes a saved maze without charging 
   await hack.tap();
   await preview.getByRole('button', { name: 'Start hack' }).tap();
   await expect(page.locator('#hack-maze')).toBeVisible();
+  await info.attach('light-trail-playing', { body: await page.screenshot(), contentType: 'image/png' });
   const first = (await readShopCheckpoint(page)).checkpoint.shop.maze;
   const dir = first.grid[1][2] ? 'right' : 'down';
   await page.locator('.hack-dpad[data-dir="' + dir + '"]').tap();
@@ -68,6 +69,18 @@ test('Fabricator hack previews prices and resumes a saved maze without charging 
   await page.reload({ waitUntil: 'domcontentloaded' });
   const resume = page.getByRole('button', { name: 'Resume hack' });
   await expect(resume).toBeVisible();
+  await expect(page.locator('#hack-minigame-overlay #pause-overlay.active')).toBeVisible();
+  // The launch cover stays mounted for its fade. Even its first frame
+  // must paint behind the paused board.
+  expect(await page.evaluate(() => {
+    const cover = document.querySelector('#intro-overlay');
+    const board = document.querySelector('#hack-minigame-overlay');
+    if (!cover) return true;
+    cover.style.pointerEvents = 'auto';
+    const onTop = board.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2));
+    cover.style.removeProperty('pointer-events');
+    return onTop;
+  })).toBe(true);
   const restored = await page.evaluate(() => Game._shopMaze);
   expect(restored.grid).toEqual(moved.grid);
   expect([restored.r, restored.c]).toEqual([moved.r, moved.c]);
@@ -79,13 +92,90 @@ test('Fabricator hack previews prices and resumes a saved maze without charging 
   await page.locator('.hack-dpad[data-dir="' + wall + '"]').tap();
   await expect(page.locator('#hack-minigame-overlay')).toBeHidden();
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.locator('[data-stock="trade"]').tap();
   await expect(hack).toBeDisabled();
   const result = await readShopCheckpoint(page);
   expect(result.fragments).toBe(100);
   expect(result.checkpoint.shop.maze).toBeUndefined();
   expect(result.checkpoint.shop.stock[0].cost).toBe(80);
 });
+
+for (const [key, width, height] of [['circuit',360,740], ['echo',390,844], ['twins',800,1280]]) {
+  test(`Fabricator challenge ${key} saves the exact Sector 1 board and applies a win once`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    const save = {
+      ...shopSave, v: CAMPAIGN_SCHEMA_VERSION, fragments: 100, sector: 1,
+      fabricator: { last:key, attempted:false, remaining:['maze','circuit','echo','twins'].filter(id => id !== key) },
+      checkpoint: { ...shopSave.checkpoint, shop: { challenge: { key, hard:false }, stock: [
+        { id:'nano_shield', type:'item', cost:40, purchased:false },
+        { id:'crit_lens', type:'item', cost:45, purchased:true }
+      ] } }
+    };
+    await page.addInitScript(({ prefix, save }) => {
+      if (localStorage.getItem(prefix + 'mvm_save_v1__A')) return;
+      for (const flag of ['onboarding_done', 'first_run_done']) localStorage.setItem(prefix + 'mvm_' + flag, '1');
+      localStorage.setItem(prefix + 'mvm_active_slot', 'A');
+      localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(save));
+    }, { prefix: storagePrefix, save });
+    await page.goto('/');
+    const hack = page.locator('#btn-hack-shop'), pieces = page.locator('#hack-tiles button');
+    await hack.tap();
+    await page.locator('#hack-preview-confirm').tap();
+    await expect(pieces.first()).toBeEnabled();
+    const meter = await page.locator('.hack-timer').evaluate(el => {
+      const style = getComputedStyle(el, '::after');
+      return { height: parseFloat(style.height), top: parseFloat(style.top), track: el.clientHeight };
+    });
+    expect(meter.height).toBe(meter.track);
+    expect(meter.top).toBe(0);
+    const board = (await readShopCheckpoint(page)).checkpoint.shop.maze;
+    expect(board.key).toBe(key);
+    await info.attach(key + '-playing', { body:await page.screenshot(), contentType:'image/png' });
+    const moves = [];
+    if (key === 'echo') moves.push(...board.code);
+    if (key === 'twins') {
+      for (let id=0;id<6;id++) moves.push(board.cards.indexOf(id),board.cards.lastIndexOf(id));
+    }
+    if (key === 'circuit') {
+      // Read the tile openings and find any connecting path using legal rotations.
+      const search = (i, port, used) => {
+        if (used.includes(i) || !board.tiles[i]) return;
+        const taps = [];
+        for (let j=0;j<4;j++) {
+          const pair = board.tiles[i].map(p => (p+j)%4);
+          if (pair.includes(port)) {
+            const exit = pair.find(p => p !== port);
+            if (i === 8 && exit === 1) return taps;
+            const next = i + [-3,1,3,-1][exit];
+            if (Math.abs(next%3-i%3) <= 1) {
+              const suffix = search(next, (exit+2)%4, [...used,i]);
+              if (suffix) return taps.concat(suffix);
+            }
+          }
+          taps.push(i);
+        }
+      };
+      moves.push(...search(0,3,[]));
+    }
+    await pieces.nth(moves.shift()).tap();
+    const moved = (await readShopCheckpoint(page)).checkpoint.shop.maze;
+    await page.reload({waitUntil:'domcontentloaded'});
+    const resume = page.getByRole('button', { name:'Resume hack' });
+    await expect(resume).toBeVisible();
+    const resumed = await page.evaluate(() => Game._shopMaze);
+    expect(resumed.left).toBeLessThanOrEqual(moved.left);
+    expect({ ...resumed, left:moved.left }).toEqual(moved);
+    await resume.tap();
+    for (const i of moves) await pieces.nth(i).tap();
+    await expect(page.locator('#hack-minigame-overlay')).toBeHidden();
+    await page.reload({waitUntil:'domcontentloaded'});
+    await expect(hack).toBeDisabled();
+    const result = await readShopCheckpoint(page);
+    expect(result.fragments).toBe(100);
+    expect(result.fabricator).toEqual({ ...save.fabricator, attempted:true });
+    expect(result.checkpoint.shop.maze).toBeUndefined();
+    expect(result.checkpoint.shop.stock.map(item=>item.cost)).toEqual([30,45]);
+  });
+}
 
 for (const width of [360, 390]) {
   test(`Fabricator trade survives a reload before and after confirmation at ${width}px`, async ({ page }, testInfo) => {

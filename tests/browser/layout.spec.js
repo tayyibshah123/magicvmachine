@@ -10,7 +10,7 @@ const menuActions = [
 ];
 const settingsActions = [
   '#btn-resume', '#settings-tab-audio', '#settings-tab-display',
-  '#settings-tab-gameplay', '#settings-tab-credits', '#btn-glossary'
+  '#settings-tab-controls', '#settings-tab-gameplay', '#settings-tab-more', '#btn-glossary'
 ];
 
 async function measure(page, selectors) {
@@ -18,7 +18,7 @@ async function measure(page, selectors) {
     const element = document.querySelector(selector);
     const rect = element.getBoundingClientRect();
     const range = document.createRange();
-    range.selectNodeContents(element.querySelector('.ttl') || element);
+    range.selectNodeContents(element.querySelector('.ttl, .sky-label') || element);
     const label = range.getBoundingClientRect();
     return [selector, { ...rect.toJSON(), labelLeft: label.left, labelRight: label.right,
       labelTop: label.top, labelBottom: label.bottom,
@@ -73,6 +73,64 @@ const combatModuleIds = ['retaliator', 'bait_drone', 'emergency_kit'];
 const restPicker = { screen: '#screen-module-pick', subtitle: '.module-pick-subtitle', list: '#module-pick-options' };
 const rewardFixture = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
 
+test('Sky bridges present a single touch target per route and preserve all sector hazards', async ({ page }, testInfo) => {
+  await openGame(page, { returning: true });
+  await page.evaluate(async () => {
+    const { STATE, PLAYER_CLASSES } = await import('/src/constants.js');
+    const { Player } = await import('/src/entities/player.js');
+    Game.player = new Player(PLAYER_CLASSES[0]);
+    Game.player.classId = PLAYER_CLASSES[0].id;
+    Game.techFragments = 130;
+    Game.sector = 1;
+    Game.generateMap();
+    Game.changeState(STATE.MAP);
+  });
+  const map = page.locator('#screen-map');
+  await expect(map).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: width === 360 ? 740 : 844 });
+    for (const sector of [1, 2, 3, 4, 5]) {
+      await page.evaluate(async sector => {
+        const { FirstLaunch } = await import('/src/services/first-launch.js');
+        Game.sector = sector;
+        Game.generateMap();
+        if (sector === 1) FirstLaunch.prepareCampaignMap(Game.map);
+        const route = Game.map;
+        route.currentIdx = '2-0';
+        for (const n of route.nodes) {
+          if (n.layer <= 2) n.status = 'completed';
+          if (n.layer === 3) {
+            n.status = 'available';
+            if (sector > 1) Object.assign(n, { type: n.lane === 1 ? 'event' : 'combat', hot: false, shifting: false });
+          }
+        }
+        const right = route.nodes.find(n => n.id === '3-2');
+        if (sector === 1) right.watched = true;
+        if (sector === 2) route.icedEdges = new Set(['2-0|3-2']);
+        if (sector === 3) right.hot = true;
+        if (sector === 4) right.infested = true;
+        if (sector === 5) route.glitchedEdges = new Set(['2-0|3-2']);
+        Game.renderMap();
+      }, sector);
+      const buttons = page.locator('#map-nodes button');
+      await expect(buttons).toHaveCount(3);
+      await expect(buttons.last()).toContainText(['+5 Fragments', 'Blocked', 'Hot', 'Infested', '30% diversion'][sector - 1]);
+      expect(await buttons.last().isDisabled()).toBe(sector === 2);
+      await expect(page.locator('#route-count')).toHaveText('2/11');
+      await expect(page.locator('#route-frags')).toHaveText('130');
+      await expect(buttons.last()).toHaveCSS('opacity', '1');
+      const targets = [1, 2, 3].map(i => '#map-choices button:nth-child(' + i + ')');
+      const bounds = await capture(page, testInfo, 'sky-bridges-s' + sector + '-' + width, ['#game-container', ...targets, '.map-node-abs.current', '.sky-boss']);
+      for (const [i, target] of targets.entries()) {
+        expectTapTarget(bounds[target], bounds['#game-container']);
+        expectTextInside(bounds[target]);
+        if (i) expect(bounds[target].left - bounds[targets[i - 1]].right).toBeGreaterThan(6);
+        expect(bounds['.map-node-abs.current'].top - bounds[target].bottom).toBeGreaterThan(6);
+      }
+    }
+  }
+});
+
 for (const width of [360, 390]) {
   test(`hot route confirms its cost, then first Rest shows a real HP preview at ${width}px`, async ({ page }, testInfo) => {
     const save = structuredClone(rewardFixture);
@@ -96,10 +154,15 @@ for (const width of [360, 390]) {
     await expect(list.last()).toContainText('150 XP');
     await page.locator('#btn-route-key').tap();
     await page.locator('#route-key button').tap();
-    const mapActions = ['#btn-map-settings', '#btn-map-return', '#btn-route-key', '#map-choices button:first-child', '#map-choices button:last-child'];
+    await expect(page.locator('#map-nodes #map-choices button.map-node-abs.available')).toHaveCount(2);
+    await expect(page.locator('#screen-map button.map-node-abs:not(#map-choices button)')).toHaveCount(0);
+    const mapActions = ['#btn-map-settings', '#btn-route-key', '#map-choices button:first-child', '#map-choices button:last-child'];
     const map = await capture(page, testInfo, 'hot-route-' + width, ['#game-container', ...mapActions]);
     for (const selector of mapActions) expectTapTarget(map[selector], map['#game-container']);
-    expectTextInside(map['#btn-map-settings']);
+    expect(map['#map-choices button:last-child'].left - map['#map-choices button:first-child'].right).toBeGreaterThan(5);
+    expectTextInside(map['#map-choices button:first-child']);
+    expectTextInside(map['#map-choices button:last-child']);
+    await expect(page.locator('#btn-map-settings')).toHaveAccessibleName('Settings');
     const dialog = page.locator('#route-confirm');
     await list.first().tap();
     await dialog.getByRole('button', { name: 'Back' }).tap();
@@ -350,6 +413,11 @@ for (const viewport of profiles) {
       expect(menu['.db-bottom-block'].top - menu['.db-orb'].bottom).toBeGreaterThanOrEqual(0);
 
       await activate('#btn-settings-main');
+      await expect(page.locator('[data-pane="directory"]')).toHaveCSS('opacity', '1');
+      const directory = await capture(page, testInfo, `settings-directory-${width}`,
+        ['#game-container', '.settings-modal', ...settingsActions]);
+      expectInside(directory['.settings-modal'], directory['#game-container'], 8);
+      for (const selector of settingsActions) expectTapTarget(directory[selector], directory['.settings-modal']);
       await activate('#settings-tab-display');
       const label = page.locator('label[for="chk-high-contrast"]');
       const baseSize = await label.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
@@ -359,11 +427,11 @@ for (const viewport of profiles) {
       expect(await label.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeCloseTo(baseSize * 1.4, 1);
       await expect(page.locator('#settings-pane-display')).toHaveCSS('opacity', '1');
       const settings = await capture(page, testInfo, `settings-display-large-text-${width}`,
-        ['#game-container', '.settings-modal', '.settings-body', '.settings-tabs', ...settingsActions]);
+        ['#game-container', '.settings-modal', '.settings-body', '#btn-settings-back', '#btn-resume']);
       expectInside(settings['.settings-modal'], settings['#game-container'], 8);
       expect(settings['.settings-body'].scrollHeight).toBeGreaterThan(settings['.settings-body'].clientHeight);
       expect(settings['.settings-body'].scrollWidth).toBeLessThanOrEqual(settings['.settings-body'].clientWidth + 1);
-      for (const selector of settingsActions) expectTapTarget(settings[selector], settings['.settings-modal']);
+      for (const selector of ['#btn-settings-back', '#btn-resume']) expectTapTarget(settings[selector], settings['.settings-modal']);
 
       const pane = page.locator('.settings-body');
       if (width < 1000) {
@@ -375,9 +443,16 @@ for (const viewport of profiles) {
       }
       await expect.poll(() => pane.evaluate(element => element.scrollTop)).toBeGreaterThan(20);
       expect(await page.locator('#modal-settings').evaluate(element => element.scrollTop)).toBe(0);
+      await activate('#btn-settings-back');
       await activate('#settings-tab-gameplay');
-      await expect(page.locator('#settings-tab-gameplay')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#settings-pane-gameplay')).toBeVisible();
       await expect.poll(() => pane.evaluate(element => element.scrollTop)).toBe(0);
+      await activate('#btn-settings-back');
+      await activate('#settings-tab-more');
+      await activate('#settings-tab-credits');
+      await expect(page.locator('#settings-pane-credits')).toBeVisible();
+      await activate('#btn-settings-back');
+      await activate('#btn-settings-back');
       await activate('#btn-glossary');
       await expect(page.locator('.modal-glossary')).toHaveCSS('opacity', '1');
       const glossary = await capture(page, testInfo, `quick-rules-large-text-${width}`,
@@ -804,13 +879,19 @@ for (const width of [360, 390]) {
       return element.scrollLeft;
     }));
     expect(scrollOffsets).toEqual([0, 0, 0]);
+    const pauseActions = ['#btn-resume', '#btn-all-settings', '#btn-glossary', '#btn-stay',
+      '#sld-music-vol', '#sld-sfx-vol', '#sld-combat-pace', '#btn-quit'];
     const settings = await capture(page, testInfo, `combat-settings-after-resize-${width}`,
-      ['#game-container', '.settings-modal', '.settings-body', ...settingsActions]);
+      ['#game-container', '.settings-modal', '.settings-body', ...pauseActions]);
     expectInside(settings['.settings-modal'], settings['#game-container'], 8);
-    for (const selector of settingsActions) expectTapTarget(settings[selector], settings['.settings-modal']);
+    for (const selector of pauseActions) expectTapTarget(settings[selector], settings['.settings-modal']);
+    for (const label of await page.locator('#quick-levels label').all()) {
+      expect(await label.evaluate(el => el.clientHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)))).toBe(true);
+    }
     await page.locator('#btn-quit').scrollIntoViewIfNeeded();
     const saveAction = await measure(page, ['#btn-quit', '#btn-abandon-run', '.settings-body', '#btn-resume']);
-    expectTapTarget(saveAction['#btn-quit'], saveAction['.settings-body']);
+    expectTapTarget(saveAction['#btn-quit'], settings['.settings-modal']);
+    expect(saveAction['#btn-abandon-run'].reachable).toBe(false);
     expect(saveAction['#btn-resume'].reachable).toBe(true);
     await page.locator('#btn-resume').tap();
     await expect(page.locator('#modal-settings')).toBeHidden();

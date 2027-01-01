@@ -420,7 +420,8 @@ test('mobile canvas fits the display, updates graphics quality live and preserve
     await expect(mobile.locator('#btn-settings')).toBeHidden();
     const chooseQuality = async (choice, tier) => {
       await mobile.keyboard.press('Escape');
-      await tap(mobile, '.settings-tab[data-tab="display"]');
+      await tap(mobile, '#btn-all-settings');
+      await tap(mobile, '#settings-tab-display');
       await mobile.locator('#sel-perf-tier').selectOption(choice);
       // Settings freezes the last presented frame. The render budget
       // changes immediately, and resizing takes effect on the next frame.
@@ -459,7 +460,7 @@ test('mobile canvas fits the display, updates graphics quality live and preserve
 test('labelled settings and the Intel archive stay reachable at phone widths', async ({ page }, testInfo) => {
   await page.addInitScript(prefix => localStorage.setItem(prefix + 'mvm_unlocks_v1', JSON.stringify({ intel: true })), storagePrefix);
   await openGame(page, { returning: true });
-  const settings = page.getByRole('dialog', { name: 'System Settings' });
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
   const close = settings.getByRole('button', { name: 'Close settings' });
   const open = page.locator('#btn-settings-main');
   for (const width of [360, 390]) {
@@ -467,19 +468,27 @@ test('labelled settings and the Intel archive stay reachable at phone widths', a
     await open.tap();
     await expect(settings).toBeVisible();
     await expect(close).toBeFocused();
-    await expect(settings.getByRole('tab')).toHaveCount(4);
-    await expect(settings.getByRole('tab', { name: 'Dev' })).toHaveCount(0);
+    const directory = settings.getByRole('navigation', { name: 'Settings categories' });
+    await expect(directory.getByRole('button')).toHaveCount(5);
     await expect(settings.getByRole('button', { name: 'Save and return' })).toHaveCount(0);
     await expect(settings.getByRole('button', { name: 'Abandon run' })).toHaveCount(0);
     await page.keyboard.press('Tab');
-    const active = settings.getByRole('tab', { selected: true });
-    await expect(active).toBeFocused();
+    await expect(settings.locator('#settings-tab-audio')).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(settings.locator('#settings-tab-more')).toBeFocused();
     await page.keyboard.press('Home');
-    await expect(active).toHaveText('Sound');
+    await expect(settings.locator('#settings-tab-audio')).toBeFocused();
     await page.keyboard.press('ArrowRight');
-    await expect(active).toHaveText('Display');
-    await expect(settings.getByRole('tabpanel', { name: 'Display' })).toBeVisible();
-    const bounds = await settings.getByRole('tab').evaluateAll(tabs => tabs.map(tab => {
+    await expect(settings.locator('#settings-tab-display')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Display', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(settings.locator('#settings-tab-display')).toBeFocused();
+    await directory.getByRole('button', {name: /More options/}).tap();
+    await expect(page.locator('#settings-tab-dev')).toBeHidden();
+    await expect(page.locator('#btn-abandon-run')).toBeHidden();
+    await page.keyboard.press('Escape');
+    const bounds = await directory.getByRole('button').evaluateAll(tabs => tabs.map(tab => {
       const rect = tab.getBoundingClientRect();
       const text = tab.querySelector('span').getBoundingClientRect();
       return { left: rect.left, right: rect.right, width: rect.width, height: rect.height,
@@ -533,13 +542,55 @@ test('labelled settings and the Intel archive stay reachable at phone widths', a
   }
 });
 
-test('native save and return preserves a combat checkpoint and abandon requires confirmation', async ({ page }) => {
+test('native save and return preserves a combat checkpoint and abandon requires confirmation', async ({ page }, testInfo) => {
   await openGame(page, { returning: true });
   await configureEncounter(page, { classId: 'sentinel', hp: 57, enemyHp: 100 });
   await page.evaluate(() => { Game.techFragments = 23; Game.saveGame(); });
   await tap(page, '#btn-settings');
   await expect(page.locator('#modal-settings')).toBeVisible();
+  await expect(page.locator('#quick-levels input')).toHaveCount(3);
+  await expect(page.locator('[data-pane="quick"]')).toHaveCSS('opacity', '1');
+  for (const [width,height] of [[360,640],[390,844],[800,1280]]) {
+    await page.setViewportSize({width,height});
+    await testInfo.attach('quick-pause-' + width, {body:await page.screenshot(), contentType:'image/png'});
+    const controls = await page.locator('#quick-levels input, #quick-levels button, #btn-quit, #btn-all-settings, #btn-stay, #btn-glossary').evaluateAll(elements =>
+      elements.map(el => {
+        const rect = el.getBoundingClientRect();
+        return {id: el.id || el.getAttribute('aria-label'), width: rect.width, height: rect.height,
+          reachable: el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))};
+      }));
+    expect(controls).toHaveLength(9);
+    for (const entry of controls) {
+      expect(entry.reachable, entry.id).toBe(true);
+      expect(Math.min(entry.width,entry.height), entry.id).toBeGreaterThanOrEqual(44);
+    }
+    await testInfo.attach('quick-pause-bounds-' + width, {body:JSON.stringify(controls), contentType:'application/json'});
+  }
+  await page.setViewportSize({width:390,height:844});
+  const music = page.locator('#chk-music');
+  const initial = await music.isChecked();
+  await page.locator('.quick-mute').first().tap();
+  expect(await music.isChecked()).toBe(!initial);
+  await page.locator('.quick-mute').first().tap();
+  expect(await music.isChecked()).toBe(initial);
+  await page.locator('#sld-combat-pace').press('ArrowRight');
+  await tap(page, '#btn-all-settings');
+  await tap(page, '#settings-tab-gameplay');
+  await expect(page.locator('#settings-pane-gameplay #sld-combat-pace')).toHaveValue('110');
+  await page.keyboard.press('Escape');
+  await tap(page, '#settings-tab-controls');
+  await tap(page, 'label[for="chk-select-apply"]');
+  await expect(page.locator('#touch-method')).toContainText('Apply');
+  await tap(page, 'label[for="chk-select-apply"]');
+  await expect(page.locator('#touch-method')).toContainText('Drag');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#quick-levels #sld-combat-pace')).toHaveValue('110');
   await tap(page, '#btn-quit');
+  await tap(page, '#btn-save-cancel');
+  await expect(page.locator('#modal-settings')).toBeVisible();
+  await tap(page, '#btn-quit');
+  await tap(page, '#btn-save-confirm');
   await expect(page.locator('#screen-start')).toBeVisible();
   expect(await page.evaluate(() => JSON.parse(Game._readSaveRaw()).player.hp)).toBe(57);
   await tap(page, '#btn-load-save');
@@ -547,6 +598,8 @@ test('native save and return preserves a combat checkpoint and abandon requires 
   expect(await page.evaluate(() => ({ hp: Game.player.currentHp, fragments: Game.techFragments })))
     .toEqual({ hp: 57, fragments: 23 });
   await tap(page, '#btn-map-settings');
+  await tap(page, '#btn-all-settings');
+  await tap(page, '#settings-tab-more');
   await tap(page, '#btn-abandon-run');
   await expect(page.locator('#operator-sheet')).toContainText('You keep');
   await tap(page, '#btn-abandon-cancel');
@@ -646,20 +699,25 @@ test('first campaign dice and shop prices remain readable and actionable on narr
 
   await page.evaluate(state => {
     Game.enemy = null;
-    Game.changeState(state);
     Game.techFragments = 123;
-    Game.shopInventory = [
-      { type: 'item', id: 'minion_core', name: 'Minion Core', desc: 'Start combat with 1 Wisp and 5 Shield on that Wisp.', cost: 60, icon: '', action: () => {} },
-      { type: 'upgrade', key: 'TAC_MINION', name: 'Elite Pawn', desc: 'Deploy a level 2 Pawn.', cost: 200, icon: '' }
-    ];
+    Game._campaignCheckpoint = { type: 'shop', nodeId: Game.map.currentIdx };
+    Game.generateShop({ stock: [
+      { type: 'item', id: 'minion_core', cost: 60 },
+      { type: 'upgrade', key: 'TAC_MINION', cost: 200 }
+    ] });
+    Game.changeState(state);
     Game.renderShop();
   }, STATE.SHOP);
   const stock = page.locator('#shop-grid');
   const core = stock.getByRole('button', { name: /Minion Core/i });
   const elite = stock.getByRole('button', { name: /Elite Pawn/i });
-  await expect(page.locator('#btn-hack-shop')).toContainText('Minion Core');
-  await expect(page.locator('#btn-hack-shop')).toContainText('45');
-  await expect(page.locator('#btn-hack-shop')).toContainText('120');
+  const fabricator = page.locator('#btn-hack-shop');
+  await expect(fabricator).toContainText('25% off or pay double');
+  await fabricator.tap();
+  const preview = page.locator('#hack-preview');
+  await expect(preview).toContainText('Minion Core');
+  await expect(preview).toContainText('Win 45, lose 120');
+  await preview.getByRole('button', { name: 'Back' }).tap();
   await expect(core).toBeEnabled();
   await expect(elite).toBeDisabled();
   await expect(elite).toContainText('Need 77 more');
@@ -673,7 +731,7 @@ test('first campaign dice and shop prices remain readable and actionable on narr
       const details = card.querySelector('.shop-info').getBoundingClientRect();
       const price = card.querySelector('.shop-price').getBoundingClientRect();
       const rect = card.getBoundingClientRect();
-      return { gap: price.top - details.bottom, height: rect.height,
+      return { gap: price.left - details.right, height: rect.height,
         innerWidth: card.clientWidth, scrollWidth: card.scrollWidth,
         reachable: card.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) };
     }));
@@ -683,10 +741,28 @@ test('first campaign dice and shop prices remain readable and actionable on narr
   }
   await core.focus();
   await page.keyboard.press('Enter');
+  const purchase = page.locator('#shop-purchase');
+  await expect(purchase).toContainText('123 now · 63 Fragments left');
+  await purchase.getByRole('button', { name: 'Back' }).tap();
+  await expect(core).toBeFocused();
+  await expect(page.locator('#shop-frag-count')).toHaveText('123');
+  await page.keyboard.press('Enter');
+  await page.locator('#shop-purchase-confirm').press('Enter');
   await expect(page.locator('#shop-frag-count')).toHaveText('63');
   await expect(page.getByText('Minion Core acquired')).toBeVisible();
   await expect(elite).toContainText('Need 137 more');
   await expect(page.locator('#btn-leave-shop')).toBeFocused();
+  await expect(fabricator).toBeDisabled();
+  await page.locator('#btn-shop-modules').tap();
+  await expect(page.locator('#loadout-modal')).toBeVisible();
+  await expect(page.locator('#loadout-modal [data-module="minion_core"]')).toBeVisible();
+  await page.locator('#btn-loadout-close').tap();
+  await expect(page.locator('#btn-shop-modules')).toBeFocused();
+  await page.locator('#btn-leave-shop').tap();
+  await expect(page.locator('#shop-exit')).toContainText('63 Fragments');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#shop-exit')).toHaveCount(0);
+  await expect(stock).toBeVisible();
 });
 
 test('Fabricator keeps six item prices inside their cards at 140% text', async ({ page }, testInfo) => {
@@ -715,8 +791,10 @@ test('Fabricator keeps six item prices inside their cards at 140% text', async (
   const cards = grid.locator('button.shop-item:visible');
   await expect(cards).toHaveCount(6);
   await expect(cards.first()).toContainText('82 → 100 / 100 HP');
-  await expect(cards.first()).toContainText('130 Fragments left');
-  for (const [width, height] of [[320, 588], [360, 640], [390, 730]]) {
+  await cards.first().tap();
+  await expect(page.locator('#shop-purchase')).toContainText('130 Fragments left');
+  await page.locator('#shop-purchase .secondary').tap();
+  for (const [width, height] of [[320, 588], [360, 640], [390, 730], [800, 1280], [1280, 800]]) {
     await page.setViewportSize({ width, height });
     const rows = await cards.evaluateAll(elements => elements.map(card => {
       const price = card.querySelector('.shop-price').getBoundingClientRect();
@@ -725,15 +803,36 @@ test('Fabricator keeps six item prices inside their cards at 140% text', async (
         priceInset: bounds.bottom - price.bottom, overflow: card.scrollWidth - card.clientWidth };
     }));
     expect(rows.every(row => row.content <= row.height + 1 && row.priceInset >= 0 && row.overflow <= 1)).toBe(true);
+    const controls = await page.locator('#screen-shop :is(.shop-footer,#shop-sections) button:visible, #btn-hack-shop, #btn-shop-modules').evaluateAll(buttons => buttons.map(button => {
+      const bounds = button.getBoundingClientRect();
+      const screen = button.closest('#screen-shop').getBoundingClientRect();
+      return { width: bounds.width, height: bounds.height, overflow: button.scrollWidth - button.clientWidth,
+        inside: bounds.left >= screen.left && bounds.right <= screen.right && bounds.top >= screen.top && bounds.bottom <= screen.bottom,
+        reachable: button.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)) };
+    }));
+    expect(controls.every(c => c.width >= 44 && c.height >= 44 && c.inside && c.overflow <= 1 && c.reachable), JSON.stringify(controls)).toBe(true);
+    await testInfo.attach(`workshop-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
     await testInfo.attach(`fabricator-six-prices-${width}`, { body: JSON.stringify(rows), contentType: 'application/json' });
   }
   await page.locator('#shop-sections [data-stock="upgrade"]').tap();
   await expect(cards).toHaveCount(3);
   await expect(cards.first()).toContainText('+3 base damage');
+  await expect(cards.first()).toContainText('40% off');
+  await testInfo.attach('workshop-discount', { body: await page.screenshot(), contentType: 'image/png' });
+  await cards.first().tap();
+  await expect(page.locator('#shop-purchase')).toContainText('Upgrades Tactical Strike');
+  await expect(page.locator('#shop-purchase')).toHaveCSS('opacity', '1');
+  await testInfo.attach('workshop-review', { body: await page.screenshot(), contentType: 'image/png' });
+  await page.locator('#shop-purchase .secondary').tap();
   await page.locator('#shop-sections [data-stock="item"]').tap();
   await expect(cards).toHaveCount(3);
   await expect(cards.first()).toContainText('Nano-Repair');
   await page.locator('#shop-sections [data-stock="all"]').tap();
+  await expect(cards).toHaveCount(6);
+  await page.locator('#screen-shop [data-stock="trade"]').tap();
+  await expect(page.locator('#shop-exchange-actions')).toBeVisible();
+  await expect(page.locator('#btn-hack-shop')).toBeVisible();
+  await page.locator('#screen-shop [data-stock="trade"]').tap();
   await expect(cards).toHaveCount(6);
   await expect(page.locator('#shop-frag-count')).toHaveText('145');
   await expect(page.locator('#btn-leave-shop')).toBeInViewport();
@@ -782,11 +881,16 @@ test('screen hints leave reward, Fabricator and Rest actions unobstructed', asyn
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_hints_seen')).includes('first_sparks'))).toBe(true);
   await page.evaluate(async ({ shopState }) => {
     const { Hints } = await import('/src/services/hints.js');
+    const { Achievements } = await import('/src/services/achievements.js');
+    Achievements.unlock('BIG_HIT_50');
     Game.sector = 3;
     Game.generateShop();
     Game.changeState(shopState);
     Hints.trigger('sector_rule_3');
   }, { shopState: STATE.SHOP });
+  // A late award must not cover the challenge name or the price risk.
+  await expect(page.locator('#achievement-toast')).toContainText('Heavy Strike');
+  await expect(page.locator('#achievement-toast')).toHaveCSS('visibility', 'hidden');
   const shop = page.locator('#screen-shop');
   const shopHint = shop.locator('.hint-toast.open');
   await expect(shopHint.locator('.hint-toast-title')).toHaveText('HEAT TILES');
@@ -1021,7 +1125,8 @@ test('reset from a live run returns to a clean first launch', async ({ page }) =
     sessionStorage.setItem('mvm_test_temporary', 'old session');
   });
   await tap(page, '#btn-settings');
-  await tap(page, '.settings-tab[data-tab="gameplay"]');
+  await tap(page, '#btn-all-settings');
+  await tap(page, '#settings-tab-more');
   await tap(page, '#btn-reset-progress');
   await tap(page, '#btn-reset-confirm');
   await page.waitForFunction(() => window.Game?.canvas && document.getElementById('btn-intro-continue')?.textContent === 'Learn to play');

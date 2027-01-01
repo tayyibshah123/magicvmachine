@@ -61,6 +61,11 @@ describe('checkpoint-backed milestones', () => {
         expect(Achievements.isUnlocked('VISIT_SHOP_5')).toBe(false);
         card.click();
         card.click();
+        expect(Game.runStats.shopPurchases).toBe(4);
+        const confirm = document.querySelector('#shop-purchase-confirm');
+        confirm.click();
+        confirm.click();
+        card.click();
         expect(JSON.parse(Game._readSaveRaw()).runStats.shopPurchases).toBe(5);
         expect(Achievements.isUnlocked('VISIT_SHOP_5')).toBe(true);
         Game.leaveShop();

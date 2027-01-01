@@ -764,11 +764,15 @@
             <!-- Map Screen -->
             <div id="screen-map" class="screen hidden">
                 <nav class="map-navigation" aria-label="Run navigation">
-                    <button id="btn-map-settings" class="btn secondary" type="button">Settings</button>
-                    <button id="btn-map-return" class="btn secondary" type="button">Save and return</button>
-                    <button type="button" id="btn-route-key" class="btn secondary">Map key</button>
+                    <h2 class="route-heading"><span id="map-sector-display"></span><span id="map-title-text"></span></h2>
+                    <button type="button" id="btn-route-key" aria-label="Map key" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h2m4 0h12M3 12h2m4 0h12M3 18h2m4 0h12"/></svg></button>
+                    <button type="button" id="btn-map-settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 7V17L12 22 3 17V7ZM12 5V8M12 16V19M5 12H8M16 12H19M7 7L9 9M15 15L17 17M7 17L9 15M15 9L17 7"/><circle cx="12" cy="12" r="4.5"/></svg></button>
                 </nav>
-                <h2 class="neon-text-blue map-title"><span id="map-title-text">SECTOR MAP</span> <span id="map-sector-display" style="font-size: 0.6em; color: var(--neon-gold); margin-left: 15px;"></span></h2>
+                <div class="route-status">
+                    <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 3 12Q-2 5 6 3Q9 2 12 6Q15 2 18 3Q26 5 21 12Z"/></svg><span id="route-hp"></span></span>
+                    <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1 20 8 14 22 4 15 6 5ZM6 5 13 10 20 8M13 10 14 22M13 10 4 15"/></svg><span id="route-frags"></span></span>
+                    <span id="route-progress" aria-hidden="true"></span><span id="route-count"></span>
+                </div>
                 <dialog id="route-key" class="checkpoint-dialog" aria-label="Map key">
                     <div id="map-legend-top" class="map-legend-top"></div>
                     <form method="dialog"><button type="submit" class="btn primary">Back</button></form>
@@ -776,41 +780,73 @@
                 <div id="map-gain" role="status" hidden></div>
                 <p class="map-route-help">Choose a highlighted node to continue.</p>
                 <div id="map-nodes" class="map-container"></div>
-                <nav id="map-choices" aria-label="Open routes"></nav>
             </div>
 
             <!-- Shop Screen -->
             <div id="screen-shop" class="screen hidden">
                 <div class="shop-header">
-                    <h2 class="neon-text-gold shop-title-main">FABRICATOR</h2>
-                    <p class="shop-purpose">Spend Fragments on modules and upgrades for this run.</p>
                     <div class="shop-header-strip">
-                        <div class="shop-fragment-pill">
-                            <span class="shop-fragment-label">FRAGMENTS</span>
-                            <span id="shop-frag-count" class="shop-fragment-count">0</span>
+                        <div>
+                            <span id="shop-sector"></span>
+                            <h2>Shop</h2>
                         </div>
-                        <button id="btn-hack-shop" class="btn-hack" type="button">
-                            <span class="hack-label">
-                                <span class="hack-icon" aria-hidden="true">⚡</span>
-                                HACK FABRICATOR
-                            </span>
-                            <span class="hack-sub">MINIGAME · WIN = −25% PRICES · LOSE = PRICES ×2 · MIN 100 FRAGS</span>
+                        <div class="shop-fragment-pill" role="status" aria-atomic="true">
+                            <span>Fragments</span>
+                            <strong id="shop-frag-count">0</strong>
+                        </div>
+                        <button id="btn-shop-modules" type="button" aria-label="Modules" aria-controls="loadout-modal" aria-expanded="false" aria-haspopup="dialog">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                                <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+                                <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+                            </svg>
                         </button>
                     </div>
+                    <button id="btn-hack-shop" type="button" aria-haspopup="dialog">
+                        <svg class="shop-machine" viewBox="0 0 120 100" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+                            <ellipse cx="60" cy="75" rx="54" ry="21" stroke-dasharray="3 4" opacity=".43"/>
+                            <path d="M14 66L60 48L106 66V77L60 96L14 77Z" fill="#0a1529"/>
+                            <path d="M14 66L60 85L106 66M23 75L44 84M97 75L76 84"/>
+                            <path d="M24 61L60 46L96 61V68L60 81L24 68Z" fill="#154261"/>
+                            <path d="M33 61L60 50L87 61L60 72Z" fill="currentColor" opacity=".32"/>
+                            <path d="M27 28V58M93 28V58M40 22V58M80 22V58" opacity=".46" stroke-dasharray="5 2"/>
+                            <g class="fabricator-core">
+                                <path d="M59 9L83 21V45L59 57L36 45V21Z" fill="#113a56"/>
+                                <path d="M36 21L59 33L83 21M59 33V57" stroke="#c7f9fd" stroke-width="2"/>
+                                <path d="M45 22L59 15L72 22L59 28Z" fill="currentColor"/>
+                                <path d="M41 30L53 36V47L41 41ZM77 30L65 36V47L77 41Z" opacity=".73"/>
+                            </g>
+                            <path d="M20 25V12H34M100 25V12H86M18 36V44M14 40H22M99 48V56M95 52H103" stroke="#ffe09a"/>
+                        </svg>
+                        <span class="shop-challenge">
+                            <span class="hack-label">Fabricator</span>
+                            <span class="hack-game"></span>
+                            <span class="hack-sub"></span>
+                        </span>
+                        <svg class="shop-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 5L15 12L8 19"/></svg>
+                    </button>
                 </div>
                 <div id="shop-sections" role="group" aria-label="Show stock">
                     <button type="button" data-stock="all" aria-pressed="true">All</button>
                     <button type="button" data-stock="item" aria-pressed="false">Items</button>
                     <button type="button" data-stock="upgrade" aria-pressed="false">Dice</button>
-                    <button type="button" data-stock="trade" aria-pressed="false">More</button>
                 </div>
                 <div id="shop-exchange-actions" class="shop-exchange-actions" hidden>
+                    <p class="shop-trade-help">Trade three matching rarities once per shop.</p>
                     <button id="btn-shop-exchange-common" type="button" class="btn primary" aria-haspopup="dialog">Trade 3 Common for 1 Epic</button>
                     <button id="btn-shop-exchange-rare" type="button" class="btn primary" aria-haspopup="dialog">Trade 3 Rare for 1 Legendary</button>
                     <p id="shop-exchange-status" role="status" hidden></p>
                 </div>
                 <div id="shop-grid" class="shop-grid"></div>
-                <button id="btn-leave-shop" class="btn primary">Leave shop</button>
+                <div class="shop-footer">
+                    <button type="button" data-stock="trade" aria-pressed="false" aria-controls="shop-exchange-actions shop-grid">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8H21L16 3M21 16H3L8 21"/></svg>
+                        <span>Trade</span>
+                    </button>
+                    <button id="btn-leave-shop" type="button" aria-haspopup="dialog">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 3H4V21H10M8 12H22M16 6L22 12L16 18"/></svg>
+                        Leave shop
+                    </button>
+                </div>
             </div>
 
 	<!-- Rest Screen — central player figure absorbing energy from four
@@ -1085,58 +1121,43 @@
 
             <!-- Settings overlays the game shell outside its animated screens. -->
             <div id="modal-settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-                <div class="modal-content glass-panel neon-border-white settings-modal">
-                    <div class="settings-heading">
-                        <h3 id="settings-title" class="neon-text-white settings-title">SYSTEM SETTINGS</h3>
-                        <button id="btn-resume" class="btn-icon" type="button" aria-label="Close settings">×</button>
+                <div class="settings-modal pause-sheet">
+                    <div class="pause-heading">
+                        <button id="btn-settings-back" type="button" aria-label="Back" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 5L7 12L14 19"/></svg></button>
+                        <h3 id="settings-title">Settings</h3>
+                        <button id="btn-resume" type="button" aria-label="Close settings"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5L19 19M19 5L5 19"/></svg></button>
                     </div>
-
-                    <div class="settings-tabs" role="tablist" aria-label="Settings categories">
-                        <button id="settings-tab-audio" class="settings-tab active" data-tab="audio" type="button" role="tab" aria-selected="true" aria-controls="settings-pane-audio">
-                            <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M11 5 L6 9 H3 V15 H6 L11 19 Z"/>
-                                <path d="M15.5 8.5 a5 5 0 0 1 0 7"/>
-                                <path d="M18.5 5.5 a9 9 0 0 1 0 13"/>
-                            </svg>
-                            <span>Sound</span>
-                        </button>
-                        <button id="settings-tab-display" class="settings-tab" data-tab="display" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-display" tabindex="-1">
-                            <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <rect x="2.5" y="4" width="19" height="13" rx="1.5"/>
-                                <path d="M8 21 H16 M12 17 V21"/>
-                            </svg>
-                            <span>Display</span>
-                        </button>
-                        <button id="settings-tab-gameplay" class="settings-tab" data-tab="gameplay" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-gameplay" tabindex="-1">
-                            <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M6 8 H18 a4 4 0 0 1 4 4 v2 a3 3 0 0 1-5.6 1.5 L15 13 H9 L7.6 15.5 A3 3 0 0 1 2 14 v-2 a4 4 0 0 1 4-4 z"/>
-                                <path d="M7 11 H10 M8.5 9.5 V12.5"/>
-                                <circle cx="15.5" cy="11" r="0.9" fill="currentColor"/>
-                                <circle cx="17.5" cy="12.5" r="0.9" fill="currentColor"/>
-                            </svg>
-                            <span>Controls</span>
-                        </button>
-                        <button id="settings-tab-dev" class="settings-tab" data-tab="dev" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-dev" tabindex="-1" hidden>
-                            <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M8.5 7.5 L4 12 L8.5 16.5"/>
-                                <path d="M15.5 7.5 L20 12 L15.5 16.5"/>
-                                <path d="M13.5 5.5 L10.5 18.5"/>
-                            </svg>
-                            <span>Dev</span>
-                        </button>
-                        <button id="settings-tab-credits" class="settings-tab" data-tab="credits" type="button" role="tab" aria-selected="false" aria-controls="settings-pane-credits" tabindex="-1">
-                            <svg viewBox="0 0 24 24" class="game-icon settings-tab-icon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <circle cx="12" cy="12" r="9"/>
-                                <path d="M12 11 V17"/>
-                                <circle cx="12" cy="8" r="0.9" fill="currentColor"/>
-                            </svg>
-                            <span>Credits</span>
-                        </button>
-                    </div>
-
                     <div class="settings-body">
-                        <!-- AUDIO TAB -->
-                        <div id="settings-pane-audio" class="settings-pane active" data-pane="audio" role="tabpanel" aria-labelledby="settings-tab-audio">
+                        <div class="settings-pane" data-pane="quick" hidden>
+                            <div id="quick-levels"></div>
+                            <button id="btn-all-settings" class="pause-option" type="button" data-settings-page="directory">
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 2H14L15 5L18 6L20 5L22 9L20 11V14L22 16L20 19L17 18L15 19L14 22H10L9 19L6 18L4 19L2 15L4 13V10L2 8L4 9L7 6L9 5ZM16 12A4 4 0 1 0 8 12A4 4 0 1 0 16 12"/></svg>
+                                <span>All settings</span>
+                            </button>
+                        </div>
+                        <nav class="settings-pane" data-pane="directory" aria-label="Settings categories" hidden>
+                            <button id="settings-tab-audio" data-settings-page="audio" aria-controls="settings-pane-audio" type="button" class="pause-option">
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 5L6 9H3V15H6L11 19ZM15 8a5 5 0 0 1 0 8M18 5a9 9 0 0 1 0 14"/></svg>
+                                <span>Sound<small>Music, effects and ambience</small></span>
+                            </button>
+                            <button id="settings-tab-display" data-settings-page="display" aria-controls="settings-pane-display" type="button" class="pause-option">
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4H21V17H3ZM8 21H16M12 17V21"/></svg>
+                                <span>Display<small>Text, motion and graphics</small></span>
+                            </button>
+                            <button id="settings-tab-controls" data-settings-page="controls" aria-controls="settings-pane-controls" type="button" class="pause-option">
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 14L10 17V4Q12 1 14 4V11L20 12L17 22H10L4 16ZM6 9A7 7 0 0 1 19 6"/></svg>
+                                <span>Controls<small>Dice, touch targets and handedness</small></span>
+                            </button>
+                            <button id="settings-tab-gameplay" data-settings-page="gameplay" aria-controls="settings-pane-gameplay" type="button" class="pause-option">
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18A10 10 0 1 1 21 18M12 14L18 7M12 13A1 1 0 1 0 12 15A1 1 0 1 0 12 13"/></svg>
+                                <span>Gameplay<small>Speed, tips and assistance</small></span>
+                            </button>
+                            <button id="settings-tab-more" data-settings-page="more" aria-controls="settings-pane-more" type="button" class="pause-option">
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6H5M9 6H21M3 12H5M9 12H21M3 18H5M9 18H21"/></svg>
+                                <span>More options<small>Saved progress, diagnostics and credits</small></span>
+                            </button>
+                        </nav>
+                        <div id="settings-pane-audio" class="settings-pane" data-pane="audio" role="group" aria-labelledby="settings-tab-audio" hidden>
                             <div class="setting-row">
                                 <label for="chk-music">Music</label>
                                 <input type="checkbox" id="chk-music" checked>
@@ -1145,11 +1166,11 @@
                                 <label for="sel-music-track">Music track</label>
                                 <select id="sel-music-track">
                                     <option value="synth">Synth (default)</option>
-                                    <option value="lofi">Lofi (Downtown Afterglow)</option>
+                                    <option value="lofi">Lofi</option>
                                 </select>
                             </div>
                             <div class="setting-row setting-slider">
-                                <label for="sld-music-vol">Music volume</label>
+                                <label for="sld-music-vol">Music</label>
                                 <input type="range" id="sld-music-vol" min="0" max="100" step="5" value="30">
                                 <span class="setting-value" data-for="sld-music-vol">30</span>
                             </div>
@@ -1158,12 +1179,12 @@
                                 <input type="checkbox" id="chk-sfx" checked>
                             </div>
                             <div class="setting-row setting-slider">
-                                <label for="sld-sfx-vol">SFX volume</label>
+                                <label for="sld-sfx-vol">Effects</label>
                                 <input type="range" id="sld-sfx-vol" min="0" max="100" step="5" value="80">
                                 <span class="setting-value" data-for="sld-sfx-vol">80</span>
                             </div>
                             <div class="setting-row setting-slider">
-                                <label for="sld-ambient-vol">Sector ambient</label>
+                                <label for="sld-ambient-vol">Ambience</label>
                                 <input type="range" id="sld-ambient-vol" min="0" max="100" step="5" value="60">
                                 <span class="setting-value" data-for="sld-ambient-vol">60</span>
                             </div>
@@ -1175,9 +1196,7 @@
                             </div>
                             <p id="offline-audio-status" class="setting-help" role="status">Soundtrack downloads are unavailable here.</p>
                         </div>
-
-                        <!-- DISPLAY TAB -->
-                        <div id="settings-pane-display" class="settings-pane" data-pane="display" role="tabpanel" aria-labelledby="settings-tab-display">
+                        <div id="settings-pane-display" class="settings-pane" data-pane="display" role="group" aria-labelledby="settings-tab-display" hidden>
                             <div class="setting-sample route-rules">
                                 <p>Preview <b>24 HP</b></p><strong>Aegis Plate</strong>
                                 <span>Gain 6 Shield and 2 Thorns this turn.</span>
@@ -1197,7 +1216,7 @@
                                 <button type="button" class="btn secondary" id="preview-impact">Replay attack</button>
                             </div>
                             <div class="setting-row">
-                                <label for="chk-reduced-motion">Reduced motion in combat <span class="setting-hint">(combat-only — menus and other screens always run at full motion)</span></label>
+                                <label for="chk-reduced-motion">Reduce combat motion</label>
                                 <input type="checkbox" id="chk-reduced-motion">
                             </div>
                             <div class="setting-row">
@@ -1205,14 +1224,41 @@
                                 <input type="checkbox" id="chk-high-contrast">
                             </div>
                             <div class="setting-row">
-                                <label for="chk-dyslexic-font">Readable font (OpenDyslexic-style)</label>
+                                <label for="chk-dyslexic-font">Readable font</label>
                                 <input type="checkbox" id="chk-dyslexic-font">
                             </div>
                             <div class="setting-row">
-                                <label for="chk-reduced-glow">Reduced glow (perf + readability)</label>
+                                <label for="chk-reduced-glow">Reduce glow</label>
                                 <input type="checkbox" id="chk-reduced-glow">
                             </div>
-                            <div class="settings-section-label">Touch controls</div>
+                            <div class="setting-row setting-select">
+                                <label for="sel-perf-tier">Graphics quality</label>
+                                <select id="sel-perf-tier">
+                                    <option value="auto">Automatic</option>
+                                    <option value="high">High</option>
+                                    <option value="mid">Balanced</option>
+                                    <option value="low">Low (save battery)</option>
+                                </select>
+                            </div>
+                            <div class="setting-row setting-select">
+                                <label for="sel-colorblind">Colour filter</label>
+                                <select id="sel-colorblind">
+                                    <option value="none">None</option>
+                                    <option value="deuteranopia">Deuteranopia</option>
+                                    <option value="protanopia">Protanopia</option>
+                                    <option value="tritanopia">Tritanopia</option>
+                                </select>
+                            </div>
+                            <div class="setting-row setting-select">
+                                <label for="sel-dmg-size">Damage number size</label>
+                                <select id="sel-dmg-size">
+                                    <option value="small">Small</option>
+                                    <option value="medium" selected>Medium</option>
+                                    <option value="large">Large</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="settings-pane-controls" class="settings-pane" data-pane="controls" role="group" aria-labelledby="settings-tab-controls" hidden>
                             <div class="route-rules touch-sample">
                                 <div class="touch-die" aria-hidden="true">◇<small>Defend</small></div>
                                 <span id="touch-method"></span>
@@ -1232,41 +1278,17 @@
                                 <label for="chk-select-apply">Tap dice to choose an action</label>
                                 <input type="checkbox" id="chk-select-apply">
                             </div>
-                            <div class="setting-row setting-select">
-                                <label for="sel-perf-tier">Graphics quality <span class="setting-hint">(Auto adjusts on the fly; lock to keep visuals stable)</span></label>
-                                <select id="sel-perf-tier">
-                                    <option value="auto">Auto (adapts to device)</option>
-                                    <option value="high">Lock — High (full effects)</option>
-                                    <option value="mid">Lock — Balanced</option>
-                                    <option value="low">Lock — Low (save battery)</option>
-                                </select>
+                            <div class="setting-row">
+                                <label for="chk-haptics">Haptic feedback (mobile)</label>
+                                <input type="checkbox" id="chk-haptics" checked>
                             </div>
-                            <div class="setting-row setting-select">
-                                <label for="sel-colorblind">Color-blind mode</label>
-                                <select id="sel-colorblind">
-                                    <option value="none">None</option>
-                                    <option value="deuteranopia">Deuteranopia (red-green)</option>
-                                    <option value="protanopia">Protanopia (red-green)</option>
-                                    <option value="tritanopia">Tritanopia (blue-yellow)</option>
-                                </select>
-                            </div>
-                            <div class="setting-row setting-select">
-                                <label for="sel-dmg-size">Damage number size</label>
-                                <select id="sel-dmg-size">
-                                    <option value="small">Small</option>
-                                    <option value="medium" selected>Medium</option>
-                                    <option value="large">Large</option>
-                                </select>
-                            </div>
+                        </div>
+                        <div id="settings-pane-gameplay" class="settings-pane" data-pane="gameplay" role="group" aria-labelledby="settings-tab-gameplay" hidden>
                             <div class="setting-row setting-slider">
-                                <label for="sld-combat-pace">Combat pace</label>
+                                <label for="sld-combat-pace">Speed</label>
                                 <input type="range" id="sld-combat-pace" min="60" max="200" step="10" value="100">
                                 <span class="setting-value" data-for="sld-combat-pace">100%</span>
                             </div>
-                        </div>
-
-                        <!-- GAMEPLAY TAB -->
-                        <div id="settings-pane-gameplay" class="settings-pane" data-pane="gameplay" role="tabpanel" aria-labelledby="settings-tab-gameplay">
                             <div class="setting-row">
                                 <label for="chk-fast-phase-banners">Extra-short turn notices</label>
                                 <input type="checkbox" id="chk-fast-phase-banners">
@@ -1276,13 +1298,19 @@
                                 <input type="checkbox" id="chk-tutorial-hints" checked>
                             </div>
                             <div class="setting-row">
-                                <label for="chk-haptics">Haptic feedback (mobile)</label>
-                                <input type="checkbox" id="chk-haptics" checked>
-                            </div>
-                            <div class="setting-row">
                                 <label for="chk-assist">Adaptive difficulty assist</label>
                                 <input type="checkbox" id="chk-assist" checked>
                             </div>
+                        </div>
+                        <div id="settings-pane-more" class="settings-pane" data-pane="more" role="group" aria-labelledby="settings-tab-more" hidden>
+                            <button id="settings-tab-credits" data-settings-page="credits" aria-controls="settings-pane-credits" type="button" class="pause-option">
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 10V17M12 7V6M22 12A10 10 0 1 0 2 12A10 10 0 1 0 22 12"/></svg>
+                                <span>Credits</span>
+                            </button>
+                            <button id="settings-tab-dev" data-settings-page="dev" aria-controls="settings-pane-dev" type="button" class="pause-option" hidden>
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 7L4 12L8 17M16 7L20 12L16 17M14 5L10 19"/></svg>
+                                <span>Dev</span>
+                            </button>
                             <section class="settings-pod">
                                 <h4>Saved progress</h4>
                                 <div class="setting-row setting-action">
@@ -1325,10 +1353,11 @@
                                 <input type="checkbox" id="chk-local-diagnostics">
                             </div>
                             </details>
+                            <div id="settings-abandon-actions" hidden>
+                                <button id="btn-abandon-run" type="button">Abandon run</button>
+                            </div>
                         </div>
-
-                        <!-- CREDITS TAB -->
-                        <div id="settings-pane-credits" class="settings-pane" data-pane="credits" role="tabpanel" aria-labelledby="settings-tab-credits">
+                        <div id="settings-pane-credits" class="settings-pane" data-pane="credits" role="group" hidden aria-labelledby="settings-tab-credits">
                             <div class="credits-section">
                                 <div class="credits-heading">GAME</div>
                                 <div class="credits-entry">
@@ -1369,7 +1398,7 @@
                         </div>
 
                         <!-- DEV TAB -->
-                        <div id="settings-pane-dev" class="settings-pane" data-pane="dev" role="tabpanel" aria-labelledby="settings-tab-dev">
+                        <div id="settings-pane-dev" class="settings-pane" data-pane="dev" role="group" hidden aria-labelledby="settings-tab-dev">
                             <div class="setting-row">
                                 <label class="god-mode-label" for="chk-godmode">God mode</label>
                                 <input type="checkbox" id="chk-godmode">
@@ -1396,20 +1425,17 @@
                                 <button id="btn-dev-kill-enemy" class="btn-inline btn-dev">KILL</button>
                             </div>
                         </div>
-                        <section class="settings-pod" id="session-actions">
-                            <h4 id="session-heading">Leave this run?</h4>
-                            <div id="settings-save-actions" class="settings-run-actions" hidden>
-                            <button id="btn-quit" class="btn secondary">SAVE AND RETURN</button>
-                            <p class="run-exit-help">Return to the menu. When you resume, an unfinished fight starts from the beginning.</p>
-                        </div>
-                        <div id="settings-abandon-actions" class="settings-run-actions" hidden>
-                            <button id="btn-abandon-run" class="btn danger">ABANDON RUN</button>
-                            <p class="run-exit-help">Delete this campaign. Keep class XP, Sparks and permanent upgrades.</p>
-                        </div>
-                            <button type="button" id="btn-stay" class="btn primary">Back to game</button>
-                        </section>
                     </div>
-                    <button id="btn-glossary" class="btn secondary">QUICK RULES</button>
+                    <div class="pause-actions" id="session-actions">
+                        <button type="button" id="btn-glossary" class="pause-option">
+                            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 4V19Q7 18 12 21Q17 18 22 19V4Q17 3 12 6V21"/></svg>
+                            <span>Quick rules</span>
+                        </button>
+                        <button type="button" id="btn-stay">Resume</button>
+                        <div id="settings-save-actions" hidden>
+                            <button id="btn-quit" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 3H16L21 8V21H3V3ZM7 3V10H15V3M8 21V15H16V21"/></svg><span>Save and return</span></button>
+                        </div>
+                    </div>
                 </div>
             </div>
             <div id="modal-glossary" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="glossary-title">
@@ -1506,36 +1532,24 @@
         </div>
     </div>
 
-    <!-- Hack Fabricator minigame (maze-escape). Lives at body top-level so it
-         can overlay any screen without being trapped in a hidden ancestor. -->
-    <div id="hack-minigame-overlay" class="hack-overlay hidden" role="dialog" aria-modal="true" aria-label="Hack Fabricator">
-        <div class="hack-panel glass-panel">
-            <div class="hack-header">
-                <h2 class="hack-title neon-text-pink">DECRYPT FABRICATOR</h2>
-                <div class="hack-subtitle" id="hack-subtitle">Escape the data maze. Reach the exit before the timer expires.</div>
+    <div id="hack-minigame-overlay" class="hack-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="hack-title">
+        <div class="hack-panel">
+            <div class="hack-heading">
+                <div><div class="hack-brand">Fabricator</div><h2 id="hack-title"></h2></div>
+                <button type="button" id="hack-pause" aria-label="Pause hack"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4V20M16 4V20" stroke="currentColor" stroke-width="3"/></svg></button>
             </div>
-            <div class="hack-status-row">
-                <div class="hack-status" id="hack-status">STANDBY</div>
-                <div class="hack-timer">
-                    <span id="hack-timer-label">TIMER</span>
-                    <span id="hack-timer-value">--</span>
-                </div>
-            </div>
-            <canvas id="hack-maze" class="hack-maze" aria-hidden="true"></canvas>
+            <div class="hack-stakes"><span>Win · 25% off</span><span>Lose · Double prices</span></div>
+            <div class="hack-meter"><div class="hack-timer"></div><span id="hack-timer-value"></span></div>
+            <div id="hack-subtitle"></div>
+            <div id="hack-tiles"></div>
+            <canvas id="hack-maze" aria-label="Light trail maze"></canvas>
             <div class="hack-joypad" role="group" aria-label="Directional pad">
-                <div class="hack-joypad-row">
-                    <button class="hack-dpad" data-dir="up" aria-label="Up">▲</button>
-                </div>
-                <div class="hack-joypad-row">
-                    <button class="hack-dpad" data-dir="left" aria-label="Left">◀</button>
-                    <button class="hack-dpad hack-dpad-center" aria-hidden="true" tabindex="-1"></button>
-                    <button class="hack-dpad" data-dir="right" aria-label="Right">▶</button>
-                </div>
-                <div class="hack-joypad-row">
-                    <button class="hack-dpad" data-dir="down" aria-label="Down">▼</button>
-                </div>
+                <button type="button" class="hack-dpad" data-dir="up" aria-label="Up">▲</button>
+                <button type="button" class="hack-dpad" data-dir="left" aria-label="Left">◀</button>
+                <button type="button" class="hack-dpad" data-dir="down" aria-label="Down">▼</button>
+                <button type="button" class="hack-dpad" data-dir="right" aria-label="Right">▶</button>
             </div>
-            <div class="hack-result" id="hack-result"></div>
+            <div id="hack-result" role="status" aria-live="polite"></div>
         </div>
     </div>
 

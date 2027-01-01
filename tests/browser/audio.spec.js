@@ -126,6 +126,7 @@ test('all three zero volume settings survive a cold reload and only the latest m
     await enterMenu(page);
     await page.locator('#btn-settings-main').tap();
     await expect(page.locator('#modal-settings')).toBeVisible();
+    await page.locator('#settings-tab-audio').tap();
     const sliders = ['music', 'sfx', 'ambient'];
     for (const id of sliders) {
         const slider = page.locator(`#sld-${id}-vol`);
@@ -209,6 +210,7 @@ for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceA
             const initial = await page.evaluate(() => window.MVMOfflineAudio.status);
             expect(initial.cached.length).toBeLessThan(5);
             await page.locator('#btn-settings-main').tap();
+            await page.locator('#settings-tab-audio').tap();
             const download = page.locator('#btn-offline-audio-download');
             await expect(download).toBeEnabled();
             await expect(page.locator('#offline-audio-size')).toHaveText(codec.size);

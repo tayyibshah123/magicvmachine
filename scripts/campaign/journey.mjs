@@ -133,7 +133,7 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
     async function shop(s) {
         await screenshot('sector-' + s.sector + '-shop');
         for (let purchase = 0; purchase < 3; purchase++) {
-            const selector = '.shop-item:not(.purchased):not(.unaffordable):not([aria-disabled="true"])';
+            const selector = '.shop-item:not(.purchased):not(.unaffordable):not([aria-disabled="true"]):visible';
             const menu = await page.locator(selector).allTextContents();
             const ranked = menu
                 .map((text, i) => ({ text, i, score: rewardScore(text, s) }))
@@ -148,11 +148,13 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
                 break;
             }
             await page.locator(selector).nth(best.i).tap({ timeout: 3000 });
+            await click('#shop-purchase-confirm');
             log('shop purchase', { ...context, text: best.text.trim().replace(/\s+/g, ' '),
                 score: best.score, alternatives: ranked.slice(1) });
             if (s.classId === 'bloodstalker' || s.classId === 'annihilator') s = await inspect();
         }
         await click('#btn-leave-shop');
+        await click('#shop-exit-confirm');
     }
 
     async function lesson(s) {

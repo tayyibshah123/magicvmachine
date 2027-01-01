@@ -26,7 +26,7 @@ const MODAL_REGISTRY = [
     { id: 'sanctuary-npc-modal', closeSelector: '[data-action="npc-close"]' },
     { id: 'intel-modal', closeSelector: '[data-action="close"]' },
     { id: 'modal-glossary', closeBtn: 'btn-glossary-close' },
-    { id: 'modal-settings', closeBtn: 'btn-resume' },
+    { id: 'modal-settings', closeSelector: '#btn-settings-back:not([hidden]), #btn-resume' },
     { id: 'loadout-modal', closeBtn: 'btn-loadout-close' },
     { id: 'custom-run-modal', closeFn: '_closeCustomRunModal' },
     { id: 'char-detail-overlay', closeBtn: 'btn-char-detail-back' },

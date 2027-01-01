@@ -229,7 +229,7 @@ for (const width of [360, 390]) {
     await page.keyboard.press('Escape');
     await expect.poll(() => page.locator('#modal-settings').evaluate(modal => Number(getComputedStyle(modal).opacity))).toBe(1);
     await captureActions(page, testInfo, 'lesson-settings-' + width,
-      ['.settings-tab[data-tab="display"]', '#btn-glossary']);
+      ['#btn-all-settings', '#btn-glossary']);
     await tap(page, '#btn-glossary');
     await expect.poll(() => page.locator('#modal-glossary .modal-glossary').evaluate(panel => Number(getComputedStyle(panel).opacity))).toBe(1);
     await captureActions(page, testInfo, 'lesson-quick-rules-' + width,
@@ -242,12 +242,18 @@ for (const width of [360, 390]) {
     await expect(page.locator('#modal-glossary')).toBeHidden();
     await expect(page.locator('#btn-glossary')).toBeFocused();
     if (width === 390) {
-      await tap(page, '.settings-tab[data-tab="display"]');
+      await tap(page, '#btn-all-settings');
+      await tap(page, '#settings-tab-display');
       const reducedMotion = page.locator('#chk-reduced-motion');
       await expect(reducedMotion).not.toBeChecked();
       await reducedMotion.check();
+      await tap(page, '#btn-settings-back');
+      await tap(page, '#settings-tab-more');
       await expect(page.locator('#btn-abandon-run')).toBeHidden();
+      await tap(page, '#btn-settings-back');
+      await tap(page, '#btn-settings-back');
       await tap(page, '#btn-quit');
+      await tap(page, '#btn-save-confirm');
       await expect(page.locator('#btn-start-label')).toHaveText('RESUME LESSON');
       expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_settings_v1'))?.reducedMotion)).toBe(true);
       await tap(page, '#btn-start');
@@ -469,7 +475,8 @@ test('the shield lesson cannot skip a beat through repeated taps on a short phon
   await expect(page.locator('#btn-settings')).toBeHidden();
   await page.keyboard.press('Escape');
   await expect(page.locator('#modal-settings')).toBeVisible();
-  await tap(page, '.settings-tab[data-tab="display"]');
+  await tap(page, '#btn-all-settings');
+  await tap(page, '#settings-tab-display');
   await tap(page, 'label[for="chk-reduced-motion"]');
   await expect(page.locator('#chk-reduced-motion')).toBeChecked();
   await tap(page, '#btn-resume');

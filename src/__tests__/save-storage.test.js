@@ -522,6 +522,9 @@ describe('current save round trip', () => {
         const fragments = Game.techFragments;
         const card = document.querySelectorAll('#shop-grid .shop-item')[Game.shopInventory.indexOf(item)];
         card.click();
+        expect(item.purchased).toBeFalsy();
+        expect(Game.techFragments).toBe(fragments);
+        document.querySelector('#shop-purchase-confirm').click();
         expect(item.purchased).toBe(true);
         expect(Game.techFragments).toBe(fragments - item.cost);
         const checkpoint = JSON.parse(Game._readSaveRaw());
@@ -536,6 +539,30 @@ describe('current save round trip', () => {
         expect(fresh.Game.shopInventory.map(item => [item.id || item.key, item.cost, !!item.purchased])).toEqual(offers);
         expect(fresh.Game.shopInventory.filter(item => item.type === 'item').every(item => typeof item.action === 'function')).toBe(true);
         expect(traverse).not.toHaveBeenCalled();
+    });
+
+    it('never charges an abandoned or outdated workshop quote', () => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.map.nodes[1].type = 'shop';
+        Game.techFragments = 500;
+        Game.visitNode(Game.map.nodes[1]);
+        const item = Game.shopInventory[0];
+        const card = document.querySelector('#shop-grid .shop-item');
+        card.click();
+        expect(Game.handleBackPress()).toBe(true);
+        expect(document.querySelector('#shop-purchase')).toBeNull();
+        card.click();
+        item.cost *= 2;
+        document.querySelector('#shop-purchase-confirm').click();
+        expect(item.purchased).toBeFalsy();
+        expect(Game.techFragments).toBe(500);
+        Game.renderShop();
+        document.querySelector('#shop-grid .shop-item').click();
+        Game.renderShop();
+        document.querySelector('#shop-purchase-confirm').click();
+        expect(item.purchased).toBeFalsy();
+        expect(Game.techFragments).toBe(500);
     });
 
     it('saves a Rare exchange atomically and restores its consumed receipt', async () => {

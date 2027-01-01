@@ -6,7 +6,7 @@
 // worker context that can't import ES modules, so the version string is
 // duplicated by design. Old caches are deleted on activate.
 const CACHE_PREFIX = 'mvm-stable-shell-v';
-const CACHE_NAME = 'mvm-stable-shell-v1-15-7';
+const CACHE_NAME = 'mvm-stable-shell-v1-16-0';
 const SCOPE = new URL(self.registration.scope);
 const ACTIVE_CACHE = SCOPE.pathname + '|' + CACHE_NAME;
 const SHELL_ASSETS = [
@@ -20,6 +20,8 @@ const SHELL_ASSETS = [
     './src/ui/ability-preview.js',
     './src/ui/route-choice.js',
     './src/ui/station.js',
+    './src/services/fabricator.js',
+    './src/ui/fabricator.js',
     './src/ui/prison-escape.js',
     './src/ui/die-actions.js',
     // Every stylesheet linked by index.html is required on a cold offline boot.

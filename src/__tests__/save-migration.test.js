@@ -6,6 +6,21 @@ import { describe, it, expect } from 'vitest';
 import { LEGACY_V1_SAVE, V2_SAVE, saveFixture } from './helpers/save-fixtures.js';
 
 describe('save schema migration', () => {
+    it('resumes the exact v14 maze and retains the attempt when migrating a shop', async () => {
+        const { Game } = await import('../game.js');
+        const { newBoard } = await import('../services/fabricator.js');
+        const { SaveSync } = await import('../services/save-sync.js');
+        const maze = newBoard({ key: 'maze', hard: true });
+        delete maze.key;
+        maze.left = 4720;
+        const shop = { stock: [], maze, hacked: true, hasHacked: true };
+        const old = saveFixture(V2_SAVE, { v:14, checkpoint:{ kind:'instance', nodeId:'fight', type:'shop', shop } });
+        const migrated = Game._migrateSave(old);
+        expect(migrated.checkpoint.shop.maze).toEqual({ ...maze, key: 'maze' });
+        expect(migrated.fabricator).toEqual({ last: 'maze', remaining: ['circuit','echo','twins'], attempted: true });
+        expect(SaveSync.isValidSave(migrated)).toBe(true);
+        expect(old.checkpoint.shop.maze.key).toBeUndefined();
+    });
     it('adds an empty XP receipt to v13 without deriving XP from previous runs', async () => {
         const { Game } = await import('../game.js');
         const old = saveFixture(V2_SAVE, { v: 13 });
@@ -88,7 +103,7 @@ describe('save schema migration', () => {
         const old = saveFixture(V2_SAVE, { v: 9, checkpoint });
         const migrated = Game._migrateSave(old);
         expect(migrated.v).toBe(Game.SAVE_SCHEMA_VERSION);
-        expect(migrated.checkpoint.shop).toEqual({ stock, hacked: true, exchange: null });
+        expect(migrated.checkpoint.shop).toEqual({ stock, hacked: true, exchange: null, challenge: { key: 'maze', hard: false } });
         expect(old.checkpoint.shop).not.toHaveProperty('exchange');
         expect(SaveSync.isValidSave(migrated)).toBe(true);
     });

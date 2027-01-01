@@ -458,6 +458,8 @@ it('a same-copy shop fusion cannot modify the catalogue, a spare or a future run
     expect(button.textContent).toContain('75%');
     button.click();
     button.click();
+    expect(Game.techFragments).toBe(80);
+    document.querySelector('#shop-purchase-confirm').click();
     expect(Game.techFragments).toBe(40);
     expect(Game.stackCount('crit_lens')).toBe(5);
     expect(p.relics.filter((r) => r.fused)).toHaveLength(1);
