@@ -567,7 +567,8 @@ describe('browser visibility and audio integration', () => {
         hidden = false;
         vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
         audio = Object.fromEntries(['ctx', 'bgm', 'musicEnabled', 'bossSilence', '_sceneSuspended',
-            '_bgmSceneSource', '_musicSector', 'currentTrack', '_preferredFmt', '_fadingOut'].map(key => [key, AudioMgr[key]]));
+            '_bgmSceneSource', '_musicSector', 'currentTrack', '_preferredFmt', '_fadingOut',
+            '_resuming', '_pendingCue', '_lastSfxAt'].map(key => [key, AudioMgr[key]]));
         AudioMgr.ctx = { state: 'suspended', resume: vi.fn().mockResolvedValue() };
         AudioMgr.bgm = { paused: true };
         AudioMgr.musicEnabled = true;
@@ -577,7 +578,6 @@ describe('browser visibility and audio integration', () => {
         AudioMgr._preferredFmt = 'ogg';
         AudioMgr._musicSector = null;
         AudioMgr._bgmSceneSource = './music/loaben-menu.ogg';
-        Game._audioResumeArmed = false;
         vi.spyOn(AudioMgr, 'fadeMusicOut').mockImplementation(() => {});
         vi.spyOn(AudioMgr, 'fadeMusicIn').mockImplementation(() => {});
         cleanupListeners = trackBrowserListeners();
@@ -587,7 +587,6 @@ describe('browser visibility and audio integration', () => {
     afterEach(() => {
         cleanupListeners();
         Object.assign(AudioMgr, audio);
-        Game._audioResumeArmed = false;
     });
 
     function visibility(value) {
@@ -639,13 +638,35 @@ describe('browser visibility and audio integration', () => {
         expect(Game.saveGame).toHaveBeenCalledTimes(2);
     });
 
-    it('rearms interrupted audio on pageshow without duplicating the next-gesture listener', () => {
+    it('retries a refused resume on a captured click without stacking listeners or consuming a paused tap', async () => {
+        AudioMgr.ctx.state = 'interrupted';
+        AudioMgr.ctx.resume.mockRejectedValueOnce(new Error('Needs a gesture'))
+            .mockRejectedValueOnce(new Error('Touch has not finished'))
+            .mockImplementation(async () => { AudioMgr.ctx.state = 'running'; });
         window.dispatchEvent(new Event('pageshow'));
         window.dispatchEvent(new Event('pageshow'));
+        expect(AudioMgr.ctx.resume).toHaveBeenCalledTimes(1);
+        await Promise.resolve();
+        const button = document.createElement('button');
+        document.body.append(button);
+        button.onclick = event => event.stopPropagation();
+        button.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        await Promise.resolve();
         expect(AudioMgr.ctx.resume).toHaveBeenCalledTimes(2);
-        window.dispatchEvent(new Event('touchstart'));
-        window.dispatchEvent(new Event('click'));
+        button.click();
+        await Promise.resolve();
+        button.click();
         expect(AudioMgr.ctx.resume).toHaveBeenCalledTimes(3);
-        expect(Game._audioResumeArmed).toBe(false);
+        expect(AudioMgr.ctx.state).toBe('running');
+    });
+
+    it('resumes after closing help while the previous pause overlay is fading away', () => {
+        visibility(true);
+        visibility(false);
+        document.querySelector('#pause-overlay button').click();
+        Game._suspendForHelp();
+        Game._returnFromHelp();
+        expect(Game.paused).toBe(false);
+        expect(AudioMgr._sceneSuspended).toBe(false);
     });
 });

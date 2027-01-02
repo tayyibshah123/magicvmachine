@@ -366,7 +366,6 @@ describe('rendered combat presentation completion', () => {
             expect(Game.winCombat).toHaveBeenCalledTimes(1);
         } finally {
             cleanup();
-            Game._audioResumeArmed = false;
             if (!presentationVisibilityWasBound) Game._presentationVisibilityBound = false;
         }
     });

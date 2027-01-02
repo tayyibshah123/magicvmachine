@@ -8,54 +8,58 @@ const AudioMgr = {
     bgm: null,
     musicEnabled: true,
     sfxEnabled: true,
+    sfxVolume: .8,
     bossSilence: false,
 
     init() {
-        if (!this.ctx) {
-            const AudioContext = window.AudioContext || window.webkitAudioContext;
-            if (typeof AudioContext !== 'function') return;
-            // Some environments expose Web Audio but cannot create a context.
-            // Keep gameplay and HTML media playback available without SFX.
-            try {
-                this.ctx = new AudioContext();
-            } catch (_) {
-                return;
+        this._audioRequested = true;
+        if (!this.ctx) this._openContext();
+        this.resumeContext({ gesture: true });
+    },
+
+    _openContext() {
+        const old = this.ctx;
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (typeof AudioContext !== 'function') return;
+        // Media playback should remain available if Web Audio is unavailable.
+        let ctx;
+        try { ctx = new AudioContext(); } catch { return; }
+        if (old) {
+            // Samples can be reused, but every connected node belongs to the
+            // old device, including the current boss loop.
+            this.stopVictoryMusic();
+            this._stopAmbientNodes(true);
+            this._sfxMaster?.disconnect();
+            this._resuming = this._pendingCue = null;
+            clearTimeout(this._clockCheck);
+            this._clockCheck = this._clockStalled = null;
+            if (this.bgm instanceof BossScore) {
+                const score = this.bgm;
+                score.pause();
+                this.bgm = new BossScore(ctx, score.src, score.buffer, score.boss);
+                this.bgm.offset = score.offset;
             }
-            // Samples and synths share one master so the live settings also
-            // affect cues that are already playing.
-            try {
-                this._sfxMaster = this.ctx.createGain();
-                this._sfxMaster.gain.value = this._sfxMayPlay() ? (this.sfxVolume ?? 0.8) : 0;
-                this._sfxMaster.connect(this.ctx.destination);
-            } catch (e) { this._sfxMaster = null; }
-            // Defer SFX preload off the gesture stack. The Capacitor WebView
-            // was reporting `pointerdown took 195ms` on first tap because
-            // preloadSfx synchronously kicks off fetch + decodeAudioData for
-            // every sample id. Even though decodeAudioData itself is async,
-            // the synchronous fetch+ArrayBuffer setup for ~25 samples plus
-            // AudioContext creation overhead added up to a 12-frame stall on
-            // weaker devices. Punting via setTimeout lets the gesture handler
-            // return immediately — the unlock buffer below still fires inside
-            // the gesture so iOS audio routing stays clean.
-            const _self = this;
-            setTimeout(() => { try { _self.preloadSfx(); } catch (_) {} }, 0);
+            if (old.state !== 'closed') old.close().catch(() => {});
         }
-        // iOS Safari / Brave-iOS unlock: ctx.resume() flips the state flag
-        // but isn't enough on its own — iOS only treats the context as
-        // truly unlocked after an AudioBufferSource has been .start()'d
-        // inside the user-gesture call stack. Fire a 1-sample silent
-        // buffer so the very next SFX / bgm doesn't drop silently. Cheap
-        // and idempotent (the if-guard skips it once the ctx is running).
-        if (this.ctx.state !== 'running') {
-            try {
-                const buffer = this.ctx.createBuffer(1, 1, 22050);
-                const src = this.ctx.createBufferSource();
-                src.buffer = buffer;
-                src.connect(this._sfxMaster || this.ctx.destination);
-                src.start(0);
-            } catch (e) { /* unlock is opportunistic */ }
-            this.resumeContext();
+        this.ctx = ctx;
+        ctx.addEventListener?.('statechange', () => {
+            if (ctx !== this.ctx || this._sceneSuspended || document.hidden) return;
+            if (ctx.state === 'running') this._onContextRunning();
+            else if (ctx.state !== 'closed') this.resumeContext({ verify: true });
+        });
+        // Samples and synths share one master, independent of music volume.
+        try {
+            this._sfxMaster = ctx.createGain();
+            this._syncSfxMaster();
+            this._sfxMaster.connect(ctx.destination);
+        } catch { this._sfxMaster = null; }
+        // Keep first-tap sample loading off the input thread on Android.
+        setTimeout(() => { if (ctx === this.ctx) this.preloadSfx(); }, 0);
+        if (old && this._musicBoss) {
+            this._cancelMusicSwap();
+            this._syncMusic({ allowCreate: true, swapDelay: 0 });
         }
+        this._syncAmbient();
     },
 
     // Write bgm volume straight to the audio element. We deliberately do
@@ -79,17 +83,25 @@ const AudioMgr = {
         else this.fadeMusicOut();
     },
 
-    setSceneSuspended(suspended) {
-        if (this._sceneSuspended === suspended) return;
+    setSceneSuspended(suspended, { immediate = document.hidden } = {}) {
+        if (this._sceneSuspended === suspended) {
+            if (suspended && immediate) this.finishSceneFade();
+            return;
+        }
         this._sceneSuspended = suspended;
         if (suspended) this.stopVictoryMusic();
         this._syncSfxMaster();
         this._syncAmbient();
         if (suspended) {
-            this._clearMusicDuck();
+            clearTimeout(this._clockCheck);
+            this._clockCheck = null;
+            this._resuming = this._pendingCue = null;
+            this._lastSfxAt = {};
             this.fadeMusicOut(250);
+            // A hidden tab may never get a single fade timer tick.
+            if (immediate) this.finishSceneFade();
         } else {
-            this.resumeContext();
+            this.resumeContext({ verify: true, gesture: true });
             if (this.bgm) this._syncMusic({ swapDelay: 0, fadeInMs: 500 });
             else if (this._musicBoss) this.startMusic();
         }
@@ -107,11 +119,77 @@ const AudioMgr = {
         this._bgmSceneSource = null;
     },
 
-    resumeContext() {
-        if (this._sceneSuspended) return;
-        if (this.ctx && this.ctx.state !== 'running') {
-            this.ctx.resume().then(() => this._syncAmbient()).catch(() => {});
+    // A visible page can still have an interrupted audio device. Retry from
+    // real input too, including taps whose target stops event propagation.
+    recoverAudio(gesture = false) {
+        if (this._sceneSuspended || document.hidden) return;
+        if (gesture && !this.ctx && this._audioRequested) this._openContext();
+        if (this.ctx?.state !== 'running' || !gesture || this._clockStalled != null) {
+            this.resumeContext({ gesture, verify: true });
         }
+        if (this.bgm?.paused && !this._fadingOut && !this._musicSwap && this._musicMayPlay()) {
+            this.fadeMusicIn(300);
+        }
+    },
+
+    resumeContext({ gesture = false, verify = false } = {}) {
+        if (!this.ctx || this._sceneSuspended || document.hidden) return;
+        if (this._clockStalled != null && this.ctx.currentTime !== this._clockStalled) {
+            this._clockStalled = null;
+        }
+        if (this.ctx.state === 'closed' || (gesture && this._clockStalled != null)) this._openContext();
+        const ctx = this.ctx;
+        if (ctx.state === 'closed') return;
+        // WebKit can report running while currentTime remains frozen. Only
+        // check at a lifecycle boundary, never poll continuously during play.
+        if (verify && !this._clockCheck && Number.isFinite(ctx.currentTime)) {
+            const before = ctx.currentTime;
+            this._clockCheck = setTimeout(() => {
+                this._clockCheck = null;
+                if (ctx !== this.ctx || this._sceneSuspended || document.hidden) return;
+                if (ctx.currentTime === before) this._clockStalled = before;
+            }, 550);
+        }
+        if (ctx.state === 'running') return;
+        if (gesture) {
+            // Start a silent sample synchronously in the activation handler.
+            try {
+                const source = ctx.createBufferSource();
+                source.buffer = ctx.createBuffer(1, 1, 22050);
+                source.connect(this._sfxMaster || ctx.destination);
+                source.start();
+            } catch {}
+        } else if (this._resuming) return;
+        // An autoplay-blocked promise can stay pending until a later gesture.
+        // Ignore completions from a superseded request or a hidden scene.
+        try {
+            const request = this._resuming = ctx.resume();
+            request.then(() => {
+                if (this._resuming !== request || this.ctx !== ctx) return;
+                this._resuming = null;
+                if (ctx.state !== 'running' || this._sceneSuspended || document.hidden) return;
+                this._onContextRunning();
+            }, () => { if (this._resuming === request) this._resuming = null; });
+        } catch { this._resuming = null; }
+    },
+
+    _onContextRunning() {
+        this._resuming = null;
+        this._syncSfxMaster();
+        this._syncAmbient();
+        const cue = this._pendingCue;
+        this._pendingCue = null;
+        if (cue && performance.now() - cue.at < 180 && cue.scene === window.Game?.currentState) cue.play();
+    },
+
+    // A gesture can request a sound just before resume() resolves. Keep only
+    // the latest short-lived cue, never a backlog of hits from an old screen.
+    _waitForAudio(play) {
+        if (this.ctx.state === 'running') return false;
+        this.resumeContext({ verify: true });
+        if (this.ctx.state === 'running') return false;
+        this._pendingCue = { play, at: performance.now(), scene: window.Game?.currentState };
+        return true;
     },
 
     setBossSilence(enabled, { resume = true } = {}) {
@@ -124,7 +202,10 @@ const AudioMgr = {
 
     setBossMusic(boss, { resume = true } = {}) {
         const next = Number.isInteger(boss) && BOSS_THEME_URLS[boss - 1] ? boss : null;
-        if (next === this._musicBoss) return;
+        if (next === this._musicBoss) {
+            if (next && resume) this.startMusic();
+            return;
+        }
         this._musicBoss = next;
         this._syncAmbient();
         if (next) this.startMusic();
@@ -233,6 +314,7 @@ const AudioMgr = {
 
     toggleSFX(enabled) {
         this.sfxEnabled = enabled;
+        if (!enabled) this._pendingCue = null;
         this._syncSfxMaster();
     },
     _sfxMayPlay() {
@@ -329,7 +411,11 @@ const AudioMgr = {
             return;
         }
 
-        const swap = (track = new Audio(src)) => {
+        const swap = track => {
+            // The device can be interrupted between decode and the end of
+            // the outgoing fade. Use the same recording via HTML media then.
+            if (!track || track.ctx !== this.ctx || track.ctx.state !== 'running'
+                || this._clockStalled === track.ctx.currentTime) track = new Audio(src);
             this._cancelFade();
             bgm?.pause();
             this.bgm = track;
@@ -479,6 +565,7 @@ const AudioMgr = {
         this.stopVictoryMusic();
         const buffer = this._sfxBuffers['victory-crown'];
         if (!this.ctx || !buffer || !this._musicMayPlay() || this._baseVol === 0) return;
+        if (this._waitForAudio(() => this.playVictoryMusic())) return;
         try {
             const source = this.ctx.createBufferSource(), gain = this.ctx.createGain();
             this._victoryGain = gain;
@@ -595,12 +682,12 @@ const AudioMgr = {
         }
     },
 
-    _stopAmbientNodes() {
+    _stopAmbientNodes(immediate = false) {
         const nodes = this._ambientNodes;
         this._ambientNodes = null;
         this._currentAmbientSector = null;
         if (!nodes) return;
-        if (nodes.gain.gain.linearRampToValueAtTime && this._musicMayPlay() && this._ambientVolume) {
+        if (!immediate && nodes.gain.gain.linearRampToValueAtTime && this._musicMayPlay() && this._ambientVolume) {
             const now = this.ctx.currentTime;
             nodes.gain.gain.cancelScheduledValues(now);
             nodes.gain.gain.setValueAtTime(nodes.gain.gain.value, now);
@@ -855,9 +942,9 @@ const AudioMgr = {
 
     // Short in-engine cues. Scheduling on the audio clock avoids timers surviving a screen.
     recoveryCue(event, classId) {
+        if (!this.ctx || !this._sfxMayPlay() || !this.sfxVolume || globalThis.document?.hidden) return;
+        if (this._waitForAudio(() => this.recoveryCue(event, classId))) return;
         const c = this.ctx;
-        if (!c || !this._sfxMayPlay() || !this.sfxVolume || globalThis.document?.hidden) return;
-        if (c.state !== 'running') { this.resumeContext(); return; }
         const palette = {
             defeat: [268, 191, 100], sanctuary: [196, 294, 392], sparks: [878, 1318, 1760],
             upgrade: [294, 440, 587, 880], recovery: [159, 318, 635], mastery: [330, 495, 740, 990],
@@ -895,6 +982,7 @@ const AudioMgr = {
         // Check SFX flag specifically (Phase 6: sfxVolume of 0 acts as mute)
         if (!this.ctx || !this._sfxMayPlay()) return;
         if (this.sfxVolume === 0) return;
+        if (this._waitForAudio(() => this.playSound(type, opts))) return;
 
         // Polyphony dedupe — skip if this id fired within its lockout window,
         // UNLESS the caller explicitly bypasses it (e.g. scripted sequences
@@ -907,14 +995,6 @@ const AudioMgr = {
                 if (now - last < lockout) return;
                 this._lastSfxAt[type] = now;
             }
-        }
-
-        // After the tab comes back from background on mobile, the ctx may be
-        // suspended or (iOS Safari) 'interrupted'. Fire-and-forget resume so
-        // the next sound lands. Bail for this call only if still not running.
-        if (this.ctx.state !== 'running') {
-            this.resumeContext();
-            if (this.ctx.state !== 'running') return;
         }
 
         if (typeof type === 'string' && type.startsWith('reward-')) return this._rewardSound(type.slice(7));
@@ -1374,6 +1454,7 @@ const AudioMgr = {
 
     createNoise(duration, volume) {
         if (!this.ctx || !this._sfxMayPlay()) return;
+        if (this._waitForAudio(() => this.createNoise(duration, volume))) return;
         const t = this.ctx.currentTime;
         const bSize = this.ctx.sampleRate * duration;
         const buffer = this.ctx.createBuffer(1, bSize, this.ctx.sampleRate);

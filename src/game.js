@@ -792,20 +792,9 @@ const Game = {
         const unlockAudio = event => {
             // Moving focus to the sound toggle must never unlock playback.
             if (event.key === 'Tab' || event.target?.closest?.('#sw-update-banner, #btn-intro-sound')) return;
-            // AudioMgr.init() is intentionally on the gesture stack — the
-            // 1-sample silent buffer + ctx.resume() inside it must fire
-            // synchronously for iOS / Brave-iOS to treat the context as
-            // unlocked. The expensive bits (preloadSfx fetch+decode, the
-            // bgm <Audio> element construction) are deferred so the
-            // pointerdown handler can return promptly. Without this defer
-            // the handler showed up as a 170+ms violation in DevTools on
-            // Capacitor WebView, where `new Audio(src)` has to look up
-            // and validate the codec on the gesture-blocking thread.
+            // Unlock both audio paths within the gesture. Only the sample
+            // preload is deferred to keep the first tap responsive.
             AudioMgr.init();
-            // Start music SYNCHRONOUSLY inside the gesture — iOS Safari /
-            // Brave-iOS autoplay policy revokes the unlock if the .play()
-            // call lands off the gesture stack. The earlier setTimeout(0)
-            // here was breaking that and leaving the menu silent on iOS.
             try { AudioMgr.startMusic(); } catch (_) {}
             ['click', 'touchstart', 'touchend', 'pointerdown', 'keydown'].forEach(ev =>
                 window.removeEventListener(ev, unlockAudio)
@@ -5165,7 +5154,7 @@ triggerPhaseGlitch() {
     _returnFromHelp() {
         if (!this._helpSuspended || document.querySelector('#modal-settings:not(.hidden), #modal-glossary:not(.hidden)')) return;
         this._helpSuspended = false;
-        if (document.hidden || document.querySelector('#pause-overlay:not(.hidden)')) return;
+        if (document.hidden || document.querySelector('#pause-overlay.active')) return;
         this._hidePauseOverlay();
     },
 
@@ -5463,25 +5452,16 @@ triggerPhaseGlitch() {
             if (key == null || /mvm_(mastery_styles|achievements|class_progress)_v1$/.test(key)) refreshMastery();
         });
 
-        // When returning from background on mobile the AudioContext often
-        // ends up 'suspended' (Android) or 'interrupted' (iOS Safari).
-        // Resuming here and re-arming a one-shot gesture covers
-        // both auto-resume-capable browsers and strict-gesture iOS.
-        const resumeAudio = () => AudioMgr.resumeContext();
-        const armResumeOnNextGesture = () => {
-            if (this._audioResumeArmed) return;
-            this._audioResumeArmed = true;
-            const handler = () => {
-                this._audioResumeArmed = false;
-                resumeAudio();
-                ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(ev =>
-                    window.removeEventListener(ev, handler)
-                );
-            };
-            ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(ev =>
-                window.addEventListener(ev, handler, { passive: true })
-            );
+        // Listen once, in capture. A blocked attempt on touch down must not
+        // consume the later touch end or click that can actually unlock audio.
+        const retryAudio = event => {
+            if (event.key === 'Tab' || event.target?.closest?.('#sw-update-banner, #btn-intro-sound')) return;
+            AudioMgr.recoverAudio(true);
         };
+        for (const type of ['pointerdown', 'touchend', 'click', 'keydown']) {
+            window.addEventListener(type, retryAudio, { capture: true, passive: true });
+        }
+        window.addEventListener('focus', () => AudioMgr.recoverAudio());
 
         document.addEventListener('visibilitychange', () => {
             Perf.resetCombatSample();
@@ -5503,12 +5483,9 @@ triggerPhaseGlitch() {
                 if (this._isInActiveRun && this._isInActiveRun()) {
                     try { this.saveGame && this.saveGame(); } catch (_) {}
                 }
-                AudioMgr.setSceneSuspended(true);
             } else {
                 // A background tab may receive no animation frames to rebase the clock.
                 this._lastRenderTime = this.lastTime = performance.now();
-                resumeAudio();
-                armResumeOnNextGesture();
                 // During COMBAT or TUTORIAL_COMBAT, surface a "TAP TO
                 // RESUME" gate so an interrupted player doesn't snap
                 // back into a live ring / boss attack. Other screens
@@ -5540,14 +5517,17 @@ triggerPhaseGlitch() {
                 try { window.location.reload(); } catch (err) {}
                 return;
             }
-            resumeAudio();
-            armResumeOnNextGesture();
+            if (!document.hidden && !this.paused) {
+                AudioMgr.setSceneSuspended(false);
+                AudioMgr.recoverAudio();
+            }
         });
 
         // pagehide fires on actual page-close / app-suspend in browsers
         // that visibilitychange may not reach (Safari bfcache, some
         // Android WebView shutdowns). Persist the current checkpoint.
         window.addEventListener('pagehide', () => {
+            AudioMgr.setSceneSuspended(true, { immediate: true });
             this._cancelDrag();
             this._freezeMaze?.();
             if (this._isInActiveRun && this._isInActiveRun()) {

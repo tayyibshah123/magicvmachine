@@ -507,7 +507,6 @@ export const ClassAbility = {
         if (!state || !classId) return;
         const action = button.dataset.action;
         e.preventDefault(); e.stopPropagation();
-        if (AudioMgr.ctx && AudioMgr.ctx.state === 'suspended') AudioMgr.ctx.resume();
         AudioMgr.playSound('click');
         const result = this._activate(action, button);
         if (result && typeof result.catch === 'function') {

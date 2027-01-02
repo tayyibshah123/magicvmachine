@@ -200,7 +200,7 @@ it('respects the music slider for the boss fanfare, even if effects are muted',(
     const source={ connect:vi.fn(),start:vi.fn(),stop:vi.fn(),disconnect:vi.fn() };
     const gain={ gain:{value:1},connect:vi.fn(),disconnect:vi.fn() };
     const audio=Object.assign(Object.create(AudioMgr),{
-        ctx:{createBufferSource:()=>source, createGain:()=>gain,destination:{}},
+        ctx:{state:'running',createBufferSource:()=>source, createGain:()=>gain,destination:{}},
         _sfxBuffers:{'victory-crown':{}}, musicEnabled:true, sfxEnabled:false, bossSilence:false,
         _baseVol:.5, _sceneSuspended:false, duck:vi.fn(), _setBgmVolume:vi.fn()
     });

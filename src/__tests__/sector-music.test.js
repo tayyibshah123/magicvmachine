@@ -196,9 +196,104 @@ describe('boss score playback', () => {
         expect(audio.bgm).toBe(original);
         expect(original.paused).toBe(false);
     });
+
+    it.each(['closed', 'running'])('rebuilds an unresponsive %s device once and retains the boss offset and effects', async state => {
+        const old = audio.ctx;
+        old.close = vi.fn(async () => {});
+        const next = { ...old, currentTime: 0, state: 'running' };
+        const create = vi.fn(function () { return next; });
+        vi.stubGlobal('AudioContext', create);
+        audio.SFX_IDS = new Set();
+        audio.setSFXVolume(.45);
+        audio.setBossMusic(2);
+        await vi.advanceTimersByTimeAsync(800);
+        const score = audio.bgm;
+        const first = score.node;
+        old.currentTime = 55;
+        old.state = state;
+        audio.recoverAudio();
+        if (state === 'running') {
+            await vi.advanceTimersByTimeAsync(600);
+            expect(create).not.toHaveBeenCalled();
+            audio.recoverAudio(true);
+        }
+        next.currentTime = .25;
+        audio.recoverAudio(true);
+        expect(create).toHaveBeenCalledOnce();
+        expect(first.stop).toHaveBeenCalledOnce();
+        expect(audio.ctx).toBe(next);
+        expect(audio.bgm.ctx).toBe(next);
+        expect(audio.bgm.node.start).toHaveBeenCalledWith(0, 7);
+        expect(audio.bgm.buffer).toBe(score.buffer);
+        expect(audio._sfxMaster.gain.value).toBe(.45);
+        expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it('keeps a delayed interruption from replacing a device whose audio clock subsequently advances', async () => {
+        const ctx = audio.ctx;
+        audio.recoverAudio();
+        await vi.advanceTimersByTimeAsync(600);
+        ctx.currentTime = 1.25;
+        audio.recoverAudio(true);
+        expect(audio.ctx).toBe(ctx);
+        expect(audio._clockStalled).toBeNull();
+    });
+
+    it('uses the media player for NULL_POINTER when the device refuses Web Audio', async () => {
+        audio.ctx.state = 'interrupted';
+        audio.ctx.resume = vi.fn(async () => { throw new Error('Blocked'); });
+        audio.setBossMusic(2);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(audio.bgm).toBe(media[0]);
+        expect(audio.bgm).toMatchObject({ src: './music/boss-2.ogg', loop: true, paused: false });
+        expect(audio.ctx.createBufferSource).not.toHaveBeenCalled();
+        audio.setBossMusic(null);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(media[0].paused).toBe(true);
+        expect(media[1].paused).toBe(false);
+    });
 });
 
 describe('ambient and effects mute', () => {
+    it('plays the first tap after the device wakes once and drops stale effects after a pause', async () => {
+        const samples = vi.spyOn(audio, '_playSfxSample').mockReturnValue(true);
+        audio._sfxStatus = { 'ui-confirm': 'loaded', hit: 'loaded' };
+        audio._lastSfxAt = {};
+        let unlock;
+        audio.ctx = { state: 'interrupted', resume: () => new Promise(resolve => {
+            unlock = () => { audio.ctx.state = 'running'; resolve(); };
+        }) };
+        audio.playSound('ui-confirm');
+        expect(samples).not.toHaveBeenCalled();
+        unlock();
+        await Promise.resolve();
+        audio.playSound('ui-confirm');
+        expect(samples).toHaveBeenCalledOnce();
+        audio.ctx.state = 'suspended';
+        audio.playSound('hit');
+        audio.setSceneSuspended(true);
+        unlock();
+        await Promise.resolve();
+        audio.setSceneSuspended(false);
+        expect(samples).toHaveBeenCalledOnce();
+        audio.ctx.state = 'suspended';
+        audio.playSound('hit');
+        await vi.advanceTimersByTimeAsync(300);
+        unlock();
+        await Promise.resolve();
+        expect(samples).toHaveBeenCalledOnce();
+    });
+
+    it('plays Sanctuary cues on a fresh profile without adjusting the effects slider', () => {
+        const param = { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() };
+        const node = () => ({ gain:param, frequency:param, connect:vi.fn(), start:vi.fn(), stop:vi.fn() });
+        audio.ctx = { state:'running', currentTime:0, createGain:node, createOscillator:vi.fn(node) };
+        audio.recoveryCue('sanctuary');
+        expect(audio.ctx.createOscillator).toHaveBeenCalledTimes(3);
+        audio.setSFXVolume(0);
+        audio.recoveryCue('sanctuary');
+        expect(audio.ctx.createOscillator).toHaveBeenCalledTimes(3);
+    });
     it('waits for the visible beat before starting either part of a phase sting', () => {
         const timeline = new ImpactTimeline({}, {});
         audio.ctx = { state: 'running' };

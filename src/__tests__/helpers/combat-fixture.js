@@ -138,7 +138,6 @@ export function setupCombatFixture({ classId = 'tactician', maxHp = 100, hp = ma
         _customHideIntentNumbers: false, momentum: 0, _momentumApexArmed: false, _momentumTriggeredThisTurn: false,
         dragState: { active: false, die: null, dieElement: null, ghostElement: null,
             hoverTarget: null, startX: 0, startY: 0 },
-        _audioResumeArmed: false,
         _archivistTurnExpired: false, _archivistClockEnemy: null, _archivistClockGen: null,
         _archivistTimerBudget: undefined, _ascEffects: {}, metaUpgrades: [],
         metaToggledOff: new Set(), _disabledMetaThisRun: new Set(), activePacts: new Set(),

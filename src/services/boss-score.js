@@ -16,6 +16,7 @@ export class BossScore {
 
     constructor(ctx, src, buffer, boss) {
         this.ctx = ctx;
+        this.boss = boss;
         this.src = src;
         this.buffer = buffer;
         this.duration = Math.min(buffer.length, Math.round(samples[boss - 1] * buffer.sampleRate / 32000)) / buffer.sampleRate;

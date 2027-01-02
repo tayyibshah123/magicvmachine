@@ -1,4 +1,5 @@
 import { test, expect, storagePrefix } from './fixtures.js';
+import { configureEncounter } from './game-driver.js';
 
 test.setTimeout(180000);
 
@@ -189,10 +190,12 @@ test('all three zero volume settings survive a cold reload and only the latest m
         AudioMgr.setSectorMusic(5);
         AudioMgr.startMusic();
     });
+    const suffix = await page.evaluate(() => document.createElement('audio').canPlayType('audio/ogg; codecs="vorbis"') === 'probably'
+        ? 'ogg' : 'm4a');
     await expect.poll(() => page.evaluate(async () => {
         const { AudioMgr } = await import('/src/audio.js');
-        return AudioMgr.bgm?.currentSrc;
-    })).toMatch(/\/pondering-sector-5\.ogg$/);
+        return AudioMgr.bgm.currentSrc && new URL(AudioMgr.bgm.currentSrc).pathname;
+    })).toBe('/music/pondering-sector-5.' + suffix);
 });
 
 for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceAAC: false, width: 390, size: 'About 105 MB in Ogg Vorbis.' },
@@ -320,3 +323,105 @@ for (const codec of [{ name: 'native Chromium Vorbis', extension: '.ogg', forceA
         }
     });
 }
+
+test('menu effects and NULL_POINTER audio recover after a browser interruption @quick', async ({ page, context }) => {
+    await prepareProfile(context, false);
+    await enterMenu(page);
+    await page.evaluate(async () => {
+        const { AudioMgr: audio } = await import('/src/audio.js');
+        audio.setMusicVolume(.37);
+        audio.setSFXVolume(.61);
+        window.__qaMenuTrack = audio.bgm;
+    });
+    await page.waitForFunction(() => window.__qaMenuTrack?.currentTime > 0);
+    // The Windows WebKit port exposes HTML media only. Still verify the
+    // actual boss track, playback clock and pause gate on that path.
+    const webAudio = await page.evaluate(() => !!(window.AudioContext || window.webkitAudioContext));
+
+    // The OS can freeze timers immediately, then interrupt Web Audio independently
+    // of the media element. Check the pause before letting another task run.
+    const interrupt = async () => {
+        const hidden = await page.evaluate(async webAudio => {
+            const { AudioMgr: audio } = await import('/src/audio.js');
+            Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+            document.dispatchEvent(new Event('visibilitychange'));
+            const state = [audio.bgm.paused, audio._sfxMaster?.gain.value];
+            window.__qaPausedAt = audio.bgm.currentTime;
+            if (webAudio) await audio.ctx.suspend();
+            delete document.hidden;
+            delete document.visibilityState;
+            document.dispatchEvent(new Event('visibilitychange'));
+            return state;
+        }, webAudio);
+        expect(hidden).toEqual([true, webAudio ? 0 : undefined]);
+    };
+    // A source can report playing even with a frozen clock. Sample its output.
+    const checkSignal = async boss => {
+        const peak = await page.evaluate(async boss => {
+            const { AudioMgr: audio } = await import('/src/audio.js');
+            const output = boss ? audio.bgm.gain : audio._sfxMaster;
+            const analyser = audio.ctx.createAnalyser();
+            analyser.fftSize = 8192;
+            output.connect(analyser);
+            if (!boss) audio.playSound('ui-confirm', { bypassDedupe: true });
+            const samples = new Float32Array(analyser.fftSize);
+            let peak = 0;
+            const end = performance.now() + 1500;
+            while (performance.now() < end && peak < .0001) {
+                await new Promise(requestAnimationFrame);
+                analyser.getFloatTimeDomainData(samples);
+                for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+            }
+            output.disconnect(analyser);
+            return peak;
+        }, boss);
+        expect(peak, boss ? 'NULL_POINTER music' : 'effect after restoring').toBeGreaterThan(.0001);
+    };
+
+    await interrupt();
+    await page.locator('#btn-settings-main').tap();
+    await page.waitForFunction(async webAudio => {
+        const { AudioMgr: audio } = await import('/src/audio.js');
+        return !Game.paused && !audio.bgm.paused && audio.bgm.currentTime > window.__qaPausedAt
+            && (!webAudio || (audio.ctx.state === 'running' && !!audio._sfxBuffers['ui-confirm']));
+    }, webAudio);
+    if (webAudio) await checkSignal(false);
+    await page.locator('#btn-resume').tap();
+    await configureEncounter(page, { ranked: true });
+    await page.evaluate(async () => {
+        Game.sector = 2;
+        Game.map.nodes[0].type = 'boss';
+        await Game.startCombat('boss');
+    });
+    await page.waitForFunction(async webAudio => {
+        const { AudioMgr: audio } = await import('/src/audio.js');
+        return !Game.inputLocked && Game.enemy?.name === 'NULL_POINTER'
+            && /boss-2\.(ogg|m4a)$/.test(audio.bgm.src) && (webAudio ? audio.bgm.node?.loop : audio.bgm.loop)
+            && !audio.bgm.paused && audio.bgm.currentTime > 0;
+    }, webAudio);
+    if (webAudio) await checkSignal(true);
+    if (webAudio) await page.evaluate(async () => {
+        const { AudioMgr: audio } = await import('/src/audio.js');
+        audio.bgm.node.addEventListener('ended', () => { window.__qaFirstLoopEnded = true; });
+    });
+    await interrupt();
+    const resume = page.getByRole('button', { name: 'Resume fight', exact: true });
+    await expect(resume).toBeVisible();
+    expect(await page.evaluate(async () => {
+        const { AudioMgr: audio } = await import('/src/audio.js');
+        return [Game.paused, audio.bgm.paused, audio._sfxMaster?.gain.value];
+    })).toEqual([true, true, webAudio ? 0 : undefined]);
+    await resume.tap();
+    await page.waitForFunction(async webAudio => {
+        const { AudioMgr: audio } = await import('/src/audio.js');
+        return !Game.paused && window.__qaMenuTrack.paused && !audio.bgm.paused && audio.bgm.currentTime > window.__qaPausedAt
+            && Math.abs(audio.bgm.volume - .37) < .001 && (webAudio
+                ? window.__qaFirstLoopEnded && audio.bgm.node?.loop && Math.abs(audio._sfxMaster.gain.value - .61) < .001
+                : audio.bgm.loop && /boss-2\.(ogg|m4a)$/.test(audio.bgm.src));
+    }, webAudio);
+    if (webAudio) {
+        await checkSignal(true);
+        await checkSignal(false);
+    }
+});
