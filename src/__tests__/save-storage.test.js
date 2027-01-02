@@ -99,7 +99,7 @@ describe('final campaign result recovery', () => {
         expect(crash).toHaveBeenCalledTimes(1);
         expect(original.currentState).toBe(STATE.COMBAT);
         expect(JSON.parse(original._readSaveRaw())).toMatchObject({ checkpoint: null, encrypted: 3,
-            finale: { stage: 'ending', killName: 'TESSERACT PRIME', fragments: 120 } });
+            finale: { stage: 'ending', killName: 'TESSERACT PRIME', fragments: 120, files: 3, challenge: false } });
         const sparks = localStorage.getItem('mvm_sparks');
         const awardedSparks = Number(sparks);
         const history = localStorage.getItem('mvm_run_history');
@@ -107,13 +107,19 @@ describe('final campaign result recovery', () => {
         finish();
         await won;
         expect(firstReload.Game.currentState).toBe(STATE.ENDING);
+        expect(document.getElementById('ending-content').textContent).toContain('proxy');
+        expect(document.getElementById('btn-finish-ending').classList.contains('hidden')).toBe(false);
         expect(firstReload.Game._resultShareSummary).toMatchObject({ win: true, turns: 49, fragments: 120,
             killName: 'TESSERACT PRIME', highestHit: 100, synergies: ['Shield Engine'] });
         firstReload.Game._setCampaignFinaleStage('victory');
         const secondReload = await reload(firstReload);
         expect(secondReload.Game.currentState).toBe(STATE.VICTORY);
+        expect(document.querySelectorAll('#restoration-lights button')).toHaveLength(5);
+        expect(document.querySelector('#restore-rewards div:last-child strong').textContent).toBe('+3');
+        expect(document.getElementById('btn-victory-endless').classList.contains('hidden')).toBe(true);
         expect(document.getElementById('victory-stats').textContent).toContain('120');
         secondReload.Game.sparks = 0;
+        secondReload.Game.sparksLifetime += 200;
         secondReload.Game._renderVictoryCard();
         expect([...document.querySelectorAll('.victory-stat')].at(-1).textContent).toContain(String(awardedSparks));
         expect(localStorage.getItem('mvm_sparks')).toBe(sparks);
@@ -135,8 +141,16 @@ describe('final campaign result recovery', () => {
         const firstReload = await reload(active);
         expect(firstReload.Game.techFragments).toBe(0);
         expect(firstReload.Game._resultShareSummary).toMatchObject({ sectorLabel: 'X', fragments: 620 });
-        const continueButton = document.querySelector('#btn-arch-continue');
-        expect(continueButton).toBeTruthy();
+        expect(document.querySelectorAll('#restoration-lights button')).toHaveLength(6);
+        document.querySelector('#restoration-lights button:last-child').click();
+        expect(document.querySelector('#restore-signal').textContent).toContain('Sector X');
+        const continueButton = document.querySelector('#btn-victory-endless');
+        expect(continueButton.classList.contains('hidden')).toBe(false);
+        document.getElementById('btn-victory-details').click();
+        expect(document.getElementById('restore-results').classList.contains('hidden')).toBe(false);
+        document.getElementById('btn-close-results').click();
+        expect(document.getElementById('restoration').classList.contains('hidden')).toBe(false);
+        expect(firstReload.Game._campaignFinale.endless).toBe(true);
         vi.spyOn(firstReload.Game, 'playSectorIntro').mockImplementation(() => {});
         continueButton.click();
         continueButton.click();
@@ -153,6 +167,70 @@ describe('final campaign result recovery', () => {
         expect(secondReload.Game.techFragments).toBe(620);
         expect(localStorage.getItem('mvm_encrypted')).toBe('1');
         expect(JSON.parse(localStorage.getItem('mvm_archive_history'))).toHaveLength(1);
+    });
+
+    it('keeps the saved boss XP and file receipt, never substituting a later wallet or old award', () => {
+        const game = prepare();
+        game._lastClassAward = { classId: game.player.classId, amount: 200 };
+        vi.spyOn(game, 'saveGame').mockReturnValue(true);
+        game._settleCampaignFinale({ stage: 'victory', endless: true, killName: 'TESSERACT PRIME', files: 3, promoted: 2 });
+        game._lastClassAward = null;
+        game.encryptedFiles = 27;
+        game._showCampaignFinale();
+        expect([...document.querySelectorAll('#restore-rewards strong')].slice(1).map(el => el.textContent)).toEqual(['+200', '+3']);
+        expect(document.querySelector('#restore-milestone').textContent).toContain('Ascension 2 unlocked');
+        delete game._campaignFinale.files;
+        delete game._campaignFinale.xp;
+        game._renderVictoryCard();
+        expect(document.querySelectorAll('#restore-rewards strong')).toHaveLength(1);
+        expect(document.querySelector('#btn-victory-endless').classList.contains('hidden')).toBe(false);
+    });
+
+    it('retries an interrupted Endless save with the same Fragments after viewing the results', () => {
+        const game = prepare(6);
+        game._campaignFinale = { stage: 'archive-choice', endless: true, fragments: 620, killName: 'THE ARCHIVIST' };
+        game.archiveMode = false;
+        game._showCampaignFinale();
+        vi.spyOn(game, 'saveGame')
+            .mockImplementationOnce(() => game._saveFailure(() => false))
+            .mockReturnValue(true);
+        expect(game._continueFinaleEndless()).toBe(false);
+        expect(game.techFragments).toBe(0);
+        expect(game._campaignFinale.fragments).toBe(620);
+        expect(game._retrySave()).toBe(true);
+        expect(game.techFragments).toBe(620);
+        expect(game.currentState).toBe(active.STATE.MAP);
+    });
+
+    it('waits for a blocked result write before starting the last boss presentation', async () => {
+        const game = prepare();
+        const presentation = vi.spyOn(game, 'triggerSystemCrash').mockResolvedValue();
+        const retry = vi.fn(() => true);
+        game._saveFailure(retry);
+        const done = game._presentFinalWin(game.enemy, 5);
+        expect(presentation).not.toHaveBeenCalled();
+        expect(game._retrySave()).toBe(true);
+        await done;
+        expect(retry).toHaveBeenCalledOnce();
+        expect(presentation).toHaveBeenCalledOnce();
+    });
+
+    it('returns from file review to the paid Archive without losing Endless or consuming a file', () => {
+        const game = prepare(6);
+        game._campaignFinale = { stage: 'archive-choice', endless: true, fragments: 620, killName: 'THE ARCHIVIST', files: 1 };
+        game.archiveMode = false;
+        game.encryptedFiles = 4;
+        game.unlockedLore = Array.from({ length: 33 }, (_, i) => i);
+        game._showCampaignFinale();
+        const transmission = document.getElementById('restore-transmission');
+        expect(transmission.hidden).toBe(false);
+        expect(transmission.textContent).toContain(game._finaleTransmission());
+        game._reviewFinaleFiles();
+        expect(game.currentState).toBe(active.STATE.INTEL);
+        game._leaveIntel();
+        expect(game.currentState).toBe(active.STATE.VICTORY);
+        expect(game.encryptedFiles).toBe(4);
+        expect(game._campaignFinale).toMatchObject({ endless: true, files: 1, fragments: 620 });
     });
 });
 

@@ -20,6 +20,7 @@ const routes = [
   [/reward|module|shop|trade|fabricator/i, 'Fabricator trade .*360px'],
   [/fabricator/i, 'Fabricator hack previews'],
   [/fabricator/i, 'Fabricator challenge'],
+  [/intel-modal|cipher-practice|restoration\.js|event-rewards/i, 'a rescued operator pays|Restoration opens Intel'],
   [/route-choice/i, 'Sky bridges present'],
   [/enemy|damage|impact|projectile|combat|effect/i, 'hostile laser breaks Shield'],
   [/class-|class\/|player\.js|dice|operator/i, '@classes'],

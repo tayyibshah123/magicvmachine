@@ -122,6 +122,8 @@ export function setupCombatFixture({ classId = 'tactician', maxHp = 100, hp = ma
         pendingReward: null, _campaignCheckpoint: null, _encounterCheckpoint: null, _campaignFinale: null,
         _loadedCampaign: undefined, _saveProblem: null, _protectedSaveError: null, _opening: null,
         _pendingWallet: [], _starterClaim: null,
+        _intelVersion: null, _intelRewards: [], unlockedLore: [], unlockedHiddenLore: [], readLore: [],
+        _intelReturnState: null, _intelHalo: false, _customDisableLore: false,
         _completedNode: null, _ghostCacheUsed: false, firedFusions: new Set(), _restoredMap: false,
         repairKit: false, forgeBoost: null, lastRest: null,
         runStartedAt: null, sparks: 0, sparksLifetime: 0, _sparksAtStart: 0,

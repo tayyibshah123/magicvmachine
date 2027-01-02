@@ -87,8 +87,8 @@ export const ACHIEVEMENTS = [
     { id: 'VISIT_SHOP_5',        name: 'Power Shopper',       desc: 'Buy 5 shop items in a single run.',  cat: 'expl', sparks: 2 },
     { id: 'VISIT_REST_3',        name: 'Well Rested',         desc: 'Use 3 rest sites in a single run.',  cat: 'expl', sparks: 1 },
     { id: 'EVENT_10',            name: 'Storyteller',         desc: 'Resolve 10 events across runs.',     cat: 'expl', sparks: 2 },
-    { id: 'INTEL_10',            name: 'Decoded',             desc: 'Decrypt 10 lore entries.',           cat: 'expl', sparks: 2 },
-    { id: 'INTEL_ALL',           name: 'Loremaster',          desc: 'Decrypt every lore entry.',          cat: 'expl', sparks: 8 },
+    { id: 'INTEL_10',            name: 'Decoded',             desc: 'Collect 10 stories in Intel.',           cat: 'expl', sparks: 2 },
+    { id: 'INTEL_ALL',           name: 'Loremaster',          desc: 'Collect all 40 stories in Intel.',          cat: 'expl', sparks: 8 },
 
     // ---- Relic / build
     { id: 'RELIC_10',            name: 'Stockpiler',          desc: 'Have 10+ relics at once.',           cat: 'build', sparks: 2 },

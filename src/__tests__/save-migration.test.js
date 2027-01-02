@@ -6,6 +6,19 @@ import { describe, it, expect } from 'vitest';
 import { LEGACY_V1_SAVE, V2_SAVE, saveFixture } from './helpers/save-fixtures.js';
 
 describe('save schema migration', () => {
+    it('clears pre-v20 event branches at both checkpoints and validates new story outcomes', async () => {
+        const { Game } = await import('../game.js');
+        const { SaveSync } = await import('../services/save-sync.js');
+        const source = saveFixture(V2_SAVE, { v:19 });
+        Object.assign(source.player, { operatorStory:'rescued', convoyStory:'looted', skyglassStory:'broken' });
+        source.completedNode = { ...structuredClone(source), currentIdx:'start' };
+        const migrated = Game._migrateSave(source);
+        for (const save of [migrated, migrated.completedNode]) expect(save.player).toEqual(V2_SAVE.player);
+        Object.assign(migrated.player, { operatorStory:'sold', convoyStory:'done', skyglassStory:'spared' });
+        expect(SaveSync.isValidSave(migrated)).toBe(true);
+        migrated.player.operatorStory = 'invalid';
+        expect(SaveSync.isValidSave(migrated)).toBe(false);
+    });
     it('initialises pending event rewards without replaying events at either v18 checkpoint', async () => {
         const { Game } = await import('../game.js');
         const { SaveSync } = await import('../services/save-sync.js');
@@ -13,7 +26,7 @@ describe('save schema migration', () => {
         source.player.nextFightTraining = true;
         source.completedNode = { ...structuredClone(source), currentIdx: 'start' };
         const migrated = Game._migrateSave(source);
-        expect(migrated.v).toBe(19);
+        expect(migrated.v).toBe(Game.SAVE_SCHEMA_VERSION);
         for (const save of [migrated, migrated.completedNode]) {
             expect(save.player).toEqual(V2_SAVE.player);
         }

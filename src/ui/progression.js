@@ -54,7 +54,7 @@ export function showResidents(game, hasAscension) {
     for (const [id, name, available, service, requirement] of [
         ['smith', 'Smith', game.metaUpgrades?.length >= 5, 'Choose a starting module', 'Install 5 upgrades'],
         ['oracle', 'Oracle', hasAscension, 'First shop and daily reroll', 'Select an Ascension level'],
-        ['curator', 'Curator', game.unlockedLore?.length >= 6, 'Trophies and challenges', 'Decrypt 6 files']
+        ['curator', 'Curator', game.unlockedLore?.length >= 6, 'Trophies and challenges', 'Open 6 files']
     ]) {
         const choice = el('button', 'sanctuary-resident');
         choice.disabled = !available;

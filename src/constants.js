@@ -199,8 +199,8 @@ const TUTORIAL_PAGES = [
     {
         title: "INTEL & DATA FILES",
         content: "<p><strong>Encrypted Files:</strong> High-ranking machine units (Bosses & Elites) carry encrypted data regarding the fall of humanity.</p>" +
-                 "<p><strong>Hex Breach:</strong> Access the <strong>INTEL</strong> menu to decrypt these files using the Hex Breach protocol. Memorize the pattern to inject the virus.</p>" +
-                 "<p><strong>Rewards:</strong> Successful decryption grants massive Fragment rewards and unlocks permanent Lore entries.</p>"
+                 "<p>Open each file in <strong>Intel</strong> to read the next story. You can return to it at any time.</p>" +
+                 "<p>Try the optional <strong>Hex Breach</strong> memory puzzle for 8 Sparks. You can retry for free.</p>"
     },
     {
         title: "COMBAT PROTOCOLS",
@@ -274,11 +274,11 @@ const POST_TUTORIAL_PAGES = [
     },
     {
         title: "META OBJECTIVES",
-        content: "<p><strong>💾 Data Files:</strong> Encrypted lore dropped by Bosses. Decrypt them in the Intel menu.</p>" +
+        content: "<p><strong>💾 Data Files:</strong> Open files from elites, bosses and events in Intel.</p>" +
                  "<p><strong>🌳 Sanctuary:</strong> Spend Fragments to upgrade stats. As you upgrade, the wasteland will visually be restored to nature.</p>" +
                  "<div style='margin-top:15px; border: 1px solid var(--neon-pink); padding: 10px; background: rgba(255,0,85,0.1); border-radius: 5px;'>" +
                     "<strong class='neon-text-pink'>⚠️ RESTRICTED ACCESS: SECTOR X</strong><br>" +
-                    "<span style='font-size: 0.85rem;'>The hidden Core (Sector X) will only reveal itself when <strong>ALL Data Files</strong> are decrypted and the <strong>Sanctuary</strong> is fully restored.</span>" +
+                    "<span style='font-size: 0.85rem;'>The Archivist Key opens Sector X after Sector 5. Ascension 20 always takes you there.</span>" +
                  "</div>"
     },
     {
@@ -1081,6 +1081,24 @@ function grantEventReroll(player) {
         : "You get an extra reroll each turn this run.";
 }
 
+// Keep sequels out of ordinary event rolls. The saved choice, not a fresh
+// roll or the presence of a particular class, determines the next scene.
+function follows(title, field, choice) {
+    return { follows: title, storyField: field, condition: g => g.player[field] === choice };
+}
+
+function trackedEscape(text) {
+    return {
+        text: text + ' (foes hit 10% harder for the first 3 turns next fight)',
+        icon: 'eye',
+        available: g => !g.player.nextFightCurse,
+        effect: g => {
+            g.player.nextFightCurse = true;
+            return "Your pursuers alert the next patrol.";
+        }
+    };
+}
+
 const EVENTS_DB = [
     {
         title: "STRANGE SIGNAL",
@@ -1321,6 +1339,7 @@ const EVENTS_DB = [
     {
         title: "SKYGLASS RELIC",
         art: 'obelisk',
+        condition: g => !g.player.skyglassStory,
         desc: "A mirrored obelisk reflects a younger you. Shattering it might grant a boon.",
         options: [
             { text: "Shatter (5 damage, gain a random module)", icon: 'gem', effect: (g) => {
@@ -1328,9 +1347,14 @@ const EVENTS_DB = [
                 if (!item) return 'No module fits. The glass stays intact.';
                 g.player.takeDamage(5);
                 g.player.addRelic(item);
-                return "You find " + item.name + " inside the glass.";
+                g.player.skyglassStory = 'broken';
+                return "You find " + item.name + ". One shard follows you.";
             } },
-            { text: "Bow respectfully (+3 HP)", icon: 'heart-burst', effect: (g) => { g.player.heal(3); return "The glass hums in thanks."; } }
+            { text: "Bow respectfully (+3 HP)", icon: 'heart-burst', effect: (g) => {
+                g.player.heal(3);
+                g.player.skyglassStory = 'spared';
+                return "Your reflection bows, then points down the path.";
+            } }
         ]
     },
     {
@@ -1524,18 +1548,21 @@ const EVENTS_DB = [
         title: "CAPTIVE OPERATOR",
         art: 'data-vault',
         desc: "An operator stirs inside a holding cage. Their badge reads 'NULL-DIVISION 7', the squad lost in Sector 2.",
-        condition: (g) => (g.sector || 1) >= 2,
+        condition: g => g.sector >= 2 && !g.player.operatorStory,
         options: [
-            { text: "Cut them free (+1 Reroll Token, +1 Spark)", icon: 'fist', effect: (g) => {
+            { text: "Cut them free (+1 Reroll Token, +1 Spark)", icon: 'fist', receipt: 'event_free_operator', effect(g) {
+                g.player.operatorStory = 'rescued';
                 g._bankedRerollTokens = (g._bankedRerollTokens || 0) + 1;
-                g.grantSparks && g.grantSparks(1, 'event_free_operator');
-                return "They salute and leave a reroll token for your next fight.";
+                g.grantSparks && g.grantSparks(1, this.receipt);
+                return "They hand you a reroll token. 'Listen for seven clicks.'";
             } },
             { text: "Trade them to the broker (+90 Fragments)", icon: 'coin-stack', effect: (g) => {
+                g.player.operatorStory = 'sold';
                 g.techFragments += 90;
-                return "Cage seals. Coin clinks. You don't look back.";
+                return "The broker pays up. A red light blinks on the receipt.";
             } },
             { text: "Leave them (-2 HP)", icon: 'skull', effect: (g) => {
+                g.player.operatorStory = 'done';
                 g.player.takeDamage(2);
                 return "Their static crawls under your skin.";
             } }
@@ -1547,9 +1574,9 @@ const EVENTS_DB = [
         desc: "A wet altar glistens in sub-basement light. The Stalker creed is etched in dried code: 'pay in vein, harvest in grain.'",
         condition: (g) => (g.sector || 1) >= 2 && g.player && g.player.classId === 'bloodstalker',
         options: [
-            { text: "Tithe deeply (-12 HP, +160 Fragments, +1 Spark)", icon: 'skull', effect: (g) => {
+            { text: "Tithe deeply (-12 HP, +160 Fragments, +1 Spark)", icon: 'skull', receipt: 'event_blood_archive', effect(g) {
                 g.player.takeDamage(12); g.techFragments += 160;
-                g.grantSparks && g.grantSparks(1, 'event_blood_archive');
+                g.grantSparks && g.grantSparks(1, this.receipt);
                 return "The altar drinks. The vault opens.";
             } },
             { text: "Tithe lightly (-5 HP, random Corrupted Module)", icon: 'gem', effect: (g) => {
@@ -1601,9 +1628,9 @@ const EVENTS_DB = [
                 g.player.takeDamage(1); g.techFragments += 60;
                 return "Smoke smells of green static.";
             } },
-            { text: "Feed a minion to it (+1 Spark)", icon: 'minion', effect: (g) => {
+            { text: "Feed a minion to it (+1 Spark)", icon: 'minion', receipt: 'event_grove_sapling', effect(g) {
                 if (offerEventAlly(g.player)) {
-                    g.grantSparks && g.grantSparks(1, 'event_grove_sapling');
+                    g.grantSparks && g.grantSparks(1, this.receipt);
                     return "Roots deepen. The grove remembers your name.";
                 }
                 return "No minion to give. Nothing happens.";
@@ -1620,8 +1647,8 @@ const EVENTS_DB = [
                 g.player.maxHp += 10; g.player.heal && g.player.heal(5);
                 return "Plates fitted. Watch resumed.";
             } },
-            { text: "March on (+1 Spark)", icon: 'walk-away', effect: (g) => {
-                g.grantSparks && g.grantSparks(1, 'event_aegis_recruitment');
+            { text: "March on (+1 Spark)", icon: 'walk-away', receipt: 'event_aegis_recruitment', effect(g) {
+                g.grantSparks && g.grantSparks(1, this.receipt);
                 return "Their salute follows you down the hall.";
             } }
         ]
@@ -1636,14 +1663,14 @@ const EVENTS_DB = [
                 g.player.baseMana = (g.player.baseMana ?? 3) + 3;
                 return "You start each fight with 3 extra Mana.";
             } },
-            { text: "Forgive the debt (+1 Spark, random Module)", icon: 'star', effect: (g) => {
+            { text: "Forgive the debt (+1 Spark, random Module)", icon: 'star', receipt: 'event_glyphwright_debt', effect(g) {
                 const item = g._rollInstalledModule();
                 if (item) {
                     g.player.addRelic && g.player.addRelic(item);
-                    g.grantSparks && g.grantSparks(1, 'event_glyphwright_debt');
+                    g.grantSparks && g.grantSparks(1, this.receipt);
                     return "The ghost leaves you " + item.name + ".";
                 }
-                g.grantSparks && g.grantSparks(1, 'event_glyphwright_debt');
+                g.grantSparks && g.grantSparks(1, this.receipt);
                 return "No module fits. The ghost leaves a Spark.";
             } }
         ]
@@ -1681,8 +1708,8 @@ const EVENTS_DB = [
                 g.player.addRelic(corrupted);
                 return `You install ${module.name} and ${corrupted.name}.`;
             } },
-            { text: "Seal it (+2 Sparks)", icon: 'shield', effect: (g) => {
-                g.grantSparks && g.grantSparks(2, 'event_hex_shrine_seal');
+            { text: "Seal it (+2 Sparks)", icon: 'shield', receipt: 'event_hex_shrine_seal', effect(g) {
+                g.grantSparks && g.grantSparks(2, this.receipt);
                 return "The whisper stops. Something nods, far away.";
             } },
             { text: "Listen only (-3 HP, +80 Fragments)", icon: 'eye', effect: (g) => {
@@ -1695,15 +1722,17 @@ const EVENTS_DB = [
         title: "CARRION CONVOY",
         art: 'merchant',
         desc: "A train of dead drones rolls past on autopilot, every cargo bay still locked. Their navigator is wounded.",
-        condition: (g) => (g.sector || 1) >= 2 && (g.sector || 1) <= 4,
+        condition: g => g.sector >= 2 && g.sector <= 4 && !g.player.convoyStory,
         options: [
             { text: "Loot the convoy (+100 Fragments)", icon: 'coin-stack', effect: (g) => {
+                g.player.convoyStory = 'looted';
                 g.techFragments += 100;
-                return "Bays empty. Navigator goes dark.";
+                return "You empty the bays. A cargo drone records your face.";
             } },
-            { text: "Escort to safety (+1 Spark)", icon: 'walk-away', effect: (g) => {
-                g.grantSparks && g.grantSparks(1, 'event_carrion_escort');
-                return "They make it. They remember.";
+            { text: "Escort to safety (+1 Spark)", icon: 'walk-away', receipt: 'event_carrion_escort', effect(g) {
+                g.player.convoyStory = 'escorted';
+                g.grantSparks && g.grantSparks(1, this.receipt);
+                return "The navigator lights a row of lanterns for you to follow.";
             } }
         ]
     },
@@ -1715,8 +1744,8 @@ const EVENTS_DB = [
         options: [
             { text: "Type your name (+1 reroll each turn this run, +1 Spark)",
                 tokenText: "Type your name (+1 reroll token each fight this run, +1 Spark)",
-                requiresReroll: true, icon: 'star', effect: (g) => {
-                g.grantSparks && g.grantSparks(1, 'event_null_terminal_name');
+                requiresReroll: true, icon: 'star', receipt: 'event_null_terminal_name', effect(g) {
+                g.grantSparks && g.grantSparks(1, this.receipt);
                 return grantEventReroll(g.player);
             } },
             { text: "Type 'ROOT' (-6 HP, +80 Fragments)", icon: 'spark', effect: (g) => {
@@ -1794,6 +1823,153 @@ const EVENTS_DB = [
                 return "The idols dim. You leave with what you brought.";
             } }
         ]
+    },
+    {
+        ...follows('CAPTIVE OPERATOR', 'operatorStory', 'rescued'),
+        title: "RETURN SIGNAL",
+        art: 'beacon',
+        desc: "Seven clicks. The operator you freed has opened a supply locker. You can take one thing before it locks.",
+        options: [
+            { text: "Copy an encrypted file (+1 file for Intel)", icon: 'eye', requiresLore: true, receipt: 'event_operator_cache', effect(g) {
+                return g._awardIntelFiles(1, this.receipt)
+                    ? "The operator sends you a file. Open it in Intel."
+                    : "You already collected this file.";
+            } },
+            { text: "Take the repair kit (+12 HP)", icon: 'bandage', healOnly:true, effect: g => {
+                g.player.heal(12);
+                return "The operator guides you through a field repair.";
+            } },
+            { text: "Take the spare parts (+65 Fragments)", icon: 'gear', effect: g => {
+                g.techFragments += 65;
+                return "The lock snaps shut just as you pull the crate free.";
+            } }
+        ],
+        classOptions: {
+            tactician: { text: "Copy the patrol route (+2 reroll tokens next fight)", icon: 'dice', effect: g => {
+                g._bankedRerollTokens = (g._bankedRerollTokens || 0) + 2;
+                return "The operator marks two gaps in the patrol.";
+            } }
+        }
+    },
+    {
+        ...follows('CAPTIVE OPERATOR', 'operatorStory', 'sold'),
+        title: "BOUNTY SIGNAL",
+        art: 'sentry',
+        desc: "The broker used your receipt to track you. A bounty drone blocks the exit.",
+        options: [
+            { text: "Buy back your trail (-25 Fragments)", fragmentCost: 25, icon: 'coin-stack', effect: g => {
+                if (g.techFragments < 25) return "You need 25 Fragments.";
+                g.techFragments -= 25;
+                return "The drone deletes your route and lets you pass.";
+            } },
+            { text: "Tear out the tracker (4 damage)", icon: 'cross', effect: g => {
+                g.player.takeDamage(4);
+                return "The tracker sparks in your hand. The drone loses your signal.";
+            } },
+            trackedEscape("Let it follow")
+        ],
+        classOptions: {
+            annihilator: { text: "Overload the drone (2 damage, +30 Fragments)", icon: 'spark', effect: g => {
+                g.player.takeDamage(2);
+                g.techFragments += 30;
+                return "The drone ruptures. You salvage its guidance chip.";
+            } }
+        }
+    },
+    {
+        ...follows('CARRION CONVOY', 'convoyStory', 'escorted'),
+        title: "LANTERN ROUTE",
+        art: 'medbay',
+        desc: "The lanterns lead to a field hospital. The navigator you saved has set aside one last power cell.",
+        options: [
+            { text: "Power the medbay (+15 HP)", icon: 'heart-burst', healOnly:true, effect: g => {
+                g.player.heal(15);
+                return "The scanner hums as your wounds close.";
+            } },
+            { text: "Power the forge (+4 Max HP)", icon: 'shield', effect: g => {
+                g.player.maxHp += 4;
+                return "You brace your hull with spare armour.";
+            } }
+        ],
+        classOptions: {
+            sentinel: { text: "Reinforce the ward (+2 Max HP, +8 HP)", icon: 'shield', effect: g => {
+                g.player.maxHp += 2;
+                g.player.heal(8);
+                return "The navigator patches your armour while you seal the doors.";
+            } }
+        }
+    },
+    {
+        ...follows('CARRION CONVOY', 'convoyStory', 'looted'),
+        title: "MISSING CARGO",
+        art: 'merchant',
+        desc: "A drone projects your face over the empty cargo bay. The clinic still needs those supplies.",
+        options: [
+            { text: "Replace the supplies (-40 Fragments, +1 Spark)", fragmentCost: 40, icon: 'heart-burst', receipt: 'event_replace_cargo', effect(g) {
+                if (g.techFragments < 40) return "You need 40 Fragments.";
+                g.techFragments -= 40;
+                g.grantSparks(1, this.receipt);
+                return "The clinic confirms delivery. The drone erases your image.";
+            } },
+            { text: "Slip past the scanner (3 damage)", icon: 'cross', effect: g => {
+                g.player.takeDamage(3);
+                return "The beam catches your shoulder as you slip through.";
+            } },
+            trackedEscape("Stay wanted")
+        ],
+        classOptions: {
+            summoner: { text: "Send a Spirit to the clinic (4 damage, +1 Spark)", icon: 'minion', requiresAlly: true, receipt: 'event_spirit_cargo', effect(g) {
+                g.player.takeDamage(4);
+                g.grantSparks(1, this.receipt);
+                return "Your Spirit gives the clinic a little of your strength.";
+            } }
+        }
+    },
+    {
+        ...follows('SKYGLASS RELIC', 'skyglassStory', 'spared'),
+        title: "SECOND REFLECTION",
+        art: 'obelisk',
+        desc: "Your younger self waits in a pane of skyglass. They trace two futures on the glass. You can keep one.",
+        options: [
+            { text: "Keep the memory (+1 Spark)", icon: 'star', receipt: 'event_skyglass_memory', effect(g) {
+                g.grantSparks(1, this.receipt);
+                return "Your reflection fades. A point of light stays in your palm.";
+            } },
+            { text: "Follow the hidden route (+60 Fragments)", icon: 'coin-stack', effect: g => {
+                g.techFragments += 60;
+                return "Behind the pane you find a cache of spare parts.";
+            } }
+        ],
+        classOptions: {
+            arcanist: { text: "Trace a third path (+3 Mana next fight)", icon: 'mana-drop', effect: g => {
+                g.player.nextFightMana = (g.player.nextFightMana || 0) + 3;
+                return "You store the reflection's light for your next fight.";
+            } }
+        }
+    },
+    {
+        ...follows('SKYGLASS RELIC', 'skyglassStory', 'broken'),
+        title: "GLASS ECHO",
+        art: 'memory-shard',
+        desc: "The shard from the broken obelisk draws blood. In its reflection, a younger you reaches out for it.",
+        options: [
+            { text: "Give it back (+6 HP)", icon: 'bandage', effect: g => {
+                g.player.heal(6);
+                return "The glass knits itself together and the cut fades.";
+            } },
+            { text: "Grind it into dust (3 damage, +75 Fragments)", icon: 'gem', effect: g => {
+                g.player.takeDamage(3);
+                g.techFragments += 75;
+                return "You sell the glittering dust to a passing courier.";
+            } }
+        ],
+        classOptions: {
+            bloodstalker: { text: "Bind the shard (4 damage, +5 Max HP)", icon: 'skull', effect: g => {
+                g.player.takeDamage(4);
+                g.player.maxHp += 5;
+                return "The glass melts into your veins.";
+            } }
+        }
     }
 ];
 

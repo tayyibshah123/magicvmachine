@@ -714,7 +714,7 @@ test('labelled settings and the Intel archive stay reachable at phone widths', a
     const archive = page.locator('#screen-intel');
     await expect(archive).toHaveClass(/active/);
     const scroll = archive.locator('.intel-scroll');
-    const exit = archive.getByRole('button', { name: /^return$/i });
+    const exit = archive.getByRole('button', { name: /^main menu$/i });
     await expect(scroll).toBeVisible();
     await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(80);
     const archiveBounds = await archive.evaluate(async el => {
@@ -1163,8 +1163,12 @@ test('boss warnings and the victory grade stay clear of pending hints', async ({
   expect(await page.locator('.dramatic-banner, .dramatic-tint').count()).toBe(0);
   await expect(page.locator('.hint-toast')).toBeHidden();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_hints_pending_v1')))).toEqual([]);
+  await expect(page.locator('#restoration-lights')).toBeVisible();
+  await tap(page, '#btn-victory-details');
   await expect(page.locator('#victory-grade-ring')).toHaveCSS('opacity', '1');
   await testInfo.attach('unobstructed-victory-360', { body: await page.screenshot(), contentType: 'image/png' });
+  await tap(page, '#btn-close-results');
+  await expect(page.locator('#restoration-lights')).toBeVisible();
 });
 
 test('closing a shared result returns focus to the actual defeat or victory share action', async ({ page }) => {
@@ -1651,4 +1655,159 @@ test.describe('iPhone browser framing', () => {
     await page.locator(ice).tap();
     await expect.poll(() => page.evaluate(() => Game.player.shield)).toBeGreaterThan(0);
   });
+});
+
+async function archiveCapture(page, info, name, selector) {
+  const bounds = await page.locator(selector).evaluateAll(nodes => nodes.map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return { id: el.id || el.innerText, x, y, width, height,
+      reachable: el.contains(document.elementFromPoint(x + width / 2, y + height / 2)) };
+  }));
+  const path = info.outputPath(name + '.png');
+  await page.screenshot({ path });
+  await info.attach(name, { path, contentType: 'image/png' });
+  await info.attach(name + '-bounds', { body: JSON.stringify(bounds), contentType: 'application/json' });
+  expect(bounds.length).toBeGreaterThan(0);
+  for (const b of bounds) {
+    expect(b.reachable, b.id).toBe(true);
+    expect(b.height, b.id).toBeGreaterThanOrEqual(43.99);
+    expect(b.width, b.id).toBeGreaterThanOrEqual(43.99);
+    expect(b.x).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width).toBeLessThanOrEqual(page.viewportSize().width + 0.1);
+    for (const other of bounds) {
+      if (b === other) continue;
+      const gap = Math.max(b.x - other.x - other.width, other.x - b.x - b.width,
+        b.y - other.y - other.height, other.y - b.y - b.height);
+      expect(gap, b.id + ' and ' + other.id).toBeGreaterThanOrEqual(-0.1);
+    }
+  }
+}
+
+async function openOperatorLocker(page) {
+  const snapshot = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
+  const { CAMPAIGN_SCHEMA_VERSION } = await import('../../src/services/save-sync.js');
+  snapshot.v = CAMPAIGN_SCHEMA_VERSION;
+  snapshot.sector = 2;
+  snapshot.player.classId = 'tactician';
+  snapshot.player.operatorStory = 'rescued';
+  snapshot.currentIdx = snapshot.map.currentIdx = 'fight';
+  snapshot.map.nodes[1].type = 'event';
+  snapshot.checkpoint = { kind:'instance', type:'event', nodeId:'fight', eventTitle:'RETURN SIGNAL' };
+  await page.addInitScript(({ snapshot, prefix }) => {
+    if (sessionStorage.getItem('signalTest')) return;
+    sessionStorage.setItem('signalTest', '1');
+    localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(snapshot));
+    localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
+  }, { snapshot, prefix: storagePrefix });
+  await page.goto('/');
+  await expect(page.locator('#screen-event')).toHaveCSS('opacity', '1');
+}
+
+test('a rescued operator pays once across a browser exit between file and map saves', async ({ page }) => {
+  await openOperatorLocker(page);
+  expect(await page.evaluate(() => Game._awardIntelFiles(1, 'event_operator_cache'))).toBe(1);
+  await page.reload();
+  const choices = page.locator('#event-options button');
+  await expect(choices).toHaveCount(1);
+  await expect(choices).toContainText('Continue');
+  await choices.tap();
+  await expect(page.locator('#event-result')).toContainText('already collected');
+  await page.reload();
+  await expect(page.locator('#screen-map')).toBeVisible();
+  expect(await page.evaluate(() => [Game.player.operatorStory, Game.encryptedFiles])).toEqual(['done', 1]);
+});
+
+test('a rescued operator pays a single file and the story survives a failed breach and refresh', async ({ page }, info) => {
+  await openOperatorLocker(page);
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: width === 360 ? 740 : 844 });
+    await expect(page.locator('#screen-event')).toHaveCSS('opacity', '1');
+    await expect(page.locator('.event-origin')).toBeVisible();
+    await expect(page.locator('#event-options button').last()).toHaveCSS('opacity', '1');
+    await archiveCapture(page, info, 'return-signal-' + width, '#event-options button:enabled');
+  }
+  await expect(page.getByRole('button', { name: /Take the repair kit/ })).toBeDisabled();
+  await page.getByRole('button', { name: /Copy an encrypted file/ }).tap();
+  await expect(page.locator('#event-result')).toContainText('+1 encrypted file');
+  await page.reload();
+  await expect(page.locator('#screen-map')).toBeVisible();
+  expect(await page.evaluate(() => [Game.player.operatorStory, Game.encryptedFiles])).toEqual(['done', 1]);
+  await page.evaluate(menu => Game.changeState(menu), STATE.MENU);
+  await tap(page, '#btn-intel');
+  await tap(page, '#btn-decrypt');
+  await expect(page.locator('#intel-modal')).toBeVisible();
+  await tap(page, '#btn-file-breach');
+  await tap(page, '#btn-cipher-start');
+  for (let i = 0; i < 2; i++) {
+    await page.waitForFunction(() => Game.hex?.acceptingInput, null, { timeout: 7500 });
+    const target = await page.evaluate(() => (Game.hex.sequence[0] + 1) % Game.hex.nodes.length);
+    await tap(page, '#hex-' + target);
+  }
+  await expect(page.locator('#hex-result-title')).toHaveText('TRY AGAIN');
+  await page.reload();
+  await expect(page.locator('#screen-map')).toBeVisible();
+  expect(await page.evaluate(() => [Game.encryptedFiles, Game.unlockedLore, Game._canBreachFile(1)])).toEqual([0,[0],true]);
+});
+
+test('Restoration opens Intel, pays one optional bonus and keeps Endless after a reload', async ({ page }, info) => {
+  test.setTimeout(65000);
+  const snapshot = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
+  const { CAMPAIGN_SCHEMA_VERSION } = await import('../../src/services/save-sync.js');
+  snapshot.v = CAMPAIGN_SCHEMA_VERSION;
+  snapshot.sector = 5;
+  snapshot.finale = { v:1, stage:'ending', killName:'TESSERACT PRIME', endless:true, fragments:400,
+    files:3, earnedSparks:25, xp:200, promoted:1 };
+  delete snapshot.checkpoint;
+  await page.addInitScript(({ snapshot, prefix }) => {
+    if (sessionStorage.getItem('finaleTest')) return;
+    sessionStorage.setItem('finaleTest', '1');
+    localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(snapshot));
+    localStorage.setItem(prefix + 'mvm_encrypted', '3');
+    localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
+  }, { snapshot, prefix:storagePrefix });
+  await page.goto('/');
+  await expect(page.locator('#ending-title')).toHaveText('THE LAST SIGNAL');
+  await tap(page, '#btn-finish-ending');
+  await expect(page.locator('#screen-victory')).toHaveCSS('opacity', '1');
+  await expect(page.locator('#restoration-lights button')).toHaveCount(5);
+  for (const width of [360,390]) {
+    await page.setViewportSize({ width, height: width === 360 ? 740 : 844 });
+    await archiveCapture(page, info, 'restoration-' + width, '#restoration button:not(.hidden)');
+    await tap(page, '#btn-victory-files');
+    await expect(page.locator('#screen-intel')).toHaveCSS('opacity', '1');
+    await archiveCapture(page, info, 'files-' + width, '#btn-decrypt,#btn-back-intel,#btn-intel-achievements');
+    await tap(page, '#btn-back-intel');
+    await expect(page.locator('#screen-victory')).toHaveCSS('opacity', '1');
+  }
+  await tap(page, '#btn-victory-files');
+  await tap(page, '#btn-decrypt');
+  await expect(page.locator('#intel-modal')).toBeVisible();
+  const before = await page.evaluate(() => Game.sparks);
+  for (const width of [360,390]) {
+    await page.setViewportSize({ width, height: width === 360 ? 740 : 844 });
+    await expect(page.locator('#intel-modal-body > p').last()).toHaveCSS('opacity', '1');
+    await archiveCapture(page, info, 'story-' + width, '.intel-modal-close,#btn-file-breach');
+  }
+  await tap(page, '#btn-file-breach');
+  await tap(page, '#btn-cipher-start');
+  for (let round = 1; round <= 3; round++) {
+    // Five lights at 800 ms each follow a 1 s transition and a 500 ms lead-in.
+    await page.waitForFunction(n => Game.hex?.acceptingInput && Game.hex.round === n, round, { timeout: 8500 });
+    if (round === 1) await archiveCapture(page, info, 'breach-390', '#hex-grid button,#btn-hex-exit');
+    const sequence = await page.evaluate(() => Game.hex.sequence);
+    expect(sequence.length).toBe(2 + round);
+    for (const id of sequence) await tap(page, '#hex-' + id);
+  }
+  await expect(page.locator('#hex-result-rewards')).toContainText('+8 Sparks');
+  await tap(page, '#btn-hex-result-continue');
+  await expect(page.locator('#btn-file-breach')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#intel-modal')).toBeHidden();
+  await expect(page.locator('#screen-intel')).toBeVisible();
+  await tap(page, '#btn-back-intel');
+  await expect(page.locator('#btn-victory-endless')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#btn-victory-endless')).toBeVisible();
+  expect(await page.evaluate(() => [Game.encryptedFiles, Game.unlockedLore, Game.sparks, Game._canBreachFile(1)]))
+    .toEqual([2,[0],before+8,false]);
 });

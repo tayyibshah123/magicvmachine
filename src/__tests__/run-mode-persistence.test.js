@@ -43,7 +43,7 @@ describe('run rules through actual encounter setup', () => {
         expect(history[0]).toMatchObject({ result: 'win', classId: 'tactician' });
         const sparks = Game.sparks;
         expect(sparks).toBeGreaterThanOrEqual(78);
-        expect(JSON.parse(Game._readSaveRaw()).finale).toMatchObject({ stage: 'victory', endless: false });
+        expect(JSON.parse(Game._readSaveRaw()).finale).toMatchObject({ stage: 'victory', endless: false, challenge: true });
         await Game.winCombat();
         expect(Game.sparks).toBe(sparks);
         expect(JSON.parse(localStorage.getItem('mvm_run_history'))).toEqual(history);
@@ -53,6 +53,8 @@ describe('run rules through actual encounter setup', () => {
         sessions.push(fresh);
         expect(fresh.Game.loadGame()).toBe(true);
         expect(fresh.Game.currentState).toBe(STATE.VICTORY);
+        expect(document.getElementById('restore-route').textContent).toBe('Challenge complete');
+        expect(document.getElementById('btn-victory-endless').classList.contains('hidden')).toBe(true);
         expect(fresh.Game._resultShareSummary.fragments).toBe(12);
         expect(fresh.Challenge.getHistory()).toHaveLength(1);
     });

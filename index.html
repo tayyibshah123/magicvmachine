@@ -192,7 +192,7 @@
 	<!-- NEW: Ending Cinematic Screen -->
 <div id="screen-ending" class="screen hidden">
     <div id="ending-content" role="region" aria-labelledby="ending-title" tabindex="0"></div>
-    <button id="btn-finish-ending" class="btn primary hidden" type="button">PROCEED</button>
+    <button id="btn-finish-ending" class="restore-primary hidden" type="button">VIEW VICTORY</button>
 </div>
 
 <!-- Post-combat celebration (between combat kill and reward picker) -->
@@ -210,22 +210,44 @@
 
 <!-- Victory Screen — full run celebration -->
 <div id="screen-victory" class="screen hidden">
-    <div class="victory-scroll" role="region" aria-labelledby="victory-title" tabindex="0">
-        <h1 id="victory-title" class="neon-text-gold victory-title">SYSTEM RESTORED</h1>
-        <div class="victory-grade-ring" id="victory-grade-ring">
-            <span id="victory-grade">S</span>
+    <section id="restoration" aria-labelledby="victory-title">
+        <div class="restore-scene">
+            <canvas id="restore-sky" aria-hidden="true"></canvas>
+            <canvas id="restore-operator" aria-hidden="true"></canvas>
+            <div id="restore-route"></div>
+            <h1 id="victory-title">VICTORY</h1>
+            <div id="restoration-lights" role="group" aria-label="Cleared sectors"></div>
         </div>
-        <p id="victory-loot"></p>
-        <div id="victory-standing" class="class-standing"></div>
-        <details class="run-details"><summary>Run details</summary>
+        <div class="restore-story">
+            <div id="restore-milestone"></div>
+            <p id="restore-signal" aria-live="polite"></p>
+        </div>
+        <div id="restore-rewards" aria-label="Rewards"></div>
+        <div class="restore-tools">
+            <button id="btn-victory-details" type="button" aria-controls="restore-results">Run details</button>
+            <button id="btn-victory-files" type="button">Review files</button>
+            <button id="btn-share-victory" type="button">Share</button>
+        </div>
+        <div class="restore-actions">
+            <button id="btn-victory-endless" type="button" class="hidden">CONTINUE ENDLESS</button>
+            <button id="btn-victory-sanctuary" type="button" class="restore-primary">RETURN TO SANCTUARY</button>
+        </div>
+    </section>
+    <section id="restore-results" class="hidden" aria-labelledby="restore-results-title">
+        <h2 id="restore-results-title">Run details</h2>
+        <div class="victory-scroll" role="region" aria-label="Run details" tabindex="0">
+            <aside id="restore-transmission" hidden>
+                <strong>Transmission</strong>
+                <p></p>
+            </aside>
+            <div class="victory-grade-ring" id="victory-grade-ring"><span id="victory-grade"></span></div>
+            <div id="victory-grade-breakdown" class="victory-grade-breakdown"></div>
+            <p id="victory-loot"></p>
+            <div id="victory-standing" class="class-standing"></div>
             <div id="victory-stats" class="victory-stats"></div>
-        </details>
-    </div>
-    <div class="victory-actions">
-        <button id="btn-share-victory" class="btn secondary">SHARE RUN</button>
-        <button id="btn-victory-endless" class="btn primary hidden">CONTINUE ENDLESS</button>
-        <button id="btn-victory-sanctuary" class="btn primary neon-border-green">RETURN TO SANCTUARY</button>
-    </div>
+        </div>
+        <button id="btn-close-results" type="button" class="restore-primary">BACK TO VICTORY</button>
+    </section>
 </div>
 
             <!-- Skyport -->
@@ -464,6 +486,7 @@
                     <div class="meta-controls"></div>
                 </div>
                 <footer class="sanctuary-footer">
+                    <button id="btn-sanctuary-intel" hidden type="button">Intel</button>
                     <button id="btn-achievements" type="button">Achievements</button>
                     <button id="btn-back-meta" type="button">Back</button>
                 </footer>
@@ -477,57 +500,62 @@
                 <button id="btn-back-achievements" class="btn secondary" style="width: auto; min-width: 150px;">BACK</button>
             </div>
 
-            <!-- Intel 3.0 — Operator Profile + Dossier / Cipher / Chronicle -->
+            <!-- Intel archive -->
             <div id="screen-intel" class="screen hidden">
-                <h2 class="neon-text-blue">INTEL ARCHIVE</h2>
-
-
-                <div id="intel-tabs" class="intel-tabs" role="tablist">
-                    <button class="intel-tab active" data-intel-tab="cipher" role="tab">CIPHER</button>
-                    <button class="intel-tab" data-intel-tab="dossier" role="tab">ENEMIES</button>
-                    <button class="intel-tab" data-intel-tab="chronicle" role="tab">LORE</button>
+                <header class="archive-title">
+                    <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V4h7l3 3h8v12H3z M3 10h18 M8 14h7 M8 17h4"/></svg>Intel</h2>
+                    <span class="archive-sparks"><span aria-hidden="true">✦</span><b id="intel-sparks"></b></span>
+                </header>
+                <div id="intel-tabs" class="intel-tabs" role="tablist" aria-label="Intel">
+                    <button id="intel-files-tab" class="intel-tab active" data-intel-tab="cipher" role="tab" aria-controls="intel-files">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h8l5 5v15H6zM14 2v6h5M9 12h7M9 16h5"/></svg>Files
+                    </button>
+                    <button id="intel-enemies-tab" class="intel-tab" data-intel-tab="dossier" role="tab" aria-controls="intel-enemies">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 6v8l-9 6-9-6V8zM8 10l4 3 4-3m-4 3v5"/></svg>Enemies
+                    </button>
+                    <button id="intel-runs-tab" class="intel-tab" data-intel-tab="chronicle" role="tab" aria-controls="intel-runs">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8.5 8.5 0 1 1 2 8M4 4v6h6M12 7v5l4 2"/></svg>Runs
+                    </button>
                 </div>
 
                 <div class="intel-scroll" tabindex="0" aria-label="Intel archive content">
-                    <p class="currency-guide">Class XP unlocks moves automatically. Spend Sparks on permanent upgrades and Fragments during this run.</p>
-                <div class="intel-summary" aria-label="Operator record">
-                    <strong id="intel-prof-name"></strong>
-                    <span><b id="intel-prof-runs"></b> runs · <b id="intel-prof-kills"></b> kills</span>
-                    <span id="intel-prof-runrate"></span>
-                    <span id="intel-prof-asc"></span>
-                </div>
-                <!-- CIPHER pane — chapter-grouped lore (default tab) -->
-                <div class="intel-pane active" data-intel-pane="cipher">
-                    <div class="intel-cipher-header">
-                        <span class="intel-cipher-progress" id="intel-cipher-progress">0 / 0 decrypted</span>
-                        <button id="btn-decrypt" class="btn primary neon-border-pink intel-cipher-btn">DECRYPT FILE</button>
-                        <button id="btn-cipher-practice" class="btn secondary" type="button">PRACTISE FREE</button>
+                    <div class="intel-pane active" id="intel-files" data-intel-pane="cipher" role="tabpanel" aria-labelledby="intel-files-tab">
+                        <div class="archive-heading">
+                            <h3 id="intel-current-chapter"></h3>
+                            <span id="intel-cipher-progress"></span>
+                        </div>
+                        <div id="intel-file-progress" aria-hidden="true"></div>
+                        <article class="archive-feature">
+                            <div class="archive-art" aria-hidden="true"></div>
+                            <div class="archive-meta"><span id="intel-format"></span><span id="intel-inventory"></span></div>
+                            <h3 id="intel-feature-title"></h3>
+                            <p id="intel-teaser"></p>
+                            <button id="btn-decrypt" type="button"></button>
+                            <button id="btn-read-feature" type="button"></button>
+                        </article>
+                        <div id="intel-cipher-chapters"></div>
+                        <button type="button" id="btn-cipher-practice">Practise Hex Breach for free</button>
                     </div>
-                    <div id="intel-cipher-chapters" class="intel-cipher-chapters"></div>
-                </div>
-
-                <!-- DOSSIER pane — progressive enemy unlocks -->
-                <div class="intel-pane" data-intel-pane="dossier">
-                    <button id="btn-view-codex" type="button" class="btn secondary">ENEMY CODEX</button>
-                    <div id="intel-dossier" class="intel-dossier"></div>
-                    <div id="intel-dossier-empty" class="intel-empty" style="display: none;">
-                        No targets logged yet. First kills will appear here.
+                    <div class="intel-pane" data-intel-pane="dossier" id="intel-enemies" role="tabpanel" aria-labelledby="intel-enemies-tab">
+                        <div id="intel-dossier"></div>
+                        <div id="intel-dossier-empty" class="intel-empty" style="display:none">Defeat a machine to see its record here.</div>
                     </div>
-                </div>
-
-                <!-- CHRONICLE pane — stats + filterable run history -->
-                <div class="intel-pane" data-intel-pane="chronicle">
-                    <div id="intel-chronicle-stats" class="intel-chronicle-stats"></div>
-                    <div id="intel-chronicle-filters" class="intel-chronicle-filters"></div>
-                    <div id="intel-chronicle-list" class="intel-chronicle"></div>
-                    <div id="intel-chronicle-empty" class="intel-empty" style="display: none;">
-                        No runs logged yet. Every run, win or loss, appears here for review.
+                    <div class="intel-pane" data-intel-pane="chronicle" id="intel-runs" role="tabpanel" aria-labelledby="intel-runs-tab">
+                        <div class="intel-summary">
+                            <strong id="intel-prof-name"></strong>
+                            <span><b id="intel-prof-kills"></b> kills</span>
+                            <span id="intel-prof-asc"></span>
+                        </div>
+                        <div id="intel-chronicle-stats" class="intel-chronicle-stats"></div>
+                        <div id="intel-chronicle-filters" class="intel-chronicle-filters"></div>
+                        <div id="intel-chronicle-list" class="intel-chronicle"></div>
+                        <div id="intel-chronicle-empty" class="intel-empty" style="display:none"></div>
                     </div>
                 </div>
-
+                <div class="intel-links">
+                    <button id="btn-intel-achievements" type="button">Achievements</button>
+                    <button id="btn-back-intel" type="button">Return</button>
                 </div>
-                <div class="intel-links"><button id="btn-intel-achievements" class="btn secondary">Achievements</button>
-                    <button id="btn-back-intel" class="btn secondary">RETURN</button></div>
             </div>
 
             <!-- Codex (enemy kill ledger) -->
@@ -544,14 +572,14 @@
             <!-- Hex Breach Minigame Overlay -->
             <div id="screen-hex" class="screen hidden" style="background: rgba(0,0,0,0.95); z-index: 200;">
                 <h2 id="hex-title" class="neon-text-pink">HEX BREACH</h2>
-                <p id="hex-status" style="font-family: 'Orbitron'; color: #fff;">MEMORIZE THE PATTERN</p>
+                <p id="hex-status" role="status" style="font-family: 'Orbitron'; color: #fff;">MEMORIZE THE PATTERN</p>
 
                 <div id="hex-grid" class="hex-grid">
                     <!-- 9 Hex Nodes generated by JS -->
                 </div>
 
                 <div id="hex-progress" class="neon-text-blue" style="margin-top: 20px; font-family: 'Orbitron';">
-                    SEQUENCE: <span id="hex-round">1</span> / <span id="hex-max-round">3</span>
+                    ROUND <span id="hex-round">1</span> / <span id="hex-max-round">3</span>
                 </div>
                 <button id="btn-hex-exit" class="btn secondary" type="button">RETURN TO INTEL</button>
 
@@ -1253,44 +1281,27 @@
          src/data/intel-codex.js with format-specific styling. -->
     <div id="intel-modal" class="modal intel-modal hidden" aria-hidden="true">
         <div class="intel-modal-backdrop" data-action="close"></div>
-        <div class="intel-modal-card" role="dialog" aria-labelledby="intel-modal-title" aria-describedby="intel-modal-body">
-            <button class="intel-modal-close" data-action="close" aria-label="Close" type="button">×</button>
-            <button class="intel-modal-nav intel-modal-prev" data-action="prev" aria-label="Previous file" type="button">‹</button>
-            <button class="intel-modal-nav intel-modal-next" data-action="next" aria-label="Next file" type="button">›</button>
-
-            <div class="intel-modal-meta">
-                <span class="intel-modal-filenum" data-bind="filenum">// FILE 00</span>
-                <span class="intel-modal-state" data-bind="state">DECRYPTED</span>
+        <div class="intel-modal-card" role="dialog" aria-modal="true" aria-labelledby="intel-modal-title">
+            <header class="archive-nav">
+                <button class="intel-modal-close" data-action="close" type="button">‹ Files</button>
+                <span class="archive-meta" data-bind="filenum"></span>
+                <button class="intel-modal-prev" data-action="prev" aria-label="Previous file" type="button">‹</button>
+                <button class="intel-modal-next" data-action="next" aria-label="Next file" type="button">›</button>
+            </header>
+            <div class="archive-reading-progress" aria-hidden="true"></div>
+            <div class="archive-paper" tabindex="0" aria-label="Story">
+                <div class="archive-art" aria-hidden="true"></div>
+                <article>
+                    <div class="archive-meta"><span data-bind="format"></span><span data-bind="decryptDate"></span></div>
+                    <h2 id="intel-modal-title" data-bind="title"></h2>
+                    <div id="intel-modal-body" class="intel-modal-body" data-bind="body"></div>
+                    <div class="archive-meta"><span data-bind="classification"></span><span data-bind="chapterLabel"></span></div>
+                </article>
             </div>
-            <div class="intel-modal-classification">
-                <span class="im-tag" data-bind="classification">PROTOCOL-000</span>
-                <span class="im-dot">•</span>
-                <span class="im-tag" data-bind="decryptDate">00.00.0000</span>
-                <span class="im-dot">•</span>
-                <span class="im-tag im-format" data-bind="format">Field Report</span>
-            </div>
-            <!-- Audio waveform strip. Visible only when the entry's
-                 format is audio_transcript (gated by a CSS rule on
-                 the card's data-format attribute). 8 bars with
-                 staggered idle bounce so the strip reads as a live
-                 audio meter. -->
-            <div class="intel-modal-waveform" aria-hidden="true">
-                <span></span><span></span><span></span><span></span>
-                <span></span><span></span><span></span><span></span>
-            </div>
-
-            <h2 id="intel-modal-title" class="intel-modal-title" data-bind="title">Title</h2>
-
-            <blockquote class="intel-modal-quote" data-bind="legacyEpigram">Quote</blockquote>
-
-            <div id="intel-modal-body" class="intel-modal-body" data-bind="body">
-                <p class="intel-body-pending">Body pending. Decryption ongoing.</p>
-            </div>
-
-            <div class="intel-modal-footer">
-                <span class="intel-modal-progress" data-bind="progress">1 of 33</span>
-                <span class="intel-modal-chapter-chip" data-bind="chapterLabel"></span>
-            </div>
+            <aside class="archive-bonus" hidden>
+                <div><strong>Story saved</strong>Optional memory game</div>
+                <button id="btn-file-breach" type="button" data-action="breach" aria-label="Play Hex Breach for 8 Sparks">Hex Breach +8 ✦</button>
+            </aside>
         </div>
     </div>
 

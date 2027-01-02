@@ -135,7 +135,8 @@ export const OperatorMenu = {
         const choose = fresh && game.firstClassPending();
         root.classList.toggle('first-visit', fresh);
         root.classList.toggle('has-checkpoint', !!save);
-        byId('btn-intel')?.classList.toggle('intel-alert', game.encryptedFiles > 0);
+        byId('btn-intel')?.classList.toggle('intel-alert', game.encryptedFiles > 0 || game._unreadSecrets?.().length > 0
+            || game.unlockedLore?.some(index => !game.readLore?.includes(index + 1)));
         const title = byId('home-title');
         if (title && !title.childElementCount) title.innerHTML = wordmark();
         skyline(byId('home-city'));

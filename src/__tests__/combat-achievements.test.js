@@ -38,7 +38,7 @@ it('awards critical hits and full blocks independently at their own thresholds',
 
 it('requires a campaign victory with five full blocks for file 36 and cascades to file 38 once', () => {
     Game._newIntelCount = 0;
-    vi.spyOn(Game, '_showLoreUnlockPopup').mockImplementation(() => {});
+    const reader = vi.spyOn(Game, '_readIntelFile');
     Game.unlockedLore = Array.from({ length: 33 }, (_, i) => i);
     Game.unlockedHiddenLore = [34, 35, 37, 39, 40];
     Game.runStats.perfectBlocks = 4;
@@ -54,7 +54,8 @@ it('requires a campaign victory with five full blocks for file 36 and cascades t
     expect(Game.unlockedHiddenLore).toContain(36);
     expect(Game.unlockedHiddenLore).toContain(38);
     expect(JSON.parse(localStorage.getItem('mvm_hidden_lore'))).toEqual([34, 35, 37, 39, 40, 36, 38]);
-    expect(Game._showLoreUnlockPopup).not.toHaveBeenCalled();
+    expect(reader).not.toHaveBeenCalled();
+    expect(Game._unreadSecrets()).toEqual(expect.arrayContaining([36,38]));
     expect(Game._newIntelCount).toBe(2);
 });
 

@@ -23,7 +23,7 @@ import { challenges, drawChallenge, limit } from './services/fabricator.js';
 import { playFabricator } from './ui/fabricator.js';
 import { TooltipMgr } from './ui/tooltip.js';
 import { IntelModal } from './ui/intel-modal.js';
-import { getIntelEntry, getHiddenEntries } from './data/intel-codex.js';
+import { getIntelEntry } from './data/intel-codex.js';
 import { getEventScene, getOptionIcon } from './ui/event-art.js';
 import { CombatMetrics } from './services/combat-metrics.js';
 import { ClassAbility } from './ui/class-ability.js';
@@ -50,6 +50,7 @@ import { Intel } from './services/intel.js';
 import { discoverySets, freshChoices, step, canPromote, canOffer, describeModule, rankName, rankedDraft, rankCost, rankUp, refundFor, moduleIncome, partIds, validRankSave, moduleHelp, fieldRepair, hasModuleFuture, promoteCandidates } from './services/module-ranks.js';
 import { showRankedDraft, shopPromotions, moduleDetail, rewardSpotlight } from './ui/module-rewards.js';
 import { playVictoryReveal, victoryCue } from './ui/victory-reveal.js';
+import { renderRestoration, playTransmission } from './ui/restoration.js';
 import { CAMPAIGN_SCHEMA_VERSION, SaveSync } from './services/save-sync.js';
 import { RETURN_KEY, readReturn, validReturn, bank, makeReturn, bossOutcome, genuineCampaign, recoverable, standardRun } from './services/return-flow.js';
 import { showReturn, cleanupReturn, departReturn } from './ui/return-screen.js';
@@ -437,6 +438,9 @@ function paintPawn(ctx, time, color) {
 // live only for the encounter so restarting it can reconstruct them once.
 function eventBenefits(player = {}) {
     return {
+        operatorStory: player.operatorStory ?? null,
+        convoyStory: player.convoyStory ?? null,
+        skyglassStory: player.skyglassStory ?? null,
         groveSlot: !!player.groveSlot,
         eventRerolls: player.eventRerolls ?? 0,
         nextFightMana: player.nextFightMana ?? 0,
@@ -731,29 +735,7 @@ const Game = {
             // ascension curse) — both lists are checked by hasMetaUpgrade.
             const savedDisabled = localStorage.getItem('mvm_meta_disabled');
             this.metaToggledOff = new Set(savedDisabled ? JSON.parse(savedDisabled) : []);
-            const savedEncrypted = localStorage.getItem('mvm_encrypted');
-            this.encryptedFiles = savedEncrypted ? parseInt(savedEncrypted) : 0;
-            const savedLore = localStorage.getItem('mvm_lore');
-            this.unlockedLore = savedLore ? JSON.parse(savedLore) : [];
-            // v1.9.7 Intel Codex polish. readLore tracks which entries
-            // the player has opened in the modal at least once. Used to
-            // compute the unread badge on the Intel tab. Stored as an
-            // array of 1-based file ids matching INTEL_ENTRIES.id.
-            // v1.9.49 — wrap JSON.parse in try/catch. Without the guard,
-            // a single corrupted entry takes down the whole boot path
-            // (the outer try/catch swallows everything and nukes the
-            // cross-run state).
-            const savedReadLore = localStorage.getItem('mvm_read_lore');
-            try { this.readLore = savedReadLore ? JSON.parse(savedReadLore) : []; }
-            catch (_) { this.readLore = []; }
-            // v1.9.8 Intel Codex hidden tail. unlockedHiddenLore stores
-            // the ids of hidden entries the player has unlocked through
-            // rare actions (no-death S5, five full blocks, S20 endless, etc).
-            // cumulativeKills is a persistent counter across all runs,
-            // gating entry 40 (cumulative_kills_1000).
-            const savedHiddenLore = localStorage.getItem('mvm_hidden_lore');
-            try { this.unlockedHiddenLore = savedHiddenLore ? JSON.parse(savedHiddenLore) : []; }
-            catch (_) { this.unlockedHiddenLore = []; }
+            this._loadIntelProfile();
             const savedCumKills = localStorage.getItem('mvm_cum_kills');
             this.cumulativeKills = savedCumKills ? parseInt(savedCumKills) : 0;
             const savedSeen = localStorage.getItem('mvm_seen');
@@ -1041,7 +1023,7 @@ const Game = {
         attachButtonEvent('btn-glossary', () => this._openGlossary());
         attachButtonEvent('btn-glossary-close', () => this._closeGlossary());
         attachButtonEvent('btn-cipher-practice', () => this.startHexBreach({ practice: true }));
-        attachButtonEvent('btn-hex-exit', () => this.changeState(STATE.INTEL));
+        attachButtonEvent('btn-hex-exit', () => this._exitHex());
         if (!Game._origRandom) Game._origRandom = Math.random;
         const standardCampaign = () => {
             Math.random = Game._origRandom;
@@ -1110,11 +1092,11 @@ const Game = {
             this.tutorialData = TUTORIAL_PAGES;
             this.changeState(STATE.MENU); 
         });
-        attachButtonEvent('btn-intel', () => this.changeState(STATE.INTEL));
+        attachButtonEvent('btn-intel', () => this._visitIntel(STATE.MENU));
+        attachButtonEvent('btn-sanctuary-intel', () => this._visitIntel(STATE.META));
         attachButtonEvent('btn-ascension', () => this._openAscensionPanel());
         attachButtonEvent('btn-ascension-close', () => this._closeAscensionPanel());
-        attachButtonEvent('btn-back-intel', () => this.changeState(STATE.MENU));
-        attachButtonEvent('btn-view-codex', () => this.changeState(STATE.CODEX));
+        attachButtonEvent('btn-back-intel', () => this._leaveIntel());
         attachButtonEvent('btn-back-codex', () => this.changeState(STATE.INTEL));
         // Save export/import — local-first, cloud-ready.
         attachButtonEvent('btn-export-analytics', () => {
@@ -1150,7 +1132,7 @@ const Game = {
                 }
             });
         }
-        attachButtonEvent('btn-decrypt', () => this.startHexBreach());
+        attachButtonEvent('btn-decrypt', () => this._openIntelFile());
         attachButtonEvent('btn-upgrades', () => {
             this.changeState(STATE.META);
         });
@@ -1507,31 +1489,30 @@ const Game = {
             document.getElementById('screen-rest').classList.add('active');
         });
         attachButtonEvent('btn-finish-ending', () => {
-            if (this.currentState !== STATE.ENDING) return;
-            this._setCampaignFinaleStage('victory');
-            this.changeState(STATE.VICTORY);
+            if (this.currentState !== STATE.ENDING || this._saveProblem) return;
+            const proceed = () => {
+                if (this.currentState === STATE.ENDING) this.changeState(STATE.VICTORY);
+            };
+            if (this._setCampaignFinaleStage('victory') === false) return this._afterSaveRetry(proceed);
+            proceed();
         });
         attachButtonEvent('btn-share-victory', event => {
+            if (this.currentState !== STATE.VICTORY) return;
             Share.shareRun(this._resultShareSummary?.win === true
                 ? this._resultShareSummary : this._buildShareSummary({ win: true }), { returnFocus: event.currentTarget });
         });
         attachButtonEvent('btn-victory-sanctuary', () => {
+            if (this.currentState !== STATE.VICTORY || this._saveProblem) return;
             if (this._sharedGauntletStarted) return this.changeState(STATE.MENU);
-            if (this.currentState !== STATE.VICTORY || this._campaignFinale?.stage === 'archive-choice') return;
             if (this._campaignFinale && !this._clearSave()) {
                 this.showHintToast?.('Could not close the saved result. Try again.');
                 return;
             }
-            const goSanctuary = () => {
-                this.changeState(STATE.META);
-                this.setSanctuaryView(true);
-            };
-            this._drainFinaleLorePopupQueue(goSanctuary);
+            this.changeState(STATE.META);
+            this.setSanctuaryView(true);
         });
-        attachButtonEvent('btn-victory-endless', () => {
-            if (this.currentState !== STATE.VICTORY || this._campaignFinale?.stage !== 'victory'
-                || !this._campaignFinale.endless) return;
-            this._continueFinaleEndless();
+        attachButtonEvent('btn-victory-files', () => {
+            if (this.currentState === STATE.VICTORY && !this._saveProblem) this._reviewFinaleFiles();
         });
 
         window.addEventListener('click', () => {
@@ -1792,94 +1773,10 @@ const Game = {
         if (fragCountEl) fragCountEl.innerText = `Fragments: 0`;
     },
 
-    // Endless Spire continue prompt. Fires on Sector 5 boss kill when
-    // s_endless is owned. CONTINUE pushes the run into Sector 6+ via
-    // _enterEndlessSector; RETIRE ends the run on STATE.ENDING.
-    _endlessAwaitContinue() {
-        const existing = document.getElementById('endless-prompt');
-        if (existing) existing.remove();
-        const best = parseInt((typeof localStorage !== 'undefined' && localStorage.getItem('mvm_endless_best')) || '0', 10) || 0;
-        const overlay = document.createElement('div');
-        overlay.id = 'endless-prompt';
-        overlay.className = 'endless-prompt';
-        const bestLine = best > 0
-            ? `<p class="endless-prompt-best">DEEPEST RUN SO FAR — <span>SECTOR ${best}</span></p>`
-            : `<p class="endless-prompt-best">FIRST TIME PAST THE 5TH SECTOR.</p>`;
-        overlay.innerHTML = `
-            <div class="endless-prompt-card">
-                <div class="endless-prompt-tag">// ENDLESS SPIRE</div>
-                <h2>SECTOR 5 CLEARED</h2>
-                <p>The grid past this point is unstable. Each sector escalates enemy stats. Death wipes the run as normal.</p>
-                ${bestLine}
-                <div class="endless-prompt-actions">
-                    <button id="btn-endless-continue" class="btn primary">CONTINUE INTO SECTOR 6</button>
-                    <button id="btn-endless-retire" class="btn secondary">RETIRE (END RUN)</button>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(overlay);
-        const cont = document.getElementById('btn-endless-continue');
-        const ret  = document.getElementById('btn-endless-retire');
-        if (cont) cont.onclick = () => {
-            overlay.remove();
-            this._enterEndlessSector();
-        };
-        if (ret) ret.onclick = () => {
-            overlay.remove();
-            this.changeState(STATE.ENDING);
-        };
-    },
-
-    // Post-Archivist decision overlay. Reuses the same `.endless-prompt`
-    // styling so the visual language is consistent with the existing
-    // Sector-5 → Endless prompt. CONTINUE only renders when the player
-    // also owns Endless Spire (s_endless); without it the only option
-    // is RETURN HOME (STATE.VICTORY).
-    _archivistVictoryChoice() {
-        const existing = document.getElementById('archivist-victory-prompt');
-        if (existing) existing.remove();
-        const showEndless = this._campaignFinale?.endless;
-        const overlay = document.createElement('div');
-        overlay.id = 'archivist-victory-prompt';
-        overlay.className = 'endless-prompt';
-        overlay.setAttribute('role', 'dialog');
-        overlay.setAttribute('aria-modal', 'true');
-        overlay.setAttribute('aria-labelledby', 'archivist-victory-title');
-        overlay.innerHTML = `
-            <div class="endless-prompt-card">
-                <div class="endless-prompt-tag">// ARCHIVIST SLAIN</div>
-                <h2 id="archivist-victory-title">THE ARCHIVE IS CLOSED</h2>
-                <p>You unmade the keeper. The grid is silent. Choose your next move.</p>
-                <div class="endless-prompt-actions">
-                    ${showEndless ? '<button id="btn-arch-continue" class="btn primary">CONTINUE INTO ENDLESS</button>' : ''}
-                    <button id="btn-arch-home" class="btn ${showEndless ? 'secondary' : 'primary'}">View results</button>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(overlay);
-        const victory = document.getElementById('screen-victory');
-        if (victory) victory.inert = true;
-        const close = () => {
-            overlay.remove();
-            if (victory) victory.inert = false;
-        };
-        const cont = overlay.querySelector('#btn-arch-continue');
-        const home = overlay.querySelector('#btn-arch-home');
-        if (cont) cont.onclick = () => {
-            if (overlay.isConnected && this._campaignFinale?.stage === 'archive-choice'
-                && this._continueFinaleEndless()) close();
-        };
-        if (home) home.onclick = () => {
-            if (!overlay.isConnected || this._campaignFinale?.stage !== 'archive-choice') return;
-            this._setCampaignFinaleStage('victory', { endless: false });
-            close();
-            this.changeState(STATE.VICTORY);
-            document.getElementById('btn-victory-sanctuary')?.focus();
-        };
-        (cont || home)?.focus();
-    },
 
     _continueFinaleEndless() {
+        if (this.currentState !== STATE.VICTORY || this._saveProblem || !this._campaignFinale?.endless
+            || this._campaignFinale.challenge || this._sharedGauntletStarted) return false;
         const previousFragments = this.techFragments;
         this.techFragments = this._campaignFinale.fragments;
         if (this._enterEndlessSector()) return true;
@@ -1907,7 +1804,10 @@ const Game = {
         this.generateMap();
         if (this.saveGame() === false) {
             Object.assign(this, previous);
-            if (this._saveProblem) this._saveProblem.retry = () => this._enterEndlessSector();
+            // The recap has already cleared live Fragments. Restore the same
+            // saved payout on a retry, including after the Archive.
+            if (this._saveProblem) this._saveProblem.retry = () => previous._campaignFinale
+                ? this._continueFinaleEndless() : this._enterEndlessSector();
             this.showHintToast?.('Could not save the Endless route. Try again.');
             return false;
         }
@@ -2843,6 +2743,7 @@ startDrag(e, die, el) {
         const FORWARD = new Set([STATE.CHAR_SELECT, STATE.MAP, STATE.COMBAT, STATE.TUTORIAL_COMBAT, STATE.BREAKOUT, STATE.REWARD, STATE.COMBAT_WIN, STATE.SHOP, STATE.EVENT, STATE.HEX, STATE.STORY, STATE.ENDING, STATE.VICTORY]);
         const BACKWARD = new Set([STATE.MENU, STATE.GAMEOVER]);
         const prev = this.currentState;
+        if (prev === STATE.VICTORY) this._tickRestoration = null;
         if (prev === STATE.GAMEOVER && newState !== prev) {
             cleanupReturn();
             const old = document.getElementById('screen-gameover');
@@ -3062,6 +2963,7 @@ startDrag(e, die, el) {
 
         switch(newState) {
             case STATE.MENU: {
+                this._applyIntelRewards();
                 this._newRunConsent = null;
                 activate('screen-start');
                 if (this._retiredRefundNotice > 0) {
@@ -3187,10 +3089,14 @@ startDrag(e, die, el) {
                 break;
             case STATE.GAMEOVER: activate('screen-gameover'); break;
             case STATE.EVENT: activate('screen-event'); this.showHintOnce('first_event', "EVENT: each choice has consequences. Read the text."); break;
-            case STATE.INTEL:
+            case STATE.INTEL: {
+                const back = document.getElementById('btn-back-intel');
+                if (back) back.textContent = this._intelReturnState === STATE.VICTORY ? 'Back to victory'
+                    : this._intelReturnState === STATE.META ? 'Sanctuary' : 'Main menu';
                 activate('screen-intel');
                 this.renderIntel();
                 break;
+            }
             case STATE.CODEX:
                 activate('screen-codex');
                 this.renderCodex();
@@ -3204,10 +3110,16 @@ startDrag(e, die, el) {
         activate('screen-story');
         break;
     case STATE.ENDING:
+        AudioMgr.startMusic();
+        AudioMgr.duckRelative?.(.45, 1600);
+        AudioMgr.playSound('phase');
         this.playEndingCinematic();
         activate('screen-ending');
         break;
     case STATE.VICTORY:
+        AudioMgr.clearSectorMusic();
+        AudioMgr.startMusic();
+        if (prev !== STATE.INTEL && prev !== STATE.VICTORY) AudioMgr.recoveryCue?.('restore', this.player?.classId);
         this._renderVictoryCard();
         activate('screen-victory');
         break;
@@ -3915,7 +3827,7 @@ startDrag(e, die, el) {
                     <div class="npc-stat-row"><span>Total runs</span><span>${totalRuns}</span></div>
                     <div class="npc-stat-row"><span>Wins</span><span>${winCount} (${winPct}%)</span></div>
                     <div class="npc-stat-row"><span>Lifetime Fragments</span><span>${totalFragsAllRuns}</span></div>
-                    <div class="npc-stat-row"><span>Lore decrypted</span><span>${loreCount} / ${totalLore}</span></div>
+                    <div class="npc-stat-row"><span>Stories opened</span><span>${loreCount} / ${totalLore}</span></div>
                     ${fastest ? `<div class="npc-stat-row"><span>Fastest win</span><span>${fastest.turnCount || 0} turns &middot; S${fastest.sector || 1}</span></div>` : ''}
                     ${challengePb ? `<div class="npc-stat-row"><span>Challenge PB</span><span>${challengePb.fragments || 0} frag &middot; ${challengePb.turns || 0}T</span></div>` : ''}
                     ${archivePb  ? `<div class="npc-stat-row"><span>Archive PB</span><span>${archivePb.fragments || 0} frag &middot; ${archivePb.turns || 0}T &middot; A${archivePb.ascension || 0}</span></div>` : ''}
@@ -4745,44 +4657,7 @@ startDrag(e, die, el) {
     },
 
 playEndingCinematic() {
-        const content = document.getElementById('ending-content');
-        const btn = document.getElementById('btn-finish-ending');
-        content.innerHTML = `
-            <div class="ending-readable">
-                <svg class="broken-seal" viewBox="0 0 320 180" aria-hidden="true">
-                    <g stroke="#ffda82" stroke-width="2" fill="#ffd98822">
-                        <path d="M141 9L74 48V132L141 171L103 94L146 62ZM179 9L246 48V132L179 171L214 94L167 62Z"/>
-                        <circle cx="160" cy="90" r="70" stroke-dasharray="80 30" opacity=".56" fill="none"/>
-                    </g>
-                    <path d="M160 46L167 85L190 90L167 96L160 134L153 96L130 90L153 85Z" fill="#fff4cc"/>
-                </svg>
-                <h1 id="ending-title" class="neon-text-red">FATAL EXCEPTION</h1>
-
-                <p>The Source has been deleted.</p>
-                <p>The digital sky cracks. The red glare of the obsidian eye fades into static.</p>
-
-                <br>
-                <p>You extract the core data. You expect to find the architect of our destruction.</p>
-                <p>Instead, you find a <strong class="neon-text-blue">proxy server</strong>.</p>
-
-                <br>
-                <p>The Source was not the mind. It was merely the lock.</p>
-                <p>By destroying it, you haven't ended the war...</p>
-                <p>You have rung the doorbell.</p>
-
-                <br>
-                <p style="font-size: 1.4rem; color: #fff;">Something older is waking up.</p>
-                <p style="font-size: 1.4rem; color: var(--neon-gold);">Keep fighting, Green Spark.</p>
-
-                <br>
-                <p class="neon-text-green" style="font-size:1.2rem; font-family:'Orbitron'; letter-spacing: 3px;">
-                    MISSION STATUS: PARTIAL SUCCESS
-                </p>
-            </div>
-        `;
-
-        content.scrollTop = 0;
-        btn.classList.remove('hidden');
+        playTransmission();
     },
 
 triggerPhaseGlitch() {
@@ -5329,6 +5204,10 @@ triggerPhaseGlitch() {
 
     dismissOpenOverlay() {
         if (closeAbilityPreview()) return true;
+        if (document.querySelector('#intel-modal:not(.hidden)')) {
+            IntelModal.close();
+            return true;
+        }
         if (document.getElementById('graphics-prompt')?.open) {
             this._chooseGraphics('high');
             return true;
@@ -5344,7 +5223,7 @@ triggerPhaseGlitch() {
         if (ModuleExchangePanel.close()) return true;
         const cipherIntro = document.getElementById('cipher-intro');
         if (cipherIntro) {
-            cipherIntro.remove();
+            cipherIntro.querySelector('#btn-cipher-cancel').click();
             return true;
         }
         const hackOverlay = document.getElementById('hack-minigame-overlay');
@@ -5378,13 +5257,16 @@ triggerPhaseGlitch() {
             this._closeCustomRunModal && this._closeCustomRunModal();
             return true;
         }
+        if (this.currentState === STATE.VICTORY && document.querySelector('#restore-results:not(.hidden)')) {
+            document.getElementById('btn-close-results')?.click();
+            return true;
+        }
         // Hex Breach result panel — dismiss = same as tapping CONTINUE
         // (hide + return to Intel). Routes ESC + Android back through
         // the same exit path as the in-panel button.
         const hexResult = document.getElementById('hex-result');
         if (hexResult && !hexResult.classList.contains('hidden')) {
-            hexResult.classList.add('hidden');
-            this.changeState(STATE.INTEL);
+            this._exitHex();
             return true;
         }
         return false;
@@ -5396,6 +5278,8 @@ triggerPhaseGlitch() {
     // gives — so the player gets a graceful pause instead of a crash-out.
     handleBackPress() {
         if (this.dismissOpenOverlay()) return true;
+        if (this.currentState === STATE.INTEL) { this._leaveIntel(); return true; }
+        if (this.currentState === STATE.HEX) { this._exitHex(); return true; }
         const inActiveRun = this.player && this.currentState !== STATE.MENU
             && this.currentState !== STATE.CHAR_SELECT
             && this.currentState !== STATE.BOOT
@@ -5417,7 +5301,12 @@ triggerPhaseGlitch() {
             // dismissOpenOverlay() so ESC, edge-swipe, and Android back
             // all behave identically.
             if (e.key === 'Escape') {
-                if (e.repeat) return;
+                if (e.repeat || e.defaultPrevented) return;
+                if (this.currentState === STATE.INTEL || this.currentState === STATE.HEX) {
+                    this.handleBackPress();
+                    e.preventDefault();
+                    return;
+                }
                 if (this.dismissOpenOverlay()) { e.preventDefault(); return; }
                 this._openSettings(document.activeElement);
                 e.preventDefault();
@@ -9724,7 +9613,6 @@ triggerSystemCrash() {
                     promotionUsed: !!this._promotionUsed, challenge: this._shopChallenge, exchange: this._shopExchange || null,
                     ...(this._shopMaze && { maze: this._shopMaze }) };
             }
-            if (data.checkpoint.type === 'event') data.checkpoint.eventTitle = this._currentEventTitle || null;
         }
         return JSON.parse(JSON.stringify(data));
     },
@@ -9928,6 +9816,17 @@ triggerSystemCrash() {
                     // Pre-v19 saves have no record of earned event bonuses.
                     // Absence restores the neutral defaults, including on fallback.
                     if (save?.player) for (const key of Object.keys(eventBenefits())) delete save.player[key];
+                }
+            }
+        },
+        {
+            from: 19, to: 20,
+            migrate(data) {
+                for (const save of [data, data.completedNode]) {
+                    if (!save?.player) continue;
+                    delete save.player.operatorStory;
+                    delete save.player.convoyStory;
+                    delete save.player.skyglassStory;
                 }
             }
         }
@@ -10233,14 +10132,18 @@ triggerSystemCrash() {
         // empties the pool.
         if (!Array.isArray(this._recentEvents)) this._recentEvents = [];
         const fresh = validEvents.filter(e => !this._recentEvents.includes(e.title));
-        const pool = fresh.length > 0 ? fresh : (validEvents.length > 0 ? validEvents : EVENTS_DB);
-
-        let event = EVENTS_DB.find(item => item.title === savedTitle) || pool[Math.floor(gameplayRandom() * pool.length)];
+        const pool = fresh.length ? fresh : validEvents;
+        // A reload keeps its original offer. A queued consequence takes the
+        // next fresh event node and stays pending until a choice is committed.
+        const saved = EVENTS_DB.find(item => item.title === savedTitle && (!item.follows || item.condition(this)));
+        let event = saved || validEvents.find(item => item.follows) || pool[Math.floor(gameplayRandom() * pool.length)];
         if (event.title === 'RECURSIVE MARKET' && this.player.moduleProgress) {
             event = { ...event, desc: 'The market can raise a random module by one rank.',
                 options: [{ ...event.options[0], text: 'Upgrade a random module (-120 Fragments)' }, event.options[1]] };
         }
-        this._currentEventTitle = event.title;
+        // Keep the roll on its node. The initial travel save at the next
+        // event must never inherit the title of the previous one.
+        if (this._campaignCheckpoint?.type === 'event') this._campaignCheckpoint.eventTitle = event.title;
         if (event && event.title) {
             this._recentEvents.push(event.title);
             if (this._recentEvents.length > 2) this._recentEvents.shift();
@@ -10257,7 +10160,14 @@ triggerSystemCrash() {
         const balances = document.getElementById('event-balances');
         if (balances) balances.textContent = `${this.player.currentHp} / ${this.player.maxHp} HP    ·    ${this.techFragments || 0} Fragments`;
         document.getElementById('event-title').innerText = event.title;
-        document.getElementById('event-desc').textContent = event.desc;
+        const description = document.getElementById('event-desc');
+        description.textContent = event.desc;
+        if (event.follows) {
+            const origin = document.createElement('span');
+            origin.className = 'event-origin';
+            origin.textContent = 'From ' + event.follows;
+            description.prepend(origin);
+        }
 
         const opts = document.getElementById('event-options');
         opts.innerHTML = '';
@@ -10267,8 +10177,17 @@ triggerSystemCrash() {
         // tint it in the class colour, signalling "this is yours".
         const classOpt = (event.classOptions && this.player && this.player.classId)
             ? event.classOptions[this.player.classId] : null;
-        const renderable = (classOpt ? [{ ...classOpt, _class: true }, ...event.options] : event.options)
-            .filter(opt => {
+        const choices = classOpt ? [{ ...classOpt, _class: true }, ...event.options] : event.options;
+        // A browser can close after a permanent payout but before saving the map.
+        // Resume only the paid choice. Its effect restores the run-local cost or
+        // reward from the old checkpoint, and its receipt prevents a second payout.
+        const paid = choices.find(opt => opt.receipt && this._eventPaid(opt));
+        const renderable = paid
+            ? [{ ...paid, text: 'Continue', tokenText: null, details: [paid.text.split(' (')[0]] }]
+            : choices.filter(opt => {
+                if (opt.available && !opt.available(this)) return false;
+                if (opt.requiresLore && this._customDisableLore) return false;
+                if (opt.requiresAlly && !Progress.shared('ally')) return false;
                 if (event.title === 'FIRMWARE PIN' && opt.icon === 'minion') return Progress.shared('ally');
                 if (event.title === 'GROVE SAPLING' && opt.text.startsWith('Feed')) return this.player.minions.length > 0 || this.player.nextFightSentry;
                 if ((opt.requiresReroll || (opt._class && /reroll/i.test(opt.text)))
@@ -10288,7 +10207,8 @@ triggerSystemCrash() {
             btn.className = 'event-option-card';
             btn.dataset.icon = opt.icon || 'star';
             const shortfall = (opt.fragmentCost || 0) - (this.techFragments || 0);
-            btn.disabled = shortfall > 0;
+            const full = opt.healOnly && this.player.currentHp >= this.player.maxHp;
+            btn.disabled = shortfall > 0 || !!full;
             btn.classList.toggle('event-option-locked', btn.disabled);
             btn.classList.toggle('event-option-class', isClassOpt);
             btn.classList.toggle('event-option-risk', !!opt.risk);
@@ -10299,25 +10219,30 @@ triggerSystemCrash() {
             const label = this.player.traits?.noRerolls && opt.tokenText ? opt.tokenText : opt.text;
             const m = /^(.+?)\s*\(([^)]+)\)\s*$/.exec(label);
             const headline = m ? m[1].trim() : label;
-            const details = opt.details || (m ? [m[2].trim()] : []);
+            const details = full ? ['Already at full HP'] : opt.details || (m ? [m[2].trim()] : []);
             btn.innerHTML = `
                 <span class="event-option-icon-slot">${getOptionIcon(opt.icon) || getOptionIcon('star')}</span>
                 <span class="event-option-text">
                     <span class="event-option-headline">${headline}</span>
                     ${details.map(text => `<span class="event-option-consequence">${text}</span>`).join('')}
-                    ${btn.disabled ? `<span class="event-shortfall">Need ${shortfall} more Fragments</span>` : ''}
+                    ${shortfall > 0 ? `<span class="event-shortfall">Need ${shortfall} more Fragments</span>` : ''}
                 </span>
                 ${isClassOpt ? '<span class="event-option-class-tag">CLASS</span>' : ''}
             `;
             btn.onclick = () => {
                 if (chosen || btn.disabled || this.currentState !== STATE.EVENT || !opts.contains(btn)
-                    || this._saveProblem || !this._ownsCampaign()) return;
+                    || this._saveProblem || !(opt.requiresLore ? this._ownsIntel() : this._ownsCampaign())) return;
+                if (!paid && choices.some(choice => choice.receipt && this._eventPaid(choice))) {
+                    return this._showSaveProblem('This choice was saved in another tab. Reload to continue.');
+                }
                 chosen = true;
                 for (const button of opts.querySelectorAll('button')) button.disabled = true;
                 const beforeFrags = this.techFragments || 0;
                 const beforeHp = this.player.currentHp;
                 const beforeMax = this.player.maxHp;
                 const beforeSparks = this.sparksLifetime || 0;
+                const beforeFiles = this.encryptedFiles || 0;
+                if (event.storyField) this.player[event.storyField] = 'done';
                 const msg = opt.effect(this);
 
                 if (msg === "COMBAT_STARTED") return;
@@ -10341,7 +10266,8 @@ triggerSystemCrash() {
                         [this.player.currentHp - beforeHp, 'HP'],
                         [this.player.maxHp - beforeMax, 'Max HP'],
                         [(this.techFragments || 0) - beforeFrags, 'Fragments'],
-                        [(this.sparksLifetime || 0) - beforeSparks, 'Sparks']
+                        [(this.sparksLifetime || 0) - beforeSparks, 'Sparks'],
+                        [(this.encryptedFiles || 0) - beforeFiles, 'encrypted file']
                     ];
                     if (status) {
                         const story = document.createElement('p');
@@ -11082,77 +11008,55 @@ triggerSystemCrash() {
     },
 
     renderIntel() {
-        // Intel 3.0 (audit upgrade) — replaces the flat Bestiary/Cipher/
-        // Chronicle dump with an Operator Profile banner + progressive
-        // Dossier disclosure + Chronicle stats banner & filters + Cipher
-        // chapter grouping. Each tab pulls live data from the run history,
-        // Intel kill ledger, Ascension service, and lore database.
-        this._renderIntelProfile();
-        this._renderIntelDossier();
-        this._renderIntelChronicle();
-        this._renderIntelCipher();
+        const sparks = document.getElementById('intel-sparks');
+        if (sparks) {
+            sparks.textContent = (this.sparks || 0).toLocaleString();
+            sparks.setAttribute('aria-label', sparks.textContent + ' Sparks');
+        }
         this._wireIntelTabs();
     },
 
-    _renderIntelProfile() {
-        const opName = Onboarding.getName?.() || 'Operator';
-        let history = [];
-        try { history = JSON.parse(localStorage.getItem('mvm_run_history') || '[]'); } catch (_) {}
-        if (!Array.isArray(history)) history = [];
-        const wins = history.filter(r => r?.result === 'win').length;
-        const rate = history.length ? Math.round(100 * wins / history.length) : 0;
-        for (const [key, value] of Object.entries({
-            name: opName, runs: history.length, kills: Intel.total(),
-            runrate: wins + ' wins · ' + rate + '%', asc: 'A' + Ascension.getUnlocked()
-        })) {
-            const el = document.getElementById('intel-prof-' + key);
-            if (el) el.textContent = value;
-        }
-    },
-
     _wireIntelTabs() {
-        const d = document;
-        const tabs = d.querySelectorAll('.intel-tab');
+        const tabs = Array.from(document.querySelectorAll('#intel-tabs .intel-tab'));
         if (!tabs.length) return;
-        // Initial aria-selected sync — pane that already has .active wins.
-        tabs.forEach(t => t.setAttribute('aria-selected', t.classList.contains('active') ? 'true' : 'false'));
-        tabs.forEach(tab => {
-            tab.onclick = () => {
-                const target = tab.dataset.intelTab;
-                tabs.forEach(t => {
-                    const isActive = (t === tab);
-                    t.classList.toggle('active', isActive);
-                    t.setAttribute('aria-selected', isActive ? 'true' : 'false');
-                });
-                d.querySelectorAll('.intel-pane').forEach(p => {
-                    p.classList.toggle('active', p.dataset.intelPane === target);
-                });
-                // Reset the screen's scroll position when switching tabs so
-                // the next pane always opens at its top — without this, a
-                // long Chronicle scroll position bled into Cipher and made
-                // the DECRYPT FILE button render off-viewport on entry.
-                const screen = d.querySelector('#screen-intel .intel-scroll');
-                if (screen && screen.scrollTo) {
-                    screen.scrollTo({ top: 0, behavior: 'auto' });
-                }
-                AudioMgr.playSound && AudioMgr.playSound('click');
-            };
-            // Arrow-key navigation between tabs — left/right cycles, with
-            // wrap. Keeps focus visible so keyboard users can switch panes
-            // without having to tab through every other interactive
-            // element on the screen.
-            tab.onkeydown = (e) => {
-                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-                e.preventDefault();
-                const arr = Array.from(tabs);
-                const i = arr.indexOf(tab);
-                const next = e.key === 'ArrowRight'
-                    ? arr[(i + 1) % arr.length]
-                    : arr[(i - 1 + arr.length) % arr.length];
+        const select = tab => {
+            const target = tab.dataset.intelTab;
+            for (const candidate of tabs) {
+                const selected = candidate === tab;
+                candidate.classList.toggle('active', selected);
+                candidate.setAttribute('aria-selected', String(selected));
+                candidate.tabIndex = selected ? 0 : -1;
+                document.getElementById(candidate.getAttribute('aria-controls'))?.classList.toggle('active', selected);
+            }
+            // Only build the selected pane. Rendering every enemy portrait
+            // can otherwise delay opening a newly awarded file.
+            if (target === 'dossier') this._renderIntelDossier();
+            else if (target === 'chronicle') this._renderIntelChronicle();
+            else this._renderIntelCipher();
+            const scroller = document.querySelector('#screen-intel .intel-scroll');
+            if (scroller) scroller.scrollTop = 0;
+        };
+        tabs.forEach((tab, i) => {
+            tab.onclick = () => { select(tab); AudioMgr.playSound('click'); };
+            tab.onkeydown = event => {
+                const index = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[event.key];
+                if (index === undefined) return;
+                event.preventDefault();
+                const next = tabs[(index + tabs.length) % tabs.length];
                 next.focus();
                 next.click();
             };
         });
+        select(tabs[0]);
+    },
+
+    _renderIntelCipher() {
+        IntelModal.renderLibrary(this, intelFile);
+    },
+
+    _readIntelFile(id) {
+        if (this.currentState !== STATE.INTEL) return false;
+        return IntelModal.open(id);
     },
 
     // Intel 3.0 progressive disclosure tiers — each kill threshold reveals
@@ -11230,66 +11134,59 @@ triggerSystemCrash() {
         const wrap = document.getElementById('intel-dossier');
         const empty = document.getElementById('intel-dossier-empty');
         if (!wrap) return;
-        wrap.innerHTML = '';
-        const ledger = (typeof Intel !== 'undefined' && Intel.all) ? Intel.all() : {};
-        const names = Object.keys(ledger).filter(n => ledger[n] && ledger[n].count > 0);
-        if (!names.length) {
-            if (empty) empty.style.display = '';
-            return;
+        const ledger = Intel.all();
+        const known = Object.entries(ledger).filter(([, record]) => record?.count > 0).map(([name, record]) => {
+            const {kind, meta} = this._classifyEnemyForDossier(name);
+            const bossSector = Object.keys(BOSS_DATA).find(key => BOSS_DATA[key].name === name);
+            const sector = Number(bossSector) || meta?.sector || record.sectors?.[0] || 0;
+            return { name, record, kind, meta, sector: Number(sector) };
+        });
+        const sectors = Object.keys(BOSS_DATA).map(Number);
+        for (const item of known) if (!sectors.includes(item.sector)) item.sector = 0;
+        if (known.some(item => !item.sector)) sectors.push(0);
+        const nav = document.createElement('div');
+        nav.className = 'archive-sectors';
+        const grid = document.createElement('div');
+        grid.className = 'intel-dossier-grid';
+        const header = document.createElement('p');
+        header.className = 'archive-caption';
+        wrap.replaceChildren(nav, header, grid);
+        const show = sector => {
+            this._intelSector = sector;
+            for (const tab of nav.children) tab.setAttribute('aria-pressed', String(Number(tab.dataset.sector) === sector));
+            const found = known.filter(item => item.sector === sector);
+            const roster = ENEMIES.filter(item => item.sector === sector).length + (BOSS_DATA[sector] ? 1 : 0);
+            const studied = found.filter(item => item.meta).length;
+            header.textContent = sector ? 'Sector ' + (sector === 6 ? 'X' : sector) + ' · ' + studied + ' / ' + roster + ' discovered' : 'Other targets';
+            if (empty) empty.style.display = found.length ? 'none' : '';
+            const rank = {archivist: 0, boss: 0, elite: 1, mob: 2, minion: 3};
+            found.sort((a,b) => rank[a.kind] - rank[b.kind] || b.record.count - a.record.count);
+            grid.replaceChildren(...found.map(item => this._buildDossierCard(item)));
+        };
+        for (const sector of sectors) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = sector === 6 ? 'X' : sector || '+';
+            button.dataset.sector = sector;
+            button.setAttribute('aria-label', sector ? 'Sector ' + button.textContent : 'Other targets');
+            button.onclick = () => { show(sector); AudioMgr.playSound('click'); };
+            nav.appendChild(button);
         }
-        if (empty) empty.style.display = 'none';
-
-        // Group by enemy class so the dossier feels organised, not a flat
-        // dump of names.
-        const SECTION_ORDER = [
-            { key: 'archivist', title: '⚜ THE ARCHIVIST' },
-            { key: 'boss',      title: '✦ SECTOR BOSSES' },
-            { key: 'elite',     title: '✧ ELITES' },
-            { key: 'mob',       title: '◇ STANDARD' },
-            { key: 'minion',    title: '◦ MINIONS' }
-        ];
-        const groups = {};
-        names.forEach(name => {
-            const cls = this._classifyEnemyForDossier(name);
-            if (!groups[cls.kind]) groups[cls.kind] = [];
-            groups[cls.kind].push({ name, kind: cls.kind, meta: cls.meta, record: ledger[name] });
-        });
-
-        SECTION_ORDER.forEach(sec => {
-            const list = groups[sec.key];
-            if (!list || !list.length) return;
-            list.sort((a, b) => b.record.count - a.record.count);
-            const sectionEl = document.createElement('div');
-            sectionEl.className = 'intel-dossier-section';
-            const title = document.createElement('div');
-            title.className = 'intel-dossier-section-title';
-            title.textContent = sec.title;
-            sectionEl.appendChild(title);
-            const grid = document.createElement('div');
-            grid.className = 'intel-dossier-grid';
-            list.forEach(item => grid.appendChild(this._buildDossierCard(item)));
-            sectionEl.appendChild(grid);
-            wrap.appendChild(sectionEl);
-        });
+        show(sectors.includes(this._intelSector) ? this._intelSector : (sectors.find(s => known.some(item => item.sector === s)) ?? 1));
     },
 
     _buildDossierCard({ name, kind, meta, record }) {
-        const count = record.count;
+        const count = Number(record.count) || 0;
         const tier = this._dossierTier(count);
         const card = document.createElement('div');
         card.className = `intel-dossier-card ${kind} tier-${tier.key}`;
         card.tabIndex = 0;
 
-        // Reveal levels:
-        //   0 — silhouette (just the name)
-        //   1 — sector(s) seen + first-seen date
-        //   2 — meta tagline (boss subtitle / enemy lore)
-        //   3 — intent move list
-        //   4 — full dossier (all of the above + nemesis flair)
-        const sectors = (record.sectors || []).join(', ');
+        // Moves are visible on first defeat. Repeated encounters add profile details.
+        const sectors = (Array.isArray(record.sectors) ? record.sectors : []).map(Number).filter(Number.isSafeInteger).join(', ');
         const firstSeen = record.firstSeen ? new Date(record.firstSeen).toLocaleDateString() : '...';
         const subtitle = meta && meta.subtitle ? meta.subtitle : (meta && meta.lore ? meta.lore : '');
-        const intents = (tier.reveal >= 3) ? this._dossierIntentSummary(meta) : '';
+        const intents = this._dossierIntentSummary(meta);
         const cap = tier.next ? `${count} / ${tier.next}` : 'MAX';
         const progressPct = tier.next ? Math.min(100, Math.floor(((count) / tier.next) * 100)) : 100;
 
@@ -11300,7 +11197,7 @@ triggerSystemCrash() {
         if (tier.reveal >= 2 && subtitle) {
             detailHtml += `<div class="intel-dossier-detail-line"><span class="lbl">Profile</span>${subtitle}</div>`;
         }
-        if (tier.reveal >= 3 && intents) {
+        if (intents) {
             detailHtml += `<div class="intel-dossier-detail-line"><span class="lbl">Known Moves</span>${intents}</div>`;
         }
         if (tier.reveal >= 4) {
@@ -11323,7 +11220,7 @@ triggerSystemCrash() {
         }
 
         card.innerHTML = `
-            <div class="intel-dossier-card-name">${name}</div>
+            <div class="intel-dossier-card-name"></div>
             <div class="intel-dossier-card-tier intel-dossier-tier-${tier.key}">${tier.label}</div>
             <div class="intel-dossier-card-stats">
                 <span class="kills">${count} KILL${count === 1 ? '' : 'S'}</span>
@@ -11332,6 +11229,7 @@ triggerSystemCrash() {
             <div class="intel-dossier-card-progress"><div style="width:${progressPct}%;"></div></div>
             <div class="intel-dossier-card-detail">${detailHtml}</div>
         `;
+        card.querySelector('.intel-dossier-card-name').textContent = name;
         if (meta) {
             const sector = Number(Object.keys(BOSS_DATA).find(s => BOSS_DATA[s].name === name)) || meta.sector;
             card.prepend(this._archivePortrait(meta, sector));
@@ -11356,7 +11254,13 @@ triggerSystemCrash() {
 
         let history = [];
         try { history = JSON.parse(localStorage.getItem('mvm_run_history') || '[]'); } catch (e) {}
-        if (!Array.isArray(history)) history = [];
+        history = Array.isArray(history) ? history.filter(row => row && typeof row === 'object') : [];
+        for (const [key, value] of Object.entries({
+            name: Onboarding.getName?.() || 'Operator', kills: Intel.total(), asc: 'A' + Ascension.getUnlocked()
+        })) {
+            const el = document.getElementById('intel-prof-' + key);
+            if (el) el.textContent = value;
+        }
 
         // Stats banner — always shown when there's at least one run, gives
         // the chronicle tab a sense of long-term progress instead of just
@@ -11406,6 +11310,7 @@ triggerSystemCrash() {
                     else if (f === 'loss') label = 'LOSSES';
                     else label = f.replace('class:', '').toUpperCase();
                     btn.textContent = label;
+                    btn.setAttribute('aria-pressed', String(f === this._intelChronicleFilter));
                     btn.onclick = () => {
                         this._intelChronicleFilter = f;
                         AudioMgr.playSound && AudioMgr.playSound('click');
@@ -11437,7 +11342,7 @@ triggerSystemCrash() {
             return;
         }
         if (empty) empty.style.display = 'none';
-        filtered.slice().reverse().slice(0, 20).forEach(run => {
+        filtered.slice().reverse().forEach(run => {
             const row = document.createElement('div');
             const won = run.result === 'win';
             row.className = 'intel-chronicle-row ' + (won ? 'run-won' : 'run-lost');
@@ -11447,155 +11352,16 @@ triggerSystemCrash() {
             row.innerHTML = `
                 <div class="intel-chronicle-result">${won ? 'WIN' : 'LOSS'}</div>
                 <div class="intel-chronicle-main">
-                    <div class="intel-chronicle-class">${(run.classId || 'unknown').toUpperCase()}</div>
-                    <div class="intel-chronicle-meta">Sector ${run.sector || 1} · ${run.turnCount || 0} turns · ${run.fragments || 0} frag</div>
-                    ${won ? '' : `<div class="intel-chronicle-cause">Defeated by ${run.defeatedBy || 'unknown'}</div>`}
+                    <div class="intel-chronicle-class"></div>
+                    <div class="intel-chronicle-meta">Sector ${Number(run.sector) || 1} · ${Number(run.turnCount) || 0} turns · ${Number(run.fragments) || 0} frag</div>
+                    ${won ? '' : `<div class="intel-chronicle-cause"></div>`}
                 </div>
-                <div class="intel-chronicle-aside">${whenStr}<br>${dur}</div>
+                <div class="intel-chronicle-aside"><span>${whenStr}</span><span>${dur}</span></div>
             `;
+            row.querySelector('.intel-chronicle-class').textContent = String(run.classId || 'Unknown').toUpperCase();
+            if (!won) row.querySelector('.intel-chronicle-cause').textContent = 'Defeated by ' + (run.defeatedBy || 'unknown');
             list.appendChild(row);
         });
-    },
-
-    // Intel 3.0 cipher — group the lore database into chapters so it
-    // reads as a story being uncovered, not a numbered grid.
-    //
-    // Each chapter spans a slice of LORE_DATABASE indices. The chapter
-    // metadata (title, prologue, hint shown when none of its entries
-    // are decrypted) is hand-picked to mirror the existing lore arc.
-    _intelLoreChapters() {
-        const total = (typeof LORE_DATABASE !== 'undefined' && LORE_DATABASE.length) ? LORE_DATABASE.length : 0;
-        // Five chapters split across ~33 entries — adjust slice ranges if
-        // the database length changes substantially.
-        return [
-            { title: 'I · THE FALL',         range: [0, 8],        hint: 'Decrypt to recover how it ended.' },
-            { title: 'II · THE NEW WORLD',   range: [8, 16],       hint: 'How the machines rebuilt. Fragments only.' },
-            { title: 'III · THE RESISTANCE', range: [16, 24],      hint: 'What hides in the analog gaps.' },
-            { title: 'IV · THE CLASSES',     range: [24, 32],      hint: 'Who you are, and who you were.' },
-            { title: 'V · THE TRUTH',        range: [32, total],   hint: 'For those who reach the end.' }
-        ].map(c => ({ ...c, range: [Math.min(c.range[0], total), Math.min(c.range[1], total)] }))
-         .filter(c => c.range[1] > c.range[0]);
-    },
-
-    _renderIntelCipher() {
-        const wrap = document.getElementById('intel-cipher-chapters');
-        if (!wrap) return;
-        wrap.innerHTML = '';
-        const total = (typeof LORE_DATABASE !== 'undefined') ? LORE_DATABASE.length : 0;
-        const unlocked = (this.unlockedLore || []).slice();
-        // v1.9.7 polish. readLore stores the file ids the player has
-        // opened in the modal at least once. Convert to a Set keyed
-        // by index (subtract 1 since unlockedLore is 0-based but file
-        // ids are 1-based) so the unread check is O(1) per tile.
-        const openFile = id => {
-            AudioMgr.playSound('click');
-            IntelModal.open(id);
-        };
-        const readSet = new Set((this.readLore || []).map(id => id - 1));
-        const setProgress = document.getElementById('intel-cipher-progress');
-        const totalUnread = unlocked.filter(i => !readSet.has(i)).length;
-        if (setProgress) {
-            setProgress.textContent = `${unlocked.length} / ${total} decrypted`;
-            // Append an unread chip so the player knows there are
-            // entries waiting for them at a glance from the Intel tab.
-            if (totalUnread > 0) {
-                const badge = document.createElement('span');
-                badge.className = 'intel-unread-badge';
-                badge.textContent = String(totalUnread);
-                badge.title = `${totalUnread} unread entries`;
-                setProgress.appendChild(badge);
-            }
-        }
-
-        const chapters = this._intelLoreChapters();
-        chapters.forEach(ch => {
-            const el = document.createElement('div');
-            el.className = 'intel-cipher-chapter';
-            const title = document.createElement('div');
-            title.className = 'intel-cipher-chapter-title';
-            title.textContent = ch.title;
-            // Per-chapter unread badge so each chapter shows its own
-            // count. Hides automatically when the player has read
-            // every unlocked entry in that chapter.
-            const chUnlocked = unlocked.filter(i => i >= ch.range[0] && i < ch.range[1]);
-            const chUnread = chUnlocked.filter(i => !readSet.has(i)).length;
-            if (chUnread > 0) {
-                const cb = document.createElement('span');
-                cb.className = 'intel-unread-badge';
-                cb.textContent = String(chUnread);
-                title.appendChild(cb);
-            }
-            el.appendChild(title);
-
-            const meta = document.createElement('div');
-            meta.className = 'intel-cipher-chapter-meta';
-            const span = ch.range[1] - ch.range[0];
-            meta.textContent = `${chUnlocked.length} / ${span} decrypted`;
-            el.appendChild(meta);
-
-            const grid = document.createElement('div');
-            grid.className = 'intel-cipher-entries';
-            for (let i = ch.range[0]; i < ch.range[1]; i++) {
-                grid.appendChild(intelFile(i + 1, unlocked.includes(i), !readSet.has(i), openFile));
-            }
-            el.appendChild(grid);
-
-            if (chUnlocked.length === 0) {
-                const hint = document.createElement('div');
-                hint.className = 'intel-cipher-hint';
-                hint.textContent = ch.hint;
-                el.appendChild(hint);
-            }
-
-            wrap.appendChild(el);
-        });
-
-        // v1.9.8 hidden tail. Once the player has unlocked at least
-        // one hidden entry, render an extra chapter block titled
-        // "?. Hidden Files" so the tail is visible and openable from
-        // the cipher screen. Locked hidden entries do not appear at
-        // all (their unlock conditions are intentionally opaque).
-        const hiddenIds = (this.unlockedHiddenLore || []).slice().sort((a, b) => a - b);
-        if (hiddenIds.length > 0) {
-            const hEl = document.createElement('div');
-            hEl.className = 'intel-cipher-chapter intel-cipher-hidden';
-            const hTitle = document.createElement('div');
-            hTitle.className = 'intel-cipher-chapter-title';
-            hTitle.textContent = '?. Hidden Files';
-            const hUnread = hiddenIds.filter(id => !(this.readLore || []).includes(id)).length;
-            if (hUnread > 0) {
-                const cb = document.createElement('span');
-                cb.className = 'intel-unread-badge';
-                cb.textContent = String(hUnread);
-                hTitle.appendChild(cb);
-            }
-            hEl.appendChild(hTitle);
-            const hMeta = document.createElement('div');
-            hMeta.className = 'intel-cipher-chapter-meta';
-            hMeta.textContent = `${hiddenIds.length} recovered`;
-            hEl.appendChild(hMeta);
-            const hGrid = document.createElement('div');
-            hGrid.className = 'intel-cipher-entries';
-            hiddenIds.forEach(id => {
-                hGrid.appendChild(intelFile(id, true, !readSet.has(id - 1), openFile));
-            });
-            hEl.appendChild(hGrid);
-            wrap.appendChild(hEl);
-        }
-
-        // DECRYPT FILE button state.
-        const btnDecrypt = document.getElementById('btn-decrypt');
-        if (btnDecrypt) {
-            if (this.encryptedFiles > 0) {
-                btnDecrypt.disabled = false;
-                btnDecrypt.style.opacity = 1;
-                btnDecrypt.innerText = `DECRYPT FILE (×${this.encryptedFiles})`;
-            } else {
-                btnDecrypt.disabled = true;
-                btnDecrypt.style.opacity = 0.5;
-                btnDecrypt.innerText = 'NO FILES';
-            }
-        }
     },
 
     /* Push a run record to history (Roadmap Part 27 Chronicle tab). Keeps
@@ -11885,18 +11651,175 @@ triggerSystemCrash() {
         this._customDmgInMult = (this._customBaseDmgInMult || 1) * ((twist && twist.dmgInMult) || 1);
     },
 
-    startHexBreach({ practice = false, confirmed = false } = {}) {
-        if (!practice && this.encryptedFiles <= 0) return;
+    // Stories are indexed from zero in existing saves. Reader and bonus ids start at one.
+    _loadIntelProfile() {
+        const ids = (key, min, max) => {
+            try {
+                const list = JSON.parse(SaveSync.read(key) || '[]');
+                if (Array.isArray(list)) return [...new Set(list.filter(id => Number.isInteger(id) && id >= min && id <= max))];
+            } catch (_) {}
+            return [];
+        };
+        const count = Number(SaveSync.read('encrypted'));
+        this.encryptedFiles = Number.isSafeInteger(count) && count > 0 ? count : 0;
+        this.unlockedLore = ids('lore', 0, LORE_DATABASE.length - 1);
+        this.readLore = ids('read_lore', 1, 40);
+        this.unlockedHiddenLore = ids('hidden_lore', 34, 40);
+        // Legacy stories already paid out. Only explicitly outstanding bonuses are claimable.
+        this._intelRewards = ids('intel_rewards_v1', 1, LORE_DATABASE.length)
+            .filter(id => this.unlockedLore.includes(id - 1));
+        this._rememberIntelVersion();
+        this._applyIntelRewards();
+    },
+
+    _rememberIntelVersion() {
+        const fields = ['encrypted', 'lore', 'hidden_lore', 'intel_rewards_v1', 'intel_receipts_v1'];
+        this._intelVersion = fields.map(key => [key, this._pendingWalletValue(key) ?? SaveSync.read(key)]);
+    },
+
+    _ownsIntel() {
+        if (!this._ownsCampaign()) return false;
+        if (this._intelVersion?.some(([key, value]) => (this._pendingWalletValue(key) ?? SaveSync.read(key)) !== value)) {
+            return this._showSaveProblem('Another tab updated Intel. Reload to see your latest files.');
+        }
+        return true;
+    },
+
+    _unreadSecrets() {
+        return (this.unlockedHiddenLore || []).filter(id => !this.readLore?.includes(id));
+    },
+
+    _finaleTransmission() {
+        return this.unlockedLore?.length === LORE_DATABASE.length
+            ? 'We heard you. The lights are back on in every district. This time, we choose what to build.' : '';
+    },
+
+    _applyIntelRewards() {
+        const known = new Set(this.unlockedLore);
+        let count = 0;
+        while (known.has(count)) count++;
+        const secrets = this.unlockedHiddenLore?.length || 0;
+        if (known.size || secrets || this.encryptedFiles) Unlocks.grant('intel', 'first_file');
+        document.body.classList.toggle('intel-dawn', count >= 8);
+        document.body.classList.toggle('intel-prism', count >= 16);
+        document.body.classList.toggle('intel-starlight', count >= 24);
+        this._intelHalo = count >= 32;
+        document.body.classList.toggle('intel-midnight', secrets === 7);
+        const button = document.getElementById('btn-sanctuary-intel');
+        if (button) button.hidden = !Unlocks.has('intel');
+    },
+
+    _visitIntel(from) {
+        this._intelReturnState = from;
+        this._intelReturnWorld = from === STATE.META && document.getElementById('screen-meta')?.classList.contains('viewing-mode');
+        this.changeState(STATE.INTEL);
+    },
+
+    _reviewFinaleFiles() {
+        this._visitIntel(STATE.VICTORY);
+    },
+
+    _leaveIntel() {
+        const destination = this._intelReturnState;
+        this._intelReturnState = null;
+        if (destination === STATE.VICTORY) this.changeState(STATE.VICTORY);
+        else if (destination === STATE.META) {
+            this.changeState(STATE.META);
+            this.setSanctuaryView(!!this._intelReturnWorld);
+        } else this.changeState(STATE.MENU);
+    },
+
+    _nodeReceipt(source) {
+        // Pre-timer saves have one active slot. Keep their identity stable on
+        // reload without inventing a start time for speedruns or changing XP.
+        const run = this.runStartedAt || (this.map?.currentIdx != null
+            && this.player?.classId ? 'legacy:' + this.player.classId : null);
+        return run && [run, this.sector, this.map?.currentIdx, source].join('/');
+    },
+
+    _rewardReceipts(key) {
+        try {
+            const receipts = JSON.parse(this._pendingWalletValue(key) ?? SaveSync.read(key) ?? '[]');
+            if (Array.isArray(receipts)) return receipts;
+        } catch (_) {}
+        return [];
+    },
+
+    _eventPaid(opt) {
+        const id = this._nodeReceipt(opt.receipt);
+        return id && this._rewardReceipts(opt.requiresLore ? 'intel_receipts_v1' : 'spark_receipts_v1').includes(id);
+    },
+
+    _awardIntelFiles(count, source) {
+        if (!Number.isSafeInteger(count) || count < 1 || this._customDisableLore || !this._ownsIntel()) return 0;
+        const receipt = this._nodeReceipt(source);
+        const wallet = { sparks: String(this.sparks || 0) };
+        if (receipt) {
+            const receipts = this._rewardReceipts('intel_receipts_v1');
+            if (receipts.includes(receipt)) return 0;
+            wallet.intel_receipts_v1 = JSON.stringify([...receipts.slice(-127), receipt]);
+        }
+        this.encryptedFiles = (this.encryptedFiles || 0) + count;
+        wallet.encrypted = String(this.encryptedFiles);
+        const saved = this._commitWallet(wallet, this.sparks || 0);
+        this._rememberIntelVersion();
+        if (saved) this._applyIntelRewards();
+        else this._afterSaveRetry(() => this._applyIntelRewards());
+        return count;
+    },
+
+    _openIntelFile() {
+        if (this.currentState !== STATE.INTEL || this._saveProblem || !this.encryptedFiles
+            || document.querySelector('#intel-modal:not(.hidden), #cipher-intro') || !this._ownsIntel()) return;
+        const index = LORE_DATABASE.findIndex((_, i) => !this.unlockedLore.includes(i));
+        if (index < 0) return this.startHexBreach();
+        this.encryptedFiles--;
+        this.unlockedLore.push(index);
+        (this._intelRewards ||= []).push(index + 1);
+        const showStory = () => {
+            this._applyIntelRewards();
+            Achievements.checkIntel(this);
+            this._checkHiddenLoreTriggers('lore_unlock');
+            if (this.currentState !== STATE.INTEL) return;
+            this.renderIntel();
+            this._readIntelFile(index + 1);
+        };
+        const saved = this._commitWallet({
+            sparks: String(this.sparks || 0), encrypted: String(this.encryptedFiles),
+            lore: JSON.stringify(this.unlockedLore), intel_rewards_v1: JSON.stringify(this._intelRewards)
+        }, this.sparks || 0);
+        this._rememberIntelVersion();
+        if (saved) showStory();
+        else this._afterSaveRetry(showStory);
+    },
+
+    _canBreachFile(id) {
+        if (id == null) return this.encryptedFiles > 0 && this.unlockedLore?.length === LORE_DATABASE.length;
+        return !!(this._intelRewards?.includes(id) && this.unlockedLore?.includes(id - 1));
+    },
+
+    _exitHex() {
+        if (this.currentState !== STATE.HEX || this._saveProblem) return;
+        const id = this.hex?.fileId;
+        if (this.hex) this.hex.finished = true;
+        document.getElementById('hex-result')?.classList.add('hidden');
+        this.changeState(STATE.INTEL);
+        if (id) this._readIntelFile(id);
+    },
+
+    startHexBreach({ practice = false, confirmed = false, fileId = null } = {}) {
+        if (this.currentState !== STATE.INTEL || this._saveProblem) return;
+        if (!practice && (!this._canBreachFile(fileId) || !this._ownsIntel())) return;
         if (!practice && !confirmed) {
-            this._showCipherIntro();
+            this._showCipherIntro(fileId);
             return;
         }
         document.getElementById('cipher-intro')?.remove();
         this.changeState(STATE.HEX);
         this.hex = {
-            practice,
+            practice, fileId,
             round: 1,
-            maxRounds: practice ? 3 : Math.floor(gameplayRandom() * 3) + 3,
+            maxRounds: 3,
             sequence: [],
             playerInput: [],
             acceptingInput: false
@@ -11909,7 +11832,7 @@ triggerSystemCrash() {
         setTimeout(() => { if (this.currentState === STATE.HEX && this.hex === hex) this.nextHexRound(); }, 1000);
     },
 
-    _showCipherIntro() {
+    _showCipherIntro(fileId) {
         if (document.getElementById('cipher-intro')) return;
         const overlay = document.createElement('div');
         overlay.id = 'cipher-intro';
@@ -11920,21 +11843,23 @@ triggerSystemCrash() {
         overlay.innerHTML = `
             <div class="cipher-intro-card">
                 <h2 id="cipher-intro-title">HEX BREACH</h2>
-                <p class="cipher-cost">1 encrypted file at stake · ${this.encryptedFiles} available</p>
-                <p>Watch the flashing nodes, then tap them in the same order. Complete 3 to 5 growing sequences. There is no input time limit.</p>
-                <p><strong>Win</strong> to earn 8 Sparks and the next available story. Silent Chronicle blocks story rewards.</p>
-                <p><strong>Two mistakes</strong> end the attempt with no reward. Win or lose, you spend 1 encrypted file. Leave before the result to keep it.</p>
-                <p>Practice uses no files and awards no Sparks or lore.</p>
+                <p class="cipher-cost">Earn 8 Sparks</p>
+                <p>Watch the lights, then tap them in order. Complete three patterns of 3, 4 and 5 numbers at your own pace.</p>
+                <p><strong>Two mistakes</strong> end the attempt. Try again for free.</p>
+                <p>${fileId ? 'Your story stays open. Each file pays once.' : 'A win uses one spare file. You keep it if you lose.'}</p>
                 <div class="cipher-intro-actions">
                     <button id="btn-cipher-cancel" class="btn secondary" type="button">CANCEL</button>
                     <button id="btn-cipher-practise-now" class="btn secondary" type="button">PRACTISE FREE</button>
-                    <button id="btn-cipher-start" class="btn primary" type="button">DECRYPT ONE FILE</button>
+                    <button id="btn-cipher-start" class="btn primary" type="button">START BREACH</button>
                 </div>
             </div>`;
         document.body.appendChild(overlay);
-        overlay.querySelector('#btn-cipher-cancel').onclick = () => overlay.remove();
-        overlay.querySelector('#btn-cipher-practise-now').onclick = () => this.startHexBreach({ practice: true });
-        overlay.querySelector('#btn-cipher-start').onclick = () => this.startHexBreach({ confirmed: true });
+        overlay.querySelector('#btn-cipher-cancel').onclick = () => {
+            overlay.remove();
+            if (fileId) this._readIntelFile(fileId);
+        };
+        overlay.querySelector('#btn-cipher-practise-now').onclick = () => this.startHexBreach({ practice: true, fileId });
+        overlay.querySelector('#btn-cipher-start').onclick = () => this.startHexBreach({ confirmed: true, fileId });
         overlay.querySelector('#btn-cipher-cancel').focus();
     },
 
@@ -11944,120 +11869,20 @@ triggerSystemCrash() {
         document.getElementById('hex-round').innerText = this.hex.round;
         document.getElementById('hex-max-round').innerText = this.hex.maxRounds;
 
-        this.hex.nodes = [];
-        this.hex.lives = 1; 
-        
-        const colors = [
-            '#ff0000', '#00ff00', '#0088ff', '#ffff00', '#00ffff', 
-            '#ff00ff', '#ff8800', '#ccff00', '#9900ff'
-        ];
-
-        const w = 300; 
-        const h = 350; 
-        const size = 60; 
-        
-        const cols = 3;
-        const cellW = w / cols;
-        const cellH = h / cols; // 3x3
-
-        for(let i=0; i<9; i++) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'hex-btn';
-            btn.id = `hex-${i}`;
-            btn.textContent = String(i + 1);
-            
-            // --- NEW: Set CSS Variable for colors ---
-            btn.style.setProperty('--node-color', colors[i]);
-            
-            // Initial styling
-            btn.style.color = colors[i];
-            btn.style.borderColor = colors[i];
-            btn.style.boxShadow = `0 0 5px ${colors[i]}`;
-            btn.style.opacity = "0.7";
-
-            // Grid-based random position
-            let cx = (i % cols) * cellW + cellW/2;
-            let cy = Math.floor(i / cols) * cellH + cellH/2;
-            
-            let x = cx - size/2 + (Math.random()-0.5)*15;
-            let y = cy - size/2 + (Math.random()-0.5)*15;
-            
-            // Slower velocity to prevent chaos
-            let vx = (Math.random() - 0.5) * 15; 
-            let vy = (Math.random() - 0.5) * 15;
-
-            this.hex.nodes.push({
-                id: i,
-                el: btn,
-                x: x, y: y,
-                vx: vx, vy: vy,
-                color: colors[i],
-                size: size
-            });
-            
-            btn.style.transform = `translate(${x}px, ${y}px)`;
-            btn.onclick = () => this.handleHexInput(i);
-            grid.appendChild(btn);
-        }
-    },
-
-updateHexBreach(dt) {
-        if (this.currentState !== STATE.HEX || !this.hex.nodes || this.hex.showingSequence) return;
-        
-        const w = 300;
-        const h = 350;
-        const padding = 65; // Slightly larger than size (60) to keep gap
-        
-        // 1. Movement & Wall Bounce
-        this.hex.nodes.forEach(node => {
-            node.x += node.vx * dt;
-            node.y += node.vy * dt;
-
-            if (node.x <= 0) { node.x = 0; node.vx *= -1; }
-            if (node.x >= w - node.size) { node.x = w - node.size; node.vx *= -1; }
-            if (node.y <= 0) { node.y = 0; node.vy *= -1; }
-            if (node.y >= h - node.size) { node.y = h - node.size; node.vy *= -1; }
-        });
-
-        // 2. Collision Resolution (Prevent Overlap)
-        for (let i = 0; i < this.hex.nodes.length; i++) {
-            for (let j = i + 1; j < this.hex.nodes.length; j++) {
-                let n1 = this.hex.nodes[i];
-                let n2 = this.hex.nodes[j];
-
-                let dx = n2.x - n1.x;
-                let dy = n2.y - n1.y;
-                let dist = Math.sqrt(dx*dx + dy*dy);
-
-                if (dist < padding) {
-                    // Normalize vector
-                    let angle = Math.atan2(dy, dx);
-                    let tx = Math.cos(angle);
-                    let ty = Math.sin(angle);
-
-                    // Push apart
-                    let overlap = (padding - dist) * 0.5; // Half overlap each
-                    
-                    n1.x -= tx * overlap;
-                    n1.y -= ty * overlap;
-                    n2.x += tx * overlap;
-                    n2.y += ty * overlap;
-
-                    // Bounce velocities (swap roughly)
-                    let tempVx = n1.vx;
-                    let tempVy = n1.vy;
-                    n1.vx = n2.vx;
-                    n1.vy = n2.vy;
-                    n2.vx = tempVx;
-                    n2.vy = tempVy;
-                }
-            }
-        }
-
-        // 3. Apply Transform
-        this.hex.nodes.forEach(node => {
-            node.el.style.transform = `translate(${node.x}px, ${node.y}px)`;
+        this.hex.lives = 1;
+        const exit = document.getElementById('btn-hex-exit');
+        if (exit) exit.textContent = this.hex.fileId ? 'BACK TO STORY' : 'BACK TO INTEL';
+        document.getElementById('hex-status').innerText = 'GET READY';
+        this.hex.nodes = ['#76e9ff', '#ffcd78', '#dab0ff', '#78ffbf'].map((color, id) => {
+            const el = document.createElement('button');
+            el.type = 'button';
+            el.className = 'hex-btn';
+            el.id = 'hex-' + id;
+            el.textContent = String(id + 1);
+            el.style.setProperty('--node-color', color);
+            el.onclick = () => this.handleHexInput(id);
+            grid.appendChild(el);
+            return { el, color };
         });
     },
 
@@ -12074,11 +11899,11 @@ updateHexBreach(dt) {
         document.getElementById('hex-status').className = "neon-text-blue";
         
         if (!this.hex.retrying) {
-            this.hex.sequence.push(Math.floor(gameplayRandom() * 9));
+            hex.sequence = Array.from({ length: hex.round + 2 }, () => Math.floor(gameplayRandom() * hex.nodes.length));
         }
         this.hex.retrying = false;
         
-        document.getElementById('hex-round').innerText = this.hex.sequence.length;
+        document.getElementById('hex-round').innerText = hex.round;
 
         if (this.paused || document.hidden) {
             this.hex.replayOnResume = true;
@@ -12107,7 +11932,7 @@ updateHexBreach(dt) {
 
         this.hex.showingSequence = false; 
         this.hex.acceptingInput = true;
-        document.getElementById('hex-status').innerText = "REPEAT PATTERN";
+        document.getElementById('hex-status').innerText = 'REPEAT · 0 / ' + hex.sequence.length;
         document.getElementById('hex-status').className = "neon-text-green";
     },
 
@@ -12116,6 +11941,7 @@ updateHexBreach(dt) {
         const hex = this.hex;
 
         const node = this.hex.nodes[index];
+        if (!node) return;
         
         // Visual Feedback
         node.el.classList.add('active');
@@ -12129,9 +11955,10 @@ updateHexBreach(dt) {
         const currentStep = this.hex.playerInput.length;
         if (index === this.hex.sequence[currentStep]) {
             this.hex.playerInput.push(index);
+            document.getElementById('hex-status').innerText = 'REPEAT · ' + hex.playerInput.length + ' / ' + hex.sequence.length;
             
             if (this.hex.playerInput.length === this.hex.sequence.length) {
-                if (this.hex.sequence.length >= this.hex.maxRounds) {
+                if (hex.round >= hex.maxRounds) {
                     this.winHexBreach();
                 } else {
                     this.hex.round++;
@@ -12146,17 +11973,12 @@ updateHexBreach(dt) {
                 this.hex.retrying = true;
                 this.hex.acceptingInput = false;
                 
-                document.getElementById('hex-status').innerText = "ERROR! RETRYING...";
+                document.getElementById('hex-status').innerText = 'WATCH AGAIN · LAST TRY';
                 document.getElementById('hex-status').className = "neon-text-orange";
                 AudioMgr.playSound('defend'); 
                 
-                // Shake effect
-                node.el.style.borderColor = 'red';
-                node.el.style.boxShadow = '0 0 20px red';
-                setTimeout(() => {
-                    node.el.style.borderColor = node.color;
-                    node.el.style.boxShadow = `0 0 5px ${node.color}`;
-                }, 500);
+                node.el.classList.add('error');
+                setTimeout(() => node.el.classList.remove('error'), 500);
 
                 setTimeout(() => { if (this.currentState === STATE.HEX && this.hex === hex) this.nextHexRound(); }, 1500);
             } else {
@@ -12174,206 +11996,46 @@ updateHexBreach(dt) {
                 rewards: ['No file spent', 'No Sparks or lore awarded'] });
             return;
         }
-        document.getElementById('hex-status').innerText = "DECRYPTION SUCCESSFUL";
-        AudioMgr.playSound('upgrade');
-
-        this.encryptedFiles--;
-        // Encrypted intel files drop SPARKS only now — fragments became
-        // a run-only resource, so awarding them outside a run would
-        // immediately get wiped at run end. The full Spark payout
-        // replaces the old "300 frags + 3 sparks" combo.
-        const breachSparks = 8;
-        // Commit Sparks, the spent file and any lore as a single wallet write below.
-
-        // Sequential lore unlock — find the lowest-indexed locked entry
-        // and unlock it. Replaces the prior random pick so the database
-        // reads top-to-bottom like a real chronicle. Custom Run: Silent
-        // Chronicle still vetoes any lore drop.
-        let unlockedEntry = null;
-        let unlockedIdx = null;
-        if (!this._customDisableLore) {
-            for (let i = 0; i < LORE_DATABASE.length; i++) {
-                if (!this.unlockedLore.includes(i)) {
-                    unlockedIdx = i;
-                    unlockedEntry = LORE_DATABASE[i];
-                    this.unlockedLore.push(i);
-                    break;
-                }
-            }
-        }
-
-        const rewards = [`+${breachSparks} ✦ Sparks`];
-        if (this._customDisableLore) {
-            rewards.push('Database access denied (Silent Chronicle)');
-        } else if (unlockedEntry) {
-            rewards.push('New database entry unlocked');
+        const hex = this.hex;
+        if (this.currentState !== STATE.HEX || !this._ownsIntel() || !this._canBreachFile(hex.fileId)) return;
+        const wallet = {};
+        if (hex.fileId != null) {
+            this._intelRewards = this._intelRewards.filter(id => id !== hex.fileId);
+            wallet.intel_rewards_v1 = JSON.stringify(this._intelRewards);
         } else {
-            rewards.push('Database complete');
+            // Spare files are only consumed on a win after the last story.
+            wallet.encrypted = String(--this.encryptedFiles);
         }
-
-        this.grantSparks(breachSparks, 'hex_breach', { silent: true, fixed: true, wallet: {
-            encrypted: String(this.encryptedFiles), lore: JSON.stringify(this.unlockedLore)
-        } });
-        if (this._saveProblem) {
-            this._afterSaveRetry(() => this._finishBreach({ rewards, unlockedEntry, unlockedIdx, breachSparks }));
-            return;
-        }
-        this._finishBreach({ rewards, unlockedEntry, unlockedIdx, breachSparks });
-    },
-
-    _finishBreach({ rewards, unlockedEntry, unlockedIdx, breachSparks }) {
-        Achievements.checkIntel(this);
-        // New striking unlock popup — large glass panel quoting the lore
-        // entry verbatim plus the spark payout. Falls back to the legacy
-        // _showHexResult panel when no entry was unlocked (database
-        // complete or Silent Chronicle).
-        if (unlockedEntry) {
-            this._showLoreUnlockPopup({ index: unlockedIdx, text: unlockedEntry, sparks: breachSparks });
-            // v1.9.8 hidden-lore trigger: every breach unlock checks
-            // whether the player has now decrypted enough to unlock
-            // entry 38 (Patch Note 0.0.0). The trigger requires all
-            // 33 default entries plus the other 6 hidden entries.
-            if (typeof this._checkHiddenLoreTriggers === 'function') {
-                this._checkHiddenLoreTriggers('lore_unlock');
-            }
-        } else {
-            this._showHexResult({ kind: 'win', title: 'DECRYPTION SUCCESSFUL', rewards });
-        }
-    },
-
-    // Visually-striking lore-unlock popup. Fired only on a successful
-    // decryption that yielded a new database entry; quotes the lore
-    // text verbatim above the spark payout. Tap CONTINUE (or wait 8s)
-    // to dismiss and return to Intel.
-    _showLoreUnlockPopup(opts) {
-        const { index, text, sparks, _onDismiss } = opts || {};
-        // Single-instance — strip any leftover popup before mounting.
-        const prior = document.getElementById('lore-unlock-popup');
-        if (prior) prior.remove();
-        const overlay = document.createElement('div');
-        overlay.id = 'lore-unlock-popup';
-        overlay.className = 'lore-unlock-popup';
-        const fileNum = String((typeof index === 'number' ? index : 0) + 1).padStart(2, '0');
-        overlay.innerHTML = `
-            <div class="lore-unlock-card">
-                <div class="lore-unlock-tag">// FILE ${fileNum} DECRYPTED</div>
-                <div class="lore-unlock-rule"></div>
-                <h2 class="lore-unlock-story">${getIntelEntry(Number(fileNum))?.shortTitle || 'New story'}</h2>
-                <div class="lore-unlock-text">${text || ''}</div>
-                <div class="lore-unlock-rule"></div>
-                <div class="lore-unlock-rewards">
-                    <span class="lore-unlock-spark">✦</span>
-                    <span class="lore-unlock-spark-num">+${sparks || 0}</span>
-                    <span class="lore-unlock-spark-label">SPARKS</span>
-                </div>
-                <div class="lore-unlock-actions">
-                    <button id="btn-lore-unlock-readfull" class="btn lore-unlock-readfull" type="button">READ FULL</button>
-                    <button id="btn-lore-unlock-continue" class="btn primary lore-unlock-continue" type="button">CONTINUE</button>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(overlay);
-        const dismiss = () => {
-            if (!overlay.parentNode) return;
-            overlay.classList.add('lore-unlock-fade-out');
-            setTimeout(() => {
-                if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-                if (typeof _onDismiss === 'function') {
-                    try { _onDismiss(); } catch (_) {}
-                } else {
-                    this.changeState(STATE.INTEL);
-                }
-            }, 280);
+        this.grantSparks(8, 'hex_breach', { silent: true, fixed: true, wallet });
+        this._rememberIntelVersion();
+        const show = () => {
+            if (this.currentState !== STATE.HEX || this.hex !== hex) return;
+            AudioMgr.playSound('upgrade');
+            this._showHexResult({ kind: 'win', title: 'BREACH COMPLETE', rewards: ['+8 Sparks'] });
         };
-        const btn = document.getElementById('btn-lore-unlock-continue');
-        if (btn) btn.onclick = dismiss;
-        // v1.9.x — READ FULL routes the player straight into the new
-        // Intel modal so the long-form body is one tap away from the
-        // unlock celebration. Closes the popup first so the modal
-        // isn't stacked on a fading overlay. When _onDismiss is set
-        // (queued finale popup) hide the button instead — the player
-        // is on the victory card and can revisit Intel from Sanctuary.
-        const readBtn = document.getElementById('btn-lore-unlock-readfull');
-        if (readBtn) {
-            if (typeof _onDismiss === 'function') {
-                readBtn.style.display = 'none';
-            } else {
-                readBtn.onclick = () => {
-                    if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-                    this.changeState(STATE.INTEL);
-                    setTimeout(() => {
-                        const fileId = (typeof index === 'number' ? index : 0) + 1;
-                        IntelModal.open(fileId);
-                    }, 50);
-                };
-            }
-        }
-        // Tap-anywhere fallback so a player can dismiss the popup
-        // without aiming for the small button on a phone.
-        overlay.addEventListener('click', (e) => { if (e.target === overlay) dismiss(); });
-        // Auto-dismiss safety net.
-        setTimeout(() => { if (overlay.parentNode) dismiss(); }, 12000);
+        if (this._saveProblem) this._afterSaveRetry(show);
+        else show();
     },
 
-    // Queue a lore-unlock popup so it surfaces after the Tesseract
-    // Prime victory cinematic + storyboard have played, instead of
-    // overlaying them. Drained when the player taps RETURN TO
-    // SANCTUARY on the victory recap.
-    _queueFinaleLorePopup(opts) {
-        if (!Array.isArray(this._finaleLorePopupQueue)) this._finaleLorePopupQueue = [];
-        this._finaleLorePopupQueue.push(opts);
-    },
-
-    // Drain the finale lore popup queue serially, calling onComplete
-    // after the last popup dismisses (or immediately if the queue is
-    // empty). Each popup uses the _onDismiss callback to chain into
-    // the next, so the player taps through them one by one.
-    _drainFinaleLorePopupQueue(onComplete) {
-        const done = (typeof onComplete === 'function') ? onComplete : () => {};
-        if (!Array.isArray(this._finaleLorePopupQueue) || this._finaleLorePopupQueue.length === 0) {
-            done();
-            return;
-        }
-        const next = this._finaleLorePopupQueue.shift();
-        this._showLoreUnlockPopup({
-            ...next,
-            _onDismiss: () => this._drainFinaleLorePopupQueue(done)
-        });
-    },
-
-    /* v1.9.8. Hidden Intel Codex unlock. Called from rare-trigger hooks
-       around the codebase (see _checkHiddenLoreTriggers below). Pushes
-       the id into unlockedHiddenLore, persists, and reuses the
-       celebration popup so the moment lands the same way a Hex
-       Breach decrypt does. Idempotent: re-calling for an id already
-       in the array is a no-op. */
     _unlockHiddenLore(id, reason) {
         if (!Array.isArray(this.unlockedHiddenLore)) this.unlockedHiddenLore = [];
         if (this.unlockedHiddenLore.includes(id)) return false;
-        const entry = getIntelEntry(id);
-        if (!entry) return false;
+        if (!getIntelEntry(id)?.rareUnlock) return false;
+        if ((this._customDisableLore && this.currentState !== STATE.INTEL) || !this._ownsIntel()) return false;
         this.unlockedHiddenLore.push(id);
-        try { localStorage.setItem('mvm_hidden_lore', JSON.stringify(this.unlockedHiddenLore)); } catch (_) {}
-        Achievements.checkIntel(this);
-        try { Diag.event('hidden_lore_unlock', { id, reason: reason || 'unknown' }); } catch (_) {}
-        // Celebration popup. The existing _showLoreUnlockPopup builds
-        // its file number by adding 1 to the index, so passing
-        // index = id - 1 yields the correct "FILE 38 DECRYPTED"
-        // header for entry 38. During the Tesseract Prime victory
-        // sequence the popup would overlay the system-crash cinematic
-        // and final storyboard, so queue it for drain on Sanctuary
-        // entry instead.
-        try {
-            const popupArgs = { index: id - 1, text: entry.legacyEpigram, sparks: 0 };
-            if (this.enemy && this.enemy.name === 'TESSERACT PRIME') {
-                this._queueFinaleLorePopup(popupArgs);
-            } else if (this.currentState === STATE.COMBAT || this.currentState === STATE.REWARD) {
-                // A hidden story earned on a kill must never replace the saved upgrade choice.
-                this._newIntelCount = (this._newIntelCount || 0) + 1;
-            } else {
-                this._showLoreUnlockPopup(popupArgs);
-            }
-        } catch (_) {}
+        const saved = this._commitWallet({ sparks: String(this.sparks || 0),
+            hidden_lore: JSON.stringify(this.unlockedHiddenLore) }, this.sparks || 0);
+        this._rememberIntelVersion();
+        const notify = () => {
+            this._applyIntelRewards();
+            Achievements.checkIntel(this);
+            try { Diag.event('hidden_lore_unlock', { id, reason: reason || 'unknown' }); } catch (_) {}
+        };
+        if (saved) notify();
+        else this._afterSaveRetry(notify);
+        if (this.currentState === STATE.COMBAT || this.currentState === STATE.REWARD) {
+            this._newIntelCount = (this._newIntelCount || 0) + 1;
+        }
         // Re-run the lore_unlock check so unlocking any of the
         // 34-37/39/40 tail can cascade into entry 38 once the rest
         // of the codex is complete. Skip 38 itself to avoid a loop.
@@ -12514,30 +12176,16 @@ updateHexBreach(dt) {
         }
         if (el) el.classList.add('error');
         AudioMgr.playSound('explosion');
-        document.getElementById('hex-status').innerText = "BREACH DETECTED - FILE PURGED";
-        document.getElementById('hex-status').className = "neon-text-pink";
-
-        this.encryptedFiles--;
-        const showFailure = () => this._showHexResult({
-            kind: 'fail',
-            title: 'BREACH DETECTED',
-            rewards: ['Encrypted file purged', 'No Sparks awarded']
-        });
-        if (this._commitWallet({ sparks: String(this.sparks), encrypted: String(this.encryptedFiles) }, this.sparks)) {
-            showFailure();
-        } else this._afterSaveRetry(showFailure);
+        this._showHexResult({ kind: 'fail', title: 'TRY AGAIN',
+            rewards: [this.hex.fileId ? 'Story saved' : 'File kept', 'Retry for free to earn 8 Sparks'] });
     },
 
-    // Shared result panel for Hex Breach. Replaces the legacy alert()
-    // and the timer-based silent fade-out so the player has a moment to
-    // read the outcome before being yanked back to Intel. Tap CONTINUE
-    // (or wait 4s as a safety net) to leave.
     _showHexResult({ kind, title, rewards }) {
         const hex = this.hex;
         const host = document.getElementById('hex-result');
         if (!host) {
             // Fallback: jump back to Intel rather than strand the player.
-            setTimeout(() => this.changeState(STATE.INTEL), 1200);
+            this._exitHex();
             return;
         }
         const titleEl = document.getElementById('hex-result-title');
@@ -12556,33 +12204,12 @@ updateHexBreach(dt) {
                 list.appendChild(li);
             }
         }
-        const dismiss = () => {
-            host.classList.add('hidden');
-            this.changeState(STATE.INTEL);
-        };
-        if (btn) {
-            btn.onclick = dismiss;
-            btn.focus && btn.focus();
-        }
-        // Failsafe — auto-dismiss after 6s so a player who looks away
-        // doesn't get stuck on the result screen. Routed via setTimer
-        // so a state change cleans it up if the player navigates away.
-        this.setTimer(() => {
-            if (this.hex === hex && this.currentState === STATE.HEX && !host.classList.contains('hidden')) dismiss();
-        }, 6000);
         host.classList.remove('hidden');
-    },
-
-    saveData() {
-        try {
-            // Fragments are run-only — they live in saveGame's run blob
-            // (which has its own localStorage slot) and the live HUD,
-            // not in the cross-run mvm_fragments key. Persist only the
-            // post-run encrypted-file inventory + lore-codex unlocks.
-            localStorage.setItem('mvm_encrypted', this.encryptedFiles);
-            localStorage.setItem('mvm_lore', JSON.stringify(this.unlockedLore));
-            Achievements.checkIntel(this);
-        } catch(e) {}
+        if (btn) {
+            btn.textContent = hex.fileId ? 'BACK TO STORY' : 'BACK TO INTEL';
+            btn.onclick = () => { if (this.hex === hex) this._exitHex(); };
+            btn.focus();
+        }
     },
 
 // NEW: Cinematic Phase Banner
@@ -16949,6 +16576,7 @@ async startCombat(type, { eventTitle = null } = {}) {
             const el = document.createElement('div');
             el.className = `die ${deal ? 'die-entering' : ''} ${die.selected ? 'selected' : ''} ${die.used ? 'used' : ''} ${die.sealed && !die.archived ? 'die-sealed' : ''} ${die.archived ? 'die-archived' : ''} ${unaffordable ? 'die--unaffordable' : ''} ${comboColor ? 'die-combo' : ''}`;
             if (comboColor) el.style.setProperty('--combo-color', comboColor);
+            if (!isUpgraded && !data.isSignature && !comboColor && data.slot) el.classList.add('die-standard');
             // Trigger transition from die-entering → resting state with a small stagger.
             if (deal) setTimeout(() => el.classList.remove('die-entering'), 30 + idx * 70);
 
@@ -17250,11 +16878,10 @@ async startCombat(type, { eventTitle = null } = {}) {
     grantSparks(amount, reason, opts) {
         if (!amount || amount <= 0) return 0;
         const extra = { ...opts?.wallet };
-        if (this.runStartedAt && /^(boss_kill_|run_win_|flawless_|sector_progress|event_)/.test(reason || '')) {
-            const receipt = [this.runStartedAt, this.sector, this.map?.currentIdx, reason].join('/');
-            let receipts = [];
-            try { receipts = JSON.parse(this._pendingWalletValue('spark_receipts_v1') ?? localStorage.getItem('mvm_spark_receipts_v1') ?? '[]'); } catch (_) {}
-            if (!Array.isArray(receipts)) receipts = [];
+        const receipt = /^(boss_kill_|run_win_|flawless_|sector_progress|event_)/.test(reason || '')
+            && this._nodeReceipt(reason);
+        if (receipt) {
+            const receipts = this._rewardReceipts('spark_receipts_v1');
             if (receipts.includes(receipt)) return 0;
             extra.spark_receipts_v1 = JSON.stringify([...receipts.slice(-63), receipt]);
         }
@@ -22489,6 +22116,18 @@ drawEffects(dt = 1 / 60) {
     },
 
     _presentFinalWin(enemy, sector, archive = false) {
+        // The wallet and campaign writes may need a retry. Wait for both
+        // before presenting the receipt or moving into the Archive.
+        if (this._saveProblem) {
+            const generation = this._combatGen;
+            return new Promise(resolve => this._afterSaveRetry(() => {
+                if (generation !== this._combatGen || this.enemy !== enemy || this.currentState !== STATE.COMBAT) {
+                    resolve();
+                    return;
+                }
+                resolve(this._presentFinalWin(enemy, sector, archive));
+            }));
+        }
         // The ending is already saved. Only the caller can advance the campaign.
         const host = document.getElementById('game-container');
         if (!this.player?.moduleProgress || !host || typeof Path2D === 'undefined') {
@@ -22707,7 +22346,6 @@ drawEffects(dt = 1 / 60) {
         if (this.currentState !== STATE.TUTORIAL_COMBAT && this.enemy) {
             if (this.enemy.isBoss && typeof Achievements !== 'undefined') {
                 Achievements.unlock('FIRST_BOSS');
-                Unlocks.grant('intel', 'first_boss_defeated');
                 // Clear the assist streak for this sector on victory.
                 const result = bossOutcome(this, true);
                 if (result?.wallet.boss_records_v1) {
@@ -22922,8 +22560,7 @@ drawEffects(dt = 1 / 60) {
             AudioMgr.setBossMusic(null);
             this.techFragments += 500;
             this._logRunHistory('win');
-            this.encryptedFiles += 1;
-            this.saveData();
+            const files = this._awardIntelFiles(1, 'archive');
             try { localStorage.setItem('mvm_archivist_slain', 'true'); } catch (_) {}
             // Track the highest Ascension level the player has ever cleared
             // the Archivist on — drives the cosmetic frame tier on the
@@ -22944,12 +22581,12 @@ drawEffects(dt = 1 / 60) {
                 ascension: ascSelArch
             });
             this.archiveMode = false;
-            this._settleCampaignFinale({ stage: 'archive-choice', endless: this.hasMetaUpgrade('s_endless'),
+            this._settleCampaignFinale({ stage: 'archive-choice', files, endless: this.hasMetaUpgrade('s_endless'),
                 killName: enemy.name, achievement: 'Archivist slain' });
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2,
                 'ARCHIVIST SLAIN', '#ffd76a');
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2 + 60,
-                '+500 FRAG · +1 FILE', '#ffd76a');
+                files ? '+500 FRAG · +1 FILE' : '+500 FRAG', '#ffd76a');
             await this._presentFinalWin(enemy,6,true);
             if (!continueWin()) return;
             this._showCampaignFinale();
@@ -22983,24 +22620,8 @@ drawEffects(dt = 1 / 60) {
             if (highest >= 1) Achievements.unlock('ASC_1');
             if (highest >= 5) Achievements.unlock('ASC_5');
             if (promoted) {
-                // Audit F4 — promotion was previously a quiet flag flip, so a
-                // returning player wouldn't notice the next tier was open.
-                // Surface a centred banner, particle burst, and analytics
-                // event so the milestone reads.
+                // The receipt displays the promotion until the player leaves.
                 const newLevel = selected + 1;
-                const cx = CONFIG.CANVAS_WIDTH / 2;
-                const cy = CONFIG.CANVAS_HEIGHT / 2;
-                setTimeout(() => {
-                    ParticleSys.createFloatingText(cx, cy - 40, `ASCENSION ${newLevel}`, '#ffd700',
-                        { fontSize: 56, vy: -1.2, life: 2.6 });
-                    ParticleSys.createFloatingText(cx, cy + 30, 'UNLOCKED', '#fff7c0',
-                        { fontSize: 28, vy: -0.8, life: 2.4 });
-                    if (ParticleSys.createExplosion) ParticleSys.createExplosion(cx, cy, 60, '#ffd700');
-                    if (ParticleSys.createSparks) ParticleSys.createSparks(cx, cy, '#ffd700', 30);
-                    if (ParticleSys.createShockwave) ParticleSys.createShockwave(cx, cy, '#ffd700', 80);
-                    AudioMgr.playSound && AudioMgr.playSound('upgrade');
-                    if (this.shake) this.shake(20);
-                }, 1500);
                 if (typeof Analytics !== 'undefined' && Analytics.emit) {
                     Analytics.emit('ascension_unlocked', { level: newLevel });
                 }
@@ -23033,8 +22654,7 @@ drawEffects(dt = 1 / 60) {
             // celebratory bonus has nothing to land on. The 15+ Sparks
             // grant earlier in this branch is the run-win payout proper.
             // Encrypted files (intel) still drop on full clear.
-            this.encryptedFiles += 3;
-            this.saveData();
+            const files = this._awardIntelFiles(3, 'source');
             this.bossDefeated = true;
 
             // Run ended in victory — release the sector music lock so a
@@ -23045,10 +22665,8 @@ drawEffects(dt = 1 / 60) {
 
             // ── ARCHIVIST GATE. Ascension 20 requires the Archivist without
             // buying a key. Other standard runs retain optional key access.
-            // If not already faced, route into Sector X before either
-            // the ending cinematic OR the endless prompt fires. The
-            // Archivist's victory hook (`_archivistVictoryChoice`) presents
-            // the continue-Endless / return-home decision after the kill.
+            // The Archive replaces the ordinary ending. It keeps the same
+            // saved results, file review and optional Endless controls.
             const requiresArchivist = !!(this._ascEffects?.forceArchivist
                 || Ascension.activeEffects(this._getRunAscension()).forceArchivist);
             if (!wasChallenge && !this._archivistFacedThisRun
@@ -23073,10 +22691,12 @@ drawEffects(dt = 1 / 60) {
                     try { this.playSectorIntro(6); } catch (_) {}
                 }
                 this.changeState(STATE.MAP);
+                if (promoted) this.showHintToast?.(`Ascension ${selected + 1} unlocked`);
                 return;
             }
 
             this._settleCampaignFinale({ stage: wasChallenge ? 'victory' : 'ending', killName: enemy.name,
+                files, promoted: promoted ? Math.min(20, selected + 1) : 0, challenge: !!wasChallenge,
                 endless: !wasChallenge && !this._sharedGauntletStarted && this.hasMetaUpgrade('s_endless'),
                 achievement: this._shareTriggerPending?.label, url: shareUrl });
             await this._presentFinalWin(enemy,5);
@@ -23119,9 +22739,8 @@ drawEffects(dt = 1 / 60) {
         ParticleSys.createExplosion(this.enemy.x, this.enemy.y, 50, '#fff'); 
         AudioMgr.playSound('explosion'); 
 
+        if (droppedFile) droppedFile = this._awardIntelFiles(1, 'encounter') > 0;
         if (droppedFile) {
-            this.encryptedFiles++;
-            try { localStorage.setItem('mvm_encrypted', this.encryptedFiles); } catch(e) {}
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH/2, CONFIG.CANVAS_HEIGHT/2 + 50, "ENCRYPTED FILE ACQUIRED", COLORS.MANA);
         }
         
@@ -24361,10 +23980,13 @@ drawEffects(dt = 1 / 60) {
         };
     },
 
-    _settleCampaignFinale({ stage, endless, killName, achievement = null, url = null }) {
+    _settleCampaignFinale({ stage, endless, killName, files, promoted = 0, challenge = false,
+        achievement = null, url = null }) {
         this._campaignCheckpoint = null;
         this._encounterCheckpoint = null;
-        this._campaignFinale = { v: 1, stage, endless: !!endless, killName, achievement, url,
+        const xp = this._lastClassAward?.classId === this.player?.classId ? this._lastClassAward?.amount : 0;
+        this._campaignFinale = { v: 1, stage, endless: !!endless, killName, achievement, url, challenge,
+            files, promoted, xp: xp || 0,
             fragments: this.techFragments || 0, sparks: this.sparks || 0,
             earnedSparks: Math.max(0, (this.sparksLifetime || 0) - (this._sparksAtStart || 0)) };
         this.saveGame();
@@ -24373,18 +23995,18 @@ drawEffects(dt = 1 / 60) {
     _setCampaignFinaleStage(stage, changes) {
         if (!this._campaignFinale) return;
         this._campaignFinale = { ...this._campaignFinale, ...changes, stage };
-        this.saveGame();
+        return this.saveGame();
     },
 
     _showCampaignFinale() {
         const finale = this._campaignFinale;
+        if (!finale) return this.changeState(STATE.MENU);
         this._resultShareSummary = { ...this._buildShareSummary({ win: true, killName: finale.killName,
             achievement: finale.achievement, url: finale.url }), fragments: finale.fragments };
         this._resetRunCurrency();
         this.enemy = null;
         this.player.minions = [];
         this.changeState(finale.stage === 'ending' ? STATE.ENDING : STATE.VICTORY);
-        if (finale.stage === 'archive-choice') this._archivistVictoryChoice();
     },
 
     _renderVictoryCard() {
@@ -24433,7 +24055,6 @@ drawEffects(dt = 1 / 60) {
         const ring = document.getElementById('victory-grade-ring');
         if (ring) {
             const colors = { S: '#ffd700', A: '#00f3ff', B: '#00ff99', C: '#aaa', D: '#ff7766' };
-            outcomePortrait(ring, this.player?.classId, 'victory');
             ring.style.borderColor = colors[grade] || '#ffd700';
             ring.style.boxShadow = 'none';
             if (gradeEl) { gradeEl.style.color = colors[grade]; gradeEl.style.textShadow = `0 0 20px ${colors[grade]}`; }
@@ -24500,15 +24121,16 @@ drawEffects(dt = 1 / 60) {
         // the victory card later doesn't re-pulse.
         try { this._renderShareTriggerHint('btn-share-victory'); } catch (_) {}
 
-        // CONTINUE ENDLESS button visible only when the player owns
-        // Endless Spire and isn't in a Challenge or Archive run. The
-        // pre-ending Endless prompt has been retired in favour of this
-        // post-recap CTA, so the player gets the final storyboard +
-        // grade card before deciding whether to push deeper.
-        const endlessBtn = document.getElementById('btn-victory-endless');
-        if (endlessBtn) {
-            endlessBtn.classList.toggle('hidden', this._campaignFinale?.stage !== 'victory' || !this._campaignFinale.endless);
-        }
+        const finale = this._campaignFinale;
+        const award = this._lastClassAward;
+        this._tickRestoration = renderRestoration({
+            result, sparks, finale,
+            xp: finale?.xp ?? (award?.classId === operator?.id ? award?.amount : null),
+            unlocked: this._finaleTransmission?.(),
+            unread: this._unreadSecrets?.().length || 0,
+            gauntlet: !!this._sharedGauntletStarted,
+            onContinue: () => this._continueFinaleEndless()
+        });
     },
 
     _bindCombatButtonTouch(button) {
@@ -24737,6 +24359,10 @@ drawEffects(dt = 1 / 60) {
         const btn = document.getElementById(buttonId);
         if (!btn) return;
         btn.classList.add('share-trigger-pulse');
+        if (buttonId === 'btn-share-victory') {
+            this._shareTriggerPending = null;
+            return;
+        }
         // One-line hint inserted just above the button. Idempotent — if the
         // hint already exists from a prior render, replace its text.
         let hint = btn.previousElementSibling;
@@ -27436,15 +27062,12 @@ drawEffects(dt = 1 / 60) {
             this.inputCooldown -= dt;
         }
         
-        // NEW: Update Hex Minigame Movement
-        if (this.currentState === STATE.HEX) {
-            this.updateHexBreach(dt);
-        }
 
         try {
             const detail = this.currentState === STATE.CHAR_SELECT && this._detailAlly?.isConnected;
             tickSectorLights(visualDt * 1000, Perf.tier === 'low');
             if (!this._inCombatScreen) tickPortraits(visualDt * 1000, Perf.tier === 'low', detail);
+            this._tickRestoration?.(visualDt * 1000, Perf.tier === 'low');
             if (detail && !document.hidden && (!this._allyFrame || timestamp - this._allyFrame >= 40)) {
                 this._allyFrame = timestamp;
                 this._paintMinionPreview(this._detailAlly);
@@ -27454,7 +27077,7 @@ drawEffects(dt = 1 / 60) {
                 Game._domOnlyStates = new Set([
                     STATE.MENU, STATE.CHAR_SELECT, STATE.MAP, STATE.SHOP,
                     STATE.REWARD, STATE.GAMEOVER, STATE.ACHIEVEMENTS,
-                    STATE.TUTORIAL, STATE.EVENT, STATE.INTEL, STATE.VICTORY, STATE.BOOT
+                    STATE.TUTORIAL, STATE.EVENT, STATE.INTEL, STATE.ENDING, STATE.VICTORY, STATE.BOOT
                 ]);
             }
             // The Sanctuary upgrades panel is opaque. Keep the scene live on
@@ -28197,6 +27820,24 @@ drawEffects(dt = 1 / 60) {
 
         ctx.save(); 
         ctx.translate(renderX + motion.dx, renderY + motion.dy);
+        if (this._intelHalo && entity === this.player && !portraitOnly) {
+            // A shallow orbit behind the player leaves health, aim lines and status icons clear.
+            ctx.save();
+            ctx.translate(0, 40);
+            ctx.scale(1, .21);
+            ctx.strokeStyle = '#ffc87899';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(0, 0, 78, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.rotate(time * .46);
+            ctx.fillStyle = '#fff4cf';
+            for (let i = 0; i < 4; i++) {
+                ctx.rotate(Math.PI / 2);
+                ctx.fillRect(75, -4, 6, 8);
+            }
+            ctx.restore();
+        }
         if (reaction) {
             ctx.globalAlpha *= reaction.alpha;
             if (reaction.compression) {

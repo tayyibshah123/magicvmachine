@@ -24,7 +24,7 @@ beforeEach(() => {
         _loadedCampaign: undefined, _saveProblem: null, _protectedSaveError: null, _opening: null,
         _completedNode: null, _restoredMap: false, runStartedAt: null, sparks: 0, sparksLifetime: 0,
         customRunModifiers: new Set(), activePacts: new Set(), map: { nodes: [], currentIdx: 'start' },
-        techFragments: 0, encryptedFiles: 0, corruptionLevel: 0, godMode: false,
+        techFragments: 0, corruptionLevel: 0, godMode: false, _pendingWallet: [],
         _challengeTwist: null, _archivistFacedThisRun: false, _activeSectorMech: null, _ascEffects: {},
         metaUpgrades: [], runStats: { turns: 5 },
         momentum: 0, _carriedUnusedDice: 0, _disabledMetaThisRun: new Set()
@@ -43,6 +43,7 @@ beforeEach(() => {
     for (const name of ['createFloatingText', 'createShockwave', 'createExplosion', 'createSparks']) {
         vi.spyOn(ParticleSys, name).mockImplementation(() => {});
     }
+    Game._loadIntelProfile();
     Game._applyCustomRunModifiers();
 });
 
@@ -171,6 +172,8 @@ describe('final run routing', () => {
         vi.spyOn(Achievements, 'isUnlocked').mockReturnValue(false);
         vi.spyOn(Diag, 'dump').mockImplementation(() => {});
         await Game.winCombat();
+        expect(Game._saveProblem).toBeNull();
+        expect(localStorage.getItem('mvm_encrypted')).toBe('3');
         expect(complete).toHaveBeenCalledTimes(expected.challenge ? 1 : 0);
         expect(Game.currentState).toBe(expected.state);
         expect(Game.archiveMode).toBe(expected.archive);

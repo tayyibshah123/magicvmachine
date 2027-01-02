@@ -436,18 +436,21 @@ async function play({
                 throw new Error('Unexpected blocking class briefing');
             }
             if (s.state === 'ENDING') {
-                await page.locator('#ending-content').getByText('FATAL EXCEPTION').waitFor();
+                await page.locator('#ending-title').getByText('THE LAST SIGNAL').waitFor();
                 await screenshot('sector-5-ending');
                 const endingStoragePath = out + '/earned-ending-storage.json';
                 await context.storageState({ path: endingStoragePath });
                 await verifyReopen('ending');
                 await click('#btn-finish-ending');
-                await page.getByRole('heading', { name: 'SYSTEM RESTORED' }).waitFor();
+                await page.getByRole('heading', { name: 'VICTORY', exact: true }).waitFor();
                 continue;
             }
             if (s.state === 'VICTORY') {
-                await page.getByRole('heading', { name: 'SYSTEM RESTORED' }).waitFor();
+                await page.getByRole('heading', { name: 'VICTORY', exact: true }).waitFor();
                 await screenshot('sector-5-victory');
+                await click('#btn-victory-details');
+                await page.locator('#victory-grade').waitFor();
+                await screenshot('sector-5-details');
                 const victory = await page.evaluate(() => ({
                     grade: document.querySelector('#victory-grade').innerText,
                     summary: Game._resultShareSummary,
@@ -470,6 +473,7 @@ async function play({
                     throw new Error('Final boss XP was not credited ' + JSON.stringify(s.career));
                 log('earned XP', { sector:5, ...s.career });
                 log('earned victory', victory);
+                await click('#btn-close-results');
                 await context.storageState({ path: out + '/earned-victory-storage.json' });
                 await verifyReopen('victory');
                 Object.assign(attempts.at(-1), {

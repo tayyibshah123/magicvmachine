@@ -166,13 +166,13 @@ describe('profile milestones', () => {
         const { Game } = session;
         Game.unlockedLore = Array.from({ length: 33 }, (_, i) => i);
         localStorage.setItem('mvm_hidden_lore', '[34,35,36,37,38,39,39,41]');
-        Game.saveData();
+        localStorage.setItem('mvm_lore', JSON.stringify(Game.unlockedLore));
+        Game._loadIntelProfile();
+        Achievements.checkIntel(Game);
         expect(Achievements.getProgress('INTEL_ALL')).toEqual({ current: 39, target: 40 });
         expect(Achievements.getUnlocked()).toEqual(['INTEL_10']);
-        Game.unlockedHiddenLore = [34, 35, 36, 37, 38, 39];
-        vi.spyOn(Game, '_showLoreUnlockPopup').mockImplementation(() => {});
+        expect(Game.unlockedHiddenLore).toEqual([34,35,36,37,38,39]);
         Game._unlockHiddenLore(40);
-        Game.saveData();
         expect(Achievements.isUnlocked('INTEL_ALL')).toBe(true);
         expect(Game.sparks).toBe(10);
     });

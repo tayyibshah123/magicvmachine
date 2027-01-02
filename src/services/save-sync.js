@@ -30,11 +30,11 @@ import { validMasteryStyles } from '../ui/mastery.js';
 import { goalName } from './featured-objective.js';
 const RECOVERY_KEY = 'mvm_import_recovery_v1';
 const WALLET_KEY = 'mvm_wallet_pending_v1';
-const walletFields = new Set(['sparks', 'sparks_lifetime', 'upgrades', 'start_relic', 'start_receipt', 'encrypted', 'lore',
+const walletFields = new Set(['sparks', 'sparks_lifetime', 'upgrades', 'start_relic', 'start_receipt', 'encrypted', 'lore', 'hidden_lore', 'intel_rewards_v1', 'intel_receipts_v1',
     'achievements_v1', 'spark_receipts_v1', 'first_loss_support_v1', 'frag_to_spark_migrated',
     'return_v1', 'boss_records_v1', 'oracle_banked_reroll', 'oracle_claim_date']);
 import { validRankSave } from './module-ranks.js';
-export const CAMPAIGN_SCHEMA_VERSION = 19;
+export const CAMPAIGN_SCHEMA_VERSION = 20;
 const regularRewardIds = new Set(UPGRADES_POOL.map(item => item.id));
 const rewardIds = new Set([...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS].map(item => item.id));
 const plain = value => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -97,6 +97,9 @@ function validate(blob) {
             if (save.starterClaim != null && (!plain(save.starterClaim) || !rewardIds.has(save.starterClaim.id)
                 || !(save.starterClaim.receipt === null || typeof save.starterClaim.receipt === 'string'))) return false;
             if (!validBenefits(save.runBenefits, rewardIds)
+                || (save.player.operatorStory != null && !['rescued','sold','done'].includes(save.player.operatorStory))
+                || (save.player.convoyStory != null && !['escorted','looted','done'].includes(save.player.convoyStory))
+                || (save.player.skyglassStory != null && !['spared','broken','done'].includes(save.player.skyglassStory))
                 || (save.player.eventRerolls != null && (!Number.isSafeInteger(save.player.eventRerolls) || save.player.eventRerolls < 0))
                 || (save.player.nextFightMana != null && !Number.isSafeInteger(save.player.nextFightMana))
                 || ['nextFightTraining', 'nextFightCurse', 'nextFightSentry', 'groveSlot'].some(key =>
@@ -175,10 +178,21 @@ function validate(blob) {
                 || !['TESSERACT PRIME', 'THE ARCHIVIST'].includes(finale.killName)
                 || (finale.stage === 'archive-choice' && finale.killName !== 'THE ARCHIVIST')
                 || !Number.isFinite(finale.fragments) || finale.fragments < 0
+                || ['files', 'xp', 'promoted'].some(k => finale[k] != null &&
+                    (!Number.isSafeInteger(finale[k]) || finale[k] < 0))
+                || finale.promoted > 20 || (finale.challenge != null && typeof finale.challenge !== 'boolean')
                 || (finale.earnedSparks != null && (!Number.isSafeInteger(finale.earnedSparks) || finale.earnedSparks < 0))
                 || (finale.sparks != null && (!Number.isFinite(finale.sparks) || finale.sparks < 0))
                 || (finale.achievement != null && typeof finale.achievement !== 'string')
                 || (finale.url != null && typeof finale.url !== 'string'))) return false;
+        }
+        if (key === 'intel_rewards_v1' || key === 'intel_receipts_v1') {
+            try {
+                const list = JSON.parse(value);
+                if (!Array.isArray(list) || list.length !== new Set(list).size) return false;
+                if (key === 'intel_rewards_v1' && list.some(id => !Number.isInteger(id) || id < 1 || id > 33)) return false;
+                if (key === 'intel_receipts_v1' && (list.length > 128 || list.some(r => typeof r !== 'string' || r.length > 512))) return false;
+            } catch (_) { return false; }
         }
         if (key === 'active_slot' && !['A', 'B', 'C'].includes(value)) return false;
         if (['sparks', 'sparks_lifetime', 'encrypted'].includes(key) && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))) return false;
