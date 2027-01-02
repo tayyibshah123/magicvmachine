@@ -24,7 +24,7 @@ import { playFabricator } from './ui/fabricator.js';
 import { TooltipMgr } from './ui/tooltip.js';
 import { IntelModal } from './ui/intel-modal.js';
 import { getIntelEntry, getHiddenEntries } from './data/intel-codex.js';
-import { getEventArt, getOptionIcon } from './ui/event-art.js';
+import { getEventScene, getOptionIcon } from './ui/event-art.js';
 import { CombatMetrics } from './services/combat-metrics.js';
 import { ClassAbility } from './ui/class-ability.js';
 import { ICONS, moduleIcon, iconImage, drawIcon, preloadCombatIcons } from './ui/icons.js';
@@ -431,6 +431,19 @@ function paintPawn(ctx, time, color) {
     };
     drawDrone( time * 1.6,  28, 11);
     drawDrone(-time * 1.3 + Math.PI, 24, 8);
+}
+
+// Pending rewards belong to the combat entry checkpoint. Active bonuses
+// live only for the encounter so restarting it can reconstruct them once.
+function eventBenefits(player = {}) {
+    return {
+        groveSlot: !!player.groveSlot,
+        eventRerolls: player.eventRerolls ?? 0,
+        nextFightMana: player.nextFightMana ?? 0,
+        nextFightSentry: !!player.nextFightSentry,
+        nextFightTraining: !!player.nextFightTraining,
+        nextFightCurse: !!player.nextFightCurse
+    };
 }
 
 const Game = {
@@ -9693,6 +9706,7 @@ triggerSystemCrash() {
                 hp: this.player.currentHp,
                 maxHp: this.player.maxHp,
                 mana: this.player.baseMana,
+                ...eventBenefits(this.player),
                 relics: this.player.relics,
                 moduleProgress: this.player.moduleProgress,
                 upgrades: this.player.diceUpgrades,
@@ -9906,6 +9920,16 @@ triggerSystemCrash() {
                     else delete save.runBenefits;
                 }
             }
+        },
+        {
+            from: 18, to: 19,
+            migrate(data) {
+                for (const save of [data, data.completedNode]) {
+                    // Pre-v19 saves have no record of earned event bonuses.
+                    // Absence restores the neutral defaults, including on fallback.
+                    if (save?.player) for (const key of Object.keys(eventBenefits())) delete save.player[key];
+                }
+            }
         }
         // Future migrations append here. Example:
         // { from: 2, to: 3, migrate(data) { data.player.bloodTier = data.player.bloodTier || 0; } }
@@ -10044,6 +10068,7 @@ triggerSystemCrash() {
                 ? data.player.hp : this.player.maxHp;
             this.player.currentHp = Math.max(0, savedHp);
             this.player.baseMana = typeof data.player.mana === 'number' ? data.player.mana : this.player.baseMana;
+            Object.assign(this.player, eventBenefits(data.player));
             this.player.relics = (data.player.relics || []).map(r => {
                 const canonical = UPGRADES_POOL.find(u => u.id === r.id) || META_UPGRADES.find(u => u.id === r.id)
                     || CORRUPTED_RELICS.find(u => u.id === r.id) || MODULE_FUSIONS.find(u => u.id === r.id);
@@ -10051,6 +10076,7 @@ triggerSystemCrash() {
             });
             this.player.diceUpgrades = data.player.upgrades || [];
             this.player.classId = data.player.classId;
+            if (this.player.classId === 'summoner' && this.player.groveSlot) this.player.maxMinions = 5;
             this.player.signatureTier = data.player.signatureTier || 1;
             this.invalidateStackCache();
 
@@ -10192,9 +10218,9 @@ triggerSystemCrash() {
         // FIX: Filter events based on conditions (e.g. don't show upgrade events if maxed)
         const validEvents = EVENTS_DB.filter(e => {
             if (e.condition && !e.condition(this)) return false;
-            if (['CAPTIVE OPERATOR', "TACTICIAN'S CACHE", 'DETONATION DRILL'].includes(e.title)) return Progress.shared('reroll');
+            if (['CAPTIVE OPERATOR', "TACTICIAN'S CACHE", 'DETONATION DRILL', 'ROGUE CODEC'].includes(e.title)) return Progress.shared('reroll') && !this._customDisableReroll;
             if (['OVERFLOW CONDUIT', "GLYPHWRIGHT'S DEBT"].includes(e.title)) return Progress.shared('mana');
-            if (['LIGHT SENTRY','GROVE SAPLING'].includes(e.title)) return Progress.shared('ally');
+            if (['LIGHT SENTRY','GROVE SAPLING','BURNT-OUT ORACLE'].includes(e.title)) return Progress.shared('ally');
             if (e.title === 'RECURSIVE MARKET' && this.player.moduleProgress) return this._marketPromotions().length > 0;
             if (e.title === 'BLOOD ARCHIVE') return Progress.has('bloodstalker', 300);
             return true;
@@ -10220,17 +10246,16 @@ triggerSystemCrash() {
             if (this._recentEvents.length > 2) this._recentEvents.shift();
         }
 
-        // Wire the per-event hero illustration. The art key on the event
-        // record (e.g. 'medbay', 'relic-shrine', 'merchant') resolves to
-        // an inline SVG via getEventArt; same key is mirrored to a data
-        // attribute on the screen so CSS can tint backdrop / button glow
-        // per-event without per-event selector explosions.
         const screen = document.getElementById('screen-event');
         const hero = document.getElementById('event-hero');
         const artKey = event.art || 'glitch';
-        if (screen) screen.setAttribute('data-event-art', artKey);
-        if (hero)   hero.innerHTML = getEventArt(artKey);
-
+        screen.setAttribute('data-event-art', artKey);
+        screen.scrollTop = 0;
+        if (hero) hero.innerHTML = getEventScene(artKey, this.archiveMode ? 6 : this.sector);
+        const status = document.getElementById('event-result');
+        if (status) status.replaceChildren();
+        const balances = document.getElementById('event-balances');
+        if (balances) balances.textContent = `${this.player.currentHp} / ${this.player.maxHp} HP    ·    ${this.techFragments || 0} Fragments`;
         document.getElementById('event-title').innerText = event.title;
         document.getElementById('event-desc').textContent = event.desc;
 
@@ -10245,12 +10270,14 @@ triggerSystemCrash() {
         const renderable = (classOpt ? [{ ...classOpt, _class: true }, ...event.options] : event.options)
             .filter(opt => {
                 if (event.title === 'FIRMWARE PIN' && opt.icon === 'minion') return Progress.shared('ally');
-                if (event.title === 'GROVE SAPLING' && opt.text.startsWith('Feed')) return this.player.minions.length > 0;
-                if (opt._class && /reroll/i.test(opt.text)) return Progress.shared('reroll');
+                if (event.title === 'GROVE SAPLING' && opt.text.startsWith('Feed')) return this.player.minions.length > 0 || this.player.nextFightSentry;
+                if ((opt.requiresReroll || (opt._class && /reroll/i.test(opt.text)))
+                    && (!Progress.shared('reroll') || this._customDisableReroll)) return false;
                 if (opt._class && /mana/i.test(opt.text)) return Progress.shared('mana');
                 return true;
             });
-        screen?.toggleAttribute('data-event-risk', renderable.some(opt => opt.risk));
+        screen.toggleAttribute('data-event-many', renderable.length > 2);
+        screen.toggleAttribute('data-event-risk', renderable.some(opt => opt.risk));
         opts.classList.toggle('event-pin', event.title === 'FIRMWARE PIN');
         this.changeState(STATE.EVENT);
         let chosen = false;
@@ -10259,29 +10286,38 @@ triggerSystemCrash() {
             const btn = document.createElement('button');
             const isClassOpt = !!opt._class;
             btn.className = 'event-option-card';
+            btn.dataset.icon = opt.icon || 'star';
+            const shortfall = (opt.fragmentCost || 0) - (this.techFragments || 0);
+            btn.disabled = shortfall > 0;
+            btn.classList.toggle('event-option-locked', btn.disabled);
             btn.classList.toggle('event-option-class', isClassOpt);
             btn.classList.toggle('event-option-risk', !!opt.risk);
             btn.style.animationDelay = `${80 + idx * 60}ms`;
             // Split the option label into "headline" and "(consequence)"
             // chunks so the cost/payoff reads as a sub-line rather than
             // crammed into one long string.
-            const m = /^(.+?)\s*\(([^)]+)\)\s*$/.exec(opt.text);
-            const headline = m ? m[1].trim() : opt.text;
+            const label = this.player.traits?.noRerolls && opt.tokenText ? opt.tokenText : opt.text;
+            const m = /^(.+?)\s*\(([^)]+)\)\s*$/.exec(label);
+            const headline = m ? m[1].trim() : label;
             const details = opt.details || (m ? [m[2].trim()] : []);
             btn.innerHTML = `
-                <span class="event-option-icon-slot">${getOptionIcon(opt.icon || 'star')}</span>
+                <span class="event-option-icon-slot">${getOptionIcon(opt.icon) || getOptionIcon('star')}</span>
                 <span class="event-option-text">
                     <span class="event-option-headline">${headline}</span>
                     ${details.map(text => `<span class="event-option-consequence">${text}</span>`).join('')}
+                    ${btn.disabled ? `<span class="event-shortfall">Need ${shortfall} more Fragments</span>` : ''}
                 </span>
                 ${isClassOpt ? '<span class="event-option-class-tag">CLASS</span>' : ''}
             `;
             btn.onclick = () => {
-                if (chosen || this.currentState !== STATE.EVENT || !opts.contains(btn)
+                if (chosen || btn.disabled || this.currentState !== STATE.EVENT || !opts.contains(btn)
                     || this._saveProblem || !this._ownsCampaign()) return;
                 chosen = true;
                 for (const button of opts.querySelectorAll('button')) button.disabled = true;
                 const beforeFrags = this.techFragments || 0;
+                const beforeHp = this.player.currentHp;
+                const beforeMax = this.player.maxHp;
+                const beforeSparks = this.sparksLifetime || 0;
                 const msg = opt.effect(this);
 
                 if (msg === "COMBAT_STARTED") return;
@@ -10294,19 +10330,39 @@ triggerSystemCrash() {
                 const fragDelta = (this.techFragments || 0) - beforeFrags;
                 if (fragDelta > 0 && ascScale > 1) {
                     const bonus = Math.floor(fragDelta * (ascScale - 1));
-                    if (bonus > 0) {
-                        this.techFragments += bonus;
-                        ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2 + 40, `+${bonus} ASC BONUS`, '#ff9e00');
-                    }
+                    this.techFragments += bonus;
                 }
 
-                ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH/2, CONFIG.CANVAS_HEIGHT/2, msg, COLORS.GOLD);
-
-                this.completeCurrentNode();
-
-                setTimeout(() => {
-                    if (this.currentState === STATE.EVENT && opts.contains(btn)) this.changeState(STATE.MAP);
-                }, 1000);
+                // Persist on selection, before revealing the result. A reload during
+                // the reveal must neither replay the option nor pay it a second time.
+                const present = () => {
+                    if (this.currentState !== STATE.EVENT || !opts.contains(btn)) return;
+                    const deltas = [
+                        [this.player.currentHp - beforeHp, 'HP'],
+                        [this.player.maxHp - beforeMax, 'Max HP'],
+                        [(this.techFragments || 0) - beforeFrags, 'Fragments'],
+                        [(this.sparksLifetime || 0) - beforeSparks, 'Sparks']
+                    ];
+                    if (status) {
+                        const story = document.createElement('p');
+                        story.textContent = msg;
+                        status.appendChild(story);
+                        for (const [value, name] of deltas) {
+                            if (!value) continue;
+                            const amount = document.createElement('span');
+                            amount.className = value < 0 ? 'event-spent' : 'event-gained';
+                            amount.textContent = `${value > 0 ? '+' : ''}${value} ${value === 1 && name === 'Sparks' ? 'Spark' : name}`;
+                            status.appendChild(amount);
+                        }
+                        screen.scrollTop = 0;
+                    }
+                    AudioMgr.playSound('ui-confirm');
+                    setTimeout(() => {
+                        if (this.currentState === STATE.EVENT && opts.contains(btn)) this.changeState(STATE.MAP);
+                    }, 2600);
+                };
+                if (!this.completeCurrentNode()) return this._afterSaveRetry(present);
+                present();
             };
             opts.appendChild(btn);
         });
@@ -13461,12 +13517,16 @@ async startCombat(type, { eventTitle = null } = {}) {
             this.enemy.glitchMod = glitch;
         }
 
-        this.player.mana = this.player.baseMana;
+        this.player.mana = Math.max(0, this.player.baseMana + (this.player.nextFightMana || 0));
+        this.player.nextFightMana = 0;
+        this._moduleFight.training = !!this.player.nextFightTraining;
+        this._moduleFight.archiveCurse = !!this.player.nextFightCurse;
+        this.player.nextFightTraining = this.player.nextFightCurse = false;
         CombatStats.startCombat();
         // Reset per-combat class-rework counters so they don't leak across fights.
         this.player.bloodTier = step(this.player, 'vermilion_hunger') > 0 ? 1 : 0;
         // Event tokens last through the next fight, even if the class has ordinary rerolls.
-        this.player.rerollTokens = !Progress.shared('reroll') ? 0 : (this.player.classId === 'annihilator' ? 1 : 0)
+        this.player.rerollTokens = !Progress.shared('reroll') ? 0 : (this.player.classId === 'annihilator' ? 1 + (this.player.eventRerolls || 0) : 0)
             + (this._bankedRerollTokens || 0);
         this._bankedRerollTokens = 0;
         this.player.bonusDrawNextTurn = 0;
@@ -13590,6 +13650,10 @@ async startCombat(type, { eventTitle = null } = {}) {
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "NANO FORGE", COLORS.GOLD);
         }
 
+        if (this.player.nextFightSentry && this.player.minions.length < this.player.maxMinions) {
+            this.player.minions.push(this._newClassMinion());
+            this.player.nextFightSentry = false;
+        }
         overflow.forEach((isWisp, i) => {
             const ally = this.player.minions[i % this.player.minions.length];
             if (!ally) return;
@@ -14398,7 +14462,8 @@ async startCombat(type, { eventTitle = null } = {}) {
         if (carriedRoll) rerollStacks++;
         if (this.hasMetaUpgrade('m_reroll')) rerollStacks++;
         if (this.turnCount === 1 && this.player.hasRelic('cellkey_shard')) rerollStacks++;
-        this.rerolls = !Progress.shared('reroll') || this.player.traits.noRerolls ? 0 : 2 + rerollStacks + (gamblerStacks * 2);
+        this.rerolls = !Progress.shared('reroll') || this.player.traits.noRerolls ? 0
+            : 2 + (this.player.eventRerolls || 0) + rerollStacks + (gamblerStacks * 2);
         if (this._ascEffects?.rerollPenalty < 0) this.rerolls = Math.max(0, this.rerolls + this._ascEffects.rerollPenalty);
         // Fortress Strike retains half of the Shield left after enemy attacks.
         // Iron Vault retains all of it. Both respect the carry cap.
@@ -15338,6 +15403,9 @@ async startCombat(type, { eventTitle = null } = {}) {
             if (this.player.hasRelic('c_amputation')) dmg = Math.floor(dmg * 1.5);
         }
 
+        if (this._moduleFight?.training && this.turnCount <= 2 && this.currentState === STATE.COMBAT) {
+            dmg = Math.floor(dmg * 1.25);
+        }
         // Custom Run: Glass Cannon / chaotic outgoing-damage modifiers. Peek
         // uses the multiplier deterministically so the intent tooltip shows
         // the boosted number; live attacks roll variance when requested.
@@ -17182,7 +17250,7 @@ async startCombat(type, { eventTitle = null } = {}) {
     grantSparks(amount, reason, opts) {
         if (!amount || amount <= 0) return 0;
         const extra = { ...opts?.wallet };
-        if (this.runStartedAt && /^(boss_kill_|run_win_|flawless_|sector_progress)/.test(reason || '')) {
+        if (this.runStartedAt && /^(boss_kill_|run_win_|flawless_|sector_progress|event_)/.test(reason || '')) {
             const receipt = [this.runStartedAt, this.sector, this.map?.currentIdx, reason].join('/');
             let receipts = [];
             try { receipts = JSON.parse(this._pendingWalletValue('spark_receipts_v1') ?? localStorage.getItem('mvm_spark_receipts_v1') ?? '[]'); } catch (_) {}
@@ -24297,7 +24365,8 @@ drawEffects(dt = 1 / 60) {
         this._campaignCheckpoint = null;
         this._encounterCheckpoint = null;
         this._campaignFinale = { v: 1, stage, endless: !!endless, killName, achievement, url,
-            fragments: this.techFragments || 0, sparks: this.sparks || 0 };
+            fragments: this.techFragments || 0, sparks: this.sparks || 0,
+            earnedSparks: Math.max(0, (this.sparksLifetime || 0) - (this._sparksAtStart || 0)) };
         this.saveGame();
     },
 
@@ -24332,7 +24401,10 @@ drawEffects(dt = 1 / 60) {
         const frags = result.fragments;
         const relics = (this.player && this.player.relics) ? this.player.relics.length : 0;
         const cls = result.className.toUpperCase();
-        const sparks = this._campaignFinale?.sparks ?? (this.sparks || 0);
+        // Rank only the rewards earned on this run. A pre-run purchase
+        // or an older class's savings must never affect this clear.
+        const sparks = this._campaignFinale?.earnedSparks
+            ?? Math.max(0, (this.sparksLifetime || 0) - (this._sparksAtStart || 0));
 
         const biggestHit  = s.highestHit || 0;
         const rerollsUsed = s.rerollsUsed || 0;
@@ -24398,8 +24470,7 @@ drawEffects(dt = 1 / 60) {
         if (recapScroll) recapScroll.scrollTop = 0;
         const operator = PLAYER_CLASSES.find(c => c.id === this.player?.classId);
         const loot = document.getElementById('victory-loot');
-        const gained = Math.max(0, (this.sparksLifetime || 0) - (this._sparksAtStart || 0));
-        if (loot) loot.textContent = `${result.className} · ${gained} Sparks earned · ${frags} Fragments at finish`;
+        if (loot) loot.textContent = `${result.className} · ${sparks} Sparks earned · ${frags} Fragments at finish`;
         classStanding(Progress, operator, document.getElementById('victory-standing'), this._lastClassAward);
         const container = document.getElementById('victory-stats');
         if (container) {

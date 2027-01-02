@@ -68,11 +68,16 @@ it.each([
     document.body.innerHTML = '<section><div id="victory-grade-ring"><span id="victory-grade"></span></div><div id="victory-stats"></div></section>';
     Game.player.relics = Array(relics).fill('test');
     Game.runStats = { turns, totalDamage, damageTaken, criticalHits: 4, perfectBlocks: 2 };
-    Game.sparks = sparks;
+    // The lifetime milestone was already shared before this run.
+    localStorage.setItem('mvm_share_seen_spark_500', '1');
+    Game.sparks = 999;
+    Game._sparksAtStart = 1000;
+    Game.sparksLifetime = 1000 + sparks;
     Game._campaignFinale = null;
     Game._resultShareSummary = null;
     Game._renderVictoryCard();
     expect(document.getElementById('victory-grade').textContent).toBe(grade);
+    expect(document.querySelector('.victory-stat:last-child').textContent).toContain(String(sparks));
     expect(document.querySelector('.vg-score').textContent).toContain(score + '/100');
     expect(document.getElementById('victory-stats').textContent).toContain('FULL BLOCKS');
     expect(document.body.textContent).not.toMatch(/qte|perfect|reflex/i);

@@ -219,6 +219,10 @@ class Entity {
             && Game._isNewcomer?.()) amount = Math.max(1, Math.floor(amount * 0.85));
         const multiplier = visible.incomingDamageMult ?? this.incomingDamageMult;
         if (player && multiplier > 1) amount = Math.floor(amount * multiplier);
+        if (player && source && Game.currentState === STATE.COMBAT && Game._moduleFight?.archiveCurse
+            && Game.turnCount <= 3 && (source === Game.enemy || Game.enemy?.minions?.includes(source))) {
+            amount = Math.floor(amount * 1.1);
+        }
         if (player && source && Game._customDmgInMult) amount = Math.floor(amount * Game._customDmgInMult);
         if (this instanceof Enemy && this.kind === 'armored') amount = Math.floor(amount * 0.5);
         if (this instanceof Enemy && this.affixes?.includes('Brittle')) amount = Math.floor(amount * 1.5);

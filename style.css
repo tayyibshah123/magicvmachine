@@ -6946,6 +6946,8 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
 /* Event-art accent map. Each `data-event-art` value sets a CSS variable
    that drives backdrop tint, hero glow, and option-hover color. Adding
    a new event illustration only needs one entry here. */
+#screen-event[data-event-art="pact-shrine"] { --event-accent: #e599ff; }
+#screen-event[data-event-art="fabricator"] { --event-accent: #c197ff; }
 #screen-event[data-event-art="medbay"]        { --event-accent: #5ad864; }
 #screen-event[data-event-art="relic-shrine"]  { --event-accent: #ffd76a; }
 #screen-event[data-event-art="merchant"]      { --event-accent: #00f3ff; }
@@ -6962,74 +6964,48 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
 
 #screen-event {
     --event-accent: var(--neon-purple);
-    /* Override .screen's center-flex with a top-aligned scrolling layout
-       so the hero stays at top + options stack naturally below. */
+    --scene-height: 39cqh;
     justify-content: flex-start;
     align-items: center;
+    overflow-x: hidden;
     overflow-y: auto;
-    padding: var(--space-5) var(--space-4) var(--space-7);
-    gap: var(--space-3);
+    overscroll-behavior: contain;
+    background: radial-gradient(ellipse 85% 80% at 50% 20%, #18213a, #080c1e 65%, #050713);
+    backdrop-filter: none;
+    padding: 0 0 18px;
+    gap: clamp(8px, 1.8cqh, 20px);
 }
-#screen-event:is([data-event-risk], :has(.event-option-card:nth-child(3))) .event-hero {
-    width: clamp(108px, 36%, 160px);
-    margin: var(--space-2) auto 0;
-}
-@container (max-height: 640px) {
-    #screen-event {
-        padding: 10px 12px 16px;
-        gap: 8px;
-    }
-    #screen-event .event-hero {
-        width: min(22cqh, 132px);
-        margin: 0 auto;
-        flex: none;
-    }
-    #screen-event:is([data-event-risk], :has(.event-option-card:nth-child(3))) .event-hero {
-        width: clamp(52px, 14cqh, 90px);
-        margin: 0 auto;
-    }
-    #screen-event .event-title {
-        margin: 0;
-        letter-spacing: 0.1em;
-    }
-    #screen-event .event-desc {
-        margin: 0 0 4px;
-        padding: 0;
-        line-height: 1.3;
-    }
-    #screen-event .event-options {
-        padding: 0;
-        gap: 8px;
-    }
-    #screen-event .event-option-card {
-        min-height: 44px;
-        padding: 8px;
-        column-gap: 8px;
-    }
-}
-
-/* Hero illustration container — the inline SVG fills it. Glow ring
-   pulses with the event accent so the hero feels alive even before
-   the SVG's own animations kick in. */
+#screen-event[data-event-many] { --scene-height: 29cqh; }
+#screen-event[data-event-risk] { --scene-height: 32cqh; }
 .event-hero {
-    width: clamp(160px, 50%, 220px);
-    aspect-ratio: 1;
-    margin: var(--space-4) auto var(--space-2);
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    filter: drop-shadow(0 0 16px var(--event-accent));
-    animation: event-hero-float 4s ease-in-out infinite;
-}
-.event-hero svg {
+    flex: 0 1 var(--scene-height);
+    min-height: 17cqh;
     width: 100%;
-    height: 100%;
-    display: block;
+    overflow: hidden;
+    position: relative;
+    pointer-events: none;
+    mask-image: linear-gradient(black 86%, transparent 100%);
+}
+.event-vista { display: block; width: 100%; height: 100%; position: absolute; inset: 0; }
+.event-object {
+    position: absolute;
+    bottom: 14%;
+    height: 82%;
+    aspect-ratio: 1;
+    left: 50%;
+    translate: -50% 0;
+    filter: drop-shadow(0 3px 4px #01041a) drop-shadow(0 0 7px color-mix(in srgb,var(--event-accent) 35%,transparent));
+    animation: event-hero-float 5s ease-in-out infinite;
+}
+.event-object svg { height: 100%; width: 100%; }
+.event-motes { animation: event-drift 6s ease-in-out infinite alternate; }
+@keyframes event-drift {
+    from { opacity: .35; }
+    to { opacity: 1; transform: translate(8px,-14px); }
 }
 @keyframes event-hero-float {
     0%, 100% { transform: translateY(0); }
-    50%      { transform: translateY(-6px); }
+    50% { transform: translateY(-5px); }
 }
 
 /* Per-illustration internal animations. Each art's class targets its
@@ -7038,16 +7014,16 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
    image. All keyframes are short + cheap; reduced-motion blanket
    collapses them automatically. */
 .event-art-pulse-bg     { animation: ea-pulse-bg 3.2s ease-in-out infinite; }
-.event-art-pulse        { animation: ea-pulse 1.4s ease-in-out infinite; }
+.event-art-pulse        { transform-box: fill-box; transform-origin: center; animation: ea-pulse 1.4s ease-in-out infinite; }
 .event-art-medbay-arm   { animation: ea-medbay-arm 4s ease-in-out infinite; transform-origin: 100px 20px; }
-.event-art-medbay-cross { animation: ea-medbay-cross 1.8s ease-in-out infinite; transform-origin: 140px 50px; }
+.event-art-medbay-cross { animation: ea-medbay-cross 1.8s ease-in-out infinite; transform-origin: 0 0; }
 .event-art-ekg          { stroke-dasharray: 320; stroke-dashoffset: 320; animation: ea-ekg 2.4s linear infinite; }
-.event-art-shrine-gem   { animation: ea-shrine-float 3s ease-in-out infinite; transform-origin: center; }
+.event-art-shrine-gem   { animation: ea-shrine-float 3s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 .event-art-shrine-orbit { animation: ea-shrine-orbit 6s linear infinite; transform-origin: 100px 100px; }
 .event-art-merchant-drone { animation: ea-merchant-bob 2.6s ease-in-out infinite; transform-origin: 100px 90px; }
 .event-art-conduit-spark  { animation: ea-conduit-flicker 0.8s steps(6, end) infinite; }
 .event-art-trial-dummy    { animation: ea-trial-flicker 3s ease-in-out infinite; }
-.event-art-trial-reticle  { animation: ea-trial-reticle 4s linear infinite; transform-origin: 100px 95px; }
+.event-art-trial-reticle  { animation: ea-trial-reticle 4s linear infinite; transform-origin: 0 0; }
 .event-art-corrupt-crate  { animation: ea-corrupt-shake 2.4s ease-in-out infinite; transform-origin: 100px 120px; }
 .event-art-corrupt-glitch { animation: ea-corrupt-glitch 0.5s steps(4, end) infinite; }
 .event-art-shard-float    { animation: ea-shard-float 3.6s ease-in-out infinite; transform-origin: 100px 95px; }
@@ -7086,187 +7062,151 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
 @keyframes ea-glitch-spin     { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 @keyframes ea-frozen-spin     { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
-/* Event title — centred, accent-glowing. Replaces the prior
-   .neon-text-purple inline class with a token-aware version that picks
-   up the per-event accent. */
-.event-title {
-    font-family: var(--font-cyber);
-    text-transform: uppercase;
-    letter-spacing: 0.12em;
-    font-size: clamp(1rem, 5.5cqw, 2rem);
-    max-width: 100%;
+#screen-event .event-title::after { display: none; }
+#screen-event .event-title {
     overflow-wrap: anywhere;
+    font: 800 clamp(1rem, 5.3cqw, 2rem)/1.26 var(--font-cyber);
+    letter-spacing: .075em;
     text-align: center;
-    margin: 0 0 var(--space-2);
-    color: var(--event-accent);
-    text-shadow: 0 0 14px var(--event-accent);
-    animation: event-title-pulse 3.2s ease-in-out infinite;
+    text-wrap: balance;
+    max-width: 92%;
+    margin: 0;
+    color: #f7fcff;
+    text-shadow: 0 0 14px color-mix(in srgb,var(--event-accent) 60%,transparent);
 }
-@keyframes event-title-pulse {
-    0%, 100% { text-shadow: 0 0 8px var(--event-accent); }
-    50%      { text-shadow: 0 0 18px var(--event-accent); }
-}
-
 .event-desc {
     flex: none;
-    font-family: var(--font-main);
-    color: var(--text-primary);
-    text-shadow: 0 1px 4px #050819, 0 0 10px #050819;
-    font-size: var(--text-base);
-    line-height: 1.5;
+    font: 500 var(--text-base)/1.4 var(--font-main);
+    color: #dbe4fb;
     text-align: center;
-    margin: 0 auto var(--space-2);
-    max-width: 520px;
-    padding: 0 var(--space-3);
+    text-wrap: balance;
+    margin: 0;
+    width: 88%;
 }
-
+.event-balances {
+    font: 700 var(--text-sm)/1.3 var(--font-main);
+    color: color-mix(in srgb, var(--event-accent) 50%, #edf7ff);
+    letter-spacing: .04em;
+    white-space: pre-wrap;
+    width: 92%;
+    text-align: center;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.event-balances::before, .event-balances::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--event-accent));
+    opacity: .58;
+}
+.event-balances::after { transform: rotate(180deg); }
 .event-options {
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
-    align-items: stretch;
-    width: 100%;
-    max-width: 520px;
-    margin: 0 auto;
-    padding: 0 var(--space-3);
+    gap: clamp(8px, 1.65cqh, 16px);
+    width: 92%;
 }
-
-/* Each option is a card — icon slot left, text block centre, optional
-   "CLASS" tag right. Tinted to the event accent on hover so the
-   feedback feels event-specific instead of generic. */
 .event-option-card {
-    --card-color: var(--event-accent);
+    --card-color: #88dcff;
     display: grid;
-    grid-template-columns: 48px minmax(0, 1fr);
+    grid-template-columns: 42px minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
-    background: linear-gradient(135deg,
-        rgba(8, 12, 24, 0.85) 0%,
-        rgba(4, 6, 18, 0.92) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 10px;
-    color: var(--text-primary);
-    font-family: var(--font-cyber);
-    font-size: var(--text-sm);
+    gap: 12px;
+    min-height: max(48px, 11.5cqh);
+    padding: 11px 14px;
+    background: linear-gradient(114deg,color-mix(in srgb,var(--card-color) 11%,#0a1024),#0d1429 65%,#0d1326);
+    border: 1px solid color-mix(in srgb,var(--card-color) 38%,#131831);
+    border-radius: 13px;
+    color: #fff;
     text-align: left;
     cursor: pointer;
     overflow: hidden;
     position: relative;
-    transition:
-        transform var(--t-base) var(--ease-out-smart),
-        border-color var(--t-base) var(--ease-out-smart),
-        box-shadow var(--t-base) var(--ease-out-smart),
-        background var(--t-base) var(--ease-out-smart);
-    opacity: 0;
-    transform: translateY(8px);
-    animation: event-option-in 360ms var(--ease-out-smart) forwards;
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+    animation: event-option-in 350ms var(--ease-out-smart) backwards;
 }
 @keyframes event-option-in {
+    from { opacity: 0; transform: translateY(8px); }
     to { opacity: 1; transform: translateY(0); }
 }
-.event-option-card::before {
-    /* Accent strip down the left edge — picks up the event color. */
+.event-option-card:is([data-icon="heart-burst"],[data-icon="bandage"],[data-icon="walk-away"]) { --card-color: #74f3ba; }
+.event-option-card:is([data-icon="coin-stack"],[data-icon="spark"],[data-icon="star"]) { --card-color: #ffd178; }
+.event-option-card:is([data-icon="gem"],[data-icon="mana-drop"],[data-icon="eye"]) { --card-color: #c5a0ff; }
+.event-option-card:is([data-icon="skull"],[data-icon="cross"],.event-option-risk) { --card-color: #ff8f9c; }
+.event-option-card:not(.event-option-class, .event-option-risk, .event-option-locked)::after {
     content: '';
-    position: absolute;
-    left: 0; top: 0; bottom: 0;
-    width: 3px;
-    background: var(--card-color);
-    box-shadow: 0 0 8px var(--card-color);
-    opacity: 0.7;
+    width: 7px;
+    height: 7px;
+    border: solid var(--card-color);
+    border-width: 2px 2px 0 0;
+    transform: rotate(45deg);
+    opacity: .9;
 }
-@media (hover: hover) {
-    .event-option-card:hover {
-        transform: translateY(-2px);
-        border-color: var(--card-color);
-        box-shadow:
-            0 8px 24px rgba(0, 0, 0, 0.55),
-            0 0 24px color-mix(in srgb, var(--card-color) 35%, transparent);
-        background: linear-gradient(135deg,
-            color-mix(in srgb, var(--card-color) 15%, rgba(8, 12, 24, 0.85)) 0%,
-            rgba(4, 6, 18, 0.92) 100%);
-    }
+.event-option-card:enabled:is(:hover,:focus-visible,:active) {
+    border-color: var(--card-color);
+    box-shadow: inset 0 0 18px color-mix(in srgb,var(--card-color) 20%,transparent);
 }
-.event-option-card:active { transform: translateY(0) scale(0.98); }
-
 .event-option-icon-slot {
-    width: 48px;
-    height: 48px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    width: 42px;
+    height: 46px;
+    display: grid;
+    place-items: center;
     color: var(--card-color);
-    background: color-mix(in srgb, var(--card-color) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--card-color) 35%, transparent);
-    border-radius: 8px;
-    box-shadow: 0 0 8px color-mix(in srgb, var(--card-color) 25%, transparent);
+    background: linear-gradient(145deg,color-mix(in srgb,var(--card-color) 27%,#11162a),#0b1025);
+    clip-path: polygon(50% 0,100% 24%,100% 76%,50% 100%,0 76%,0 24%);
 }
-.event-option-icon { width: 28px; height: 28px; }
-
+.event-option-icon { width: 25px; height: 25px; filter: drop-shadow(0 0 4px currentColor); }
 .event-option-text {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
     min-width: 0;
     overflow-wrap: anywhere;
+    font: 500 var(--text-sm)/1.25 var(--font-main);
 }
 .event-option-headline {
+    font-size: var(--text-lg);
     font-weight: 700;
-    font-size: var(--text-base);
-    letter-spacing: 0.06em;
-    color: var(--text-primary);
-    line-height: 1.2;
+    color: #fff;
+    line-height: 1.22;
 }
-.event-option-consequence {
-    font-family: var(--font-main);
-    font-size: var(--text-xs);
-    letter-spacing: 0.04em;
-    color: var(--text-muted);
-    font-weight: 400;
-    line-height: 1.3;
+.event-option-consequence { color: #c5d8ee; }
+.event-option-card.event-option-locked {
+    --card-color: #94a0b7;
+    cursor: default;
+    opacity: 1;
+    border-style: dashed;
 }
-.event-option-card.event-option-risk {
-    --card-color: #ff9e83;
-    border-color: color-mix(in srgb, var(--card-color) 60%, transparent);
-}
-.event-option-risk .event-option-consequence:nth-child(2) {
-    color: var(--card-color);
-    font-weight: 700;
-}
-
-/* Class-flavored option override — gold border/icon, "CLASS" tag pinned
-   to the right column. Replaces the old gold flat button styling. */
-.event-option-card.event-option-class {
-    grid-template-columns: 48px minmax(0, 1fr) auto;
-    --card-color: var(--neon-gold);
-    border-color: rgba(255, 215, 106, 0.55);
-}
+.event-shortfall { color: #ffaf96; }
+.event-option-card.event-option-class { --card-color: #ffdb84; }
 .event-option-class-tag {
-    font-family: var(--font-cyber);
-    font-size: 0.6rem;
-    letter-spacing: 0.18em;
-    font-weight: 800;
-    color: var(--neon-gold);
-    background: rgba(255, 215, 106, 0.12);
-    border: 1px solid rgba(255, 215, 106, 0.5);
-    padding: 3px 6px;
-    border-radius: 3px;
+    font: 800 .62rem/1.4 var(--font-cyber);
+    color: var(--card-color);
+    letter-spacing: .08em;
 }
-
-/* Background tint behind the screen — soft radial of the event accent
-   so the whole screen reads "this place feels different from a normal
-   map node". Layered behind the .screen entry flash. */
-#screen-event::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: radial-gradient(ellipse at 50% 25%,
-        color-mix(in srgb, var(--event-accent) 18%, transparent) 0%,
-        transparent 55%);
-    z-index: 0;
-    transition: background var(--t-slow) ease-out;
+#event-result:empty, #event-result:not(:empty) + .event-options,
+#screen-event:has(#event-result:not(:empty)) :is(.event-balances,.event-desc) { display: none; }
+#event-result {
+    width: 90%;
+    padding: 12px;
+    text-align: center;
+    font: 700 var(--text-lg)/1.35 var(--font-main);
+    animation: event-option-in .25s ease;
+}
+#event-result p { color: #fff; text-wrap: balance; margin: 0 0 14px; }
+#event-result span { display: inline-block; padding: 5px 10px; }
+.event-spent { color: #ff99a6; }
+.event-gained { color: #7cffe0; }
+@container (max-height: 650px) {
+    #screen-event { gap: 8px; padding-bottom: 10px; }
+    #screen-event .event-desc { line-height: 1.26; width: 92%; }
+    #screen-event .event-option-card { gap: 8px; padding: 8px; }
+    #screen-event[data-event-risk] .event-hero { min-height: 12cqh; }
+    #screen-event .event-option-headline { font-size: var(--text-base); line-height: 1.24; }
+    #screen-event .event-option-text { gap: 2px; }
 }
 #screen-event > * { position: relative; z-index: 1; }
 
@@ -9189,7 +9129,7 @@ body.breakout-active #tutorial-spotlight { transition: none; }
    /* --- MOBILE SHOP FIX (Horizontal Card Layout) --- */
     
     /* 1. reclaim top space */
-    .screen h2:not(.route-heading) {
+    .screen h2:not(.route-heading, .event-title) {
         margin-top: 10px !important;
         margin-bottom: 5px !important;
         font-size: 1.5rem !important;
@@ -12637,8 +12577,7 @@ body.reduced-motion #screen-map[data-challenge="true"]::before { animation: none
 /* Subtle ambient backdrop for Intel / Shop / Rest / Event screens */
 #screen-intel,
 #screen-shop,
-#screen-rest,
-#screen-event {
+#screen-rest {
     background:
         radial-gradient(ellipse at 15% 10%, rgba(0, 243, 255, 0.05), transparent 40%),
         radial-gradient(ellipse at 85% 90%, rgba(255, 0, 85, 0.05), transparent 40%);
@@ -12670,8 +12609,7 @@ body.reduced-motion #screen-map[data-challenge="true"]::before { animation: none
 }
 #screen-intel::before,
 #screen-shop::before,
-#screen-rest::before,
-#screen-event::before {
+#screen-rest::before {
     content: '';
     position: absolute; inset: 0;
     background-image:
@@ -16746,9 +16684,11 @@ canvas.operator-portrait, canvas.archive-portrait {
 #screen-map[data-challenge="true"] .map-legend-group { grid-template-columns: 22% repeat(2,1fr); }
 
 /* Pin choices and the two possible outcomes on the same Beacon button. */
-#event-options.event-pin { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; padding: 0; }
+#event-options.event-pin { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; padding: 0; }
+#event-options.event-pin:has(> :nth-child(4)) { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.event-pin .event-option-card:not(:last-child)::after { display: none; }
 #event-options.event-pin > :last-child { grid-column: 1 / -1; }
-.event-pin .event-option-card:nth-child(-n+3) {
+.event-pin .event-option-card:not(:last-child) {
     grid-template-columns: minmax(0,1fr);
     justify-items: center;
     text-align: center;
@@ -16756,8 +16696,8 @@ canvas.operator-portrait, canvas.archive-portrait {
     gap: 7px;
     border-color: #76e6f99c;
 }
-.event-pin .event-option-card:nth-child(-n+3) .event-option-headline { font: 700 .92rem/1.2 var(--font-main); letter-spacing: .02em; }
-.event-pin .event-option-card:nth-child(-n+3) .event-option-text { align-items: center; }
+.event-pin .event-option-card:not(:last-child) .event-option-headline { font: 700 .92rem/1.2 var(--font-main); letter-spacing: .02em; }
+.event-pin .event-option-card:not(:last-child) .event-option-text { align-items: center; }
 #screen-event .event-option-risk { grid-template-columns: minmax(0,1fr); }
 #screen-event .event-option-risk .event-option-icon-slot { display: none; }
 #screen-event .event-option-risk .event-option-text { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
@@ -16769,7 +16709,8 @@ canvas.operator-portrait, canvas.archive-portrait {
     letter-spacing: normal;
     color: #ffc1ad;
 }
-.event-option-risk .event-option-consequence:last-child { background: #133633; color: #9fffe6; }
+.event-option-risk .event-option-consequence:nth-child(2):last-child { grid-column: 1/-1; }
+.event-option-risk .event-option-consequence:nth-child(3) { background: #133633; color: #9fffe6; }
 .dramatic-banner.ambush-notice {
     top: 13%;
     border: 1px solid #ff9775;
@@ -16958,9 +16899,6 @@ body.first-launch-active #tutorial-spotlight > i:nth-child(4) { bottom:0; right:
     opacity: .55;
 }
 @container (max-height: 680px) {
-    #screen-event:has(.event-pin) .event-hero { width: 17cqh; max-width: 98px; margin: 0 auto; }
-    #screen-event:has(.event-pin) { gap: 7px; padding: 12px 12px 18px; }
-    #screen-event:has(.event-pin) .event-desc { margin: 4px 0; line-height: 1.3; }
     #screen-pact .pact-card-flavour { margin-top: 2px; }
     #screen-pact .pact-card { padding: 9px 13px; }
     #screen-pact .pact-card-cost { margin-bottom: 4px; }

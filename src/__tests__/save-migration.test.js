@@ -6,13 +6,30 @@ import { describe, it, expect } from 'vitest';
 import { LEGACY_V1_SAVE, V2_SAVE, saveFixture } from './helpers/save-fixtures.js';
 
 describe('save schema migration', () => {
+    it('initialises pending event rewards without replaying events at either v18 checkpoint', async () => {
+        const { Game } = await import('../game.js');
+        const { SaveSync } = await import('../services/save-sync.js');
+        const source = saveFixture(V2_SAVE, { v:18 });
+        source.player.nextFightTraining = true;
+        source.completedNode = { ...structuredClone(source), currentIdx: 'start' };
+        const migrated = Game._migrateSave(source);
+        expect(migrated.v).toBe(19);
+        for (const save of [migrated, migrated.completedNode]) {
+            expect(save.player).toEqual(V2_SAVE.player);
+        }
+        expect(source.player.nextFightTraining).toBe(true);
+        migrated.player.nextFightMana = -1;
+        expect(SaveSync.isValidSave(migrated)).toBe(true);
+        migrated.player.eventRerolls = -1;
+        expect(SaveSync.isValidSave(migrated)).toBe(false);
+    });
     it('preserves paid starter provenance at v18 without altering either v17 checkpoint', async () => {
         const { Game } = await import('../game.js');
         const { SaveSync } = await import('../services/save-sync.js');
         const starterClaim = { id:'nano_shield', receipt:'42' };
         const source = saveFixture(V2_SAVE, { v:17, starterClaim });
         const migrated = Game._migrateSave(source);
-        expect(migrated.v).toBe(18);
+        expect(migrated.v).toBe(Game.SAVE_SCHEMA_VERSION);
         expect(migrated.runBenefits).toMatchObject({ sources: ['nano_shield'], recovered: null, oracle: 0 });
         expect(source.runBenefits).toBeUndefined();
         expect(migrated.starterClaim).toEqual(starterClaim);

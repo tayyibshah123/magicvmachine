@@ -152,8 +152,8 @@ export function chooseEvent(buttons, s) {
         (/free module|\+\d+ max HP/i.test(text) ? 80 : 0) +
         (/heal/i.test(text) && s.hp < s.max * 0.75 ? 65 : 0) +
         (/\+\d+ Frag/i.test(text) ? 30 : 0) +
-        (/leave|ignore|decline|walk away|take a detour|disable (the )?signal/i.test(text) ? 35 : 0) -
-        (/-\d+\s*%?\s*(?:max )?HP|lose|risk|pact|ambush|danger|seal (ATTACK|DEFEND)/i.test(text) ? 90 : 0) -
+        (/leave|ignore|decline|walk away|take a detour|disable (the )?signal/i.test(text) && !/pay up to/i.test(text) ? 35 : 0) -
+        (/-\d+\s*%?\s*(?:max )?HP|\d+ (?:recoil )?damage|foes hit|as damage|lose|risk|pact|ambush|danger|seal (ATTACK|DEFEND)/i.test(text) ? 90 : 0) -
         (/engage elite|elite combat|starts combat|provoke (?:the )?drone|accept challenge/i.test(text) ? 145 : 0);
     return buttons.map((text, i) => ({ text, i, score: score(text) })).sort((a, b) => b.score - a.score)[0];
 }

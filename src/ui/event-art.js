@@ -35,11 +35,11 @@ const ART_MEDBAY = `
     <rect x="40" y="135" width="120" height="10" rx="2" fill="#1a2030" stroke="#3a4050"/>
     <rect x="50" y="125" width="100" height="12" rx="6" fill="#2a3040" stroke="#5ad864" stroke-width="1" opacity="0.7"/>
     <!-- Pulsing cross -->
-    <g class="event-art-medbay-cross" transform="translate(140, 50)">
+    <g transform="translate(140, 50)"><g class="event-art-medbay-cross">
         <circle r="18" fill="#220015" stroke="#ff4470" stroke-width="2"/>
         <rect x="-3" y="-10" width="6" height="20" fill="#ff4470"/>
         <rect x="-10" y="-3" width="20" height="6" fill="#ff4470"/>
-    </g>
+    </g></g>
     <!-- EKG line -->
     <polyline points="20,170 50,170 55,160 60,180 65,150 70,170 100,170 105,165 110,175 115,170 180,170"
               stroke="#5ad864" stroke-width="1.5" fill="none" opacity="0.7" class="event-art-ekg"/>
@@ -64,11 +64,11 @@ const ART_RELIC_SHRINE = `
     <polygon points="60,170 140,170 130,150 70,150" fill="#1a1430" stroke="#5a4880" stroke-width="1.5"/>
     <rect x="65" y="145" width="70" height="6" fill="#2a2040" stroke="#5a4880"/>
     <!-- Floating gem -->
-    <g class="event-art-shrine-gem" transform="translate(100, 90)">
+    <g transform="translate(100, 90)"><g class="event-art-shrine-gem">
         <polygon points="0,-30 22,-10 18,18 -18,18 -22,-10" fill="url(#shrine-gem)" stroke="#ffd76a" stroke-width="2"/>
         <polygon points="0,-30 22,-10 0,-5" fill="rgba(255,255,255,0.3)"/>
         <line x1="0" y1="-30" x2="0" y2="18" stroke="rgba(255,255,255,0.4)" stroke-width="1"/>
-    </g>
+    </g></g>
     <!-- Orbiting sparks -->
     <g class="event-art-shrine-orbit">
         <circle cx="160" cy="100" r="3" fill="#fff"/>
@@ -160,14 +160,14 @@ const ART_COMBAT_TRIAL = `
         <rect x="103" y="125" width="14" height="40" rx="3"/>
     </g>
     <!-- Targeting reticle -->
-    <g class="event-art-trial-reticle" transform="translate(100, 95)">
+    <g transform="translate(100, 95)"><g class="event-art-trial-reticle">
         <circle r="35" fill="none" stroke="#ffd76a" stroke-width="1" opacity="0.7"/>
         <circle r="22" fill="none" stroke="#ffd76a" stroke-width="1" opacity="0.5"/>
         <line x1="-40" y1="0" x2="-25" y2="0" stroke="#ffd76a" stroke-width="2"/>
         <line x1="25" y1="0" x2="40" y2="0" stroke="#ffd76a" stroke-width="2"/>
         <line x1="0" y1="-40" x2="0" y2="-25" stroke="#ffd76a" stroke-width="2"/>
         <line x1="0" y1="25" x2="0" y2="40" stroke="#ffd76a" stroke-width="2"/>
-    </g>
+    </g></g>
     <!-- Holo flicker scan lines -->
     <line x1="60" y1="80" x2="140" y2="80" stroke="rgba(255,91,135,0.3)" stroke-width="1"/>
     <line x1="60" y1="120" x2="140" y2="120" stroke="rgba(255,91,135,0.3)" stroke-width="1"/>
@@ -245,6 +245,14 @@ const ART_BEACON = `
         </radialGradient>
     </defs>
     <circle cx="100" cy="120" r="80" fill="url(#bea-glow)" class="event-art-pulse-bg"/>
+    <g stroke="#ffd181" fill="#251633">
+        <path d="M65 165L70 144 90 129H110L130 144 135 165Z"/>
+        <path d="M60 165H140L148 178H52Z" stroke-width="2"/>
+        <path d="M70 145L63 94 79 111 88 141ZM130 145L137 94 121 111 112 141Z" fill="#7a3248"/>
+        <path d="M72 151H128M80 157H120M75 169H125" stroke-width="3"/>
+        <path d="M100 37L122 60 100 84 78 60Z" fill="#622737" stroke-width="2"/>
+        <circle cx="100" cy="60" r="13" fill="#ff7733"/>
+    </g>
     <!-- Tower -->
     <polygon points="100,60 90,160 110,160" fill="#1a2030" stroke="#88aaff" stroke-width="2"/>
     <line x1="92" y1="90" x2="108" y2="90" stroke="#5a6080"/>
@@ -301,17 +309,23 @@ const ART_OBELISK = `
         </linearGradient>
     </defs>
     <circle cx="100" cy="100" r="85" fill="url(#ob-glow)" class="event-art-pulse-bg"/>
-    <!-- Obelisk body -->
-    <polygon points="80,30 120,30 125,170 75,170" fill="url(#ob-mirror)" stroke="#aaf0ff" stroke-width="2"/>
-    <line x1="100" y1="30" x2="100" y2="170" stroke="rgba(255,255,255,0.5)" stroke-width="1"/>
-    <!-- Reflection: smaller silhouette inside -->
-    <g class="event-art-obelisk-echo" opacity="0.7">
-        <circle cx="100" cy="80" r="6" fill="#aaf0ff"/>
-        <rect x="92" y="86" width="16" height="22" rx="2" fill="#aaf0ff"/>
+    <g fill="none" stroke="#aafaff">
+        <circle cx="100" cy="98" r="72" stroke-dasharray="68 7 2 8" opacity=".65" class="event-art-shrine-orbit"/>
+        <circle cx="100" cy="98" r="64" opacity=".3"/>
+        <path d="M100 10L135 53 128 151 100 184 72 151 65 53Z" fill="#112e57" stroke-width="2"/>
+        <path d="M100 10L99 62 65 53Z" fill="#b6ffff"/>
+        <path d="M100 10L99 62 135 53Z" fill="#4982bf"/>
+        <path d="M65 53L99 62 100 184 72 151Z" fill="#186b88"/>
+        <path d="M135 53L99 62 100 184 128 151Z" fill="#262c6a"/>
+        <path d="M72 151L100 138 128 151 100 184Z" fill="url(#ob-mirror)"/>
+        <path d="M100 38L124 65 118 135 100 155 82 135 76 65Z" fill="url(#ob-mirror)"/>
+        <path d="M100 65L124 100 100 135 76 100Z" fill="#09213e"/>
+        <path d="M52 63L32 99 53 136 44 99ZM149 63L168 99 147 136 156 99Z" fill="#6accff" class="event-art-shrine-gem"/>
     </g>
-    <!-- Cracks -->
-    <line x1="85" y1="60" x2="95" y2="100" stroke="rgba(255,255,255,0.4)" stroke-width="0.5"/>
-    <line x1="115" y1="80" x2="105" y2="130" stroke="rgba(255,255,255,0.4)" stroke-width="0.5"/>
+    <g class="event-art-obelisk-echo" fill="#ceffff">
+        <circle cx="100" cy="91" r="6"/>
+        <path d="M87 108L90 101 100 98 110 101 113 108 100 122Z"/>
+    </g>
 </svg>`;
 
 // Generic "anomaly" fallback — swirling cyber glyph.
@@ -387,8 +401,43 @@ const ART_FROZEN = `
     <circle cx="100" cy="100" r="5" fill="#aaf0ff"/>
 </svg>`;
 
+// The shrine represents the three pacts. Keep the silhouettes and colours
+// distinct even while the crystals drift.
+const ART_PACTS = `<svg viewBox="0 0 200 200" class="event-art">
+    <circle cx="100" cy="96" r="80" fill="#290f3b" fill-opacity=".54" stroke="#ffc17a" stroke-width=".8"/>
+    <circle cx="100" cy="96" r="71" stroke="#f8cb85" fill="none" stroke-dasharray="32 4 3 8" class="event-art-shrine-orbit"/>
+    <path d="M24 165L56 140H144L176 165 156 178H44Z" fill="#171228" stroke="#aa85ff"/>
+    <path d="M45 153H155M39 159H161M55 172H145" stroke="#f6ce85" stroke-width="2"/>
+    ${['#ff758f','#d59dff','#63efff'].map((tone,i) => `
+      <g transform="translate(${48 + i*52} ${i===1?78:101}) scale(${i===1?1:.73})">
+        <g class="event-art-shrine-gem" stroke="${tone}" style="animation-delay:-${i}s">
+            <path d="M0 -64L30 -8 17 32 0 62 -17 32 -30 -8Z" fill="#0c0c24" stroke-width="2"/>
+            <path d="M0 -64L-14 -9 -30 -8M0 -64L12 -8 30 -8M-17 32L0 11 17 32 0 62Z" fill="${tone}" fill-opacity=".45"/>
+            <path d="M0 -22L12 -2 0 18 -12 -2Z" fill="${tone}" class="event-art-pulse"/>
+            <path d="M0 -11L5 -2 0 7 -5 -2Z" fill="#fcfbff"/>
+        </g>
+      </g>`).join('')}
+</svg>`;
+
+const ART_FABRICATOR = `<svg viewBox="0 0 200 200" class="event-art" stroke="#8ed6ff" fill="#0b1024">
+    <path d="M18 163V53L43 26H77L69 49H52V135H148V49H131L123 26H157L182 53V163L160 181H40Z" stroke-width="2"/>
+    <path d="M24 61L45 38H64M176 61L155 38H136M28 154H172M42 169H158" fill="none" stroke="#bd81ff" stroke-width="4"/>
+    <path d="M31 78V131M39 78V131M161 78V131M169 78V131" stroke="#5874b3" stroke-width="3" stroke-dasharray="5 4"/>
+    <path d="M68 144H132" stroke="#f8c463" stroke-width="5" class="event-art-pulse"/>
+    <g class="event-art-shrine-gem" stroke-width="2">
+        <path d="M100 40L138 62V103L100 125 62 103V62Z" fill="#1b2655"/>
+        <path d="M100 40L138 62 100 82 62 62Z" fill="#3d6192"/>
+        <path d="M100 82L138 62V103L100 125Z" fill="#4e3079"/>
+        <path d="M87 63L100 55 113 63 100 70Z" fill="#fff"/>
+        <path d="M73 91L88 99M80 87V102M110 94L119 88 114 104 127 94" fill="none" stroke="#fafaff" stroke-width="3"/>
+    </g>
+    <path d="M62 41L83 14 78 33 118 9 106 28 138 36M39 96L62 72M157 100L132 83" stroke="#ffe47a" fill="none" stroke-width="2" class="event-art-conduit-spark"/>
+</svg>`;
+
 // Map: art key → SVG markup.
 const HERO_MAP = {
+    'pact-shrine': ART_PACTS,
+    fabricator: ART_FABRICATOR,
     medbay:        ART_MEDBAY,
     'relic-shrine': ART_RELIC_SHRINE,
     merchant:      ART_MERCHANT,
@@ -406,6 +455,81 @@ const HERO_MAP = {
 
 export function getEventArt(key) {
     return HERO_MAP[key] || ART_GLITCH;
+}
+
+// Paint the skyline once when the node opens. Reuse one window pattern,
+// with deterministic silhouettes so art never consumes a gameplay roll.
+const HORIZONS = [
+    null,
+    ['#34255e', '#fe7a88', '#5df2ff', 'city'],
+    ['#0d416c', '#53c7fc', '#b2fff8', 'ice'],
+    ['#532443', '#ff7533', '#ffd488', 'forge'],
+    ['#143645', '#2be2ad', '#edff7e', 'hive'],
+    ['#351c58', '#cb54e6', '#ffa1da', 'rift'],
+    ['#372459', '#bd90ff', '#ffe2a5', 'archive']
+];
+
+function skyline(type, near) {
+    const width = near ? 32 : 16;
+    const depth = near ? 55 : 88;
+    return Array.from({ length: Math.ceil(420 / width) }, (_, i) => {
+        const x = i * width;
+        const y = 178 - (depth + (i * 47 % 61) - 21) * Math.min(1, Math.abs(x - 200) / 155 + .16);
+        const shape = {
+            city: 'M0 160V4L15 0V160',
+            ice: 'M0 160V65L14 -14 12 27 16 24 12 160',
+            forge: 'M0 160V28H3V0H10V20H14V160',
+            hive: 'M0 160V14L8 0 16 14V160',
+            rift: 'M-10 160L6 0 15 13 2 160',
+            archive: 'M0 160V0H13V160'
+        }[type];
+        return `<g transform="translate(${x} ${y}) scale(${width / 16} 1)">
+          <path d="${shape}" fill="#080d26" stroke="#191c39"/>
+          <path d="${shape}" fill="url(#event-windows)"/>
+          <path d="M4 18v${12 + i % 4 * 6}" stroke="${i % 2 ? 'currentColor' : '#ffa6bc'}" opacity=".62"/>
+        </g>`;
+    }).join('');
+}
+
+export function getEventScene(key, sector) {
+    const [sky, horizon, light, type] = HORIZONS[sector] || HORIZONS[1];
+    return `<svg class="event-vista" viewBox="0 0 420 240" preserveAspectRatio="xMidYMax slice" style="color:${light}">
+        <defs>
+            <linearGradient id="event-sky" x2="0" y2="1">
+                <stop stop-color="#05091d"/><stop offset=".43" stop-color="${sky}"/>
+                <stop offset=".7" stop-color="${horizon}"/><stop offset="1" stop-color="#060a19"/>
+            </linearGradient>
+            <linearGradient id="event-moon" x2="0" y2="1">
+                <stop stop-color="${horizon}"/><stop offset="1" stop-color="#fff9cf"/>
+            </linearGradient>
+            <radialGradient id="event-stage">
+                <stop stop-color="var(--event-accent)"/><stop offset="1" stop-color="var(--event-accent)" stop-opacity="0"/>
+            </radialGradient>
+            <pattern id="event-windows" width="11" height="21" patternUnits="userSpaceOnUse">
+                <path stroke="currentColor" d="M1 3h4M7 3h1M4 9h5M1 15h2" opacity=".3"/>
+                <path stroke="${horizon}" d="M1 6h2M6 18h4" opacity=".55"/>
+            </pattern>
+        </defs>
+        <rect width="420" height="240" fill="url(#event-sky)"/>
+        <circle cx="309" cy="101" r="54" fill="url(#event-moon)" opacity=".78"/>
+        <g fill="${sky}"><path d="M255 101h110v2H255zM255 109h110v3H255zM256 119h107v4H256zM258 130h102v6H258z"/></g>
+        <path d="M0 106L150 100 62 108ZM250 85L420 78V83ZM0 82L83 79 46 82Z" fill="#fff8ec" opacity=".23"/>
+        <path d="M49 50l78 -32M70 51l22 -9M372 34l23 -10" stroke="currentColor" opacity=".6"/>
+        <g opacity=".55">${skyline(type, false)}</g>
+        <g opacity=".97">${skyline(type, true)}</g>
+        <path fill="#090f24" d="M0 173L142 188H278L420 173V240H0Z"/>
+        <path stroke="currentColor" opacity=".38" fill="none" d="M0 176L140 191H280L420 176M0 216L170 191M420 216L250 191M74 240L170 191M346 240L250 191"/>
+        <ellipse cx="210" cy="191" rx="132" ry="42" fill="url(#event-stage)" opacity=".36"/>
+        <g stroke="var(--event-accent)" fill="none">
+            <ellipse cx="210" cy="194" rx="99" ry="13" opacity=".55" stroke-dasharray="44 8 4 9"/>
+            <ellipse cx="210" cy="191" rx="76" ry="9" fill="#081029"/>
+            <ellipse cx="210" cy="191" rx="59" ry="6" opacity=".73" stroke-dasharray="16 4 2 8"/>
+        </g>
+        <ellipse cx="210" cy="191" rx="54" ry="9" fill="url(#event-stage)" class="event-art-pulse-bg"/>
+        <g fill="#fff" opacity=".8" class="event-motes">
+        ${Array.from({length:28},(_,i)=>`<circle cx="${(i * 101) % 385 + 17}" cy="${(i * 67) % 162 + 25}" r="${i%3===0?1.2:.6}"/>`).join('')}
+        </g>
+    </svg><div class="event-object">${getEventArt(key)}</div>`;
 }
 
 // ========== OPTION ICONS (24×24 viewBox) ==========

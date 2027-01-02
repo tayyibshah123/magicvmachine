@@ -1064,6 +1064,23 @@ const BOSS_DATA = {
     }
 };
 
+// Combat clears active minions on victory. A Light Sentry can still be traded
+// at another node before it joins the next fight.
+function offerEventAlly(player) {
+    if (player.nextFightSentry) {
+        player.nextFightSentry = false;
+        return true;
+    }
+    return !!player.minions?.shift();
+}
+
+function grantEventReroll(player) {
+    player.eventRerolls = (player.eventRerolls || 0) + 1;
+    return player.traits?.noRerolls
+        ? "Start each fight with an extra reroll token."
+        : "You get an extra reroll each turn this run.";
+}
+
 const EVENTS_DB = [
     {
         title: "STRANGE SIGNAL",
@@ -1071,7 +1088,7 @@ const EVENTS_DB = [
         desc: "You intercept an encrypted transmission. It seems to be a distress signal from a rogue AI.",
         options: [
             { text: "Decrypt (-4 HP, +40 Fragments)", icon: 'spark', effect: (g) => {
-                g.player.takeDamage(4); g.techFragments += 40; return "You gained 40 Fragments.";
+                g.player.takeDamage(4); g.techFragments += 40; return "The signal leads to a hidden cache.";
             } },
             // No-op skip removed — every option must commit. The signal
             // pulses on whether you tune in or not; ignoring it costs.
@@ -1082,17 +1099,17 @@ const EVENTS_DB = [
         classOptions: {
             tactician: { text: "Trace the source (+60 Fragments, +1 Reroll Token)", icon: 'eye', effect: (g) => {
                 g.techFragments += 60; g._bankedRerollTokens = (g._bankedRerollTokens || 0) + 1;
-                return "Source traced. +60 Fragments. +1 Reroll Token.";
+                return "You trace the signal and bank a reroll token for your next fight.";
             } },
-            arcanist:  { text: "Channel the glyph (-2 Mana, +1 Reroll, +30 Fragments)", icon: 'mana-drop', effect: (g) => {
-                g.player.mana = Math.max(0, (g.player.mana || 0) - 2);
+            arcanist:  { text: "Channel the glyph (+30 Fragments, -2 Mana and +1 reroll token next fight)", icon: 'mana-drop', effect: (g) => {
+                g.player.nextFightMana = (g.player.nextFightMana || 0) - 2;
                 g._bankedRerollTokens = (g._bankedRerollTokens || 0) + 1;
                 g.techFragments += 30;
-                return "Glyph channeled. +1 Reroll. +30 Fragments.";
+                return "You trade 2 starting Mana for a reroll token next fight.";
             } },
             bloodstalker: { text: "Bleed for it (-8 HP, +80 Fragments)", icon: 'skull', effect: (g) => {
                 g.player.takeDamage(8); g.techFragments += 80;
-                return "Blood paid. +80 Fragments.";
+                return "The receiver accepts your blood and opens the cache.";
             } },
         }
     },
@@ -1102,46 +1119,46 @@ const EVENTS_DB = [
         desc: "A supply crate sits amidst the rubble.",
         options: [
             { text: "Open (+25 Fragments)", icon: 'coin-stack', effect: (g) => {
-                g.techFragments += 25; return "Found 25 Fragments.";
+                g.techFragments += 25; return "You salvage the contents of the crate.";
             } },
             { text: "Salvage Parts (+5 HP)", icon: 'bandage', effect: (g) => {
-                g.player.heal(5); return "Restored 5 HP.";
+                g.player.heal(5); return "You patch your hull with spare parts.";
             } }
         ],
         classOptions: {
             sentinel: { text: "Reinforce armour (+5 Max HP, +5 HP)", icon: 'shield', effect: (g) => {
                 g.player.maxHp += 5; g.player.heal(5);
-                return "Armour reinforced. +5 Max HP. Healed 5.";
+                return "You weld the spare plating onto your armour.";
             } },
             summoner: { text: "Send a Spirit ahead (+60 Fragments, +5 HP)", icon: 'minion', effect: (g) => {
                 g.techFragments += 60; g.player.heal(5);
-                return "Spirit returns with the haul. +60 Fragments.";
+                return "Your Spirit brings back scrap and repair parts.";
             } },
             annihilator: { text: "Rig a charge (-3 HP, +1 Reroll Token)", icon: 'spark', effect: (g) => {
                 g.player.takeDamage(3); g._bankedRerollTokens = (g._bankedRerollTokens || 0) + 1;
-                return "Charge rigged. +1 Reroll Token.";
+                return "The charge gives you a reroll token for the next fight.";
             } },
         }
     },
     {
         title: "MALFUNCTIONING FABRICATOR",
-        art: 'conduit',
+        art: 'fabricator',
         desc: "An unstable upgrade station sparks wildly. You might be able to force an upgrade, but it will hurt.",
         condition: (g) => g._availableDiceUpgrades().length > 0,
         options: [
-            { text: "Force Upgrade (-8 HP)", icon: 'spark', effect: (g) => {
+            { text: "Force an upgrade (8 damage, upgrade a random die)", icon: 'spark', effect: (g) => {
                 g.player.takeDamage(8);
                 const available = g._availableDiceUpgrades();
                 if (available.length > 0) {
                     const up = available[Math.floor(Math.random() * available.length)];
                     g.player.diceUpgrades.push(up);
-                    return "SYSTEM UPGRADED: " + DICE_UPGRADES[up].name;
+                    return "Upgraded " + DICE_UPGRADES[up].name + ".";
                 }
                 g.techFragments += 100;
-                return "Maximum Upgrades Reached. (+100 Frags)";
+                return "All dice are upgraded. You salvage the station.";
             } },
             // The fabricator catches you on the way out. No free retreat.
-            { text: "Back away (-4 HP, sparks scorch)", icon: 'spark', effect: (g) => {
+            { text: "Back away (4 damage from sparks)", icon: 'walk-away', effect: (g) => {
                 g.player.takeDamage(4); return "Sparks rake your back as you retreat.";
             } }
         ]
@@ -1152,13 +1169,10 @@ const EVENTS_DB = [
         desc: "A tear in the network hides an Elite enemy. You can fight it or take damage to slip past.",
         options: [
             { text: "Engage Elite (Starts combat immediately)", icon: 'sword', risk: true, effect: (g) => { g.startCombat('elite'); return "COMBAT_STARTED"; } },
-            // No "free avoid" — proximity to a tear damages the integrity
-            // of any system that gets close. 25% Max HP loss is steep
-            // enough to feel like a real choice vs. fighting the elite.
-            { text: "Skirt the tear (lose 25% current HP)", icon: 'skull', effect: (g) => {
+            { text: "Skirt the tear (25% of current HP as damage, minimum 4)", icon: 'skull', effect: (g) => {
                 const dmg = Math.max(4, Math.floor(g.player.currentHp * 0.25));
                 g.player.takeDamage(dmg);
-                return `Static rakes ${dmg} HP off your hull.`;
+                return "You slip past the Elite through a wave of static.";
             } }
         ]
     },
@@ -1167,21 +1181,21 @@ const EVENTS_DB = [
         art: 'data-vault',
         desc: "A shady algorithm offers you a random module in exchange for raw data.",
         options: [
-            { text: "Buy Random Module (-50 Fragments)", icon: 'gem', effect: (g) => {
+            { text: "Buy a random module (-50 Fragments)", fragmentCost: 50, icon: 'gem', effect: (g) => {
                 if (g.techFragments >= 50) {
                     const item = g._rollInstalledModule();
                     if (!item) return 'No eligible modules.';
                     g.techFragments -= 50;
                     g.player.addRelic(item);
-                    return "ACQUIRED: " + item.name;
+                    return "You install " + item.name + ".";
                 }
                 return "Insufficient Fragments.";
             } },
             // The broker scrapes a "browsing fee" if you leave empty-handed.
-            { text: "Decline (-25 Fragments parting fee)", icon: 'coin-stack', effect: (g) => {
+            { text: "Decline (pay up to 25 Fragments)", icon: 'coin-stack', effect: (g) => {
                 const lost = Math.min(25, g.techFragments);
                 g.techFragments -= lost;
-                return `Broker skims ${lost} Fragments on your way out.`;
+                return lost ? "The broker charges a parting fee." : "The broker finds nothing to take.";
             } }
         ]
     },
@@ -1191,7 +1205,7 @@ const EVENTS_DB = [
         desc: "This node is leaking data. You can absorb it, but it will corrupt your max integrity.",
         options: [
             { text: "Absorb (-4 Max HP, +150 Fragments)", icon: 'skull', effect: (g) => {
-                g.player.maxHp = Math.max(5, g.player.maxHp - 4);
+                g.player.maxHp = Math.min(g.player.maxHp, Math.max(5, g.player.maxHp - 4));
                 g.player.currentHp = Math.max(1, Math.min(g.player.currentHp, g.player.maxHp));
                 g.techFragments += 150;
                 return "Data absorbed. Integrity compromised.";
@@ -1201,11 +1215,12 @@ const EVENTS_DB = [
         classOptions: {
             bloodstalker: { text: "Drink the corruption (-10 HP, +200 Fragments)", icon: 'skull', effect: (g) => {
                 g.player.takeDamage(10); g.techFragments += 200;
-                return "Corruption metabolized. +200 Fragments.";
+                return "You drain the node and collect the Fragments.";
             } },
-            arcanist:  { text: "Catalyse it (+60 Fragments, +2 Mana)", icon: 'mana-drop', effect: (g) => {
-                g.techFragments += 60; g.player.mana = (g.player.mana || 0) + 2;
-                return "Catalysed. +60 Fragments. +2 Mana.";
+            arcanist:  { text: "Catalyse it (+60 Fragments, +2 Mana next fight)", icon: 'mana-drop', effect: (g) => {
+                g.techFragments += 60;
+                g.player.nextFightMana = (g.player.nextFightMana || 0) + 2;
+                return "You store 2 extra Mana for your next fight.";
             } },
         }
     },
@@ -1214,15 +1229,15 @@ const EVENTS_DB = [
         art: 'combat-trial',
         desc: "You find an old combat log. Studying it might reveal new tactics.",
         options: [
-            { text: "Study (Unlock Random Skill)", icon: 'star', effect: (g) => {
+            { text: "Study (upgrade a random die, or gain 50 Fragments if all are upgraded)", icon: 'star', effect: (g) => {
                 const available = g._availableDiceUpgrades();
                 if (available.length > 0) {
                     const up = available[Math.floor(Math.random() * available.length)];
                     g.player.diceUpgrades.push(up);
-                    return "TACTIC LEARNED: " + DICE_UPGRADES[up].name;
+                    return "Upgraded " + DICE_UPGRADES[up].name + ".";
                 }
                 g.techFragments += 50;
-                return "Knowledge database full. (+50 Frags)";
+                return "All dice are upgraded. You trade the log for Fragments.";
             } }
         ]
     },
@@ -1245,8 +1260,9 @@ const EVENTS_DB = [
         art: 'beacon',
         desc: "A friendly voice broadcasts on an unused frequency, offering a tuneup.",
         options: [
-            { text: "Accept tuneup (+5 Max HP)", icon: 'heart-burst', effect: (g) => { g.player.maxHp += 5; g.player.currentHp += 5; return "Calibration complete."; } },
-            { text: "Trade frequencies (+1 Reroll max)", icon: 'dice', effect: (g) => { g.maxRerolls = (g.maxRerolls || 2) + 1; return "Bandwidth expanded."; } }
+            { text: "Accept a tune-up (+5 Max HP, +5 HP)", icon: 'heart-burst', effect: (g) => { g.player.maxHp += 5; g.player.currentHp += 5; return "Your hull can take more damage."; } },
+            { text: "Trade frequencies (+1 reroll each turn this run)", tokenText: "Trade frequencies (+1 reroll token each fight this run)",
+                icon: 'dice', effect: (g) => grantEventReroll(g.player) }
         ]
     },
     {
@@ -1262,14 +1278,14 @@ const EVENTS_DB = [
         title: "BURNT-OUT ORACLE",
         art: 'relic-shrine',
         desc: "A charred Oracle-class AI offers one last prophecy, but it needs a minion to focus.",
-        condition: (g) => g.player.minions && g.player.minions.length > 0,
+        condition: (g) => g.player.nextFightSentry || g.player.minions?.length > 0,
         options: [
-            { text: "Sacrifice a minion (Unlock Random Relic)", icon: 'minion', effect: (g) => {
+            { text: "Sacrifice a minion (gain a random module)", icon: 'minion', effect: (g) => {
                 const item = g._rollInstalledModule();
-                if (!item) return 'No eligible modules.';
-                if (g.player.minions.length > 0) g.player.minions.shift();
+                if (!item) return 'No module fits. You keep your minion.';
+                if (!offerEventAlly(g.player)) return "The Oracle finds no minion to take.";
                 g.player.addRelic(item);
-                return "Oracle speaks once more: " + item.name;
+                return "The Oracle trades your minion for " + item.name + ".";
             } },
             // The Oracle's last words land on your back as you leave —
             // a parting curse for refusing the prophecy.
@@ -1281,24 +1297,24 @@ const EVENTS_DB = [
     {
         title: "RECURSIVE MARKET",
         art: 'merchant',
-        desc: "An automated market offers an exchange: pay fragments to duplicate one of your relics' effects.",
+        desc: "An automated market offers to copy one of your modules for Fragments.",
         condition: (g) => g.player.relics && g.player.relics.length >= 3,
         options: [
-            { text: "Buy duplicate (-120 Fragments)", icon: 'coin-stack', effect: (g) => {
+            { text: "Copy a random module (-120 Fragments)", fragmentCost: 120, icon: 'coin-stack', effect: (g) => {
                 if (g.techFragments < 120) return "Insufficient fragments.";
                 if (g.player.moduleProgress) return g._promoteAtMarket();
                 g.techFragments -= 120;
                 const rel = g.player.relics[Math.floor(Math.random() * g.player.relics.length)];
                 g.player.addRelic({ ...rel });
-                return "DUPLICATED: " + rel.name;
+                return "You install a copy of " + rel.name + ".";
             } },
             // The market scans you on the way out — sells the data,
             // and you pay the difference in fragments and integrity.
-            { text: "Refuse (-30 Fragments scanned, -3 HP)", icon: 'skull', effect: (g) => {
+            { text: "Refuse (3 damage, lose up to 30 Fragments)", icon: 'skull', effect: (g) => {
                 const lost = Math.min(30, g.techFragments);
                 g.techFragments -= lost;
                 g.player.takeDamage(3);
-                return `Scan complete. -${lost} Fragments. -3 HP.`;
+                return "The exit scanner burns through your hull.";
             } }
         ]
     },
@@ -1307,12 +1323,12 @@ const EVENTS_DB = [
         art: 'obelisk',
         desc: "A mirrored obelisk reflects a younger you. Shattering it might grant a boon.",
         options: [
-            { text: "Shatter (take 5 DMG, random Relic)", icon: 'gem', effect: (g) => {
+            { text: "Shatter (5 damage, gain a random module)", icon: 'gem', effect: (g) => {
                 const item = g._rollInstalledModule();
-                if (!item) return 'No eligible modules.';
+                if (!item) return 'No module fits. The glass stays intact.';
                 g.player.takeDamage(5);
                 g.player.addRelic(item);
-                return "A fragment embeds: " + item.name;
+                return "You find " + item.name + " inside the glass.";
             } },
             { text: "Bow respectfully (+3 HP)", icon: 'heart-burst', effect: (g) => { g.player.heal(3); return "The glass hums in thanks."; } }
         ]
@@ -1328,11 +1344,11 @@ const EVENTS_DB = [
             // -10% Max HP (5+ HP for most builds), which is a real trade
             // (you give up some HP cap to top off in a fight) without
             // bricking the run.
-            { text: "Full Heal (-10% Max HP)", icon: 'heart-burst', effect: (g) => {
+            { text: "Full heal (lose 10% of Max HP, minimum 2, down to 10)", icon: 'heart-burst', effect: (g) => {
                 const reduction = Math.max(2, Math.floor(g.player.maxHp * 0.10));
-                g.player.maxHp = Math.max(10, g.player.maxHp - reduction);
+                g.player.maxHp = Math.min(g.player.maxHp, Math.max(10, g.player.maxHp - reduction));
                 g.player.currentHp = g.player.maxHp;
-                return `Restored. -${reduction} Max HP.`;
+                return `The arm restores you to ${g.player.maxHp} HP.`;
             } },
             { text: "Quick Stitch (+15 HP)", icon: 'bandage', effect: (g) => { g.player.heal(15); return "Patched up."; } },
             // Even declining leaves you in proximity to the surgical
@@ -1345,14 +1361,14 @@ const EVENTS_DB = [
     {
         title: "HOLO-ARENA",
         art: 'combat-trial',
-        desc: "Challenge a simulated version of an earlier boss. Win for fragments.",
+        desc: "A simulated Elite blocks the exit. Fight for a reward or brave the arena's parting shot.",
         options: [
             { text: "Accept challenge (Starts Elite combat immediately)", icon: 'sword', risk: true, effect: (g) => { g.startCombat('elite'); return "COMBAT_STARTED"; } },
             // Forfeiting still triggers the simulator's parting volley.
-            { text: "Forfeit (lose 20% current HP)", icon: 'skull', effect: (g) => {
+            { text: "Forfeit (20% of current HP as damage, minimum 3)", icon: 'skull', effect: (g) => {
                 const dmg = Math.max(3, Math.floor(g.player.currentHp * 0.20));
                 g.player.takeDamage(dmg);
-                return `Holo-strike clips you for ${dmg} HP.`;
+                return "The arena fires once as you leave.";
             } }
         ]
     },
@@ -1363,16 +1379,16 @@ const EVENTS_DB = [
         options: [
             { text: "Drink deep (+2 Base Mana, -5 Max HP)", icon: 'mana-drop', effect: (g) => {
                 g.player.baseMana += 2;
-                g.player.maxHp = Math.max(5, g.player.maxHp - 5);
+                g.player.maxHp = Math.min(g.player.maxHp, Math.max(5, g.player.maxHp - 5));
                 g.player.currentHp = Math.max(1, Math.min(g.player.currentHp, g.player.maxHp));
-                return "Current rises.";
+                return "You start each fight with 2 extra Mana.";
             } },
-            { text: "Bottle a sip (+1 Base Mana)", icon: 'mana-drop', effect: (g) => { g.player.baseMana += 1; return "Stored safely."; } },
+            { text: "Bottle a sip (+1 Base Mana)", icon: 'mana-drop', effect: (g) => { g.player.baseMana += 1; return "You start each fight with 1 extra Mana."; } },
             // Sealing the line burns a Mana to weld it shut. Real cost.
-            { text: "Seal it (-1 Mana, +20 Fragments scrap)", icon: 'spark', effect: (g) => {
-                g.player.mana = Math.max(0, (g.player.mana || 0) - 1);
+            { text: "Seal it (+20 Fragments, -1 Mana next fight)", icon: 'spark', effect: (g) => {
+                g.player.nextFightMana = (g.player.nextFightMana || 0) - 1;
                 g.techFragments += 20;
-                return "Line welded. +20 Fragments salvaged.";
+                return "Sealing the leak costs 1 Mana from your next fight.";
             } }
         ]
     },
@@ -1381,20 +1397,20 @@ const EVENTS_DB = [
         art: 'merchant',
         desc: "A flying vendor offers a rotating stock. One item, one chance.",
         options: [
-            { text: "Buy discounted relic (-60 Fragments)", icon: 'gem', effect: (g) => {
+            { text: "Buy a random module (-60 Fragments)", fragmentCost: 60, icon: 'gem', effect: (g) => {
                 if (g.techFragments < 60) return "Not enough Fragments.";
                 const item = g._rollInstalledModule();
                 if (!item) return 'No eligible modules.';
                 g.techFragments -= 60;
                 g.player.addRelic(item);
-                return "ACQUIRED: " + item.name;
+                return "You install " + item.name + ".";
             } },
             { text: "Shake them down (-10 HP, +80 Fragments)", icon: 'fist', effect: (g) => { g.player.takeDamage(10); g.techFragments += 80; return "The drone flees."; } },
             // The drone scans you as it leaves; sells the data, pricks you.
-            { text: "Wave them off (-15 Fragments scan tax)", icon: 'coin-stack', effect: (g) => {
+            { text: "Wave them off (pay up to 15 Fragments)", icon: 'coin-stack', effect: (g) => {
                 const lost = Math.min(15, g.techFragments);
                 g.techFragments -= lost;
-                return `Drone scans you. -${lost} Fragments.`;
+                return lost ? "The drone scans you and takes its fee." : "The drone finds nothing to take.";
             } }
         ]
     },
@@ -1403,9 +1419,9 @@ const EVENTS_DB = [
         art: 'combat-trial',
         desc: "A training dummy flickers in and out. Perfect for a quick warm-up.",
         options: [
-            { text: "Train (next combat: +25% damage for first 2 turns)", icon: 'sword', effect: (g) => {
-                g.player._trainBonus = 2;
-                return "Muscle memory restored.";
+            { text: "Train (+25% die damage for the first 2 turns of your next fight)", icon: 'sword', effect: (g) => {
+                g.player.nextFightTraining = true;
+                return "Your dice hit 25% harder for the first 2 turns next fight.";
             } },
             // Skipping practice means walking past the dummy's last
             // training routine — its motion sensors clip you.
@@ -1419,14 +1435,14 @@ const EVENTS_DB = [
         art: 'corrupt-gift',
         desc: "A crate bound in red tape. The label warns of side effects.",
         options: [
-            { text: "Open (random Corrupted relic)", icon: 'gem', effect: (g) => {
+            { text: "Open (gain a random Corrupted module)", icon: 'gem', effect: (g) => {
                 const item = g._rollCorruptedModule();
                 if (!item) {
                     g.techFragments += 40;
-                    return "No new module fits. Salvaged 40 Fragments.";
+                    return "No new module fits. You salvage the crate.";
                 }
                 g.player.addRelic(item);
-                return "WARNING: " + item.name + " installed.";
+                return "You install " + item.name + ". Watch for side effects.";
             } },
             { text: "Destroy (+40 Fragments)", icon: 'cross', effect: (g) => { g.techFragments += 40; return "Melted for scrap."; } }
         ]
@@ -1436,39 +1452,34 @@ const EVENTS_DB = [
         art: 'memory-shard',
         desc: "A shard of someone else's run. Study it to learn.",
         options: [
-            { text: "Study (Unlock Random Dice Upgrade)", icon: 'star', effect: (g) => {
+            { text: "Study (upgrade a random die, or gain 50 Fragments if all are upgraded)", icon: 'star', effect: (g) => {
                 const available = g._availableDiceUpgrades();
                 if (available.length > 0) {
                     const up = available[Math.floor(Math.random() * available.length)];
                     g.player.diceUpgrades.push(up);
-                    return "LEARNED: " + DICE_UPGRADES[up].name;
+                    return "Upgraded " + DICE_UPGRADES[up].name + ".";
                 }
                 g.techFragments += 50;
-                return "Nothing new. (+50 Frags)";
+                return "All dice are upgraded. You sell the shard.";
             } },
             // Refusing the memory pulls a thread of your own out with it.
             { text: "Smash the shard (-4 HP, +20 Fragments)", icon: 'fist', effect: (g) => {
                 g.player.takeDamage(4); g.techFragments += 20;
-                return "Shards crumble. Memory dies. +20 Fragments.";
+                return "You salvage the pieces as the memory fades.";
             } }
         ]
     },
     {
         title: "LIGHT SENTRY",
         art: 'sentry',
-        desc: "An inactive sentry could be repurposed, at a cost.",
+        desc: "An idle sentry still has power. Wake it up or strip it for parts.",
+        condition: (g) => !g.player.nextFightSentry,
         options: [
-            { text: "Repurpose (Gain a Minion)", icon: 'minion', effect: (g) => {
-                if (g.player.minions.length < (g.player.maxMinions || 2)) {
-                    const Minion = g._MinionClass || null;
-                    if (Minion) {
-                        const m = new Minion(0, 0, g.player.minions.length + 1, true);
-                        g.player.minions.push(m);
-                    }
-                }
-                return "New ally online.";
+            { text: "Repurpose (gain an ally at the start of your next fight with space)", icon: 'minion', effect: (g) => {
+                g.player.nextFightSentry = true;
+                return "Your ally joins the next fight with an open slot.";
             } },
-            { text: "Cannibalize (+30 Fragments)", icon: 'gear', effect: (g) => { g.techFragments += 30; return "Parts extracted."; } }
+            { text: "Strip for parts (+30 Fragments)", icon: 'gear', effect: (g) => { g.techFragments += 30; return "You salvage the sentry's parts."; } }
         ]
     },
     {
@@ -1501,7 +1512,7 @@ const EVENTS_DB = [
             // dissolves and bites your interface during the discharge.
             { text: "Burn it for parts (-2 HP, +30 Fragments)", icon: 'spark', effect: (g) => {
                 g.player.takeDamage(2); g.techFragments += 30;
-                return "Firmware combusts. +30 Fragments salvaged.";
+                return "You salvage parts from the burnt firmware.";
             } }
         ]
     },
@@ -1512,13 +1523,13 @@ const EVENTS_DB = [
     {
         title: "CAPTIVE OPERATOR",
         art: 'data-vault',
-        desc: "A meat-and-circuit silhouette twitches inside a holding cage. Their badge reads 'NULL-DIVISION 7' — the squad lost in Sector 2.",
+        desc: "An operator stirs inside a holding cage. Their badge reads 'NULL-DIVISION 7', the squad lost in Sector 2.",
         condition: (g) => (g.sector || 1) >= 2,
         options: [
             { text: "Cut them free (+1 Reroll Token, +1 Spark)", icon: 'fist', effect: (g) => {
                 g._bankedRerollTokens = (g._bankedRerollTokens || 0) + 1;
                 g.grantSparks && g.grantSparks(1, 'event_free_operator');
-                return "They salute and vanish into the noise.";
+                return "They salute and leave a reroll token for your next fight.";
             } },
             { text: "Trade them to the broker (+90 Fragments)", icon: 'coin-stack', effect: (g) => {
                 g.techFragments += 90;
@@ -1546,12 +1557,12 @@ const EVENTS_DB = [
                 if (!item) return "No module fits. You keep your HP.";
                 g.player.takeDamage(5);
                 g.player.addRelic(item);
-                return "BLOOD GRANTED: " + item.name;
+                return "The altar gives you " + item.name + ".";
             } },
-            { text: "Spit on it (curse: next combat foes hit +10%)", icon: 'cross', effect: (g) => {
+            { text: "Spit on it (+1 Max HP, foes hit 10% harder for the first 3 turns next fight)", icon: 'cross', effect: (g) => {
                 g.player.maxHp += 1;
-                g._archiveCurseTurns = 3;
-                return "The creed remembers.";
+                g.player.nextFightCurse = true;
+                return "The curse strengthens enemy hits for the first 3 turns of your next fight.";
             } }
         ]
     },
@@ -1561,10 +1572,10 @@ const EVENTS_DB = [
         desc: "A locked footlocker with the old Joint Command sigil. Encryption is fifteen years stale.",
         condition: (g) => g.player && g.player.classId === 'tactician',
         options: [
-            { text: "Clean crack (+1 Reroll Token, +1 base reroll for the run)", icon: 'eye', effect: (g) => {
+            { text: "Clean crack (+1 reroll each turn this run, +1 token next fight)", icon: 'eye', effect: (g) => {
                 g._bankedRerollTokens = (g._bankedRerollTokens || 0) + 1;
-                g.maxRerolls = (g.maxRerolls || 2) + 1;
-                return "Lid hisses open. Doctrine rewards precision.";
+                grantEventReroll(g.player);
+                return "You gain an extra reroll each turn and a token for your next fight.";
             } },
             { text: "Brute force (-4 HP, +120 Fragments)", icon: 'fist', effect: (g) => {
                 g.player.takeDamage(4); g.techFragments += 120;
@@ -1576,19 +1587,22 @@ const EVENTS_DB = [
         title: "GROVE SAPLING",
         art: 'relic-shrine',
         desc: "A green code-spore has rooted in the floorpan. It hums when your minions pass.",
-        condition: (g) => g.player && g.player.classId === 'summoner' && (g.sector || 1) >= 2,
+        // The formation has four normal slots and one centre slot.
+        condition: (g) => g.player?.classId === 'summoner' && (g.sector || 1) >= 2
+            && !g.player.groveSlot && g.player.maxMinions < 5,
         options: [
-            { text: "Graft it (+1 Max Minion this run)", icon: 'minion', effect: (g) => {
-                g.player.maxMinions = (g.player.maxMinions || 2) + 1;
-                return "Canopy widens.";
+            { text: "Graft it (+1 minion slot this run)", icon: 'minion', effect: (g) => {
+                if (g.player.groveSlot || g.player.maxMinions >= 5) return "Your grove is already full.";
+                g.player.groveSlot = true;
+                g.player.maxMinions += 1;
+                return "Your team has room for one more minion.";
             } },
             { text: "Burn it (-1 HP, +60 Fragments)", icon: 'spark', effect: (g) => {
                 g.player.takeDamage(1); g.techFragments += 60;
                 return "Smoke smells of green static.";
             } },
             { text: "Feed a minion to it (+1 Spark)", icon: 'minion', effect: (g) => {
-                if (g.player.minions && g.player.minions.length > 0) {
-                    g.player.minions.shift();
+                if (offerEventAlly(g.player)) {
                     g.grantSparks && g.grantSparks(1, 'event_grove_sapling');
                     return "Roots deepen. The grove remembers your name.";
                 }
@@ -1619,18 +1633,18 @@ const EVENTS_DB = [
         condition: (g) => g.player && g.player.classId === 'arcanist' && (g.sector || 1) >= 3,
         options: [
             { text: "Collect the debt (+3 Base Mana for the run)", icon: 'mana-drop', effect: (g) => {
-                g.player.baseMana = (g.player.baseMana || 3) + 3;
-                return "The flux ledger settles.";
+                g.player.baseMana = (g.player.baseMana ?? 3) + 3;
+                return "You start each fight with 3 extra Mana.";
             } },
             { text: "Forgive the debt (+1 Spark, random Module)", icon: 'star', effect: (g) => {
                 const item = g._rollInstalledModule();
                 if (item) {
                     g.player.addRelic && g.player.addRelic(item);
                     g.grantSparks && g.grantSparks(1, 'event_glyphwright_debt');
-                    return "Ghost bows. Gift remains: " + item.name;
+                    return "The ghost leaves you " + item.name + ".";
                 }
                 g.grantSparks && g.grantSparks(1, 'event_glyphwright_debt');
-                return "Ghost bows once and is gone.";
+                return "No module fits. The ghost leaves a Spark.";
             } }
         ]
     },
@@ -1640,11 +1654,11 @@ const EVENTS_DB = [
         desc: "A rigged training course. Annihilator-spec, by the look of the scorch marks. Mistime one charge and they all go.",
         condition: (g) => g.player && g.player.classId === 'annihilator',
         options: [
-            { text: "Run the course (-6 HP, +1 Reroll Token, +1 base reroll)", icon: 'spark', effect: (g) => {
+            { text: "Run the course (6 damage, +2 reroll tokens next fight, +1 each fight after)", icon: 'spark', effect: (g) => {
                 g.player.takeDamage(6);
                 g._bankedRerollTokens = (g._bankedRerollTokens || 0) + 1;
-                g.maxRerolls = (g.maxRerolls || 2) + 1;
-                return "You finish blackened. You finish faster.";
+                grantEventReroll(g.player);
+                return "You bank 2 extra reroll tokens for your next fight and 1 for each fight after.";
             } },
             { text: "Strip it for parts (+50 Fragments)", icon: 'gear', effect: (g) => {
                 g.techFragments += 50;
@@ -1658,14 +1672,14 @@ const EVENTS_DB = [
         desc: "The hex grid has split open here. Something on the other side is whispering an offer.",
         condition: (g) => (g.sector || 1) >= 3,
         options: [
-            { text: "Reach through (-8 HP, random Module + random Corrupted)", icon: 'gem', effect: (g) => {
+            { text: "Reach through (8 damage, gain a random module and a Corrupted module)", icon: 'gem', effect: (g) => {
                 const module = g._rollInstalledModule();
                 const corrupted = g._rollCorruptedModule();
                 if (!module || !corrupted) return "The breach closes. You keep your HP.";
                 g.player.takeDamage(8);
                 g.player.addRelic(module);
                 g.player.addRelic(corrupted);
-                return "The breach pays double, in two coins.";
+                return `You install ${module.name} and ${corrupted.name}.`;
             } },
             { text: "Seal it (+2 Sparks)", icon: 'shield', effect: (g) => {
                 g.grantSparks && g.grantSparks(2, 'event_hex_shrine_seal');
@@ -1673,7 +1687,7 @@ const EVENTS_DB = [
             } },
             { text: "Listen only (-3 HP, +80 Fragments)", icon: 'eye', effect: (g) => {
                 g.player.takeDamage(3); g.techFragments += 80;
-                return "You wish you hadn't.";
+                return "The whisper reveals a cache, but it burns your circuits.";
             } }
         ]
     },
@@ -1699,10 +1713,11 @@ const EVENTS_DB = [
         desc: "A boot prompt blinks: '> WHO ARE YOU?'. Whatever you type, the terminal accepts.",
         condition: (g) => (g.sector || 1) >= 4,
         options: [
-            { text: "Type your name (+1 base reroll, +1 Spark)", icon: 'star', effect: (g) => {
-                g.maxRerolls = (g.maxRerolls || 2) + 1;
+            { text: "Type your name (+1 reroll each turn this run, +1 Spark)",
+                tokenText: "Type your name (+1 reroll token each fight this run, +1 Spark)",
+                requiresReroll: true, icon: 'star', effect: (g) => {
                 g.grantSparks && g.grantSparks(1, 'event_null_terminal_name');
-                return "The terminal remembers you. So does the network.";
+                return grantEventReroll(g.player);
             } },
             { text: "Type 'ROOT' (-6 HP, +80 Fragments)", icon: 'spark', effect: (g) => {
                 g.player.takeDamage(6); g.techFragments += 80;
@@ -1719,7 +1734,7 @@ const EVENTS_DB = [
        option leaves the ice in place but pays out fragments instead. */
     {
         title: "FROZEN VENT",
-        art: 'glitch',
+        art: 'frozen',
         desc: "A heat vent gushes intermittently behind a wall of ice. The temperature here could thaw a frozen path.",
         condition: (g) => g.sector === 2
             && g.map && g.map.icedEdges && g.map.icedEdges.size > 0,
@@ -1732,7 +1747,7 @@ const EVENTS_DB = [
             } },
             { text: "Bottle the vapour (+30 Fragments)", icon: 'coin-stack', effect: (g) => {
                 g.techFragments += 30;
-                return "You bottle the warm vapour and trade it onward. +30 Fragments.";
+                return "You sell the bottled vapour.";
             } }
         ]
     },
@@ -1745,8 +1760,8 @@ const EVENTS_DB = [
        since they only have one shrine, but defensive). */
     {
         title: "CORRUPTED SHRINE",
-        art: 'relic-shrine',
-        desc: "A mass of black-crystal idols hums in three frequencies. Each promises power for a price. The shrine will not let you leave with empty hands more than once.",
+        art: 'pact-shrine',
+        desc: "Three black crystal idols hum in different tones. Each offers power at a price.",
         condition: (g) => !g.challengeMode
             && (g.sector || 1) <= 3
             && (!g.activePacts || g.activePacts.size < 3),
@@ -1754,7 +1769,7 @@ const EVENTS_DB = [
             { text: "Sign the Pact of Ruin (-30% Max HP, +50% damage)", icon: 'skull', effect: (g) => {
                 if (g.activePacts && g.activePacts.has('ruin')) {
                     g.techFragments += 20;
-                    return "Ruin already burns in you. The shrine pays consolation. +20 Fragments.";
+                    return "Ruin already burns in you. The shrine offers Fragments instead.";
                 }
                 g._signPactCore('ruin');
                 return "PACT OF RUIN signed.";
@@ -1762,7 +1777,7 @@ const EVENTS_DB = [
             { text: "Sign the Pact of Silence (rerolls free, combos disabled)", icon: 'eye', effect: (g) => {
                 if (g.activePacts && g.activePacts.has('silence')) {
                     g.techFragments += 20;
-                    return "The Silence already holds you. +20 Fragments.";
+                    return "Silence already holds you. The shrine offers Fragments instead.";
                 }
                 g._signPactCore('silence');
                 return "PACT OF SILENCE signed.";
@@ -1770,7 +1785,7 @@ const EVENTS_DB = [
             { text: "Sign the Pact of Hunger (minions ×2 dmg, die after 1 turn)", icon: 'minion', effect: (g) => {
                 if (g.activePacts && g.activePacts.has('hunger')) {
                     g.techFragments += 20;
-                    return "Hunger already feeds on you. +20 Fragments.";
+                    return "Hunger already feeds on you. The shrine offers Fragments instead.";
                 }
                 g._signPactCore('hunger');
                 return "PACT OF HUNGER signed.";

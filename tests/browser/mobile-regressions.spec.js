@@ -1230,6 +1230,47 @@ test('event stories appear above the choices without a dropdown @quick', async (
   }
 });
 
+test('event prices, confirmation and saved ally capacity survive real taps and refresh @quick', async ({ page }) => {
+  const snapshot = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
+  const { CAMPAIGN_SCHEMA_VERSION } = await import('../../src/services/save-sync.js');
+  snapshot.v = CAMPAIGN_SCHEMA_VERSION;
+  snapshot.sector = 2;
+  snapshot.player.classId = 'summoner';
+  snapshot.currentIdx = snapshot.map.currentIdx = 'fight';
+  snapshot.map.nodes[1].type = 'event';
+  snapshot.map.nodes[1].connections = ['grove'];
+  snapshot.map.nodes.push({ id:'grove', type:'event', status:'locked', layer:2, x:50, y:45, connections:[] });
+  snapshot.checkpoint = { kind:'instance', type:'event', nodeId:'fight', eventTitle:'DATA BROKER' };
+  await page.addInitScript(({ snapshot, prefix }) => {
+    if (sessionStorage.getItem('eventCheck')) return;
+    sessionStorage.setItem('eventCheck', '1');
+    localStorage.setItem(prefix + 'mvm_save_v1__A', JSON.stringify(snapshot));
+    localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
+  }, { snapshot, prefix: storagePrefix });
+  await page.goto('/');
+  const screen = page.locator('#screen-event');
+  const purchase = screen.getByRole('button', { name: /Buy a random module/ });
+  await expect(purchase).toBeDisabled();
+  await expect(purchase).toContainText('Need 38 more Fragments');
+  await expect(screen.locator('#event-balances')).toContainText('12 Fragments');
+  await purchase.dispatchEvent('click');
+  await screen.getByRole('button', { name: /Decline/ }).tap();
+  await expect(screen.locator('#event-result')).toContainText('-12 Fragments');
+  await expect(screen.locator('#event-options')).toBeHidden();
+  await page.reload();
+  await expect(page.locator('#screen-map')).toBeVisible();
+  expect(await page.evaluate(() => Game.techFragments)).toBe(0);
+  await page.evaluate(() => {
+    Game.visitNode(Game.map.nodes.find(n => n.id === 'grove'));
+    Game.startEvent('GROVE SAPLING');
+  });
+  await screen.getByRole('button', { name: /Graft it/ }).tap();
+  await expect(screen.locator('#event-result')).toContainText('room for one more minion');
+  await page.reload();
+  await expect(page.locator('#screen-map')).toBeVisible();
+  expect(await page.evaluate(() => [Game.player.maxMinions, Game.player.groveSlot])).toEqual([5, true]);
+});
+
 for (const { width, height, hp, roll } of [
   { width: 320, height: 588, hp: 1, roll: null },
   { width: 360, height: 800, hp: 30, roll: 0.49 },
