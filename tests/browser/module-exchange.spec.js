@@ -125,7 +125,10 @@ for (const [key, width, height] of [['circuit',360,740], ['echo',390,844], ['twi
       const style = getComputedStyle(el, '::after');
       return { height: parseFloat(style.height), top: parseFloat(style.top), track: el.clientHeight };
     });
-    expect(meter.height).toBe(meter.track);
+    // The track uses integer clientHeight. At 5/3 zoom the browser reports
+    // 4.99688 for a full 5px pseudo-element. Allow one layout subpixel.
+    expect(meter.track).toBe(5);
+    expect(Math.abs(meter.height - meter.track)).toBeLessThan(1 / 64);
     expect(meter.top).toBe(0);
     const board = (await readShopCheckpoint(page)).checkpoint.shop.maze;
     expect(board.key).toBe(key);

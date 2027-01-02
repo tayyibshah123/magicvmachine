@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
-import { combatPicker, dragDie, openGame, playUntil, previewClass, readState, tap, waitForPicker } from './game-driver.js';
+import { chooseCombatReward, combatPicker, configureEncounter, dragDie, openGame, playUntil, previewClass, readState,
+  skipVictoryReveal, tap, waitForPicker } from './game-driver.js';
 
 // Reuse the game's seedable rolls on each navigation, including an automatic
 // resume. This leaves the campaign mode, presentation clock and VFX untouched.
@@ -94,6 +95,9 @@ test('fresh profile learns the first four campaign fights through touch controls
     await expect(page.locator('#btn-reroll')).toBeHidden();
     await expect(page.locator('.class-briefing-overlay.active')).toHaveCount(0);
     await playUntil(page, rewardScreen, options);
+    await expect(page.locator('#screen-reward.ranked-win')).toBeVisible();
+    await skipVictoryReveal(page);
+    await waitForPicker(page, combatPicker, 3);
     const rewardNames = page.locator('#reward-options .reward-name');
     await expect(rewardNames).toHaveCount(3);
     const names = await rewardNames.allTextContents();
@@ -116,7 +120,7 @@ test('fresh profile learns the first four campaign fights through touch controls
     const nanoShield = page.locator('.reward-card').filter({ hasText: 'Nano-Shield' });
     await expect(nanoShield).toContainText('Start each fight with 5 Shield.');
     await captureLesson('first-module-390', nanoShield, { withHint: false });
-    await nanoShield.tap();
+    await chooseCombatReward(page, nanoShield);
     await playUntil(page, mapScreen, options);
     expect(await page.evaluate(id => Game.map.nodes.find(node => node.id === id)?.status, combatNode)).toBe('completed');
     await expect(page.locator('#analytics-consent-banner')).toBeHidden();
@@ -141,7 +145,7 @@ test('fresh profile learns the first four campaign fights through touch controls
     expect((await readState(page)).dice.find(die => die.id === volley.id).used).toBe(true);
     await playUntil(page, rewardScreen, options);
     await expect(page.locator('#reward-instruction')).toHaveText('Choose one for this run');
-    await tap(page, '.reward-card');
+    await chooseCombatReward(page);
 
     const third = await playUntil(page, openingHand, options);
     await expect(labeledDice).toHaveCount(third.dice.length);
@@ -149,7 +153,7 @@ test('fresh profile learns the first four campaign fights through touch controls
     await expect(page.locator('#class-ability-widget [data-action="tact-shield"]')).toBeHidden();
     await playUntil(page, rewardScreen, options);
     await expect(page.locator('#class-award')).toContainText('Guard');
-    await tap(page, '.reward-card');
+    await chooseCombatReward(page);
     await playUntil(page, openingHand, options);
     const commandShield = page.locator('#class-ability-widget [data-action="tact-shield"]');
     await playUntil(page, s => s.state === s.states.COMBAT && !s.locked && !s.unexpectedPrompt
@@ -633,6 +637,287 @@ async function resumeProfile(page) {
   await page.waitForFunction(() => window.Game?.canvas && !document.querySelector('#intro-overlay'));
 }
 
+// Let the actual draft and campaign checkpoint select and persist the offers.
+// Only the entering loadout, elite payout and previous draft count are fixtures.
+async function rankedVictory(page, width, revealEvidence) {
+  await page.setViewportSize({ width, height: width === 360 ? 740 : 844 });
+  await seedJourney(page, 0x57494e);
+  await recoveryProfile(page);
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { ranked: true });
+  const started = await page.evaluate(async () => {
+    const { UPGRADES_POOL } = await import('/src/constants.js');
+    const { Progress } = await import('/src/services/class-progress.js');
+    const moduleAt = (id, ...paid) => ({ ...UPGRADES_POOL.find(item => item.id === id), rank: paid.length, paid });
+    Game.player.relics = [moduleAt('nano_shield', 40, 75), moduleAt('spike_armor', 75),
+      moduleAt('shield_gen'), moduleAt('static_field'), moduleAt('venom_edge')];
+    Game.invalidateStackCache();
+    Game.player.moduleProgress.drafts = 1;
+    Game.map.nodes[0].type = 'elite';
+    Game._rewardContext = { encounterType: 'elite', killName: 'Sentry Drone' };
+    Game.generateRewards({ prepareOnly: true });
+    Game.techFragments = 24;
+    Game.pendingReward.loot = { frags: 24, sparks: 0, files: 0 };
+    Game._lastClassAward = Progress.plan(Game, 'elite');
+    if (!Game.saveGame() || !Game.hasCampaignSave()) throw new Error('Invalid ranked reward checkpoint');
+    Game.showCombatWin();
+    return performance.now();
+  });
+  const screen = page.locator('#screen-reward.active.ranked-win');
+  const skip = screen.locator('.victory-reveal-skip');
+  await expect(screen).toHaveCSS('opacity', '1');
+  await expect(skip).toBeVisible();
+  expect(await screen.locator('#reward-options').evaluate(el => !!el.closest('[inert]'))).toBe(true);
+  if (revealEvidence) {
+    // Capture the crest during the elite sequence, then let it finish by itself.
+    await page.waitForFunction(start => performance.now() - start >= 1340, started);
+    await captureActions(page, revealEvidence, 'ranked-reveal-' + width, ['.victory-reveal-skip']);
+    await expect(screen.locator('.victory-reveal')).toHaveCount(0);
+  } else {
+    await skip.tap();
+    await expect(screen.locator('.victory-reveal')).toHaveCount(0, { timeout: 700 });
+  }
+  await waitForPicker(page, combatPicker, 3);
+  await expect(screen.locator('.earned-loot')).toContainText('+150 XP');
+  await expect(screen.locator('#reward-options > .reward-card .reward-name').first()).toHaveText('Nano-Shield');
+  const before = await recoverySave(page);
+  expect(before.pendingReward).toMatchObject({ status: 'offered', promote: 'nano_shield', encounterType: 'elite' });
+  expect(before.pendingReward.options.slice(3)).toEqual(['fusion_toxic_coil', 'fusion_reflective_plating']);
+  return before;
+}
+
+async function slideAcross(page, button) {
+  const box = await button.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  // At 390px release on the same button so the browser sends a compatibility
+  // click. At 360px cancel the touch stream before the finger lifts.
+  if (page.viewportSize().width === 390 || page.context().browser().browserType().name() !== 'chromium') {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 28, y);
+    await page.mouse.up();
+    return;
+  }
+  const touch = await page.context().newCDPSession(page);
+  try {
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 28, y }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  } finally {
+    await touch.detach();
+  }
+}
+
+for (const width of [360, 390]) {
+  test(`@quick ranked victory keeps an unconfirmed promotion through reload and applies rapid taps once at ${width}px`, async ({ page }, testInfo) => {
+    const before = await rankedVictory(page, width);
+    const selectors = before.pendingReward.options.slice(0, 3).map(id => `#reward-options > button[data-module="${id}"]`);
+    await captureActions(page, testInfo, 'ranked-victory-' + width, selectors);
+    const card = page.locator(selectors[0]);
+    await expect(card.locator('.reward-rarity')).toContainText('Legendary');
+    const review = page.locator('#reward-review');
+    const confirm = page.locator('#confirm-module');
+    const rebound = '#reward-review button[data-perk="rebound"]';
+    const backlash = '#reward-review button[data-perk="backlash"]';
+    await slideAcross(page, card);
+    await expect(review).toHaveCount(0);
+    await card.tap();
+    await expect(confirm).toBeDisabled();
+    await page.locator(backlash).tap();
+    await expect(confirm).toHaveText('Choose Backlash');
+    await slideAcross(page, confirm);
+    await expect(confirm).toBeEnabled();
+    await review.locator('.win-back').tap();
+    await expect(review).toHaveCount(0);
+    await expect(card).toBeFocused();
+    expect(await recoverySave(page)).toEqual(before);
+    await card.tap();
+    await expect(confirm).toBeDisabled();
+    await page.locator(rebound).tap();
+    await expect(confirm).toContainText('Rebound');
+    expect(await recoverySave(page)).toEqual(before);
+    await page.reload();
+    await waitForPicker(page, combatPicker, 3);
+    await expect(page.locator('.victory-reveal, #reward-review')).toHaveCount(0);
+    expect(await page.evaluate(() => Game.pendingReward)).toEqual(before.pendingReward);
+    await card.tap();
+    await expect(confirm).toBeDisabled();
+    await page.locator(rebound).tap();
+    await expect(review).toHaveCSS('opacity', '1');
+    await captureActions(page, testInfo, 'ranked-promotion-' + width,
+      ['#reward-review .win-back', rebound, backlash, '#confirm-module']);
+    const box = await confirm.boundingBox();
+    for (let i = 0; i < 2; i++) await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    const after = await recoverySave(page);
+    expect(after.pendingReward).toBeNull();
+    expect(after.fragments).toBe(before.fragments);
+    expect(after.player.relics).toEqual([
+      { ...before.player.relics[0], rank: 3, paid: [40, 75, 0], perk: 'rebound' }, ...before.player.relics.slice(1)
+    ]);
+    await page.reload();
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    expect(await page.evaluate(() => Game.player.relics)).toEqual(after.player.relics);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_class_progress_v1')).xp.tactician)).toBe(1550);
+  });
+
+  test(`@quick ranked victory lists both fusions and refunds only the confirmed pair after retry at ${width}px`, async ({ page }, testInfo) => {
+    const before = await rankedVictory(page, width, testInfo);
+    const list = page.locator('#screen-reward .fusion-list-button');
+    await expect(list).toContainText('2 fusions');
+    await list.tap();
+    const recipes = ['fusion_toxic_coil', 'fusion_reflective_plating'].map(id => `#reward-review button[data-fusion="${id}"]`);
+    await expect(page.locator('#reward-review')).toHaveCSS('opacity', '1');
+    await captureActions(page, testInfo, 'ranked-recipes-' + width, ['#reward-review .win-back', ...recipes]);
+    await page.locator(recipes[0]).tap();
+    await expect(page.locator('#reward-review')).toHaveAccessibleName('Toxic Coil');
+    await page.locator('#reward-review .win-back').tap();
+    await expect(list).toBeFocused();
+    await list.tap();
+    await page.locator(recipes[1]).tap();
+    await expect(page.locator('#reward-review')).toHaveAccessibleName('Reflective Plating');
+    await expect(page.locator('#reward-review .win-lost')).toContainText(['Shield Gen', 'Double Edge']);
+    await expect(page.locator('#reward-review .win-refund')).toContainText('+35 Fragments');
+    await expect(page.locator('#reward-review')).toHaveCSS('opacity', '1');
+    await captureActions(page, testInfo, 'ranked-fusion-' + width, ['#reward-review .win-back', '#confirm-module']);
+    expect(await recoverySave(page)).toEqual(before);
+    await blockWrite(page, 'save_v1__A');
+    await page.locator('#confirm-module').tap();
+    await expect(page.locator('#save-recovery[open] #retry-save')).toBeVisible();
+    expect(await recoverySave(page)).toEqual(before);
+    await retryWrite(page);
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    const after = await recoverySave(page);
+    expect(after.pendingReward).toBeNull();
+    expect(after.fragments).toBe(before.fragments + 35);
+    expect(after.firedFusions).toEqual(['fusion_reflective_plating']);
+    expect(after.player.relics).toEqual([before.player.relics[0], ...before.player.relics.slice(3),
+      expect.objectContaining({ id: 'fusion_reflective_plating', assembled: true })]);
+    await page.reload();
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    expect(await page.evaluate(() => ({ items: Game.player.relics, fragments: Game.techFragments,
+      xp: JSON.parse(localStorage.getItem('mvm_class_progress_v1')).xp.tactician })))
+      .toEqual({ items: after.player.relics, fragments: after.fragments, xp: 1550 });
+  });
+}
+
+test('ranked Panopticon victory plays through to a saved reward and opens sector two at 390px', async ({ page }, testInfo) => {
+  test.setTimeout(60000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seedJourney(page, 0x424f5353);
+  await recoveryProfile(page, { hints_seen: JSON.stringify(['first_boss', 'first_reward', 'first_relic']) });
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'arcanist', ranked: true });
+  await page.evaluate(async () => {
+    Game.map.nodes[0].type = 'boss';
+    await Game.startCombat('boss');
+  });
+  await page.waitForFunction(() => !Game.inputLocked && Game.dicePool.length && Game.enemy?.isBoss);
+  // Set up the last hit only. The class action, death sequence, draft and
+  // sector crossing all run on the normal presentation and save paths.
+  expect(await page.evaluate(() => {
+    Game.enemy.phase = 3;
+    Game.enemy.currentHp = 1;
+    Game.enemy.shield = 0;
+    Game.enemy.minions = [];
+    Game.updateHUD();
+    return Game.enemy.name;
+  })).toBe('THE PANOPTICON');
+  await page.locator('#class-ability-widget .ca-glyph[data-idx="0"]').tap();
+  const reveal = page.locator('#screen-reward.active.ranked-win .victory-reveal');
+  await reveal.waitFor({ timeout: 20000 });
+  const started = await page.evaluate(() => performance.now());
+  await expect(reveal).toHaveAccessibleName('Sector cleared');
+  const before = await recoverySave(page);
+  expect(before.pendingReward).toMatchObject({ status: 'offered', encounterType: 'boss', sector: 1,
+    killName: 'THE PANOPTICON', payoutState: 'settled' });
+  expect(before.lastClassAward).toMatchObject({ classId: 'arcanist', amount: 200, after: 1600 });
+  await page.waitForFunction(start => performance.now() - start >= 1700, started);
+  await captureActions(page, testInfo, 'ranked-boss-reveal-390', ['.victory-reveal-skip']);
+  await expect(reveal).toHaveCount(0);
+  await waitForPicker(page, combatPicker, 3);
+  await expect(page.locator('#screen-reward .win-mast')).toContainText('Cleared');
+  await expect(page.locator('#screen-reward .earned-loot')).toContainText('+200 XP');
+  const cards = before.pendingReward.options.map(id => `#reward-options > button[data-module="${id}"]`);
+  await captureActions(page, testInfo, 'ranked-boss-rewards-390', cards);
+  const selected = await page.evaluate(async () => {
+    const { UPGRADES_POOL } = await import('/src/constants.js');
+    return Game.pendingReward.options.find(id => !UPGRADES_POOL.some(item => item.id === id && item.instant));
+  });
+  expect(selected).toBeTruthy();
+  await chooseCombatReward(page, page.locator(`#reward-options > button[data-module="${selected}"]`));
+  await expect(page.locator('#screen-map.active')).toBeVisible();
+  const after = await recoverySave(page);
+  expect(after).toMatchObject({ sector: 2, currentIdx: 'start', bossDefeated: false, pendingReward: null });
+  expect(after.player.relics.map(item => item.id)).toEqual([selected]);
+  await page.reload();
+  await expect(page.locator('#screen-map.active')).toBeVisible();
+  expect(await page.evaluate(() => ({ sector: Game.sector, receipt: Game.pendingReward,
+    relics: Game.player.relics.map(item => item.id),
+    xp: JSON.parse(localStorage.getItem('mvm_class_progress_v1')).xp.arcanist })))
+    .toEqual({ sector: 2, receipt: null, relics: [selected], xp: 1600 });
+});
+
+test('ranked shop sells a module and saves one paid Nano-Shield perk after backing out at 390px', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await recoveryProfile(page, { hints_seen: JSON.stringify(['first_shop', 'first_relic']) });
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { ranked: true });
+  await page.evaluate(async () => {
+    const { UPGRADES_POOL } = await import('/src/constants.js');
+    Game.player.relics = [{ ...UPGRADES_POOL.find(item => item.id === 'nano_shield'), rank: 2, paid: [40, 75] }];
+    Game.invalidateStackCache();
+    Game.techFragments = 250;
+    const node = Game.map.nodes[0];
+    node.type = 'shop';
+    Game._campaignCheckpoint = { kind: 'instance', type: 'shop', nodeId: node.id };
+    Game._enterNodeInstance(node, { shop: { stock: [{ id: 'crit_lens', type: 'item', cost: 45 }] } });
+  });
+  const balance = page.locator('#shop-frag-count');
+  const upgrade = page.locator('#shop-grid button[data-upgrade="nano_shield"]');
+  await expect(page.locator('#screen-shop.active')).toHaveCSS('opacity', '1');
+  await page.locator('#shop-grid button.shop-item').filter({ hasText: 'Crit Lens' }).tap();
+  await expect(page.locator('#shop-purchase')).toContainText('205 Fragments left');
+  await page.locator('#shop-purchase-confirm').tap();
+  await expect(balance).toHaveText('205');
+  const purchased = await recoverySave(page);
+  expect(purchased.player.relics[1]).toMatchObject({ id: 'crit_lens', rank: 0 });
+  expect(purchased.checkpoint.shop.stock[0].purchased).toBe(true);
+  await expect(page.locator('#shop-grid button[data-upgrade="crit_lens"]')).toBeEnabled();
+  await upgrade.tap();
+  const sheet = page.locator('#screen-shop #reward-review');
+  const confirm = sheet.locator('.win-confirm');
+  await expect(sheet).toHaveAccessibleName('Legendary Nano-Shield');
+  await expect(sheet).toContainText('120 Fragments');
+  await expect(sheet).toContainText('85 Fragments left');
+  await expect(confirm).toBeDisabled();
+  await sheet.locator('[data-perk="rebound"]').tap();
+  await expect(confirm).toContainText('Rebound');
+  await sheet.locator('.win-back').tap();
+  await expect(upgrade).toBeFocused();
+  expect(await recoverySave(page)).toEqual(purchased);
+  await upgrade.tap();
+  await expect(confirm).toBeDisabled();
+  await sheet.locator('[data-perk="backlash"]').tap();
+  await expect(confirm).toHaveText('Buy Backlash · 120 Fragments');
+  await expect(sheet).toHaveCSS('opacity', '1');
+  await captureActions(page, testInfo, 'ranked-shop-promotion-390', ['#reward-review .win-back',
+    '#reward-review [data-perk="rebound"]', '#reward-review [data-perk="backlash"]', '#reward-review .win-confirm']);
+  await confirm.tap();
+  await expect(balance).toHaveText('85');
+  await expect(page.locator('#shop-grid .rank-buy')).toHaveCount(0);
+  const settled = await recoverySave(page);
+  expect(settled.checkpoint.shop.promotionUsed).toBe(true);
+  expect(settled.player.relics[0]).toMatchObject({ id: 'nano_shield', rank: 3, paid: [40, 75, 120], perk: 'backlash' });
+  await page.reload();
+  await expect(page.locator('#screen-shop.active')).toBeVisible();
+  await expect(balance).toHaveText('85');
+  await expect(page.locator('#shop-grid .rank-buy')).toHaveCount(0);
+  await expect(page.locator('#shop-grid .purchased')).toContainText('Crit Lens');
+  expect(await page.evaluate(() => Game.player.relics.map(({ id, rank, perk }) => [id, rank, perk ?? null])))
+    .toEqual([['nano_shield', 3, 'backlash'], ['crit_lens', 0, null]]);
+});
+
 async function openingProfile(page, { rematch = false } = {}) {
   const save = JSON.parse(await readFile(new URL('./returning-save.json', import.meta.url), 'utf8'));
   save.v = 11;
@@ -807,20 +1092,26 @@ test.describe('save recovery', () => {
     expect(await page.evaluate(() => Game.enemy.name)).toBe('Sentry Drone');
     await playUntil(page, s => s.state === s.states.REWARD);
     expect((await recoverySave(page)).opening).toMatchObject({ pending: false, won: true, losses: 1 });
-    const awards = await page.evaluate(() => {
-      const host = document.querySelector('#achievement-toast');
-      const fragments = document.querySelector('#victory-tally');
-      return {
-        showedAward: !!host?.textContent,
-        duplicate: !!(host?.classList.contains('active') && fragments?.classList.contains('active')
-          && getComputedStyle(fragments).visibility !== 'hidden'),
-        remaining: host?.classList.contains('active') && getComputedStyle(host).visibility !== 'hidden'
-          ? document.querySelector('#reward-title').getBoundingClientRect().top - host.getBoundingClientRect().bottom
-          : null
-      };
+    // The first kill pays into the victory receipt. A separate toast would
+    // cover the upgrade choice and repeat the same award.
+    await skipVictoryReveal(page);
+    await waitForPicker(page, combatPicker, 3);
+    const award = await page.evaluate(async () => {
+      const { Achievements } = await import('/src/services/achievements.js');
+      return { firstKill: Achievements.isUnlocked('FIRST_KILL'),
+        sparks: Game.pendingReward.loot.sparks, lifetime: Game.sparksLifetime };
     });
-    expect(awards).toMatchObject({ showedAward: true, duplicate: false });
-    if (awards.remaining !== null) expect(awards.remaining).toBeGreaterThan(0);
+    expect(award.firstKill).toBe(true);
+    expect(award.sparks).toBeGreaterThan(0);
+    expect(award.sparks).toBe(award.lifetime);
+    const receipt = page.locator('#class-award .earned-loot');
+    await expect(receipt).toBeVisible();
+    await expect(receipt).toContainText('+' + award.sparks + ' Spark');
+    await expect(page.locator('#class-award .reward-goal')).toContainText('permanent Sanctuary upgrades');
+    await expect(page.locator('#achievement-toast.active, #victory-tally.active')).toHaveCount(0);
+    const gap = await receipt.evaluate(el => document.querySelector('#reward-options .reward-card').getBoundingClientRect().top
+      - el.getBoundingClientRect().bottom);
+    expect(gap).toBeGreaterThan(0);
     await page.screenshot({ path: testInfo.outputPath('rematch-victory-390.png') });
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_opening_result_v1'))))
       .toMatchObject({ losses: 1, firstTry: false });
@@ -850,6 +1141,62 @@ test.describe('save recovery', () => {
       .toEqual({ pending: null, upgrades: ['m_life'], balance: '4', lifetime: '9' });
   });
 });
+
+for (const width of [360,390]) {
+  test('Sanctuary restoration and class mastery stay independent at ' + width + 'px', async ({page},testInfo) => {
+    await page.setViewportSize({ width, height:844 });
+    await recoveryProfile(page, {
+      sparks:'8', sparks_lifetime:'8', upgrades:JSON.stringify(['m_life','m_thorn','m_greed']),
+      unlocks_v1:JSON.stringify({ sanctuary:true }), sanctuary_seen:'1',
+      achievements_v1:JSON.stringify(['CLEAR_SECTOR_1','CLEAR_SECTOR_2','CLEAR_SECTOR_3','CLEAR_SECTOR_4',
+        'FIRST_RUN_COMPLETE','CLASS_TACTICIAN'])
+    });
+    await openGame(page,{returning:true});
+    await tap(page,'#btn-upgrades');
+    await expect(page.locator('#upgrade-list summary')).toHaveCount(6);
+    await expect(page.locator('.recommended-upgrade')).toContainText('Hardened Hull');
+    await expect(page.locator('#upgrade-list')).toHaveCSS('opacity','1');
+    await captureActions(page,testInfo,'sanctuary-upgrades-'+width,[
+      '.recommended-upgrade button','#btn-achievements','#btn-back-meta'
+    ]);
+    await tap(page,'#upgrade-list summary');
+    await expect(page.locator('[data-upgrade="m_life"]')).toHaveAttribute('aria-pressed','true');
+    await tap(page,'#btn-view-sanctuary');
+    await expect(page.locator('#sanctuary-trophies button')).toHaveCount(5);
+    await tap(page,'#sanctuary-trophies button');
+    await expect(page.locator('#sanctuary-trophy-detail')).toContainText('Sector 1 cleared');
+    await tap(page,'#sanctuary-next');
+    await captureActions(page,testInfo,'sanctuary-world-'+width,[
+      '#sanctuary-prev','#sanctuary-next','#btn-achievements','#btn-back-meta'
+    ]);
+    await tap(page,'#btn-sanctuary-upgrades');
+    await expect(page.locator('#sanctuary-sparks')).toHaveText('8');
+    await tap(page,'#btn-back-meta');
+    await tap(page,'#btn-browse-classes');
+    await tap(page,'.char-card[data-class-id="tactician"]');
+    await tap(page,'#btn-class-guide');
+    await tap(page,'.mastery-toggle');
+    await expect(page.locator('.mastery-parts button')).toHaveCount(3);
+    await tap(page,'.mastery-buttons button');
+    await expect(page.locator('.style-status')).toContainText('Preview only');
+    expect(await page.evaluate(()=>localStorage.getItem('mvm_mastery_styles_v1'))).toBeNull();
+    // Inspect the final panel after the overlay's own entrance fade.
+    await expect(page.locator('#char-detail-overlay')).toHaveCSS('opacity','1');
+    await expect(page.locator('#char-detail-overlay .char-detail-content')).toHaveCSS('background-color','rgb(8, 15, 32)');
+    await captureActions(page,testInfo,'mastery-preview-'+width,[
+      '.mastery-parts button:first-child','.mastery-parts button:nth-child(2)','.mastery-parts button:last-child'
+    ], {minGap:5});
+    await tap(page,'.mastery-buttons button:last-child');
+    await tap(page,'.mastery-parts button:last-child');
+    expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('mvm_mastery_styles_v1'))))
+      .toEqual({ tactician:{trim:false,trail:false,crest:true} });
+    await tap(page,'#btn-char-detail-back');
+    await tap(page,'#btn-class-guide');
+    await tap(page,'.mastery-toggle');
+    await expect(page.locator('.mastery-parts button:last-child')).toHaveAttribute('aria-pressed','true');
+    await expect(page.locator('.mastery-parts button:first-child')).toHaveAttribute('aria-pressed','false');
+  });
+}
 
 async function captureActions(page, testInfo, name, selectors, { minGap = 6 } = {}) {
   for (const selector of selectors) {
@@ -973,3 +1320,87 @@ for (const width of [360, 390]) {
     expect(await page.evaluate(() => Game._readSaveRaw())).toBe(campaign);
   });
 }
+
+async function defeatCampaign(page, sector = 1, boss = false) {
+  await configureEncounter(page, { ranked:true, classId:'tactician', enemyName:boss ? 'THE PANOPTICON' : 'Heavy Loader', hp:1 });
+  await page.evaluate(async ({sector,boss}) => {
+    const { UPGRADES_POOL } = await import('/src/constants.js');
+    Object.assign(Game, {runStartedAt:Date.now(), sector, _opening:null, _firstLaunchSession:null, _sparksAtStart:0,
+      _sharedGauntletStarted:false, _userReducedMotion:false, _endlessActive:false,
+      runStats:{turns:6,kills:3,damageTaken:30,totalDamage:70,synergies:[],rerollsUsed:1}});
+    Game.enemy.isBoss = boss;
+    Game.enemy.currentHp = 60;
+    Game.player.relics = ['nano_shield','loot_bot'].map(id=>({...UPGRADES_POOL.find(m=>m.id===id),rank:2}));
+    Game.player.currentHp=0;
+    Game.gameOver();
+  }, {sector,boss});
+}
+
+async function reopenReturn(page) {
+  await page.reload();
+  await expect(page.locator('#screen-gameover.active .return-panel:not([inert])')).toBeVisible({timeout:12000});
+}
+for (const width of [360,390]) {
+  test('first return saves the purchase and restarts the same class at ' + width + 'px', async ({page},info) => {
+    await page.setViewportSize({width,height:844});
+    await openGame(page,{returning:true});
+    await defeatCampaign(page);
+    if (width===360) {
+      await expect(page.locator('#screen-gameover.return-departing')).toHaveCount(1);
+      await reopenReturn(page);
+    }
+    await expect(page.locator('.return-panel:not([inert]) .return-primary')).toContainText('Buy for 5 Sparks');
+    await expect(page.locator('.return-upgrade')).toContainText("Gaia's Heart");
+    await expect(page.locator('#screen-gameover')).toHaveCSS('opacity','1');
+    await captureActions(page,info,'guided-return-'+width,['.return-primary','#btn-retry-class','.return-links button:first-child','#btn-defeat-sanctuary','#btn-menu'],{minGap:4});
+    if (width === 360) {
+      const contained = await page.evaluate(async () => {
+        const scale = document.querySelector('#sld-text-scale');
+        scale.value = '140';
+        scale.dispatchEvent(new Event('change', { bubbles:true }));
+        await document.fonts.ready;
+        const frame = document.querySelector('#game-container').getBoundingClientRect();
+        return [...document.querySelectorAll('.return-actions button,.return-links button')].map(node => {
+          const b = node.getBoundingClientRect();
+          return b.top >= frame.top && b.bottom <= frame.bottom && b.height >= 44
+            && node.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        });
+      });
+      expect(contained).toEqual([true,true,true,true,true]);
+    }
+    const balance = await page.evaluate(()=>Game.sparks);
+    await page.locator('.return-primary').tap();
+    await expect(page.locator('.return-upgrade')).toContainText('Installed');
+    await reopenReturn(page);
+    await expect(page.locator('.return-upgrade')).toContainText('Installed');
+    expect(await page.evaluate(()=>[Game.sparks,Game.metaUpgrades.filter(id=>id==='m_life').length])).toEqual([balance-5,1]);
+    await page.locator('#btn-retry-class').tap();
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    expect(await page.evaluate(()=>[Game.player.classId,Game.player.maxHp])).toEqual(['tactician',50]);
+    await page.reload();
+    await expect(page.locator('#screen-map.active')).toBeVisible();
+    expect(await page.evaluate(()=>[Game.sparks,Game.player.maxHp])).toEqual([balance-5,50]);
+  });
+}
+test('boss record precedes a single recoverable starter and survives reload', async ({page},info)=>{
+  await recoveryProfile(page,{first_loss_support_v1:'1',runs_started:'2'});
+  await openGame(page,{returning:true});
+  await defeatCampaign(page,1,true);
+  await expect(page.locator('.return-panel:not([inert]) .return-primary')).toHaveText('Recover a module');
+  await expect(page.locator('.return-caption')).toContainText('12% HP left');
+  await page.screenshot({path:info.outputPath('boss-return.png')});
+  await tap(page,'.return-primary');
+  await expect(page.locator('.return-choice')).toHaveCount(2);
+  await page.locator('.return-choice').last().tap();
+  await reopenReturn(page);
+  await tap(page,'.return-primary');
+  await expect(page.locator('.return-choice[aria-pressed=true]')).toContainText('Loot Bot');
+  await expect(page.locator('.return-panel:not([inert])')).toBeVisible();
+  await captureActions(page,info,'module-recovery',['.return-choice:first-child','.return-choice:last-child','.return-primary','#btn-retry-class'],{minGap:4});
+  await tap(page,'.return-primary');
+  await expect(page.locator('#screen-map.active')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#screen-map.active')).toBeVisible();
+  expect(await page.evaluate(()=>Game.player.relics.map(m=>[m.id,m.rank||0]))).toEqual([['loot_bot',0]]);
+  expect(await page.evaluate(()=>Game._runBenefits.sources)).toContain('loot_bot');
+});

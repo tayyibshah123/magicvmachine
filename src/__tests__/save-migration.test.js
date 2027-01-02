@@ -6,6 +6,54 @@ import { describe, it, expect } from 'vitest';
 import { LEGACY_V1_SAVE, V2_SAVE, saveFixture } from './helpers/save-fixtures.js';
 
 describe('save schema migration', () => {
+    it('preserves paid starter provenance at v18 without altering either v17 checkpoint', async () => {
+        const { Game } = await import('../game.js');
+        const { SaveSync } = await import('../services/save-sync.js');
+        const starterClaim = { id:'nano_shield', receipt:'42' };
+        const source = saveFixture(V2_SAVE, { v:17, starterClaim });
+        const migrated = Game._migrateSave(source);
+        expect(migrated.v).toBe(18);
+        expect(migrated.runBenefits).toMatchObject({ sources: ['nano_shield'], recovered: null, oracle: 0 });
+        expect(source.runBenefits).toBeUndefined();
+        expect(migrated.starterClaim).toEqual(starterClaim);
+        expect(SaveSync.isValidSave(migrated)).toBe(true);
+        expect(SaveSync.isValidSave({ ...migrated, runBenefits: { ...migrated.runBenefits, returnRun: 8, recovered: 'nano_shield' } })).toBe(false);
+    });
+    it('keeps v16 duplicate stacks intact and validates v17 ranks without granting upgrades on load', async () => {
+        const { Game } = await import('../game.js');
+        const { SaveSync } = await import('../services/save-sync.js');
+        const source = saveFixture(V2_SAVE, { v:16 });
+        source.player.relics.push({ ...source.player.relics[0] });
+        const migrated = Game._migrateSave(source);
+        expect(migrated.v).toBe(Game.SAVE_SCHEMA_VERSION);
+        expect(migrated.player).toEqual(source.player);
+        expect(SaveSync.isValidSave(migrated)).toBe(true);
+        migrated.player.moduleProgress = {v:1,drafts:2,rotation:['nano_shield'],favourite:'nano_shield'};
+        expect(SaveSync.isValidSave(migrated)).toBe(false);
+        migrated.player.relics = [{id:'nano_shield',name:'Nano-Shield',rank:2,paid:[0,75]}];
+        expect(SaveSync.isValidSave(migrated)).toBe(true);
+        expect(Game._migrateSave(migrated)).toEqual(migrated);
+        migrated.player.relics[0].rank=3;
+        expect(SaveSync.isValidSave(migrated)).toBe(false);
+    });
+    it('retains a v15 module draft and fixes the upcoming rest types once', async () => {
+        const { Game } = await import('../game.js');
+        const { SaveSync } = await import('../services/save-sync.js');
+        const checkpoint = { kind: 'instance', nodeId: 'fight', type: 'rest', restOfferIds: ['nano_shield', 'stim_pack'] };
+        const source = saveFixture(V2_SAVE, { v: 15, checkpoint });
+        Object.assign(source.map.nodes[1], { type: 'rest', connections: ['next'] });
+        source.map.nodes.push({ id: 'next', type: 'rest', status: 'locked', connections: [] });
+        const migrated = Game._migrateSave(source);
+        expect(migrated.checkpoint).toEqual(checkpoint);
+        expect(migrated.map.nodes[1].restKind).toBeTruthy();
+        expect(migrated.map.nodes[2].restKind).not.toBe(migrated.map.nodes[1].restKind);
+        expect(Game._migrateSave(migrated)).toEqual(migrated);
+        expect(source.map.nodes[1]).not.toHaveProperty('restKind');
+        expect(SaveSync.isValidSave(migrated)).toBe(true);
+        expect(SaveSync.isValidSave({ ...migrated, forgeBoost: 'special' })).toBe(false);
+        expect(SaveSync.isValidSave({ ...migrated, repairKit: 2 })).toBe(false);
+        expect(SaveSync.isValidSave({ ...migrated, checkpoint: { ...checkpoint, market: ['TAC_ATTACK'] } })).toBe(false);
+    });
     it('resumes the exact v14 maze and retains the attempt when migrating a shop', async () => {
         const { Game } = await import('../game.js');
         const { newBoard } = await import('../services/fabricator.js');

@@ -43,7 +43,7 @@ const HINTS = {
     first_shop:       { title: "SHOP",        body: "Trade Fragments for modules and heals." },
     first_reward:     { title: "REWARD",      body: "Pick one module for this run. Check its effect and synergies." },
     first_event:      { title: "EVENT",       body: "Read each choice and its cost before committing." },
-    first_rest:       { title: "REST",        body: "Recover HP, salvage 40 Fragments, upgrade a die or choose a module." },
+    first_rest:       { title: "REST",        body: "Each stop offers a different way to recover or prepare for the next fight." },
     first_boss:       { title: "BOSS AHEAD",  body: "Check their intents. Prepare shields." },
     first_death:      { title: "DEFEAT",      body: "Fragments reset. Sparks and permanent upgrades stay banked." },
     first_ascension:  { title: "ASCENSION",   body: "Harder runs. Better rewards." },

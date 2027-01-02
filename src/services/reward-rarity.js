@@ -45,7 +45,7 @@ export function isRegularModuleEligible(item, classId, relics = [], manaCap = In
     if (module.id === 'reflection_glass' && !relics.some(r => r?.id === 'hologram')) return false;
     if (module.id === 'voodoo_doll' && manaCap < DICE_TYPES.VOODOO.cost
         && !relics.some(r => ['echo_chamber', 'c_paradox'].includes(r?.id))
-        && manaCap + relics.filter(r => r?.id === 'hex_fragment').length < DICE_TYPES.VOODOO.cost) return false;
+        && manaCap + relics.reduce((sum,r) => sum + (r?.id === 'hex_fragment' ? 1 + (r.rank || 0) : 0),0) < DICE_TYPES.VOODOO.cost) return false;
     const copies = relics.filter(relic => relic?.id === module.id);
     return !copies.some(relic => relic.fused) && copies.length < (stackCaps.get(module.id) ?? Infinity);
 }

@@ -47,7 +47,7 @@ const Vfx = {
         'screen-reward':       'gold',
         'screen-victory':      'gold',
         'screen-combat-win':   'gold',
-        'screen-rest':         'green',
+        // Rest stops draw their own sector scenery and particles.
         'screen-gameover':     'pink',
         'screen-hex':          'pink',
         'screen-pact':         'pink'

@@ -45,6 +45,44 @@ export async function openGame(page, { returning = false } = {}) {
 
 export const combatPicker = { screen: '#screen-reward', subtitle: '#reward-instruction', list: '#reward-options' };
 
+export async function skipVictoryReveal(page) {
+  await expect(page.locator('#screen-reward.active')).toHaveCSS('opacity', '1');
+  const skip = page.locator('#screen-reward.active .victory-reveal-skip');
+  if (await skip.isVisible()) {
+    try {
+      await skip.tap({ timeout: 1500 });
+    } catch (error) {
+      // An intro can finish between observing the button and touching it.
+      if (await skip.isVisible()) throw error;
+    }
+  }
+  await expect(page.locator('#screen-reward .victory-reveal')).toHaveCount(0);
+}
+
+export async function chooseCombatReward(page, card = page.locator('#reward-options > .reward-card').first()) {
+  await expect(page.locator('#screen-reward.active')).toBeVisible();
+  await skipVictoryReveal(page);
+  const ranked = await page.locator('#screen-reward.ranked-win').isVisible();
+  const proceed = page.locator('#reward-options .reward-continue');
+  if (await proceed.isVisible()) {
+    await proceed.tap();
+  } else {
+    const fusions = page.locator('#screen-reward .fusion-list-button');
+    if (ranked && await fusions.isVisible() && !await page.locator('#reward-options > .reward-card').count()) {
+      await fusions.tap();
+      await page.locator('#reward-review button[data-fusion]').first().tap();
+    } else {
+      await card.tap();
+    }
+    if (ranked) {
+      const rebound = page.locator('#screen-reward button[data-perk="rebound"]');
+      if (await rebound.isVisible()) await rebound.tap();
+      await page.locator('#confirm-module').tap();
+    }
+  }
+  await expect(page.locator('#screen-reward.active')).toHaveCount(0);
+}
+
 export async function waitForPicker(page, { screen, list }, count) {
   await expect(page.locator(screen)).toHaveCSS('opacity', '1');
   const cards = page.locator(`${list} > .reward-card`);
@@ -197,10 +235,11 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
       await tap(page, '.combat-recap.active [data-action="skip"]'); continue;
     }
     if (s.state === s.states.REWARD) {
-      await tap(page, '.reward-card'); continue;
+      await chooseCombatReward(page); continue;
     }
     if (ui.rest) {
-      await tap(page, await page.locator('#btn-rest-sleep').isEnabled() ? '#btn-rest-sleep' : '#btn-rest-meditate');
+      await tap(page, '#rest-content :is(#btn-rest-sleep,#btn-rest-meditate,#btn-rest-apply):enabled');
+      if (await page.locator('#rest-confirm-confirm').isVisible()) await tap(page, '#rest-confirm-confirm');
       await page.locator('#screen-rest').waitFor({ state: 'hidden' });
       continue;
     }
@@ -255,6 +294,13 @@ export async function playUntil(page, predicate, { timeout = 360000, events = []
         const el = document.querySelector(selector);
         return el && !el.classList.contains('node-entering') && el.checkVisibility({ opacityProperty: true });
       }, '.map-node-abs.available:enabled[data-type="' + await node.getAttribute('data-type') + '"]', { timeout: 8000 });
+      // Slow hosts can offer a graphics change immediately after a win. Keep
+      // the same quality and locate the route again once the dialog closes.
+      const graphics = page.locator('#graphics-prompt[open]');
+      if (await graphics.isVisible()) {
+        await graphics.getByRole('button', { name: 'Leave unchanged' }).tap();
+        continue;
+      }
       const box = await node.boundingBox();
       if (!box) throw new Error('Available map node has no native touch target');
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
@@ -353,7 +399,7 @@ export async function configureEncounter(page, options = {}) {
     const { Perf } = await import('/src/services/perf.js');
     Game.clearTrackedTimers();
     Game._combatGen = (Game._combatGen || 0) + 1;
-    Game.player = new Player(PLAYER_CLASSES.find(c => c.id === (o.classId || 'tactician')));
+    Game.player = new Player(PLAYER_CLASSES.find(c => c.id === (o.classId || 'tactician')), !!o.ranked);
     Game.player.classId = o.classId || 'tactician';
     Game.player.maxHp = 100;
     Game.player.currentHp = o.hp ?? 100;

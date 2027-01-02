@@ -1,8 +1,26 @@
-import { confirmAction } from './station.js';
+import { confirmAction, recovery } from './station.js';
 import { BOSS_DATA } from '../constants.js';
+import { REST_NAMES } from '../services/rest.js';
 
 const names = { combat: 'Fight', elite: 'Elite', boss: 'Boss', event: 'Event', shop: 'Shop', rest: 'Rest', pact: 'Pact' };
 const xp = { combat: 100, elite: 150, boss: 200 };
+const restMarks = {
+    market: 'M4 13 6 4H26L28 13Q25 19 22 13Q19 19 16 13Q13 19 10 13Q7 19 4 13ZM6 17V27H26V17M13 27V20H19V27M11 5 10 12M16 5V12M21 5 22 12',
+    split: 'M4 7H13V28H4ZM19 7H28V28H19ZM7 4H10M22 4H25M6 18H11M8.5 15.5V20.5M23.5 14 26 18 23.5 22 21 18Z',
+    shrine: 'M27 20A12 12 0 0 1 12 4 11 11 0 0 0 27 20ZM22 3V13M17 8H27M27 12V16M25 14H29',
+    forge: 'M16 3 28 10V23L16 30 4 23V10ZM4 10 16 17 28 10M16 17V30M15 10H17M8 17H9M11 22H12M21 21H23'
+};
+const restInfo = { market: 'Free pick', split: '2 charges', shrine: 'Repair kit', forge: 'Tune a die' };
+
+function restName(game, node) {
+    return node.type === 'rest' && !game._customDisableRest && Object.hasOwn(restMarks, node.restKind)
+        ? REST_NAMES[node.restKind] : '';
+}
+
+function restIcon(kind) {
+    return `<svg viewBox="0 0 32 32" fill="#10152e" stroke="currentColor" stroke-width="2" stroke-linejoin="round"
+        stroke-linecap="round" aria-hidden="true"><path d="${restMarks[kind]}"/></svg>`;
+}
 
 // Travel is an unshielded, out-of-combat hit. Use the same deterministic
 // scaling as Entity before its one-HP safety floor, without consuming effects.
@@ -26,7 +44,7 @@ export function route(game, node) {
     const hot = game.sector === 3 && !!node.hot;
     const diverted = !!game.map.glitchedEdges?.has(edge) && game.map.nodes.some(
         n => n.layer === node.layer && n.id !== node.id && n.type !== 'boss');
-    const title = (names[node.type] || node.type) + (xp[node.type] ? ' · ' + xp[node.type] + ' XP' : '');
+    const title = (restName(game, node) || names[node.type] || node.type) + (xp[node.type] ? ' · ' + xp[node.type] + ' XP' : '');
     const detail = frozen ? 'Frozen · blocked'
         : hot ? 'Hot · ' + travelHealth(game) + ' through Shield'
         : diverted ? '30% chance of diversion'
@@ -59,6 +77,35 @@ const patrols = new Map([
     ['Cyber Arachnid', '<path d="M32 23 19 8 6 34M26 27 12 22 2 49M25 37 13 40 9 61M48 23 61 8 74 34M54 27 68 22 78 49M55 37 67 40 71 61M21 25 40 12 59 25 55 42 40 55 25 42Z"/><path fill="currentColor" d="M28 29 38 33 36 37 29 35ZM52 29 42 33 44 37 51 35Z"/>']
 ]);
 
+function showRestTools(game, status) {
+    document.getElementById('map-rest-tools')?.remove();
+    const boosted = { attack: 'Attack', defend: game.player?.classId === 'bloodstalker' ? 'Heal' : 'Defend', mana: 'Mana' }[game.forgeBoost];
+    if (!status || (!game.repairKit && !boosted)) return;
+    const tools = document.createElement('div');
+    tools.id = 'map-rest-tools';
+    if (game.repairKit) {
+        const { before, after } = recovery(game.player, null, 15);
+        const gain = after - before;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.id = 'btn-map-kit';
+        button.disabled = gain <= 0;
+        button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7V4H16V7M4 7H20L22 9V18L20 20H4L2 18V9ZM12 10V17M8.5 13.5H15.5"/></svg>';
+        const detail = gain > 0 ? '+' + gain + ' HP' : gain < 0 ? 'Inverted' : before >= game.player.maxHp ? 'Full HP' : 'Blocked';
+        button.append('Kit · ' + detail);
+        button.setAttribute('aria-label', gain > 0 ? 'Use repair kit to restore ' + gain + ' HP' : 'Repair kit unavailable. ' + detail);
+        button.setAttribute('aria-haspopup', 'dialog');
+        button.onclick = () => game.useRepairKit();
+        tools.append(button);
+    }
+    if (boosted) {
+        const label = document.createElement('span');
+        label.textContent = boosted + ' boosted next fight';
+        tools.append(label);
+    }
+    status.after(tools);
+}
+
 function showStatus(game, spire, current) {
     const { sector, map, player, archiveMode, challengeMode } = game;
     const journey = challengeMode ? 'Gauntlet' : spire ? 'Endless' : 'Sector';
@@ -70,6 +117,7 @@ function showStatus(game, spire, current) {
     const frags = document.getElementById('route-frags');
     frags.textContent = String(game.techFragments || 0);
     frags.setAttribute('aria-label', frags.textContent + ' Fragments');
+    showRestTools(game, hp.closest('.route-status'));
 
     // Counts use the map's own layers, including the Archive and the gauntlet.
     const done = current?.layer ?? map.nodes.filter(n => n.status === 'completed' && n.type !== 'start').length;
@@ -110,9 +158,10 @@ function landing(game, node, modifier, count, index) {
     button.dataset.type = node.type;
     button.disabled = frozen;
     const patrol = node.type === 'combat' && patrols.get(node.enemyName);
+    const rest = restName(game, node);
     const icon = frozen ? '<svg viewBox="0 0 32 32" fill="#151d33" stroke="currentColor" stroke-width="2"><path d="M10 15V10a6 6 0 1 1 12 0V15M7 15H25V28H7ZM16 19V24"/></svg>'
         : patrol ? `<svg viewBox="0 0 80 68" fill="#10132c" stroke="currentColor" stroke-linejoin="round" stroke-width="2.2">${patrol}</svg>`
-        : game.mapNodeSvg(node.type);
+        : rest ? restIcon(node.restKind) : game.mapNodeSvg(node.type);
     button.innerHTML = `<span class="sky-pad" aria-hidden="true">
         <svg viewBox="0 0 106 72" class="sky-plate" stroke="currentColor">
             <path d="M2 28 53 5 104 28V39L53 66 2 39Z" fill="#191e3c"/>
@@ -122,8 +171,11 @@ function landing(game, node, modifier, count, index) {
         </svg><span class="sky-icon">${icon}</span></span>
         <span class="sky-label"><b></b><span></span></span>`;
     const label = button.querySelector('.sky-label');
-    label.firstElementChild.textContent = frozen ? 'Frozen' : patrol ? node.enemyName : names[node.type] || node.type;
-    label.lastElementChild.textContent = frozen ? 'Blocked' : xp[node.type] ? xp[node.type] + ' XP' : stops[node.type] || '';
+    label.firstElementChild.textContent = frozen ? 'Frozen' : patrol ? node.enemyName : rest || names[node.type] || node.type;
+    label.lastElementChild.textContent = frozen ? 'Blocked' : xp[node.type] ? xp[node.type] + ' XP'
+        : rest ? (node.restKind === 'market' && (game._ascEffects?.relicHpCost || game._customRelicPickDmg)
+            ? 'Pick one' : restInfo[node.restKind])
+        : node.type === 'rest' && game._customDisableRest ? 'No reward' : stops[node.type] || '';
     if (detail && !frozen) {
         const note = document.createElement('small');
         note.textContent = hot ? detail.split(' through Shield')[0] : diverted ? '30% diversion' : node.infested ? 'Infested' : detail;
@@ -132,7 +184,7 @@ function landing(game, node, modifier, count, index) {
     const threat = modifier && ['combat', 'elite'].includes(node.type) ? '. ' + modifier.label : '';
     const prefix = frozen ? 'Frozen path, ' : 'Enter ';
     const side = count > 1 ? ', path ' + (index + 1) + ' of ' + count : '';
-    button.setAttribute('aria-label', prefix + String(node.type).toUpperCase() + threat + side);
+    button.setAttribute('aria-label', prefix + String(node.type).toUpperCase() + (rest ? ', ' + rest : '') + threat + side);
     button.setAttribute('aria-description', [patrol && node.enemyName, label.children[1].textContent, detail].filter(Boolean).join('. '));
     button.onclick = () => chooseRoute(game, node);
     return button;
@@ -166,8 +218,10 @@ export function showRoutes(game, spire, modifier) {
         marker.dataset.type = stop.type;
         marker.style.left = x(i, next.length) + '%';
         marker.setAttribute('role', 'img');
-        marker.setAttribute('aria-label', 'Next stop, ' + stop.type + (stop.shifting ? ', may change' : ''));
-        marker.innerHTML = game.mapNodeSvg(stop.type);
+        const rest = restName(game, stop);
+        marker.setAttribute('aria-label', 'Next stop, ' + (rest || stop.type) + (stop.shifting ? ', may change' : ''));
+        marker.innerHTML = rest ? restIcon(stop.restKind) : game.mapNodeSvg(stop.type);
+        if (rest) marker.title = rest;
         if (stop.shifting) marker.classList.add('may-shift');
         afterwards.append(marker);
         if (boss) paths.push(bridge(x(i, next.length), 28, 50, 9));
@@ -211,6 +265,14 @@ export function showRoutes(game, spire, modifier) {
     const legend = document.getElementById('btn-route-key');
     legend.onclick = () => {
         const dialog = document.getElementById('route-key');
+        const key = document.getElementById('map-legend-top');
+        if (key && !game._customDisableRest && !key.querySelector('.rest-marks') && nodes.some(n => restName(game, n))) {
+            const marks = document.createElement('div');
+            marks.className = 'rest-marks';
+            marks.innerHTML = '<b>Rest stops</b>' + Object.keys(restMarks).map(kind =>
+                `<span class="map-legend-item" data-type="rest"><span class="map-legend-icon">${restIcon(kind)}</span>${REST_NAMES[kind]}</span>`).join('');
+            key.append(marks);
+        }
         if (!dialog.open) dialog.showModal();
     };
 }

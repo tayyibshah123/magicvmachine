@@ -69,6 +69,7 @@ function snapshot(sides) {
             view.set(actor, {
                 currentHp: actor.currentHp, maxHp: actor.maxHp, shield: actor.shield,
                 mana: actor.mana, thorns: actor.thorns, phase: actor.phase,
+                incomingDamageMult: actor.incomingDamageMult, charges: actor.charges,
                 effects: actor.effects?.map(effect => ({ ...effect })),
                 minions: actor === side ? minions : undefined,
                 nextIntents: actor.nextIntents?.map(intent => intent && { ...intent }),
@@ -89,6 +90,15 @@ export class ImpactTimeline {
         this.inFlight = [];
         this.view = snapshot(this.sides);
         this.beats = [];
+    }
+
+    // A Swarm Beacon ally joins after the action snapshot. Show it in its
+    // launch slot until the shot or the return flight reveals its fate.
+    addArrival(ally) {
+        const owner = this.view.get(this.sides[0]);
+        if (!owner || owner.minions.includes(ally)) return;
+        owner.minions.push(ally);
+        this.view.set(ally, snapshot([ally]).get(ally));
     }
 
     settle(fn) {
@@ -234,6 +244,7 @@ export function drawReturnResult(ctx, result, age) {
         badge(ctx, `-${hpLoss} HP`, x + 140, y, '#ff9eb3');
     } else badge(ctx, hpLoss ? `-${hpLoss} HP` : 'BLOCKED', x, y, hpLoss ? '#ff9eb3' : '#77eeff');
     ctx.restore();
+    return { x, y: y - 40, halfWidth: absorbed && hpLoss ? 260 : 166, halfHeight: 80 };
 }
 
 // Only the actor artwork moves. Keeping this outside the actors also keeps
@@ -251,7 +262,7 @@ export function beginReaction(game, hit) {
     const y = target.y - origin?.y || (x ? 0 : hit.friendly ? 1 : -1);
     const length = Math.hypot(x, y);
     const reaction = {
-        grade, cinematic, precise, broken, absorbed, lethal, hpLoss, target,
+        grade, cinematic, precise, broken, absorbed, lethal, critical, hpLoss, target,
         dx: x / length, dy: y / length, at: game._sceneMs || 0,
         radius: Math.max(42, target.radius || 90) * (hit.friendly ? 1 : 1.6),
         color: broken || !hpLoss ? '#56edff' : critical ? '#ffd76a' : hit.color,
@@ -288,15 +299,21 @@ export function drawContact(ctx, hit, age, still) {
     ctx.beginPath();
     ctx.arc(0, 0, radius * (.32 + reach * (precise ? .21 : .56)), 0, Math.PI * 2);
     ctx.stroke();
-    if (cinematic && !still) {
-        const length = radius * (1 + reach * .82);
-        ctx.fillStyle = color;
+    if (cinematic) {
+        // Open centre for the damage number. A finishing strike breaks the
+        // circle into rays, a critical hit has four longer gold tips.
+        const length = Math.min(215, radius) * (.85 + reach * .46);
+        const count = hit.lethal ? 8 : 4;
+        ctx.fillStyle = hit.critical ? '#ffe186' : hit.lethal ? '#fff5dc' : color;
         ctx.beginPath();
-        ctx.moveTo(-10, 0);
-        ctx.lineTo(-length * .17, length);
-        ctx.lineTo(10, 0);
-        ctx.lineTo(length * .17, -length);
-        ctx.closePath();
+        for (let i = 0; i < count; i++) {
+            const tip = length * (i % 2 ? 1.13 : .9);
+            ctx.moveTo(length * .55, -5);
+            ctx.lineTo(tip, 0);
+            ctx.lineTo(length * .55, 5);
+            ctx.closePath();
+            ctx.rotate(Math.PI * 2 / count);
+        }
         ctx.fill();
     }
     ctx.restore();
@@ -319,6 +336,20 @@ export function drawGuard(ctx, effect, t, still) {
         ctx.beginPath();
         ctx.arc(0, 0, r, a, b);
         ctx.stroke();
+        if (broken) {
+            // Separate splinters travel with the existing broken edge.
+            ctx.save();
+            ctx.rotate((a + b) / 2);
+            ctx.fillStyle = '#ecffff';
+            ctx.beginPath();
+            ctx.moveTo(r + 9, -6);
+            ctx.lineTo(r + 26 + spread * 14, 5);
+            ctx.lineTo(r + 9, 6);
+            ctx.fill();
+            ctx.restore();
+            ctx.beginPath();
+            ctx.arc(0, 0, r, a, b);
+        }
         ctx.save();
         ctx.strokeStyle = '#f1ffff';
         ctx.lineWidth = 4;

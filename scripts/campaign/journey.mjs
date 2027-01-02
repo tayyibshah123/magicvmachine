@@ -45,7 +45,7 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
 
     async function spendEarnedSparks(attempt) {
         await click('#btn-upgrades');
-        await page.locator('#upgrade-list .upgrade-card').first().waitFor();
+        await page.locator('#upgrade-list .sanctuary-category').first().waitFor();
         if (await visible('#sanctuary-intro.show')) await click('#btn-sanctuary-intro-dismiss');
         const cards = await page.evaluate(async () => {
             const { META_UPGRADES, SPARKS_UPGRADES } = await import(new URL('src/constants.js', location.href).href);
@@ -72,6 +72,11 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
             if (s.meta.includes(id)) continue;
             const card = cards.find((c) => c.id === id);
             if (!card || s.sparks < card.cost) break;
+            // A recommendation lives above the catalogue. Other cards
+            // require a real tap on their category before they are reachable.
+            const item = id.startsWith('cls_') ? '.specialisation-pick' : '[data-upgrade="' + id + '"]';
+            const closed = page.locator('#upgrade-list details:not([open])').filter({ has: page.locator(item) });
+            if (await closed.count()) await closed.locator('summary').tap();
             if (id === 'cls_' + requestedClass) {
                 const portrait = page.locator(`#upgrade-list .specialisation-pick[data-operator="${requestedClass}"]`);
                 await portrait.tap({ timeout: 8000 });
@@ -98,17 +103,47 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
 
     async function reward(selector) {
         const player = await inspect();
-        await page.locator(selector).first().waitFor({ state: 'visible', timeout: 15000 });
-        const cards = await page.locator(selector).allTextContents();
-        const ranked = cards
-            .map((text, i) => ({ text: text.trim().replace(/\s+/g, ' '), i, score: rewardScore(text, player) }))
+        const review = await visible('#screen-reward.active.ranked-win');
+        const hasFusions = review && await visible('#screen-reward .fusion-list-button');
+        const cards = page.locator(selector);
+        if (!hasFusions) await cards.first().waitFor({ state: 'visible', timeout: 15000 });
+        const choices = (await cards.allTextContents()).map((text, i) => ({ text, i }));
+        // Fusion recipes have their own page. Inspect it before applying the same
+        // selection policy so a good fusion is still considered alongside cards.
+        if (hasFusions) {
+            await click('#screen-reward .fusion-list-button');
+            const recipes = page.locator('#reward-review button[data-fusion]');
+            await recipes.first().waitFor();
+            for (const recipe of await recipes.all()) {
+                choices.push({ text: await recipe.innerText(), fusion: await recipe.getAttribute('data-fusion') });
+            }
+        }
+        const ranked = choices
+            .map(choice => ({ ...choice, text: choice.text.trim().replace(/\s+/g, ' '), score: rewardScore(choice.text, player) }))
             .sort((a, b) => b.score - a.score);
         if (!ranked.length) throw new Error('Missing reward cards ' + selector);
-        const selectedId = player.rewardReceipt?.options?.[ranked[0].i];
+        const best = ranked[0];
+        const selectedId = best.fusion || (review
+            ? await cards.nth(best.i).getAttribute('data-module')
+            : player.rewardReceipt?.options?.[best.i]);
+        if (review && !player.rewardReceipt?.options?.includes(selectedId))
+            throw new Error('Module missing from the saved reward ' + selectedId);
         log('pick module', { sector: player.sector, node: player.node,
-            choice: ranked[0].text, selectedId, choices: ranked.map((r) => r.text),
-            score: ranked[0].score, declined: ranked.slice(1) });
-        await page.locator(selector).nth(ranked[0].i).tap({ timeout: 30000 });
+            choice: best.text, selectedId, choices: ranked.map((r) => r.text),
+            score: best.score, declined: ranked.slice(1) });
+        if (best.fusion) {
+            await click(`#reward-review button[data-fusion="${best.fusion}"]`);
+        } else {
+            if (hasFusions) await click('#reward-review button.win-back');
+            await cards.nth(best.i).tap({ timeout: 30000 });
+        }
+        if (review) {
+            const perk = '#reward-review button[data-perk="rebound"]';
+            if (await visible(perk)) await click(perk);
+            await click('#confirm-module');
+            // Legendary rewards have a short spotlight before the map appears.
+            await page.locator('#screen-reward.active').waitFor({ state: 'detached' });
+        }
         if (player.stage === 'first-fight' && selectedId) {
             await wait(() => !!document.querySelector('#screen-map.active'), null, 8000);
             const after = await inspect();
@@ -127,7 +162,7 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
     async function shop(s) {
         await screenshot('sector-' + s.sector + '-shop');
         for (let purchase = 0; purchase < 3; purchase++) {
-            const selector = '.shop-item:not(.purchased):not(.unaffordable):not([aria-disabled="true"]):visible';
+            const selector = '.shop-item:not(:disabled,.purchased,.unaffordable,.rank-refresh,[aria-disabled="true"]):visible';
             const menu = await page.locator(selector).allTextContents();
             const ranked = menu
                 .map((text, i) => ({ text, i, score: rewardScore(text, s) }))
@@ -142,7 +177,11 @@ export function createJourney({ page, requestedClass, controls, log, screenshot 
                 break;
             }
             await page.locator(selector).nth(best.i).tap({ timeout: 3000 });
-            await click('#shop-purchase-confirm');
+            const perk = '#screen-shop #reward-review button[data-perk="rebound"]';
+            if (await visible?.(perk)) {
+                await click(perk);
+                await click('#screen-shop #reward-review .win-confirm');
+            } else await click('#shop-purchase-confirm');
             log('shop purchase', { ...context, text: best.text.trim().replace(/\s+/g, ' '),
                 score: best.score, alternatives: ranked.slice(1) });
             if (s.classId === 'bloodstalker' || s.classId === 'annihilator') s = await inspect();

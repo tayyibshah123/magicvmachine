@@ -61,6 +61,43 @@ describe('incoming attacks', () => {
         expect(notes).toEqual([{ kind: 'frost', text: 'Your attacks deal half damage' }]);
     });
 
+    it('separates shared damage from additional hits even when their values match', () => {
+        const { player, enemy } = Game;
+        const ally = new Minion(0, 0, 1, true);
+        player.minions = [ally];
+        enemy.nextIntents = [{ type: 'frost_aoe', val: 12 }, { type: 'attack', val: 4, target: ally },
+            { type: 'frost_aoe', val: 12 }, { type: 'multi_attack', val: 12, hits: 3, target: player }];
+        const preview = () => collectIntentPreview(Game, { groupArea: true });
+        expect(preview().area).toEqual({ player: '7 × 2', ally: '4 × 2' });
+        expect(preview().targets).toEqual([{ target: ally, text: '4' }, { target: player, text: '7 × 3' }]);
+        Game._customHideIntentNumbers = true;
+        try {
+            expect(preview().area).toEqual({ player: '?', ally: '?' });
+            expect(preview().targets.map(hit => hit.text)).toEqual(['?', '?']);
+        } finally { Game._customHideIntentNumbers = false; }
+    });
+
+    it('only warns the team when a living ally takes positive splash damage', () => {
+        const { player, enemy } = Game;
+        const ally = new Minion(0, 0, 1, true);
+        player.minions = [ally];
+        const preview = (...moves) => {
+            enemy.nextIntents = moves;
+            return collectIntentPreview(Game, { groupArea: true });
+        };
+        const sweep = { type: 'aoe_sweep', val: 10 };
+        expect(preview(sweep).area).toEqual({ player: '6', ally: '6' });
+        expect(preview(sweep, { type: 'immolate', val: 10 }).area).toEqual({ player: '6 + 10', ally: '6 + 8' });
+        expect(preview({ type: 'attack', val: 10 }, { type: 'attack', val: 6, target: ally }).area).toBeUndefined();
+        const tiny = preview({ type: 'frost_aoe', val: 2 });
+        expect(tiny.area).toBeUndefined();
+        expect(tiny.targets).toEqual([{ target: player, text: '1' }]);
+        ally.currentHp = 0;
+        const solo = preview(sweep);
+        expect(solo.area).toBeUndefined();
+        expect(solo.targets).toEqual([{ target: player, text: '6' }]);
+    });
+
     it('refreshes the Observer strike when the watched die is repeated', () => {
         const { enemy } = Game;
         Object.assign(enemy, { kind: 'observer', baseDmg: 35 });
@@ -74,12 +111,110 @@ describe('incoming attacks', () => {
         expect(collectIntentPreview(Game).targets[0].text).toBe('33');
     });
 
-    it('warns once per effect for Weak and Frail, preserving the queued attack power', () => {
+    it('applies queued Frail before damage and warns once per status without changing live effects', () => {
         const virus = { type: 'debuff', val: 15, secondary: { type: 'debuff', id: 'frail' } };
         const { targets, notes } = queue(virus, virus);
-        expect(targets[0].text).toBe('9 × 2');
+        expect(targets[0].text).toBe('13 × 2');
         expect(notes.map(item => item.text)).toEqual(['Your attacks deal half damage', 'You take extra damage']);
         expect(Game.player.hasEffect('frail')).toBeFalsy();
+    });
+
+    it('scales the player separately from allied splash, before spending defences', () => {
+        const { player, enemy } = Game;
+        const ally = new Minion(0, 0, 1, true);
+        player.minions = [ally];
+        Object.assign(player, { shield: 18, armorPlating: 2, ricochetStacks: 2 });
+        Game.assistDisabled = false;
+        Game._isNewcomer.mockReturnValue(true);
+        enemy.nextIntents = [{ type: 'aoe_sweep', val: 12 }, { type: 'multi_attack', val: 12, hits: 3, target: player }];
+        const preview = () => collectIntentPreview(Game, { groupArea: true });
+        expect(preview().area).toEqual({ player: '5', ally: '7' });
+        expect(preview().targets).toEqual([{ target: player, text: '5 × 3' }]);
+        expect(player).toMatchObject({ shield: 18, armorPlating: 2, ricochetStacks: 2 });
+        Game.assistDisabled = true;
+        expect(preview().area).toEqual({ player: '7', ally: '7' });
+    });
+
+    it.each(['aoe_sweep', 'frost_aoe', 'immolate'])('matches %s settlement with per-actor modifiers and stacked rounding', type => {
+        const { player, enemy } = Game;
+        const ally = new Minion(0, 0, 1, true);
+        player.minions = [ally];
+        ally.currentHp = ally.maxHp = 100;
+        Game.assistDisabled = false;
+        Game._isNewcomer.mockReturnValue(true);
+        Game._customDmgInMult = 1.25;
+        Game._ascEffects.incomingFlat = 2;
+        player.incomingDamageMult = 1.5;
+        player.relics = [{ id: 'c_entropy' }];
+        player.effects = [{ id: 'frail' }, { id: 'overcharge', val: 0 }];
+        ally.effects = [{ id: 'overcharge', val: 1 }];
+        const intent = { type, val: 12 };
+        enemy.nextIntents = [intent];
+        const { area } = collectIntentPreview(Game, { groupArea: true });
+        const hit = Game._intentValue(intent);
+        player.takeDamage(hit, enemy);
+        ally.takeDamage(Math.floor(hit * (type === 'frost_aoe' ? .6 : type === 'immolate' ? .8 : 1)), enemy);
+        expect(area).toEqual({ player: String(100 - player.currentHp), ally: String(100 - ally.currentHp) });
+    });
+
+    it('keeps one shared warning when allies have different incoming modifiers and conceals all values when hidden', () => {
+        const { player, enemy } = Game;
+        const a = new Minion(0, 0, 1, true), b = new Minion(0, 0, 2, true);
+        a.effects = [{ id: 'frail' }];
+        player.minions = [a, b];
+        enemy.nextIntents = [{ type: 'aoe_sweep', val: 12 }];
+        const preview = () => collectIntentPreview(Game, { groupArea: true });
+        expect(preview()).toMatchObject({ targets: [], area: { player: '7', ally: '7 to 10', distribution: ['10', '7'] } });
+        Game._customHideIntentNumbers = true;
+        expect(preview().area).toEqual({ player: '?', ally: '?' });
+    });
+
+    it('respects Eye Lock after the last bot detonates, without doubling hostile drone damage', () => {
+        const { player, enemy } = Game;
+        const bot = new Minion(0, 0, 1, true);
+        player.traits.minionName = 'Bomb Bot';
+        player.minions = [bot];
+        enemy.eyeLockTurns = 1;
+        enemy.minions = [Object.assign(new Minion(0, 0, 1, false), { dmg: 10 })];
+        const attack = { type: 'attack', val: 12, target: bot };
+        expect(queue(attack).targets).toEqual([{ target: player, text: '14 + 6' }]);
+        bot.charges = 2;
+        expect(queue(attack).targets).toEqual([{ target: bot, text: '12' }]);
+        Game.activePacts.add('hunger');
+        expect(queue(attack).targets).toEqual([{ target: player, text: '14 + 6' }]);
+    });
+
+    it('resolves guaranteed interceptions and suppresses uncertain dimensional redirects', () => {
+        const { player, enemy } = Game;
+        const ally = new Minion(0, 0, 1, true);
+        player.minions = [ally];
+        enemy.dimensionActive = true;
+        const hit = { type: 'attack', val: 10, target: ally };
+        expect(queue(hit)).toMatchObject({ targets: [], notes: [{ text: 'Target may change' }] });
+        expect(queue({ ...hit, intercepted: true })).toMatchObject({ targets: [{ target: ally, text: '10' }], notes: [] });
+    });
+
+    it('keeps a conditional Blood Stalker penalty separate from the amount needed to block', () => {
+        const { player, enemy } = Game;
+        player.traits.vulnerable = true;
+        const { targets, notes } = queue({ type: 'attack', val: 10 });
+        expect(targets).toEqual([{ target: player, text: '6' }]);
+        expect(notes[0].text).toBe('Unblocked hits +1');
+        player.shield = 6;
+        player.takeDamage(6, enemy);
+        expect(player.currentHp).toBe(100);
+        player.takeDamage(6, enemy);
+        expect(player.currentHp).toBe(93);
+    });
+
+    it('counts Compiler Bolster on the first sweep only, before and after effective values refresh', () => {
+        const { player, enemy } = Game;
+        Object.assign(enemy, { name: 'THE COMPILER', _bolsterDamageMult: 2 });
+        expect(queue({ type: 'aoe_sweep', val: 12 }, { type: 'aoe_sweep', val: 12 }).targets)
+            .toEqual([{ target: player, text: '14 + 7' }]);
+        enemy.updateIntentValues();
+        expect(collectIntentPreview(Game).targets).toEqual([{ target: player, text: '14 + 7' }]);
+        expect(enemy._bolsterDamageMult).toBe(2);
     });
 
     it('separates boss targets and groups multi-hits without changing the queue', () => {

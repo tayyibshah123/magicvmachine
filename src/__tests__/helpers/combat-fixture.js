@@ -123,6 +123,7 @@ export function setupCombatFixture({ classId = 'tactician', maxHp = 100, hp = ma
         _loadedCampaign: undefined, _saveProblem: null, _protectedSaveError: null, _opening: null,
         _pendingWallet: [], _starterClaim: null,
         _completedNode: null, _ghostCacheUsed: false, firedFusions: new Set(), _restoredMap: false,
+        repairKit: false, forgeBoost: null, lastRest: null,
         runStartedAt: null, sparks: 0, sparksLifetime: 0, _sparksAtStart: 0,
         map: { currentIdx: 'fight', nodes: [
             { id: 'start', type: 'start', status: 'completed', connections: ['fight'] },

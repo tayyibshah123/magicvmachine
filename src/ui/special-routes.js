@@ -1,4 +1,8 @@
 import { BOSS_DATA, getSpireSector } from '../constants.js';
+import { objectiveStatus } from '../services/featured-objective.js';
+import { getMastery } from './mastery.js';
+import { Progress } from '../services/class-progress.js';
+import { REST_NAMES } from '../services/rest.js';
 
 // Route marks are paths instead of bitmaps so they stay crisp on small screens.
 // The same landmarks repeat after the first five Endless sectors.
@@ -57,6 +61,7 @@ export const SpecialRoutes = {
     map(game, el, spire, modifier) {
         if (!el) return;
         el.replaceChildren();
+        el.classList.remove('route-objective');
         if (spire && modifier) {
             const next = getSpireSector(game.sector + 1);
             const best = Math.max(game.sector, bestSector());
@@ -65,7 +70,7 @@ export const SpecialRoutes = {
         } else if (game.challengeMode) {
             const pending = game.map.nodes.filter(n => n.status !== 'completed' && n.type !== 'start');
             const stops = pending.slice(0, 3).map(n => n.type === 'boss' ? BOSS_DATA[n.nodeSector]?.name || 'Boss'
-                : n.type === 'rest' ? 'Rest' : 'Pact');
+                : n.type === 'rest' ? REST_NAMES[n.restKind] || 'Rest' : 'Pact');
             heading(el, stops.length ? 'Next · ' + stops.join(' → ') : 'Challenge complete');
             const twist = game._challengeTwist;
             if (twist) el.append(twist.name + ' · ' + twist.desc);
@@ -73,7 +78,14 @@ export const SpecialRoutes = {
             heading(el, 'The Archivist');
             el.append('Watch the turn clock from phase two.');
         } else {
-            el.textContent = 'Choose a highlighted node to continue.';
+            const goal = objectiveStatus(game.runStats);
+            const id = game.player?.classId;
+            if (game.runStats?.featuredObjective && id) {
+                el.classList.add('route-objective');
+                const tag = document.createElement('strong');
+                tag.textContent = goal && !goal.complete ? 'Optional' : goal ? 'Complete' : 'Next';
+                el.append(tag, goal ? goal.complete ? goal.name + ' ✓' : goal.text : getMastery(id, Progress.xp(id)).next);
+            } else el.textContent = 'Choose a highlighted node to continue.';
         }
     },
 
@@ -134,6 +146,10 @@ export const SpecialRoutes = {
             centre = x + width + 102;
             colour = '#dfb5ff';
         } else return;
+        if (main && entity.isBoss) {
+            centre = entity.x;
+            y += 68;
+        }
         const ctx = game.ctx;
         ctx.save();
         ctx.fillStyle = '#0a101bee';

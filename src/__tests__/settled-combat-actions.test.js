@@ -6,6 +6,7 @@ import { Minion } from '../entities/minion.js';
 import { BOSS_DATA, STATE } from '../constants.js';
 import { ClassAbility } from '../ui/class-ability.js';
 import { CombatStats } from '../services/combat-stats.js';
+import { collectIntentPreview } from '../services/intent-preview.js';
 
 let visuals;
 let storedCallbacks;
@@ -325,11 +326,16 @@ describe('enemy area strikes', () => {
     ])('settles %s damage to all targets before its callback-free presentation', async (type, playerHp, minionHp) => {
         const minion = addMinion();
         const enemy = Game.enemy;
-        const action = Game._resolveEnemyAreaStrike({ type, val: 10, effectiveVal: 10 });
+        const move = { type, val: 10, effectiveVal: 10 };
+        enemy.nextIntents = [move];
+        const forecast = collectIntentPreview(Game, { groupArea: true });
+        const action = Game._resolveEnemyAreaStrike(move);
         await vi.advanceTimersByTimeAsync(type === 'immolate' ? 0 : 300);
 
         expect(Game.player.currentHp).toBe(playerHp);
         expect(minion.currentHp).toBe(minionHp);
+        expect(forecast.area).toEqual({ player: String(100 - playerHp), ally: String(30 - minionHp) });
+        expect(forecast.targets).toHaveLength(0);
         expect(visuals).toHaveLength(2);
         expect(visuals.every(effect => effect.playerHp === playerHp)).toBe(true);
         expect(visuals.map(effect => effect.target)).toEqual([Game.player, minion]);

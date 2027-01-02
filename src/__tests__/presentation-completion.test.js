@@ -60,6 +60,28 @@ it('clears idle label bounds and wakes the particle pool for a delayed status', 
     }
 });
 
+it('keeps a critical damage number in a full particle pool and leaves the return result unobstructed', () => {
+    for (const key of ['createFloatingText', 'clear', '_acquire', 'createDamageText']) ParticleSys[key].mockRestore();
+    ParticleSys.clear();
+    try {
+        const rows = [];
+        Game.ctx.measureText = () => ({ width: 240 });
+        Game.ctx.fillText = (text, x, y) => rows.push({text, x, y});
+        ParticleSys.createDamageText(540, 1000, 14, false, 'player', true);
+        const damage = ParticleSys.particles.find(p => p.text === 'CRIT -14');
+        expect(damage).toBeTruthy();
+        for (let i = 1; i < ParticleSys.pool.length; i++) ParticleSys._acquire();
+        ParticleSys._evictIdx = damage._idx - 1;
+        expect(ParticleSys._acquire()).not.toBe(damage);
+        ParticleSys.reserveLabelSpace(540, 920, 260, 80);
+        ParticleSys.draw(Game.ctx);
+        const label = rows.find(r => r.text === 'CRIT -14');
+        expect(label.y - damage.fontSize * .5).toBeGreaterThan(1000);
+    } finally {
+        ParticleSys.clear();
+    }
+});
+
 it.each([15, 30, 60, 120])('keeps overlapping labels off health and each other at %i fps', fps => {
     for (const key of ['createFloatingText', 'clear', '_acquire']) ParticleSys[key].mockRestore();
     ParticleSys.clear();
@@ -144,6 +166,13 @@ describe('frame pacing', () => {
             for (let i = 1; i <= hz * 4; i++) Game.loop(start + Math.round(i * 10000 / hz) / 10);
             expect(Game._statusFrameId - before, `${hz} Hz`).toBe(target * 4);
         }
+    });
+
+    it('does not alternate missed paints and catch-up slots on a slightly fast display', () => {
+        Game._targetFrameInterval = 1000 / 60;
+        const before = Game._statusFrameId;
+        for (let i=1;i<=1200;i++) Game.loop(Math.round(i * 10000 / 60.003) / 10);
+        expect(Game._statusFrameId - before).toBe(1200);
     });
 
     it('advances the clock for early frames and skips missed paints after stalls or pauses', () => {

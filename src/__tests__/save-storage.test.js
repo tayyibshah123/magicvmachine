@@ -372,7 +372,7 @@ describe('current save round trip', () => {
         Game.currentState = STATE.MAP;
         Game.map.currentIdx = 'start';
         const rest = Game.map.nodes[1];
-        Object.assign(rest, { type: 'rest', watched: true, connections: ['shop'] });
+        Object.assign(rest, { type: 'rest', restKind: 'split', watched: true, connections: ['shop'] });
         Game.map.nodes.push({ id: 'shop', type: 'shop', status: 'locked', x: 50, y: 50, connections: [] });
         const before = Game.techFragments;
         expect(Game.saveGame()).toBe(true);
@@ -406,7 +406,7 @@ describe('current save round trip', () => {
         expect(resumed.saveGame()).toBe(true);
         expect(JSON.parse(resumed._readSaveRaw()).completedNode).toEqual(saved.completedNode);
         expect(document.querySelector('#screen-rest.active')).not.toBeNull();
-        resumed.handleRest('salvage');
+        resumed.handleRest('split', 2);
         expect(resumed.techFragments).toBe(before + 45);
         expect(resumed.map.nodes[2].status).toBe('available');
         expect(resumed.currentState).toBe(STATE.MAP);
@@ -513,10 +513,12 @@ describe('current save round trip', () => {
         const { Game, STATE } = active;
         Game.currentState = STATE.MAP;
         Game.map.nodes[1].type = nodeType;
-        if (nodeType === 'rest') vi.spyOn(Game, '_availableDiceUpgrades').mockReturnValue([]);
         Game.techFragments = 1000;
-        Game.visitNode(Game.map.nodes[1]);
-        if (nodeType === 'rest') Game.handleRest('tinker');
+        if (nodeType === 'rest') {
+            // A pre-update Tinker fallback can still have an open shop.
+            Game._campaignCheckpoint = { kind: 'instance', nodeId: 'fight', type: 'shop' };
+            Game._enterNodeInstance(Game.map.nodes[1], Game._campaignCheckpoint);
+        } else Game.visitNode(Game.map.nodes[1]);
         Game.renderShop();
         const item = Game.shopInventory.find(item => item.type === 'item');
         const fragments = Game.techFragments;
@@ -705,12 +707,62 @@ describe('current save round trip', () => {
         expect(fresh.Game.map.currentIdx).toBe(previous);
     });
 
+    it('keeps the Market stock during a cold reload and accepts one of its real upgrades once', async () => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.map.currentIdx = 'start';
+        const rest = Game.map.nodes[1];
+        Object.assign(rest, { type: 'rest', restKind: 'market' });
+        Game.visitNode(rest);
+        const stock = JSON.parse(Game._readSaveRaw()).checkpoint.market;
+        expect(stock).toHaveLength(2);
+        const before = [...Game.player.diceUpgrades];
+        abandonSession(active);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        const resumed = fresh.Game;
+        expect(resumed.loadGame()).toBe(true);
+        expect(resumed._campaignCheckpoint.market).toEqual(stock);
+        resumed.handleRest('market', 'not-in-stock');
+        expect(resumed._campaignCheckpoint.market).toEqual(stock);
+        resumed.handleRest('market', stock[0]);
+        resumed.handleRest('market', stock[0]);
+        expect(resumed.player.diceUpgrades).toEqual([...before, stock[0]]);
+        expect(JSON.parse(resumed._readSaveRaw()).checkpoint).toBeNull();
+    });
+
+    it('banks a kit through a Forge visit, saves the tune and only consumes the kit once', () => {
+        const { Game, STATE } = active;
+        Game.currentState = STATE.MAP;
+        Game.map.currentIdx = 'start';
+        Object.assign(Game.player, { maxHp: 40, currentHp: 10 });
+        Object.assign(Game.map.nodes[1], { type: 'rest', restKind: 'shrine', connections: ['forge'] });
+        Game.map.nodes.push({ id: 'forge', type: 'rest', restKind: 'forge', connections: [], status: 'locked' });
+        Game.visitNode(Game.map.nodes[1]);
+        const old = Game._campaignCheckpoint;
+        Game.handleRest('kit');
+        expect(Game.repairKit).toBe(true);
+        Game.visitNode(Game.map.nodes[2]);
+        Game.handleRest('forge', 'attack', old);
+        expect(Game.forgeBoost).toBeNull();
+        Game.handleRest('forge', 'attack');
+        expect(Game.player.currentHp).toBe(30);
+        expect(JSON.parse(Game._readSaveRaw())).toMatchObject({ repairKit: true, forgeBoost: 'attack' });
+        Game.useRepairKit();
+        document.getElementById('kit-confirm-confirm').click();
+        expect(Game.player.currentHp).toBe(40);
+        expect(JSON.parse(Game._readSaveRaw())).toMatchObject({ repairKit: false, forgeBoost: 'attack' });
+        Game.useRepairKit();
+        expect(document.getElementById('kit-confirm')).toBeNull();
+    });
+
     it('ignores rapid inputs on stale map nodes after a rest starts', () => {
         const { Game, STATE } = active;
         Game.currentState = STATE.MAP;
         Game.map.currentIdx = 'start';
         const rest = Game.map.nodes[1];
         rest.type = 'rest';
+        rest.restKind = 'split';
         const sibling = { ...rest, id: 'sibling', type: 'event' };
         Game.map.nodes.push(sibling);
         const open = vi.spyOn(Game, '_enterNodeInstance');
@@ -722,8 +774,8 @@ describe('current save round trip', () => {
         expect(Game._campaignCheckpoint).toEqual({ kind: 'instance', nodeId: rest.id, type: 'rest' });
         expect(document.querySelector('#screen-rest').classList.contains('active')).toBe(true);
         const before = Game.techFragments;
-        Game.handleRest('salvage');
-        Game.handleRest('salvage');
+        Game.handleRest('split', 2);
+        Game.handleRest('split', 2);
         expect(Game.techFragments).toBe(before + 40);
     });
 

@@ -1,5 +1,6 @@
 // Original operator designs. Share the same vector paths between tiny portraits,
 // the class picker and the battlefield. Signature poses run on a 1500 ms clock.
+import { equippedStyle } from '../ui/mastery.js';
 const ids = ['tactician','sentinel','arcanist','bloodstalker','annihilator','summoner'];
 const ink = ['#51fff3','#fef0cf','#c696ff','#ff375e','#ff9e35','#64ffaf'];
 const release = [450,610,730,550,720,495];
@@ -305,7 +306,7 @@ function brush(ctx) {
     }
     function petals(p,seed) {
       const {z,wind,open,blooms,won,lost,kick}=p;
-      const gold=won||p.apex||p.action==='apex'&&kick>0;
+      const gold=p.style?.trim&&!p.combat||won||p.apex||p.action==='apex'&&kick>0;
       const spread=.26*wind+.55*open+won*.28+lost*.65+kick*.16;
       const crown=gold?'#fff3ac':'#a9ffd9';
       both(side=>{
@@ -385,6 +386,138 @@ function brush(ctx) {
     
     // The idle clock is independent of signature time. Poses only sample the
     // inputs supplied by the caller, including the frozen pose at time zero.
+    // Each trail is a tapered ribbon projected across the back of the
+    // operator. It folds independently of the attack and ally link paths.
+    function masteryTrail(who,p) {
+      const {z,low,combat}=p;
+      const c=['#1cfff1','#ffb84c','#be66ff','#ff2855','#ff831a','#4efca8'][who];
+      ctx.save();
+      ctx.translate(0,combat?29:14);
+      ctx.scale(combat?.72:1,combat?.4:1);
+      const edge=stops(ctx.createLinearGradient(0,0,0,65),[c+'00',c,'#ffffed',c,c+'00']);
+      const fill=stops(ctx.createLinearGradient(0,0,0,65),[c+'00',c+'55',c+'af',c+'05']);
+      for(let j=0;j<(low||combat?1:2);j++){
+        const phase=z*(1.3+.08*who)+j*.45, u=4*Math.sin(phase);
+        const right=82+12*Math.cos(phase),left=68+12*Math.sin(phase);
+        ctx.globalAlpha*=j?.44:.83;
+        ctx.beginPath();ctx.moveTo(8,0);
+        ctx.bezierCurveTo(right,-2+u,right,19,1,31+u);
+        ctx.bezierCurveTo(-left,42+u,-left,50,24,65);
+        ctx.bezierCurveTo(-left-21,57,-left-13,39+u,0,30+u);
+        ctx.bezierCurveTo(right-18,16,right-13,5+u,8,0);
+        ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle=edge;ctx.lineWidth=j?.6:1;ctx.stroke();
+      }
+      if(!low&&!combat)for(let j=0;j<12;j++) {
+        const u=(z*(.24+.02*(j%3))+j/12)%1;
+        const x=55*Math.sin(j*3.9+z*.3), y=58-u*52;
+        const r=(j%2+1.3)*Math.sin(PI*u);
+        if(who===5)poly([x,y,x+2*r,y-3*r,x+2*r,y-r,x,y+r],c);
+        else if(who===4)line(x,y,x+1,y-4*r,'#ffe78b',r*.76);
+        else star(x,y,r,c);
+      }
+      ctx.restore();
+    }
+
+    function masteryTrim(who,p) {
+      const {z,combat,wind}=p, gold='#ffda7e',light='#fff8d6';
+      const rise=Math.sin(z*1.73)*3;
+      if(who===0){
+        ctx.save();ctx.translate(0,-43+rise);
+        ellipse(28,6,0,2*PI,'#ff8b2d60',5);
+        ellipse(28,6,0,2*PI,gold,1.6);
+        star(28*Math.cos(z),6*Math.sin(z),3,light);
+        ctx.restore();
+        both(()=>{
+          ctx.rotate(.055*rise-.12*wind);
+          blade([27,-8,50,-14,78,-1,42,6],'#00829c','#6effff',light);
+          poly([38,-8,77,-1,52,-4],'#f8faff');
+          line(39,2,72,-2,gold,1.1);
+        });
+      }else if(who===1){
+        both(()=>{
+          ctx.translate(2+rise,0);
+          blade([31,-37,60,-19,57,5,41,23,51,0,53,-13],'#ffec9c','#bd571b',light);
+          blade([40,29,26,40,15,44,18,36],'#983411','#ffdc72',light);
+          line(56,-11,53,1,'#fffbd6',1.3);
+        });
+        ellipse(65,47,z*.57,z*.57+PI*.76,'#a2faff',1.3);
+        ellipse(65,47,z*.57+PI,z*.57+1.76*PI,gold,1.3);
+      }else if(who===2){
+        ctx.save();ctx.rotate(.4*Math.cos(z*.66));
+        ellipse(71,19,0,2*PI,'#dbaaff',1);
+        both(()=>{
+          ctx.translate(65*Math.cos(z*.6),19*Math.sin(z*.6));
+          ctx.rotate(.32*Math.cos(z));
+          gem(6,14,z*.38,'#691399','#e69bff','#ffecff');
+        });ctx.restore();
+      }else if(who===3){
+        both(()=>{
+          ctx.translate(1+rise,0);
+          ctx.rotate(-.25*wind);
+          blade([10,-43,40,-33,62,-4,28,49,47,-3,30,-26],'#6b112d','#ff1b44','#ffb6c4');
+          poly([61,-4,28,49,49,4],'#ff325d');
+          line(37,-27,57,-4,'#fff4e4',1);
+        });
+      }else if(who===4){
+        both(()=>{
+          ctx.translate(3+rise,0);
+          blade([26,-24,52,-30,64,-11,48,23,24,26],'#ff9639','#4a1516',gold);
+          for(let i=0;i<3;i++){
+            const y=9*i-13+Math.sin(z*2+i);
+            line(45,y,60-i*4,y+4,i===1?'#ffec9b':'#ff9c09',3);
+          }
+        });
+      }else{
+        both(()=>{
+          for(let i=0;i<2;i++){
+            ctx.save();
+            ctx.translate(51+i*4+rise,-38+44*i+4*Math.sin(z*1.24+i));
+            ctx.rotate(.8+i*.6+.23*Math.sin(z));
+            blade([0,13,-5,0,0,-14,5,0],'#007f56','#6bffc2',light);
+            line(0,-10,0,11,'#fffdda',.9);
+            ctx.restore();
+          }
+        });
+      }
+    }
+
+    function masteryFront(who,p) {
+      const {z,style,combat}=p;
+      const gold='#ffda7e',light='#fffbd0';
+      ctx.save();
+      if(style.trim){
+        if(combat) {
+          both(()=>blade([37,29,45,26,32,38,26,39],ink[who],gold,light));
+        }else if(who===1) {
+          const offset=Math.sin(z*1.5)*6;
+          both(()=>poly([9,-1+offset,37,-21+offset,29,-8+offset,16,1+offset],'#aafaff80'));
+        }else if(who===3) {
+          ctx.save();ctx.translate(0,8);
+          gem(11,20+Math.sin(z*3)*1.3,.45*z,'#9b0433','#ff234a','#ffe8c1');
+          star(0,0,5+Math.sin(z*3)*3,'#ffedd7');ctx.restore();
+        }else if(who===4) {
+          for(let i=0;i<6;i++) {
+            ctx.rotate(PI/3);
+            const sy=Math.cos(z*1.9+i*.8)*1.4;
+            blade([-14,-37+sy,14,-37+sy,11,-33,-11,-33],'#d87f24','#ffcb5e',gold);
+          }
+        }
+      }
+      if(style.crest){
+        ctx.translate(0,(combat?-44:-59)+2*Math.sin(z*1.4));
+        if(combat)ctx.scale(.7,.7);
+        if(!p.low)glow(0,0,19,'#ff9e258c');
+        gem(5,10,z*.45,'#d38016',gold,light);
+        star(0,0,6,light);
+        both(()=>{
+          line(9,1,18,-5,gold,1.6);
+          line(18,-5,15,1,light,1.3);
+          star(19,-6,1.8,light);
+        });
+      }
+      ctx.restore();
+    }
+
     function operator(who,x,y,radius,t,power,motion) {
       const first=release[who],last=impact[who],c=ink[who];
       const time=motion?.time||0;
@@ -393,6 +526,7 @@ function brush(ctx) {
       const kick=smooth(progress/.26)*(1-smooth((progress-.26)/.74));
       const pose={
         ...motion,time,progress,kick,z:time/1000,
+        style:motion?.style||equippedStyle(ids[who]),
         won:smooth(motion?.victory||0),lost:smooth(motion?.defeat||0),
         wind:smooth(t/(first-75))*(1-smooth((t-first+65)/155)),
         open:smooth((t-first+85)/150)*(1-smooth((t-first-270)/460)),
@@ -421,12 +555,15 @@ function brush(ctx) {
       ctx.save();
       ctx.translate(0,(who===4?10*recoil-4*wind:4*recoil)-won*4);
       if(lost)ctx.globalAlpha*=1-lost;
+      if(pose.style.trail) masteryTrail(who,pose);
+      if(pose.style.trim&&!pose.combat) masteryTrim(who,pose);
       if(who===0)tactician(pose);
       if(who===1)shield(pose,smooth(t/525)*(1-smooth((t-last)/395)));
       if(who===2)crystal(pose);
       if(who===3)blood(pose);
       if(who===4)furnace(pose,motion?.heat==null?power:clip(motion.heat/100));
       if(who===5)petals(pose,1-smooth((t-first)/80)+smooth((t-last)/365));
+      if(pose.style.trim||pose.style.crest) masteryFront(who,pose);
       ctx.restore();
       if(energy>0||kick>0||won||lost) {
         const scatter=lost>0;

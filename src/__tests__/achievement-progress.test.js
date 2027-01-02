@@ -89,13 +89,13 @@ describe('checkpoint-backed milestones', () => {
 
     it('counts a rest once after it is used and tracks a banked fragment milestone', () => {
         const { Game } = session;
-        Game.map.nodes[1].type = 'rest';
+        Object.assign(Game.map.nodes[1], { type: 'rest', restKind: 'split' });
         Game.runStats.restVisits = 2;
         Game.techFragments = 9960;
         Game.visitNode(Game.map.nodes[1]);
         expect(Achievements.getUnlocked()).toEqual([]);
-        Game.handleRest('salvage');
-        Game.handleRest('salvage');
+        Game.handleRest('split', 2);
+        Game.handleRest('split', 2);
         Game.completeCurrentNode();
         expect(Game.runStats.restVisits).toBe(3);
         expect(Achievements.getUnlocked().sort()).toEqual(['FRAGMENTS_10K', 'VISIT_REST_3']);
@@ -187,5 +187,45 @@ describe('profile milestones', () => {
         expect(Achievements.getProgress('KILLS_50').current).toBe(16);
         expect(Achievements.getProgress('ALL_CLASSES_S5')).toEqual({ current: 2, target: 6 });
         expect(Achievements.getProgress('STREAK_7').current).toBe(5);
+    });
+});
+
+describe('optional campaign objective', () => {
+    it('keeps first-run instructions, excludes locked objectives and never draws from gameplay randomness', async () => {
+        const { chooseObjective } = await import('../services/featured-objective.js');
+        const { Progress } = await import('../services/class-progress.js');
+        const { Game } = session;
+        const roll = vi.spyOn(Math,'random');
+        const shared = vi.spyOn(Progress,'shared').mockReturnValue(false);
+        expect(chooseObjective(Game,true)).toBeNull();
+        const available = new Set();
+        for (let run=1;run<16;run++) {
+            Game.runStartedAt = run;
+            available.add(chooseObjective(Game,false));
+        }
+        expect(available).toEqual(new Set(['PERFECT_BLOCK_5','NO_HIT_COMBAT','BIG_HIT_50']));
+        expect(roll).not.toHaveBeenCalled();
+        shared.mockRestore();
+        roll.mockRestore();
+    });
+    it('celebrates a real achievement on its saved offer and pays exactly once', async () => {
+        const { objectiveStatus, celebrateObjective, goalName } = await import('../services/featured-objective.js');
+        const { Game } = session;
+        Game.runStats.featuredObjective = 'PERFECT_BLOCK_5';
+        Game.runStats.perfectBlocks = 4;
+        expect(objectiveStatus(Game.runStats).text).toContain('4/5');
+        const offer = {};
+        celebrateObjective(Game.runStats,offer);
+        expect(offer.featured).toBeUndefined();
+        Game.runStats.perfectBlocks++;
+        expect(Achievements.unlock('PERFECT_BLOCK_5')).toBe(true);
+        const paid = Game.sparks;
+        expect(paid).toBe(2);
+        celebrateObjective(Game.runStats,offer);
+        expect(goalName(offer.featured)).toBe('Bulwark');
+        const next = {};
+        celebrateObjective(JSON.parse(JSON.stringify(Game.runStats)),next);
+        expect(next.featured).toBeUndefined();
+        expect(Game.sparks).toBe(paid);
     });
 });

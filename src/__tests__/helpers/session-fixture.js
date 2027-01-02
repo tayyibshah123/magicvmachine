@@ -71,6 +71,7 @@ function prepareSession(context, { empty = false } = {}) {
         _combatGen: 10, _combatActionDepth: 0, _revivePending: null,
         _combatRecoveryRestart: false, _endTurnRunning: false, _winCombatRunning: false,
         _resolvingSelfDestruct: false, inputLocked: false, paused: false, _bankedRerollTokens: 0,
+        repairKit: false, forgeBoost: null, lastRest: null,
         sector: 1, turnCount: 2, combatPaceMult: 1,
         metaUpgrades: [], metaToggledOff: new Set(), _disabledMetaThisRun: new Set(),
         challengeMode: false, archiveMode: false, _ascEffects: {}, _activeSectorMech: null,

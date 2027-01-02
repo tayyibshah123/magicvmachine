@@ -16,6 +16,12 @@
 //   ClassAbility.consumeAttackBlock()      — Sentinel: nullify the incoming enemy attack?
 
 import { Progress } from '../services/class-progress.js';
+function resolveClassStrike(target, damage, player, info) {
+    return info.ignoreShield || info.beltPierce
+        ? target.takeDamage(damage, player, false, false, info)
+        : target.takeDamage(damage, player);
+}
+
 function available(action, button) {
     const threshold = action === 'arc-tap' ? [600, 300, 1400][Number(button?.dataset?.idx ?? state?.activeGlyph)]
         : ({ 'tact-reroll': 600, 'tact-dmg': 1400, 'tribute-major': 600, 'tribute-grand': 1400 })[action];
@@ -212,6 +218,7 @@ export const ClassAbility = {
         if (classId === 'annihilator') state._redVentArmed = false;
         // Annihilator: passive penalty if player lets the core hit 100%
         if (classId === 'annihilator' && state.heat >= 100) {
+            Hints.acknowledge('first_overheat_red');
             if (Game.player) {
                 // Softlock fix: a fatal autovent must trigger gameOver() —
                 // dropping takeDamage's return value and continuing the
@@ -297,48 +304,39 @@ export const ClassAbility = {
                         ParticleSys.createSummonerBurst(Game.player.x - 60, Game.player.y - 40);
                         AudioMgr.playSound('summoner_bloom');
                     }
-                    Hints.trigger && Hints.trigger('first_grove_bloom');
+                    if (!atAllyCap()) Hints.trigger('first_grove_bloom');
                 }
             }
         }
-        if (classId === 'annihilator' && type === 'dice_used') {
+        if (classId === 'annihilator' && (type === 'dice_used' || type === 'heat_add')) {
             const beforeHeat = state.heat;
-            state.heat = Math.min(100, state.heat + CFG.annihilator.heatPerDie);
+            // Mana's extra Heat can cross a threshold independently.
+            const gain = type === 'dice_used' ? CFG.annihilator.heatPerDie : Math.max(0, payload?.amount || 0);
+            state.heat = Math.min(100, state.heat + gain);
             // Per-die heat shimmer — small orange spark burst on every fill so
             // the heat bar reads as "boiling" rather than just sliding up.
-            if (Game.player && state.heat > beforeHeat) {
-                ParticleSys.createSparks(Game.player.x, Game.player.y - 40, '#ff8800', 5);
+            if (Game.player && state.heat > beforeHeat && !Game._isReducedMotion()) {
+                ParticleSys.createSparks(Game.player.x, Game.player.y - 40, '#ff8800', type === 'dice_used' ? 5 : 4);
             }
             // Zone-entry hints — yellow at 50, red at 80. One-time per install.
-            if (beforeHeat < 50 && state.heat >= 50 && state.heat < 80) {
+            const { yellowMin, redMin } = CFG.annihilator;
+            if (beforeHeat < yellowMin && state.heat >= yellowMin && state.heat < redMin) {
                 if (Game.player) {
-                    ParticleSys.createShockwave(Game.player.x, Game.player.y, '#ff8800', 22);
-                    ParticleSys.createFloatingText(Game.player.x, Game.player.y - 100, 'YELLOW ZONE', '#ff8800');
+                    if (!Game._isReducedMotion()) ParticleSys.createShockwave(Game.player.x, Game.player.y, '#ff8800', 22);
+                    ParticleSys.createFloatingText(Game.player.x, Game.player.y - 100, 'OVERCLOCK READY', '#ffbb55');
                     AudioMgr.playSound('upgrade');
                 }
                 Hints.trigger && Hints.trigger('first_overheat_yellow');
             }
-            if (beforeHeat < 80 && state.heat >= 80) {
-                if (Game.player) {
+            if (beforeHeat < redMin && state.heat >= redMin) {
+                Hints.acknowledge('first_overheat_yellow');
+                if (Game.player && !Game._isReducedMotion()) {
                     ParticleSys.createAnnihilatorBurst(Game.player.x, Game.player.y - 40);
                     ParticleSys.createShockwave(Game.player.x, Game.player.y, '#ff4400', 32);
                     if (Game.shake) Game.shake(8);
                     AudioMgr.playSound('explosion');
                 }
                 Hints.trigger && Hints.trigger('first_overheat_red');
-            }
-        }
-        // Annihilator mana die emits a `heat_add` after `dice_used` already
-        // bumped heat by `heatPerDie`. The desc on ANH_MANA promises an
-        // additional +5 (+8 upgraded) heat — previously the event was emitted
-        // but no handler accumulated it, so the additional heat never landed.
-        if (classId === 'annihilator' && type === 'heat_add') {
-            const amt = (payload && payload.amount) || 0;
-            if (amt > 0) {
-                state.heat = Math.min(100, state.heat + amt);
-                if (Game.player) {
-                    ParticleSys.createSparks(Game.player.x, Game.player.y - 40, '#ff8800', 4);
-                }
             }
         }
         if (classId === 'bloodstalker' && type === 'damage_taken') {
@@ -484,6 +482,7 @@ export const ClassAbility = {
     consumeAttackBlock() {
         if (!state) return false;
         if (classId === 'sentinel' && state.blockReady) {
+            Hints.acknowledge('first_shield_wall');
             recordAction('block');
             state.blockReady = false;
             state.plates = 0;
@@ -599,6 +598,7 @@ export const ClassAbility = {
                 // endCombat → `state = null`. Writing to `state` after that
                 // would throw.
                 const glyph = state.activeGlyph;
+                Hints.acknowledge('first_arcanist_glyph');
                 recordAction(['fire', 'ice', 'lightning'][glyph]);
                 state.usedThisTurn = true;
                 if      (glyph === 0) this._fire();
@@ -616,6 +616,7 @@ export const ClassAbility = {
                     return;
                 }
                 // Direct HP cost — bypass vulnerable/firewall/dodge so the price is predictable.
+                Hints.acknowledge('first_blood_pool');
                 p.currentHp = Math.max(1, p.currentHp - cost);
                 p.playAnim('shake');
                 ParticleSys.createFloatingText(p.x, p.y - 60, `-${cost} HP`, "#ff3333");
@@ -630,12 +631,12 @@ export const ClassAbility = {
                 recordAction(action);
 
                 let bossKilled = false;
-                // Offensive Tributes use the same "next attack" bonus as
-                // Attack dice. Consume it once, before resolving retaliation.
+                // A ranked Reckless charge is reserved for a damaging die.
                 const strike = (base) => {
-                    const dmg = Game.calculateCardDamage(base, 'ATTACK', Game.enemy);
-                    p.nextAttackMult = 1;
-                    Game.enemy.takeDamage(dmg, p);
+                    const strikeInfo = Game._strikeInfo('ATTACK', { classAction: true });
+                    const dmg = Game.calculateCardDamage(base, 'ATTACK', Game.enemy, { strikeInfo });
+                    if (!p.moduleProgress || !(p.incomingDamageMult > 1)) p.nextAttackMult = 1;
+                    resolveClassStrike(Game.enemy, dmg, p, strikeInfo);
                 };
                 if (action === 'tribute-minor') {
                     Game.rerolls = (Game.rerolls || 0) + 1;
@@ -713,6 +714,7 @@ export const ClassAbility = {
                         return;
                     }
                     if (state._redVentArmed) state._redVentArmed = false;
+                    Hints.acknowledge('first_overheat_red');
                     recordAction('vent');
                     // Red release: AoE + self damage. Drain heat BEFORE the
                     // damage cascade — `p.takeDamage(redSelfDmg)` (and any
@@ -720,11 +722,12 @@ export const ClassAbility = {
                     // endCombat would null `state`, so a trailing
                     // `state.heat = 0` would throw.
                     state.heat = 0;
-                    const dmg = Game.calculateCardDamage(CFG.annihilator.redAoeDmg, 'EARTHQUAKE');
+                    const strikeInfo = Game._strikeInfo('EARTHQUAKE', { classAction: true });
+                    const dmg = Game.calculateCardDamage(CFG.annihilator.redAoeDmg, 'EARTHQUAKE', null, { strikeInfo });
                     // Snapshot the minion list before damage — takeDamage may mutate it.
                     const targets = Game.enemy && Game.enemy.minions ? [...Game.enemy.minions] : [];
-                    if (Game.enemy && Game.enemy.currentHp > 0) Game.enemy.takeDamage(dmg, p);
-                    targets.forEach(m => { if (m && m.currentHp > 0) m.takeDamage(dmg, p); });
+                    if (Game.enemy && Game.enemy.currentHp > 0) resolveClassStrike(Game.enemy, dmg, p, strikeInfo);
+                    targets.forEach(m => { if (m && m.currentHp > 0) resolveClassStrike(m, dmg, p, strikeInfo); });
                     // Softlock guard: a fatal red-vent self-hit must end
                     // the run via gameOver. Previous code dropped the
                     // takeDamage return; on a 0-HP player, the turn loop
@@ -745,6 +748,7 @@ export const ClassAbility = {
                     targets.forEach(m => _resolveKill(m));
                     if (_resolveKill(Game.enemy)) return;
                 } else if (state.heat >= CFG.annihilator.yellowMin) {
+                    Hints.acknowledge('first_overheat_yellow');
                     recordAction('overclock');
                     state.pendingDmgMult = CFG.annihilator.yellowMult;
                     ParticleSys.createFloatingText(p.x, p.y - 80, "OVERCLOCK", "#ff8800");
@@ -756,12 +760,11 @@ export const ClassAbility = {
                 break;
 
             case 'sentinel':
-                // Tapping the widget at 3 plates primes the block; the block is consumed
-                // automatically when the enemy attacks (see consumeAttackBlock).
+                // Tapping confirms the already automatic block.
                 if (action !== 'wall-ready') return;
                 if (state.plates < CFG.sentinel.plateMax) return;
                 state.blockReady = true; // already true, but keep idempotent
-                ParticleSys.createFloatingText(p.x, p.y - 80, "AEGIS PRIMED", "#ffffff");
+                ParticleSys.createFloatingText(p.x, p.y - 80, "AUTO BLOCK READY", "#ffffff");
                 AudioMgr.playSound('defend');
                 break;
 
@@ -770,6 +773,7 @@ export const ClassAbility = {
                 const idx = parseInt(action.split('-')[1], 10);
                 if (isNaN(idx) || idx < 0 || idx >= state.plots.length) return;
                 if (state.plots[idx] !== 2) return; // only Bloomed plots
+                Hints.acknowledge('first_grove_bloom');
                 // APEX path — when the grove is full (4/4 minions live) AND
                 // every plot in the canopy is bloomed, a bloom tap empowers
                 // every minion at ×2 for the rest of the combat. The grove
@@ -874,8 +878,9 @@ export const ClassAbility = {
         const p = Game.player;
         const e = Game.enemy;
         if (!e || e.currentHp <= 0) return;
-        const dmg = Game.calculateCardDamage(CFG.arcanist.fireDmg, 'ATTACK', e);
-        e.takeDamage(dmg, p);
+        const strikeInfo = Game._strikeInfo('ATTACK', { classAction: true });
+        const dmg = Game.calculateCardDamage(CFG.arcanist.fireDmg, 'ATTACK', e, { strikeInfo });
+        resolveClassStrike(e, dmg, p, strikeInfo);
         if (Game.triggerVFX) Game.triggerVFX('lightning', p, e, null, { flame: true });
         // Element-tinted ember burst at the impact + caster's hand. Distinct
         // orange-red so a player learns "fire = damage" through pure colour.
@@ -949,6 +954,7 @@ export const ClassAbility = {
             // spawned through this path got +6/+6 instead of +3/+3.
             Game.player.minions.push(m);
             if (Game.triggerVFX) Game.triggerVFX('materialize', null, { x: Game.player.x, y: Game.player.y });
+            return Game._swarmArrival(m);
         });
     },
 
@@ -963,7 +969,9 @@ export const ClassAbility = {
         el.className = 'class-ability ca-' + (classId || 'none');
         el.innerHTML = this._templateFor(classId);
         for (const button of el.querySelectorAll('button[data-action]')) {
-            button.classList.toggle('progress-locked', !available(button.dataset.action, button));
+            const locked = !available(button.dataset.action, button);
+            button.classList.toggle('progress-locked', locked);
+            button.disabled = locked;
             button.addEventListener('touchstart', event => { event.stopPropagation(); }, { passive: true });
             button.onclick = event => this._onClick(event, button);
             Game._bindCombatButtonTouch(button);
@@ -1041,7 +1049,7 @@ export const ClassAbility = {
                     <path d="M11 0C14 8 6 5 7 13L3 8C-5 28 29 28 20 7L18 11Q18 4 11 0" fill="#ff8843"/>
                     <path d="M11 7L6 17L12 22L17 17L14 11L13 14Z" fill="#fff3b3"/></svg>`;
                 return `
-                    ${label('<span class="ca-glyph-prompt"></span> <span class="ca-used-label"></span>', this._glyphDescriptions().cycle)}
+                    ${label('<span class="ca-glyph-prompt"></span> <span class="ca-used-label"></span>', 'One free spell per turn.')}
                     <div class="ca-options ca-hands">
                         ${rail('M1 17Q56 -1 120 12T247 12T369 17')}
                         <button class="ca-glyph" data-idx="0" data-action="arc-tap">
@@ -1103,7 +1111,8 @@ export const ClassAbility = {
                     </button>`;
             case 'summoner':
                 return `
-                    ${label('', 'Each bloom summons a Spirit. Fill all ally slots and bloom every plot for Apex.')}
+                    ${label('', Progress.has('summoner', 1400)
+                        ? 'Fill all ally slots and bloom every plot for Apex.' : 'Pick a bloom to summon a Spirit.')}
                     <div class="ca-plots ca-hands">
                         ${rail('M0 12Q22 -3 46 12T92 12T138 12T184 12T230 12T276 12T322 12T370 12')}
                         ${state.plots.map((_, i) => `
@@ -1155,12 +1164,16 @@ export const ClassAbility = {
         _renderSig = sig;
         const ready = pips >= CFG.tactician.pipMax;
         const count = `${pips}/${CFG.tactician.pipMax}`;
-        const labels = [draw && bonus ? count : 'Command ' + count];
+        const labels = [draw && bonus ? count : 'Command ' + count + (ready && !draw && !bonus ? ' · Ready' : '')];
         if (bonus) labels.push(`+${bonus} attack`);
         if (draw) labels.push(`+${draw} ${draw === 1 ? 'die' : 'dice'} next turn`);
         _nodeCache.title.textContent = labels.join(' · ');
         _nodeCache.pips.forEach((p, i) => p.classList.toggle('lit', i < pips));
-        _nodeCache.actions.forEach(b => { b.disabled = !ready; });
+        _nodeCache.actions.forEach(b => {
+            b.disabled = !ready || b.classList.contains('progress-locked');
+            b.setAttribute('aria-label', b.querySelector('b').textContent + '. ' + b.lastElementChild.textContent
+                + (ready ? '. Spend three charges.' : '. Command ' + count + '.'));
+        });
         $w().classList.toggle('ready', ready);
     },
 
@@ -1173,13 +1186,13 @@ export const ClassAbility = {
         _nodeCache.ice.textContent = iceShield() + ' shield + Weak';
         _nodeCache.glyphs.forEach((g, i) => {
             const selected = used && i === glyph;
-            g.disabled = used;
+            g.disabled = used || g.classList.contains('progress-locked');
             g.classList.toggle('active', selected);
             g.title = [fire, ice, lightning][i];
-            g.setAttribute('aria-label', g.title + (selected ? ' Used this turn.' : ''));
+            g.setAttribute('aria-label', g.title + (selected ? ' Used this turn.' : used ? ' Available next turn.' : ' Free this turn.'));
         });
         $w().classList.toggle('used', used);
-        _nodeCache.glyphPrompt.textContent = used ? ['Fire', 'Ice', 'Lightning'][glyph] : 'One free glyph';
+        _nodeCache.glyphPrompt.textContent = used ? ['Fire', 'Ice', 'Lightning'][glyph] : 'One free spell';
         _nodeCache.usedLabel.textContent = used ? 'USED' : 'READY';
     },
 
@@ -1194,12 +1207,13 @@ export const ClassAbility = {
         _renderSig = sig;
         const max = CFG.bloodstalker.damageToFill;
         _nodeCache.bloodFill.style.width = (state.bar / max) * 100 + '%';
-        _nodeCache.bloodRead.textContent = `${state.bar}/${max}` + (state.ready ? ' · Ready' : '');
+        const usable = state.ready && p.currentHp > this._tributeCost('tribute-minor');
+        _nodeCache.bloodRead.textContent = `${state.bar}/${max}` + (state.ready ? usable ? ' · Ready' : ' · Heal first' : '');
         $w().classList.toggle('ready', state.ready);
         _nodeCache.tributes.forEach(btn => {
             const cost = this._tributeCost(btn.dataset.action);
             const affordable = p.currentHp > cost;
-            btn.disabled = !state.ready || !affordable;
+            btn.disabled = !state.ready || !affordable || btn.classList.contains('progress-locked');
             btn.querySelector('.ca-price').textContent = `−${cost} HP`;
             const costLabel = btn.querySelector('.ca-tribute-cost');
             costLabel.textContent = affordable ? (p.currentHp - cost) + ' HP left' : 'Too low';
@@ -1225,11 +1239,10 @@ export const ClassAbility = {
         title.textContent = heat === 100 ? `100% · ${cfg.autoVentDmg} DMG at turn end`
             : mult ? `${heat}% heat · Next damage die ×${mult}` : `Reactor · ${heat}% heat`;
         const cost = `${cfg.redSelfDmg} self damage`;
-        heatLabel.textContent = red ? cost : warm ? 'Next damage die' : `+${cfg.heatPerDie}% per die`;
+        heatLabel.textContent = red ? cost : warm ? `Vent at ${cfg.redMin}%` : `+${cfg.heatPerDie}% per die`;
         heatVent.querySelector('b').textContent = confirm ? 'Confirm vent'
-            : red ? 'Vent' : warm ? 'Overclock' : `At ${cfg.yellowMin}%`;
-        heatVent.querySelector('span').textContent = red ? `${cfg.redAoeDmg} DMG to all`
-            : warm ? `×${cfg.yellowMult} damage` : `×${cfg.yellowMult} next damage die`;
+            : red ? 'Vent' : warm ? 'Overclock' : `Overclock ${cfg.yellowMin}%`;
+        heatVent.querySelector('span').textContent = red ? `${cfg.redAoeDmg} to all enemies` : `×${cfg.yellowMult} next damage die`;
         heatButton.title = red
             ? `Vent for ${cfg.redAoeDmg} base damage to all enemies and ${cost}.`
             : `At ${cfg.yellowMin}% heat, boost your next damage die by ×${cfg.yellowMult}. At ${cfg.redMin}%, vent for ${cfg.redAoeDmg} damage to all enemies and ${cost}.`;
@@ -1248,29 +1261,30 @@ export const ClassAbility = {
             p.style.setProperty('--charge', (i === plates ? 100 * shieldBuffer / shieldPerPlate : 0) + '%');
         });
         $w().classList.toggle('ready', ready);
-        _nodeCache.title.textContent = ready ? 'Perfect Block · Auto' : `Aegis · ${plates}/${plateMax}`;
+        _nodeCache.title.textContent = ready ? 'Perfect Block · Ready' : `Aegis · ${plates}/${plateMax}`;
         _nodeCache.wall.disabled = !ready;
         _nodeCache.progress.textContent = ready ? 'Automatically blocks the next attack'
             : `${remaining} more shield for ${plates === plateMax - 1 ? 'Perfect Block' : 'the next plate'}`;
+        _nodeCache.wall.setAttribute('aria-label', _nodeCache.title.textContent + '. ' + _nodeCache.progress.textContent);
     },
 
     _renderSummoner() {
         const { full, blooms, apex } = pose;
-        const sig = `g:${state.plots.join('')}|${full}`;
+        const sig = `g:${state.plots.join('')}|${full}|${apex}`;
         if (_renderSig === sig) return;
         _renderSig = sig;
         const el = $w();
         el.classList.toggle('apex-ready', apex);
         el.classList.toggle('amplify-ready', apex);
         el.dataset.growth = String(blooms);
-        _nodeCache.title.textContent = apex ? 'Full grove · Apex ready' : full
+        _nodeCache.title.textContent = apex ? 'Apex ready' : full
             ? `Full team · ${blooms}/${state.plots.length} blooms`
-            : blooms ? 'Bloom · Free Spirit' : 'Grove · Grow a bloom';
+            : blooms ? `${blooms}/${state.plots.length} blooms · Free Spirit` : 'Keep an ally to grow blooms';
         _nodeCache.plots.forEach((btn, i) => {
             const stage = state.plots[i];
             const name = ['Seed', 'Sprout', 'Bloom'][stage];
             const icon = [ICONS.grovePlotSeed, ICONS.grovePlotSprout, ICONS.grovePlotBloom][stage];
-            const benefit = stage === 2 ? full ? 'Team full' : 'Summon' : 'Growing';
+            const benefit = stage === 2 ? full ? '2/2' : 'Summon' : stage === 0 ? '0/2' : '1/2';
             btn.hidden = apex && i !== 0;
             btn.disabled = btn.hidden || stage !== 2 || (full && !apex);
             btn.classList.remove('stage-seed', 'stage-sprout', 'stage-bloom');
@@ -1281,7 +1295,8 @@ export const ClassAbility = {
             btn.title = apex ? 'Use all blooms to double ally HP and damage.'
                 : full ? (Progress.has('summoner', 1400) ? 'Bloom every plot for Apex.' : 'All Spirit slots are full.') : stage === 2
                     ? 'Summon a Spirit for free.' : 'Keep an ally alive to grow this plot each turn.';
-            btn.setAttribute('aria-label', apex ? btn.title : `Plot ${i + 1}. ${name}. ${btn.title}`);
+            btn.setAttribute('aria-label', apex ? 'Apex. ' + btn.title
+                : `Plot ${i + 1}. ${name}. Growth ${stage} of 2. ${btn.title}`);
         });
     },
 };

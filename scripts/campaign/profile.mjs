@@ -523,12 +523,19 @@ async function play({
             }
             if (s.currentRest) {
                 const preferred = chooseRest(s);
-                let action = preferred;
-                if (['module', 'tinker'].includes(action) && await page.locator('#btn-rest-more').isVisible()) await click('#btn-rest-more');
-                if (await page.locator('#btn-rest-' + action).isDisabled()) action = 'meditate';
+                const kind = await page.locator('#screen-rest').getAttribute('data-kind');
+                const candidates = [
+                    ...(preferred === 'sleep' ? ['#btn-rest-sleep'] : []),
+                    '[data-reward="' + (preferred === 'tinker' ? 'die' : 'module') + '"]',
+                    '.rs-card', '#btn-rest-kit', '#btn-rest-apply', '#btn-rest-sleep', '#btn-rest-meditate'
+                ];
+                const action = await page.locator('#rest-content').evaluate((panel, choices) =>
+                    choices.map(key => panel.querySelector(key)).find(b => b && !b.disabled)?.id, candidates);
+                if (!action) throw new Error('No accessible reward in ' + kind);
                 log('rest', { sector: s.sector, node: s.node, hp: s.hp, max: s.max, upgrades: s.upgrades,
-                    action, preferred, fallback: action !== preferred });
-                await click('#btn-rest-' + action);
+                    action, preferred, kind });
+                await click('#' + action);
+                if (await visible('#rest-confirm-confirm')) await click('#rest-confirm-confirm');
                 continue;
             }
             if (s.module) {
@@ -552,6 +559,15 @@ async function play({
                 if (!s.career || s.career.amount !== amount || s.xp !== s.career.after || s.xp !== s.career.before + amount
                     || s.career.classId !== requestedClass) throw new Error('Invalid XP receipt ' + JSON.stringify(s.career));
                 log('earned XP', { sector:s.sector, ...s.career });
+                const skip = page.locator('#screen-reward .victory-reveal-skip');
+                if (await skip.isVisible()) {
+                    try {
+                        await skip.tap({ timeout: 1500 });
+                    } catch (error) {
+                        if (await skip.isVisible()) throw error;
+                    }
+                }
+                await page.locator('#screen-reward .victory-reveal').waitFor({ state: 'detached' });
                 if (!s.rewardReceipt.options.length) {
                     await click('#screen-reward .reward-continue');
                     continue;
@@ -569,7 +585,7 @@ async function play({
                     await short(850);
                     await screenshot('first-earned-reward');
                 }
-                await reward('#screen-reward .reward-card');
+                await reward('#reward-options > .reward-card');
                 continue;
             }
             if (s.state === 'EVENT') {

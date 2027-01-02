@@ -36,6 +36,20 @@ function pill(root, type, x, y, width, text, kind, font = 44) {
     return group;
 }
 
+// Put one shared warning in the damage lane. When a separate attack also
+// targets the party, reserve the lower row for its individual arrows.
+function teamWarning(root, game, area, hasDirectHits) {
+    const { player, enemy } = game;
+    const text = area.player === area.ally && !area.distribution ? 'All take ' + area.player
+        : 'You ' + area.player + ' · Allies ' + area.ally + (area.distribution ? '' : ' each');
+    const offset = game._stagedOnboarding ? 190 : enemy.isBoss ? 99 : 127;
+    const y = player.y - player.radius - 46 - offset - (hasDirectHits ? 92 : 0);
+    const width = Math.min(990, 122 + text.length * 23);
+    const badge = pill(root, 'intent-hit', player.x, y, width, text, 'blast',
+        Math.min(44, Math.floor((width - 104) / (.52 * text.length))));
+    badge.dataset.target = 'team';
+}
+
 function arrow(root, game, hit) {
     const { player, enemy } = game;
     const { target, text } = hit;
@@ -50,9 +64,13 @@ function arrow(root, game, hit) {
     // Back-row allies receive side arrows so no path covers a front-row HP bar.
     const x = rear ? player.x + side * 430 : middle ? player.x - 130 : target.x;
     // Lift the rear badges clear of the reroll and end turn buttons on short phones.
-    const y = rear ? target.y - 130 : middle ? target.y : top - (game._stagedOnboarding ? 190 : 127);
+    const compact = enemy.isBoss && !rear && !middle;
+    // Boss fights place the player lower. Aim diagonally above the reroll counter.
+    const highSide = rear && enemy.isBoss;
+    const y = rear ? target.y - (highSide ? 232 : 130) : middle ? target.y
+        : top - (game._stagedOnboarding ? 190 : compact ? 99 : 127);
     const sx = enemy.x + (x - enemy.x) * .12;
-    const sy = enemy.y + enemy.radius * .78;
+    const sy = enemy.y + (enemy.isBoss ? 184 : enemy.radius * .78);
     const path = 'M' + sx + ' ' + sy + ' C' + (rear ? x + side * 65 : sx + (x - sx) * .15)
         + ' ' + (sy + 56) + ' ' + x + ' ' + (y - 115) + ' ' + x + ' ' + (y - 36);
     if (!middle && y - 36 > sy) svg(root, 'path', { d: path, class: 'intent-route' });
@@ -61,8 +79,9 @@ function arrow(root, game, hit) {
     const font = Math.min(50, (width - 22) / (digits.length * .83 + (text.length - digits.length) * .24));
     const badge = pill(root, 'intent-hit', x, y, width, text, null, font);
     badge.dataset.target = hero ? 'player' : 'ally-' + index;
-    const tip = sign ? (rear ? 176 : 96) : 80;
-    const axis = svg(badge, 'g', { transform: 'rotate(' + sign * (rear ? 61 : 90) + ')' });
+    const tip = highSide ? 237 : rear ? 176 : middle ? 96 : 80;
+    const angle = highSide ? 45 : rear ? 61 : 90;
+    const axis = svg(badge, 'g', { transform: compact ? 'translate(0 8) scale(.78)' : 'rotate(' + sign * angle + ')' });
     if (sign) svg(axis, 'path', { class: 'intent-route', d: 'M0 ' + Math.min(width / 2, 90) + ' V' + (tip - 16) });
     svg(axis, 'path', { class: 'intent-tip', d: 'M-26 ' + (tip - 37) + ' l26 15 26 -15 v13 l-26 24 -26 -24Z' });
 }
@@ -114,7 +133,7 @@ function details(root, notes, support, enemy) {
     }
     for (const effect of support) {
         const width = 116 + effect.text.length * 26;
-        if (support.length === 1 && !enemy.minions?.length && !enemy.shield) {
+        if (!enemy.isBoss && support.length === 1 && !enemy.minions?.length && !enemy.shield) {
             pill(root, 'intent-support', enemy.x + 122 + width / 2, enemy.y - enemy.radius - 36,
                 width, effect.text, effect.kind);
         } else {
@@ -137,7 +156,7 @@ function details(root, notes, support, enemy) {
         }
         lines.forEach((line, i) => {
             const scale = Math.min(.84, 1010 / (line.width - 12));
-            const y = 246 + i * 70;
+            const y = (enemy.isBoss ? 227 : 246) + i * 70;
             const left = (CONFIG.CANVAS_WIDTH - (line.width - 12) * scale) / 2;
             const strip = svg(root, 'g', { transform: 'translate(' + left + ' ' + y + ') scale(' + scale + ')' });
             let x = 0;
@@ -163,7 +182,8 @@ function details(root, notes, support, enemy) {
     const scale = gap / 84;
     rows.forEach((row, i) => {
         let x = (CONFIG.CANVAS_WIDTH - row.width * scale) / 2;
-        const y = (rows.length === 1 ? 336 : enemy.isBoss ? 349 : 358) - gap / 2 - (rows.length - 1 - i) * gap;
+        const y = enemy.isBoss ? 240 + i * gap
+            : (rows.length === 1 ? 336 : 358) - gap / 2 - (rows.length - 1 - i) * gap;
         const strip = svg(root, 'g', { transform: 'translate(' + x + ' ' + y + ') scale(' + scale + ')' });
         x = 0;
         for (const item of row.items) {
@@ -194,17 +214,23 @@ export function syncIntentArrows(game, enabled, frame = false) {
     const now = performance.now();
     if (frame && now < nextUpdate) return;
     nextUpdate = now + 80;
-    const { targets, notes, support } = collectIntentPreview(game);
+    const { targets, area, notes, support } = collectIntentPreview(game, { groupArea: true });
     const phase = phaseNote(game);
     if (phase && !notes.some(note => note.text === phase.text)) notes.push(phase);
     const description = targets.map(({ target, text }) => {
         const name = target === player ? 'You' : (target.name || 'Ally') + ' ' + (player.minions.indexOf(target) + 1);
         return name + (text === '?' ? ', hidden damage' : ', ' + text.replaceAll('×', 'times') + ' incoming damage');
     });
+    if (area) {
+        const allies = area.distribution?.map((n, i) => 'Ally ' + (i + 1) + ' takes ' + n + ' damage').join('. ')
+            || 'Each ally takes ' + area.ally + ' damage';
+        description.unshift(area.player === '?' ? 'You and all allies, hidden damage'
+            : ('You take ' + area.player + ' damage. ' + allies).replaceAll('×', 'times'));
+    }
     for (const { text } of notes) description.push(text);
     for (const { kind, text, target } of support) description.push(target.name + ' ' + kind + ' ' + text);
     const label = description.join('. ');
-    const key = [label, game.turnCount, player.y, enemy.x, enemy.y, enemy.radius, enemy.shield,
+    const key = [label, game.turnCount, player.x, player.y, player.radius, enemy.x, enemy.y, enemy.isBoss, enemy.radius, enemy.shield,
         enemy.minions?.length, ...targets.map(({target}) => [target.x, target.y, target.radius])].join('|');
     if (previous === key && (host.firstChild || !label)) return;
     previous = key;
@@ -218,6 +244,7 @@ export function syncIntentArrows(game, enabled, frame = false) {
     const root = svg(fragment, 'svg', { viewBox: '0 0 ' + CONFIG.CANVAS_WIDTH + ' ' + CONFIG.CANVAS_HEIGHT,
         preserveAspectRatio: 'none', 'aria-hidden': 'true', focusable: 'false' });
     for (const hit of targets) arrow(root, game, hit);
+    if (area) teamWarning(root, game, area, targets.length > 0);
     details(root, notes, support, enemy);
     host.setAttribute('aria-label', label);
     host.replaceChildren(fragment);

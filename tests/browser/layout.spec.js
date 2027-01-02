@@ -136,7 +136,7 @@ for (const width of [360, 390]) {
     const save = structuredClone(rewardFixture);
     save.sector = 3;
     save.player.hp = 24;
-    Object.assign(save.map.nodes[1], { type: 'rest', hot: true, layer: 1, x: 35 });
+    Object.assign(save.map.nodes[1], { type: 'rest', restKind: 'market', hot: true, layer: 1, x: 35 });
     save.map.nodes[0].connections.push('elite');
     save.map.nodes.push({ id: 'elite', type: 'elite', status: 'available', x: 72, y: 70, layer: 1, connections: [] });
     await page.setViewportSize({ width, height: width === 360 ? 740 : 844 });
@@ -170,16 +170,22 @@ for (const width of [360, 390]) {
     await list.first().tap();
     await dialog.getByRole('button', { name: 'Enter path' }).tap();
     await expect(page.locator('#btn-rest-sleep')).toContainText('19 → 30 / 30 HP');
-    const restActions = ['#btn-rest-sleep', '#btn-rest-meditate', '#btn-rest-more'];
-    await expect(page.locator('#btn-rest-module')).toBeHidden();
-    await expect(page.locator('#btn-rest-more')).toBeVisible();
+    const restActions = ['#btn-rest-sleep', '#btn-rest-offer-0', '#btn-rest-offer-1'];
+    await expect(page.locator('#rest-heading')).toHaveText('Night Market');
+    await expect(page.locator('#rest-content .rs-card')).toHaveCount(2);
     await expect(page.locator('#screen-rest')).toHaveCSS('opacity', '1');
     const rest = await capture(page, testInfo, 'first-rest-' + width, ['#game-container', ...restActions]);
-    for (const selector of restActions) expectTapTarget(rest[selector], rest['#game-container']);
-    await page.locator('#btn-rest-more').tap();
-    await expect(page.locator('#btn-rest-module')).toBeVisible();
-    await expect(page.locator('#btn-rest-tinker')).toBeVisible();
+    for (const selector of restActions) {
+      await page.locator(selector).scrollIntoViewIfNeeded();
+      const current = (await measure(page, [selector]))[selector];
+      expectTapTarget(current, rest['#game-container']);
+      expectTextInside(current);
+    }
+    await page.locator('#btn-rest-offer-0').tap();
+    await page.locator('#rest-confirm').getByRole('button', { name: 'Back' }).tap();
+    expect(await page.evaluate(() => Game.player.currentHp)).toBe(19);
     await page.locator('#btn-rest-sleep').tap();
+    await page.locator('#rest-confirm-confirm').tap();
     await expect(page.locator('#screen-rest')).toBeHidden();
     expect(await page.evaluate(() => Game.player.currentHp)).toBe(30);
   });
@@ -192,7 +198,7 @@ async function openRewardCheckpoint(page, { type = 'combat', options, textScale 
   save.currentIdx = save.map.currentIdx = 'fight';
   save.map.nodes[1].type = type;
   save.map.nodes[1].connections = ['rest'];
-  save.map.nodes.push({ id: 'rest', type: 'rest', status: 'locked', x: 50, y: 44, connections: [] });
+  save.map.nodes.push({ id: 'rest', type: 'rest', restKind: 'market', status: 'locked', x: 50, y: 44, connections: [] });
   save.player.relics = UPGRADES_POOL.filter(item => owned.includes(item.id));
   if (type === 'rest') {
     save.checkpoint = { kind: 'instance', nodeId: 'fight', type, restOfferIds: options };
@@ -202,6 +208,8 @@ async function openRewardCheckpoint(page, { type = 'combat', options, textScale 
       killName: type === 'boss' ? 'THE COMPILER' : 'SENTRY DRONE', options };
   }
   await page.addInitScript(({ save, prefix, textScale }) => {
+    if (sessionStorage.getItem('mvm-layout-reward-opened')) return;
+    sessionStorage.setItem('mvm-layout-reward-opened', '1');
     localStorage.setItem(prefix + 'mvm_first_run_done', '1');
     localStorage.setItem(prefix + 'mvm_analytics_consent', 'denied');
     localStorage.setItem(prefix + 'mvm_hints_seen', JSON.stringify(['first_reward', 'first_fusion', 'first_relic']));
@@ -244,7 +252,7 @@ async function captureCenteredPicker(page, testInfo, name, picker) {
 }
 
 for (const { width, height } of [{ width: 360, height: 740 }, { width: 390, height: 844 }]) {
-  test(`combat and Rest module pickers centre the full three-card group at ${width}px`, async ({ page }, testInfo) => {
+  test(`combat picker centres all cards and Night Market keeps its offers at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height });
     await openRewardCheckpoint(page, { options: combatModuleIds });
     await waitForPicker(page, combatPicker, 3);
@@ -255,9 +263,20 @@ for (const { width, height } of [{ width: 360, height: 740 }, { width: 390, heig
     await expect(page.locator(combatPicker.screen)).toBeHidden();
     expect(await page.evaluate(() => Boolean(Game.player.hasRelic('emergency_kit')))).toBe(true);
 
-    await page.getByRole('button', { name: 'Enter REST', exact: true }).tap();
-    if (await page.locator('#btn-rest-more').isVisible()) await page.locator('#btn-rest-more').tap();
-    await page.locator('#btn-rest-module').tap();
+    await page.getByRole('button', { name: 'Enter REST, Night Market', exact: true }).tap();
+    await expect(page.locator('#rest-content .rs-card')).toHaveCount(2);
+    const market = await page.locator('#rest-content .rs-card').allTextContents();
+    await page.reload();
+    await expect(page.locator('#rest-content .rs-card')).toHaveText(market);
+    await page.locator('#rest-content [data-reward="module"]').first().tap();
+    await page.locator('#rest-confirm-confirm').tap();
+    await expect(page.locator('#map-gain')).toBeVisible();
+    expect(await page.evaluate(() => Game.map.nodes.find(n => n.id === 'rest').status)).toBe('completed');
+  });
+
+  test(`legacy Rest drafts keep all three cards centred at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    await openRewardCheckpoint(page, { type: 'rest', options: ['bait_drone', 'relentless', 'retaliator'] });
     await waitForPicker(page, restPicker, 3);
     await expect(page.locator(`${restPicker.screen} > h2`)).toHaveText('INSTALL A MODULE');
     await expect(page.locator(restPicker.list)).not.toContainText('Field Repair');
@@ -266,7 +285,7 @@ for (const { width, height } of [{ width: 360, height: 740 }, { width: 390, heig
     await page.locator(`${restPicker.list} > .reward-card`).last().tap();
     await expect(page.locator(restPicker.screen)).toBeHidden();
     await expect(page.locator('#map-gain')).toBeVisible();
-    expect(await page.evaluate(() => Game.map.nodes.find(node => node.id === 'rest').status)).toBe('completed');
+    expect(await page.evaluate(() => Game.map.nodes.find(node => node.id === 'fight').status)).toBe('completed');
   });
 }
 
@@ -309,10 +328,6 @@ for (const { type, options, owned, selected } of shortPickerCases) {
     await page.setViewportSize({ width: 360, height: 390 });
     await openRewardCheckpoint(page, { type, options, owned, textScale: 140 });
     const picker = type === 'rest' ? restPicker : combatPicker;
-    if (type === 'rest' && !await page.locator('#screen-module-pick.active').isVisible()) {
-      if (await page.locator('#btn-rest-more').isVisible()) await page.locator('#btn-rest-more').tap();
-      await page.locator('#btn-rest-module').tap();
-    }
     await waitForPicker(page, picker, options.length);
 
     const [shell, panel, title, subtitle, ...cards] = pickerSelectors(picker, options.length);

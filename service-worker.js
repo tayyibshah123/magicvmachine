@@ -6,7 +6,7 @@
 // worker context that can't import ES modules, so the version string is
 // duplicated by design. Old caches are deleted on activate.
 const CACHE_PREFIX = 'mvm-stable-shell-v';
-const CACHE_NAME = 'mvm-stable-shell-v1-17-1';
+const CACHE_NAME = 'mvm-stable-shell-v1-19-0';
 const SCOPE = new URL(self.registration.scope);
 const ACTIVE_CACHE = SCOPE.pathname + '|' + CACHE_NAME;
 const SHELL_ASSETS = [
@@ -18,8 +18,23 @@ const SHELL_ASSETS = [
     './src/services/edition-storage.js',
     './src/services/class-progress.js',
     './src/ui/ability-preview.js',
+    './src/ui/ability-scenes.js',
     './src/ui/route-choice.js',
     './src/ui/station.js',
+    './src/services/rest.js',
+    './src/services/module-ranks.js',
+    './src/ui/victory-reveal.js',
+    './src/ui/module-rewards.js',
+    './src/ui/mastery.js',
+    './src/ui/sanctuary.js',
+    './src/ui/sanctuary-art.js',
+    './src/ui/return-screen.js',
+    './src/services/return-flow.js',
+    './src/services/featured-objective.js',
+    './sfx/victory-crown.ogg',
+    './sfx/victory-crown.m4a',
+    './src/ui/rest-stop.js',
+    './src/ui/rest-art.js',
     './src/services/fabricator.js',
     './src/ui/fabricator.js',
     './src/ui/prison-escape.js',

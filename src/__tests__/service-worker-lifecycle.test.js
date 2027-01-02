@@ -160,6 +160,23 @@ describe('browser service-worker lifecycle', () => {
         expect(document.getElementById('sw-update-banner').classList.contains('hidden')).toBe(true);
     });
 
+    it('keeps the banner hidden if first control arrives before the installed event', async () => {
+        await loadBootstrap();
+        const worker = Object.assign(new EventTarget(), { state: 'installing' });
+        registration.installing = worker;
+        registration.dispatchEvent(new Event('updatefound'));
+        takeControl(worker);
+        worker.state = 'installed';
+        worker.dispatchEvent(new Event('statechange'));
+        const banner = document.getElementById('sw-update-banner');
+        expect(banner.classList.contains('hidden')).toBe(true);
+        expect(reload).not.toHaveBeenCalled();
+
+        registration.waiting = { postMessage: vi.fn() };
+        finishInstallingWorker();
+        expect(banner.classList.contains('hidden')).toBe(false);
+    });
+
     it('offers refresh for an update and asks the waiting worker to activate', async () => {
         await loadBootstrap({ version: 'previous build' });
         registration.waiting = { postMessage: vi.fn() };

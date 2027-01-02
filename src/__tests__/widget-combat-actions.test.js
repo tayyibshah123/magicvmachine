@@ -4,6 +4,8 @@ import { Enemy } from '../entities/enemy.js';
 import { Minion } from '../entities/minion.js';
 import { STATE } from '../constants.js';
 import { ClassAbility } from '../ui/class-ability.js';
+import { Progress } from '../services/class-progress.js';
+import { Hints } from '../services/hints.js';
 import { setupCombatFixture, teardownCombatFixture } from './helpers/combat-fixture.js';
 import { renderFor } from './helpers/combat-renderer.js';
 
@@ -24,6 +26,64 @@ describe('class controls and operator poses', () => {
         bar = document.createElement('div');
         bar.id = 'class-ability-widget';
         document.body.append(bar);
+    });
+
+    it.each([
+        ['tactician', 'tact-shield', 'dice_used', { type: 'TAC_DEFEND' }],
+        ['arcanist', 'arc-tap', null, {}],
+        ['bloodstalker', 'tribute-minor', 'damage_taken', { amount: 10 }]
+    ])('only enables earned %s controls at 300 XP', (id, action, event, payload) => {
+        vi.spyOn(Progress, 'has').mockImplementation((classId, xp) => classId === id && xp <= 300);
+        prepare(id);
+        if (event) for (let i = 0; i < 3; i++) ClassAbility.onEvent(event, payload);
+        const choices = [...bar.querySelectorAll('button:enabled')];
+        expect(choices.map(b => b.dataset.action)).toEqual([action]);
+        expect(choices[0].getAttribute('aria-label')).toBeTruthy();
+        expect(bar.querySelectorAll('.progress-locked:disabled')).toHaveLength(2);
+        if (id === 'arcanist') expect(choices[0].dataset.idx).toBe('1');
+        if (id === 'tactician') expect(bar.querySelector('.ca-title').textContent).toBe('Command 3/3 · Ready');
+        if (id === 'bloodstalker') {
+            Game.player.currentHp = 1;
+            ClassAbility.refreshTributes();
+            expect(bar.querySelector('.ca-title').textContent).toContain('10/10 · Heal first');
+            expect(bar.querySelector('button:enabled')).toBeNull();
+        }
+    });
+
+    it('shows both Heat thresholds and replaces stale prompts when bonus Heat crosses a boundary', () => {
+        const trigger = vi.spyOn(Hints, 'trigger').mockImplementation(() => {});
+        const acknowledge = vi.spyOn(Hints, 'acknowledge').mockImplementation(() => {});
+        prepare('annihilator');
+        const reactor = bar.querySelector('.ca-heat');
+        expect(reactor.disabled).toBe(true);
+        expect(reactor.textContent).toContain('Overclock 50%');
+        ClassAbility.onEvent('heat_add', { amount: 49 });
+        expect(trigger).not.toHaveBeenCalled();
+        ClassAbility.onEvent('heat_add', { amount: 5 });
+        expect(reactor.disabled).toBe(false);
+        expect(reactor.textContent).toContain('Vent at 80%');
+        expect(trigger).toHaveBeenCalledWith('first_overheat_yellow');
+        ClassAbility.onEvent('heat_add', { amount: 26 });
+        expect(acknowledge).toHaveBeenCalledWith('first_overheat_yellow');
+        expect(trigger).toHaveBeenCalledWith('first_overheat_red');
+        expect(reactor.textContent).toContain('5 self damage');
+        expect(reactor.textContent).toContain('20 to all enemies');
+    });
+
+    it('shows four growing plots without promising Apex or a summon when the team is full at 300 XP', () => {
+        const trigger = vi.spyOn(Hints, 'trigger').mockImplementation(() => {});
+        vi.spyOn(Progress, 'has').mockImplementation((id, xp) => id === 'summoner' && xp <= 300);
+        Game.player.maxMinions = 4;
+        Game.player.minions = [{}, {}, {}, {}];
+        prepare('summoner');
+        ClassAbility.onTurnEnd();
+        expect(bar.querySelectorAll('.stage-sprout')).toHaveLength(4);
+        expect(bar.querySelector('.stage-sprout').getAttribute('aria-label')).toContain('Growth 1 of 2');
+        for (let i = 0; i < 4; i++) ClassAbility.onEvent('minion_summoned', {});
+        expect(trigger).not.toHaveBeenCalledWith('first_grove_bloom');
+        expect(bar.innerHTML).not.toContain('Apex');
+        expect(bar.querySelectorAll('.stage-bloom:disabled')).toHaveLength(4);
+        expect(bar.querySelector('.ca-title').textContent).toBe('Full team · 4/4 blooms');
     });
 
     it('keeps Ice in sync with mana, including the available glyph and used state', () => {
@@ -80,6 +140,8 @@ describe('class controls and operator poses', () => {
         expect(ClassAbility.getPose().plates).toBe(2);
         ClassAbility.onEvent('shield_gained', { amount: 3 });
         expect(bar.textContent).toContain('Perfect Block');
+        expect(bar.querySelector('.ca-wall').getAttribute('aria-label')).toContain('Ready. Automatically blocks');
+        expect(bar.querySelectorAll('.ca-plate.lit')).toHaveLength(3);
         expect(ClassAbility.consumeAttackBlock()).toBe(true);
         expect(ClassAbility.getPose()).toMatchObject({ plates: 0, action: 'block' });
         expect(bar.textContent).toContain('6 more shield');

@@ -26,11 +26,11 @@ beforeEach(() => {
 
 afterEach(teardownCombatFixture);
 
-describe('ally casualties across damaging actions', () => {
-    function setXp(classId, xp) {
-        vi.spyOn(Progress, 'has').mockImplementation((id, threshold) => id === classId && xp >= threshold);
-    }
+function setXp(classId, xp) {
+    vi.spyOn(Progress, 'has').mockImplementation((id, threshold) => id === classId && xp >= threshold);
+}
 
+describe('ally casualties across damaging actions', () => {
     it.each([999, 1000])('processes a reflected Spirit casualty once at %i XP', async xp => {
         installCanvasContext();
         const player = createCombatPlayer('summoner');
@@ -231,6 +231,68 @@ describe('Bomb Bot settled damage', () => {
         installCanvasContext();
         await renderFor(1200, 30);
     }
+
+    it.each([
+        [1000, 1, [10]],     // No counter on natural expiry.
+        [999, 2, [10]],      // Destroying the bot costs its remaining charge.
+        [1000, 2, [10, 15]]  // Destruction now triggers the final blast.
+    ])('checks the counter at %i XP with %i starting charge(s) on one Bomb Bot', async (xp, count, blasts) => {
+        installCanvasContext();
+        vi.spyOn(Math, 'random').mockReturnValue(0.75);
+        const player = createCombatPlayer('annihilator');
+        setXp(player.classId, xp);
+        Game.dicePool = Array.from({ length: count }, (_, id) => ({ id, type: 'ANH_MINION', used: false }));
+        for (const die of Game.dicePool) {
+            await Game.useDie(die, document.createElement('div'), player.minions[0] || null);
+            expect(die.used).toBe(true);
+        }
+        expect(player.minions).toHaveLength(1);
+        const [bot] = player.minions;
+        expect(bot.charges).toBe(count);
+        Game.enemy.nextIntents = count === 2 ? [{ type: 'attack', target: bot, val: 10 }] : [];
+        const damage = vi.spyOn(Game.enemy, 'takeDamage');
+        const turn = Game.endTurn();
+        await renderFor(5000, 30);
+        await turn;
+        expect(damage.mock.calls.map(([amount]) => amount)).toEqual(blasts);
+        expect(player.minions).toHaveLength(0);
+        expect(bot.currentHp).toBe(0);
+        expect(Game.rollDice).toHaveBeenCalledOnce();
+    });
+
+    it('shows the counter after a Swarm Beacon arrival shot kills its own bot on Thorns', async () => {
+        installCanvasContext();
+        vi.spyOn(Math, 'random').mockReturnValue(0.75);
+        const player = createCombatPlayer('annihilator');
+        setXp(player.classId, 1000);
+        player.moduleProgress = { v:1, drafts:0, rotation:[] };
+        player.relics = [{ id:'swarm_beacon', rank:1 }];
+        Game.invalidateStackCache();
+        Game._moduleFight = {};
+        Game.enemy.thorns = 10;
+        const die = { id:0, type:'ANH_MINION', used:false };
+        Game.dicePool = [die];
+        const launches = [];
+        const real = Game.triggerVFX.bind(Game);
+        vi.spyOn(Game, 'triggerVFX').mockImplementation((type, source, ...args) => {
+            if (!Game._settledCombatVfx && ['nature_dart','bomb_missile'].includes(type)) {
+                launches.push([type,source.x,source.y,Game._visibleVitals(Game.enemy).currentHp]);
+            }
+            return real(type, source, ...args);
+        });
+        const action = Game.useDie(die, document.createElement('div'), null);
+        const hp = Game.enemy.currentHp;
+        expect(player.minions).toHaveLength(0);
+        expect(hp).toBeLessThan(30);
+        await renderFor(6000, 60);
+        await action;
+        expect(launches).toEqual([
+            ['nature_dart',player.x - 280,player.y,40],
+            ['bomb_missile',player.x - 280,player.y,hp + 10]
+        ]);
+        expect(Game.enemy.currentHp).toBe(hp);
+        expect(Game.inputLocked).toBe(false);
+    });
 
     it.each(['drone', 'direct attack'])('finishes a %s and the Bomb Bot counter before rolling the next hand', async source => {
         installCanvasContext();

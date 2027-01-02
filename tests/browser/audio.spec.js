@@ -143,13 +143,14 @@ async function inspectActualAudio(page, extension) {
         const { AudioMgr } = await import('/src/audio.js');
         return [...AudioMgr.SFX_IDS].every(id => AudioMgr._sfxStatus[id] === 'loaded'
             && AudioMgr._sfxBuffers[id]?.duration > 0);
-    }), { timeout: 20000, message: 'all 30 real SFX ids fetch and decode into fresh Web Audio buffers' }).toBe(true);
+    }), { timeout: 20000, message: 'all registered SFX ids fetch and decode into fresh Web Audio buffers' }).toBe(true);
     const sfx = await page.evaluate(async () => {
         const { AudioMgr } = await import('/src/audio.js');
         return [...AudioMgr.SFX_IDS].map(id => ({ id, src: AudioMgr._resolveTrackSrc('./sfx/' + id + '.ogg'),
             status: AudioMgr._sfxStatus[id], duration: AudioMgr._sfxBuffers[id].duration }));
     });
-    expect(sfx).toHaveLength(30);
+    expect(sfx).toHaveLength(31);
+    expect(sfx.map(clip => clip.id)).toContain('victory-crown');
     expect(sfx.map(clip => clip.id)).not.toContain('timing-success');
     expect(sfx.every(sample => sample.src.endsWith(extension))).toBe(true);
     expect(await page.evaluate(() => window.__qaMediaErrors)).toEqual([]);

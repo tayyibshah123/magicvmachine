@@ -104,7 +104,8 @@ describe('published audio and offline codec compatibility', () => {
         ['native WebView', 'probably', 'probably', true, '.m4a']
     ])('%s resolves every actual music and SFX id to an existing valid container', (name, ogg, aac, native, extension) => {
         codecPolicy(ogg, aac, native);
-        expect(media).toHaveLength(44);
+        expect(media).toHaveLength(45);
+        expect(media).toContain('./sfx/victory-crown.ogg');
         expect(media.some(track => track.includes('timing-success'))).toBe(false);
         for (const input of media) {
             const url = AudioMgr._resolveTrackSrc(input);

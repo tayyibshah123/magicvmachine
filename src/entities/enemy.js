@@ -4,6 +4,7 @@ import { ParticleSys } from '../effects/particles.js';
 import { Entity } from './entity.js';
 import { Game } from '../game.js';
 import { STATE, ELITE_AFFIXES } from '../constants.js';
+import { isDirectAttack } from '../services/intent-inspection.js';
 
 // Mirror reflect percentage. Linear scaling: 50% in Sector 1, +25%
 // per subsequent sector (S2 75%, S3 100%, S4 125%, S5 150%, etc).
@@ -215,6 +216,20 @@ class Enemy extends Entity {
 
         for(let i=0; i<actionCount; i++) {
             this.nextIntents.push(this.generateSingleIntent());
+        }
+
+        // Reserve interceptions in the visible plan. Only a committed attack
+        // can spend one, since stun and taunt can still change this plan.
+        const bait = Game.player?.minions?.find(m => m.isDecoy && m.currentHp > 0 && m.interceptions > 0);
+        if (bait) {
+            let remaining = bait.interceptions;
+            for (const intent of this.nextIntents) {
+                if (!remaining) break;
+                if (intent.isAOE || !isDirectAttack(intent.type)) continue;
+                intent.target = bait;
+                intent.intercepted = true;
+                remaining--;
+            }
         }
 
         // FIX: Calculate effective values immediately so UI is correct at start of turn

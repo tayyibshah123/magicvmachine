@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { abandonSession, freshSession, warmSession } from './helpers/session-fixture.js';
 import { V2_SAVE } from './helpers/save-fixtures.js';
 import { Ascension } from '../services/ascension.js';
+import { Assist } from '../services/assist.js';
+import * as rolls from '../services/gauntlet-preset.js';
 import { SaveSync } from '../services/save-sync.js';
 
 let sessions = [];
@@ -39,6 +41,68 @@ async function cold(active) {
 const coldLoadTimeout = 15000;
 
 describe('a run owns its selected rules', () => {
+    it('keeps Data Cache and Double Edge pickups exclusive to a new run, even after browsing every class', async () => {
+        const { Game, Player, PLAYER_CLASSES } = await game(0, { difficulty: 'operator' });
+        Game.metaUpgrades = ['m_relic', 'm_thorn'];
+        const roll = vi.spyOn(rolls, 'gameplayRandom').mockReturnValue(.23);
+        const pickup = vi.spyOn(Player.prototype, 'addRelic');
+        for (const config of PLAYER_CLASSES) {
+            const preview = Player.preview(config);
+            expect(preview).toBeInstanceOf(Player);
+            expect(preview).toMatchObject({ classId: config.id, classColor: config.color, minions: [], relics: [] });
+            new Player(config, false, { restoring: true });
+        }
+        expect(roll).not.toHaveBeenCalled();
+        expect(pickup).not.toHaveBeenCalled();
+        const fresh = new Player(PLAYER_CLASSES[0], true);
+        expect(roll).toHaveBeenCalled();
+        expect(fresh.relics).toHaveLength(2);
+        expect(fresh.hasRelic('spike_armor')).toBeTruthy();
+    });
+
+    it('uses run difficulty and assistance settings for both boss losses and the next encounter', async () => {
+        const { Game } = await game(0, { difficulty: 'operator' });
+        for (const [key, value] of Object.entries({
+            assistDisabled: true, challengeMode: true, archiveMode: true, _endlessActive: true,
+            _practiceSession: true, _firstLaunchSession: true, isDailyRun: true, customRunModifiers: new Set(['night'])
+        })) {
+            const before = Game[key];
+            Game[key] = value;
+            expect(Assist.eligible(Game), key).toBe(false);
+            Game[key] = before;
+        }
+        Ascension.setSelected(10);
+        expect(Assist.eligible(Game)).toBe(true);
+        Assist.recordLoss(1);
+        Assist.recordLoss(1);
+        expect(Assist.activeFor(Game)).toBe(false);
+        Assist.recordLoss(1);
+        expect(Assist.activeFor(Game)).toBe(true);
+        expect(Assist.activeFor(Game, 2)).toBe(false);
+        expect(document.getElementById('assist-toast')).toBeNull();
+        Game.assistDisabled = true;
+        expect(Assist.activeFor(Game)).toBe(false);
+        Game.assistDisabled = false;
+        const entered = Game.startCombat('boss');
+        await vi.advanceTimersByTimeAsync(3300);
+        await entered;
+        expect(Game.enemy.assistActive).toBe(true);
+        expect(Game.enemy.maxHp).toBe(270);
+        Assist.recordWin(1);
+        expect(Assist.hpMultiplier(1, 0)).toBe(1);
+    });
+
+    it('cannot activate or advertise a reduction on Ascension or when persistence fails', async () => {
+        const { Game } = await game(5);
+        Ascension.setSelected(0);
+        expect(Assist.eligible(Game)).toBe(false);
+        localStorage.setItem('mvm_assist_losses_sector1', '2');
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage full'); });
+        Assist.recordLoss(1);
+        expect(Assist.activeFor(Game)).toBe(false);
+        expect(Assist.hpMultiplier(1, 0)).toBe(1);
+    });
+
     it('captures real class selection, including its one A19 disabled meta upgrade', async () => {
         const { Game, PLAYER_CLASSES, STATE } = await game(19);
         Game._clearSave();
@@ -125,6 +189,7 @@ describe('a run owns its selected rules', () => {
         const { Game } = await cold(active);
         const rest = Game.map.nodes.find(node => node.id === Game.map.currentIdx);
         rest.type = 'rest';
+        rest.restKind = 'shrine';
         rest.status = 'available';
         Game.visitNode(rest);
         Game.handleRest('sleep');

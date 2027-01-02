@@ -4,6 +4,7 @@ import { RetiredUpgrades, RETIRED_UPGRADE_PRICES } from '../services/retired-upg
 import { getRewardTier, isRegularModuleEligible } from '../services/reward-rarity.js';
 import { abandonSession, freshSession, warmSession } from './helpers/session-fixture.js';
 import { V2_SAVE } from './helpers/save-fixtures.js';
+import { bossOutcome, readBossRecords, readReturn, recoveryOptions, validReturn } from '../services/return-flow.js';
 
 let sessions = [];
 beforeEach(() => { localStorage.clear(); });
@@ -127,6 +128,173 @@ describe('Sanctuary wallet recovery', () => {
         expect(Game.sparks).toBe(expected);
         expect(Game.sparksLifetime).toBe(Math.max(5, total));
         expect(localStorage.getItem('mvm_first_loss_support_v1')).toBe('1');
+    });
+});
+
+describe('campaign returns', () => {
+    async function defeated({ first = false, owned = [], balance = 5, total = balance, kills = 3, relics = [] } = {}) {
+        const active = await game();
+        const { Game } = active;
+        Object.assign(Game, { runStartedAt: 917, sparks: balance, sparksLifetime: total,
+            metaUpgrades: owned, _sparksAtStart: total, _opening: null });
+        Game.runStats.kills = kills;
+        Game.player.relics = relics;
+        seed({ upgrades: JSON.stringify(owned), sparks: String(balance), sparks_lifetime: String(total),
+            first_run_done: '1', ...(first ? {} : {first_loss_support_v1:'1'}) });
+        expect(Game.saveGame()).toBe(true);
+        Game.player.currentHp = 0;
+        Game.gameOver();
+        expect(Game._saveProblem).toBeFalsy();
+        expect(readReturn()?.status).toBe('pending');
+        return active;
+    }
+
+    it.each([[0,0,5], [3,3,5], [9,9,9], [2,8,2]])('supports a first genuine defeat after abandoning the opening (%i/%i)', async (balance,total,expected) => {
+        const {Game} = await defeated({ first:true, balance, total, relics:[{id:'nano_shield'}] });
+        expect(Game.sparks).toBe(expected);
+        expect(readReturn()).toMatchObject({first:true, earned:expected-balance, offers:[], classId:'tactician'});
+        expect(Game.metaUpgrades).toEqual([]);
+        expect(Game._readSaveRaw()).toBeNull();
+        expect(Game._rewardCampaignProgress()).toBeNull();
+        expect(Game.sparks).toBe(expected);
+    });
+
+    it('retains paid ownership and never charges for Gaia twice', async () => {
+        const { Game } = await defeated({ first:true, owned:['m_life'] });
+        expect(Game.buyReturnUpgrade('m_life')).toBe(false);
+        expect(Game.sparks).toBe(5);
+        expect(Game.metaUpgrades).toEqual(['m_life']);
+    });
+
+    it('restores a defeat during departure and a purchase interrupted after charging', async () => {
+        const active = await defeated({ first:true });
+        const persisted = SaveSync.exportAll();
+        expect(SaveSync.canImport(persisted)).toBe(true);
+        const fresh = await freshSession(active);
+        sessions.push(fresh);
+        const { Game } = fresh;
+        Object.assign(Game, { sparks:5, sparksLifetime:5 });
+        expect(Game.showReturn()).toBe(true);
+        expect(Game.currentState).toBe(fresh.STATE.GAMEOVER);
+        expect(document.querySelector('.return-panel')?.textContent).toContain("Gaia's Heart");
+        const original = Storage.prototype.setItem;
+        const fault = vi.spyOn(Storage.prototype,'setItem').mockImplementation(function (key,value) {
+            if (key === 'mvm_return_v1') throw new Error('Full');
+            return original.call(this,key,value);
+        });
+        expect(Game.buyReturnUpgrade('m_life')).toBe(false);
+        expect(Game.buyReturnUpgrade('m_life')).toBe(false);
+        expect(Game.retryReturn()).toBe(false);
+        fault.mockRestore();
+        expect(Game._retrySave()).toBe(true);
+        expect(Game.sparks).toBe(0);
+        expect(readReturn().purchased).toBe('m_life');
+        expect(Game.buyReturnUpgrade('m_life')).toBe(false);
+        const after = await freshSession(fresh);
+        sessions.push(after);
+        Object.assign(after.Game, { sparks:0, metaUpgrades:JSON.parse(localStorage.getItem('mvm_upgrades')) });
+        expect(after.Game.showReturn()).toBe(true);
+        expect(after.Game._returnRecord.purchased).toBe('m_life');
+        expect(after.Game.retryReturn(null)).toBe(true);
+        expect(after.Game.player.maxHp).toBe(50);
+        expect(readReturn().status).toBe('claimed');
+    });
+
+    it('filters locked, promoted starter, Revive, class, instant, fusion and corrupted items', async () => {
+        const { Game } = await game();
+        Object.assign(Game, { runStartedAt: 9, _runBenefits:{sources:['coolant_loop']} });
+        Game.runStats.kills = 2;
+        Game.player.relics = ['coolant_loop','ghost_cache','second_life','repair','reflection_glass',
+            'c_void_shell','spark_battery','fusion_aegis_field','spike_armor','aegis_cycler'].map(id => ({id,rank:2}));
+        expect(recoveryOptions(Game)).toEqual([]);
+        Game.runStats.kills = 3;
+        expect(recoveryOptions(Game)).toEqual([]);
+        Game.player.relics.push({id:'nano_shield',rank:3}, {id:'nano_shield'});
+        expect(recoveryOptions(Game)).toEqual(['nano_shield']);
+        Game.player.relics.push({id:'loot_bot'}, {id:'data_miner'});
+        expect(recoveryOptions(Game)).toEqual(['nano_shield','loot_bot']);
+        for (const mode of ['challengeMode','archiveMode','_endlessActive','_practiceSession','_firstLaunchSession','isDailyRun']) {
+            expect(recoveryOptions({...Game,[mode]:true})).toEqual([]);
+        }
+        expect(recoveryOptions({...Game,customRunModifiers:new Set(['challenge'])})).toEqual([]);
+    });
+
+    it('rechecks a selected module on class change and keeps earned offers distinct from Data Cache and Oracle', async () => {
+        const { Game, PLAYER_CLASSES } = await defeated({ owned:['m_relic'],
+            relics:[{id:'nano_shield',rank:2},{id:'coolant_loop'}] });
+        expect(readReturn().offers).toEqual(['nano_shield','coolant_loop']);
+        expect(Game.selectReturnModule('second_life')).toBe(false);
+        expect(Game.selectReturnModule('nano_shield')).toBe(true);
+        expect(Game.leaveReturn()).toBe(true);
+        expect(readReturn().status).toBe('home');
+        seed({ oracle_banked_reroll:'2', oracle_claim_date:'2026-09-10' });
+        const original = Storage.prototype.setItem;
+        const fault = vi.spyOn(Storage.prototype,'setItem').mockImplementation(function (key,value) {
+            if (key === Game._saveKey()) throw new Error('Full');
+            return original.call(this,key,value);
+        });
+        Game.selectClass(PLAYER_CLASSES.find(c => c.id === 'sentinel'));
+        expect(Game._saveProblem).toBeTruthy();
+        expect(readReturn().status).toBe('home');
+        expect(localStorage.getItem('mvm_oracle_banked_reroll')).toBe('2');
+        fault.mockRestore();
+        expect(Game._retrySave()).toBe(true);
+        const map = JSON.parse(Game._readSaveRaw());
+        expect(map.player.classId).toBe('sentinel');
+        expect(map.runBenefits).toMatchObject({recovered:'nano_shield', returnRun:917, oracle:2});
+        expect(map.player.relics).toHaveLength(2);
+        expect(map.player.relics.filter(r=>r.id==='nano_shield').map(r=>r.rank)).toEqual([0]);
+        expect(localStorage.getItem('mvm_oracle_banked_reroll')).toBeNull();
+        expect(readReturn().status).toBe('claimed');
+        expect(Game.retryReturn('nano_shield')).toBe(false);
+        Game.loadGame();
+        expect(Game._oracleBankedRerolls).toBe(2);
+        expect(Game.player.relics).toHaveLength(2);
+        Game.player.relics.find(r=>r.id==='nano_shield').rank=2;
+        Game.runStats.kills=3;
+        expect(recoveryOptions(Game)).toEqual([]);
+    });
+
+    it('keeps the paid Smith starter and rejects a stale choice or a malformed backup', async () => {
+        seed({start_relic:'nano_shield', start_receipt:'22'});
+        const { Game } = await defeated({ relics:[{id:'coolant_loop'}] });
+        const record = readReturn();
+        expect(record.offers).toEqual([]);
+        expect(Game.spendSparks(4,'smith_reroll',{start_relic:'coolant_loop'})).toBe(false);
+        expect(localStorage.getItem('mvm_start_relic')).toBe('nano_shield');
+        expect(validReturn({...record,selected:'coolant_loop'})).toBe(false);
+        expect(SaveSync.canImport({version:1,data:{return_v1:JSON.stringify({...record,offers:['second_life']})}})).toBe(false);
+        seed({ return_v1:JSON.stringify({...record,run:999}) });
+        expect(Game.retryReturn()).toBe(false);
+        expect(Game._saveProblem).toBeTruthy();
+        expect(readReturn().run).toBe(999);
+    });
+
+    it('compares exact remaining boss health across classes and separates difficulty and ascension', async () => {
+        const { Game, BOSS_DATA } = await game();
+        Object.assign(Game, { runStartedAt:10, sparks:0, _getRunDifficultyTier:()=> 'operator', _getRunAscension:()=>0 });
+        Object.assign(Game.enemy, {name:BOSS_DATA[1].name,isBoss:true, maxHp:200, currentHp:56, assistActive:true});
+        const record = won => {
+            const result = bossOutcome(Game,won);
+            expect(Game._commitWallet({...result.wallet,sparks:'0'},0)).toBe(true);
+            return result.boss;
+        };
+        expect(record(false)).toMatchObject({best:true,previous:null,percent:28,assisted:true});
+        Game.player.classId='arcanist';
+        Object.assign(Game.enemy,{currentHp:36,maxHp:300,assistActive:false});
+        expect(record(false)).toMatchObject({best:true,previous:28,percent:12,previousAssisted:true});
+        Game.enemy.currentHp=70;
+        expect(record(false).best).toBe(false);
+        expect(readBossRecords()[0]).toMatchObject({classId:'arcanist',percent:12});
+        expect(record(true).percent).toBe(0);
+        expect(record(false)).toMatchObject({previous:0,best:false});
+        Game._getRunAscension=()=>1;
+        expect(record(false).previous).toBeNull();
+        Game._getRunDifficultyTier=()=> 'ascendant';
+        expect(record(false).previous).toBeNull();
+        expect(readBossRecords()).toHaveLength(3);
+        expect(readBossRecords().filter(b=>b.won)).toHaveLength(1);
+        expect(bossOutcome({...Game,archiveMode:true},true)).toBeNull();
     });
 });
 

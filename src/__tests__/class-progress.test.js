@@ -3,7 +3,11 @@ import { Progress } from '../services/class-progress.js';
 import { PLAYER_CLASSES, DICE_TYPES } from '../constants.js';
 import { SaveSync } from '../services/save-sync.js';
 import { isRegularModuleEligible } from '../services/reward-rarity.js';
-import { renderClassReward } from '../ui/ability-preview.js';
+import { abilityScene, exampleCue } from '../ui/ability-scenes.js';
+import { getMastery, equippedStyle, refreshMastery, validMasteryStyles } from '../ui/mastery.js';
+import { recommendUpgrade } from '../ui/sanctuary.js';
+import { restoration } from '../ui/sanctuary-art.js';
+import { showAbilityPreview, closeAbilityPreview, renderClassReward } from '../ui/ability-preview.js';
 
 const classes = PLAYER_CLASSES.map(c => c.id);
 function match(id, run = 70, node = 'fight') {
@@ -18,6 +22,48 @@ beforeEach(() => { localStorage.clear(); expect(Progress.open()).toBe(true); });
 afterEach(() => { vi.restoreAllMocks(); document.body.replaceChildren(); localStorage.clear(); });
 
 describe('one career across six independent classes', () => {
+    it.each(classes)('derives %s mastery from existing XP and an independent Sector 5 victory', id => {
+        const cleared = ['CLASS_' + id.toUpperCase()];
+        expect(getMastery(id, 1399, cleared)).toMatchObject({ trim:false, trail:false, crest:true });
+        expect(getMastery(id, 1400, [])).toMatchObject({ trim:true, trail:false, crest:false, goal:2800 });
+        expect(getMastery(id, 2799, cleared).next).toContain('1 XP to your');
+        expect(getMastery(id, 2800, []).next).toBe('Clear Sector 5 to earn your crest');
+        expect(getMastery(id, 4250, cleared).next).toBe('Mastered · 4,250 lifetime XP');
+        localStorage.setItem('mvm_mastery_styles_v1', JSON.stringify({ [id]:{ trim:false, trail:true, crest:true } }));
+        for(let i=0;i<14;i++) earn(id,i);
+        refreshMastery();
+        expect(equippedStyle(id)).toMatchObject({ trim:false, trail:false, crest:false });
+        expect(restoration({ metaUpgrades:[] },[]).stars.map(c=>c.id)).toEqual([id]);
+        expect(validMasteryStyles({ [id]: { trim:1 } })).toBe(false);
+        expect(validMasteryStyles({ [id]: { damage:true } })).toBe(false);
+        expect(validMasteryStyles({ [id]: { trail:false, crest:true } })).toBe(true);
+        refreshMastery();
+    });
+    it('reconstructs the city from owned upgrades, historic trophies and class achievements', () => {
+        expect(restoration({},[])).toMatchObject({ powered:false, lit:false, level:0, complete:false });
+        expect(restoration({metaUpgrades:['m_life']},[],[1])).toMatchObject({ powered:true, lit:false, level:1 });
+        const game = {metaUpgrades:['m_life','m_mana','m_shield']};
+        expect(restoration(game,['CLEAR_SECTOR_2'],[],[{sector:3,won:true},{sector:4,won:false}]))
+            .toMatchObject({ powered:true, lit:true, level:3, sectors:[2,3] });
+        expect(restoration(game,classes.map(id=>'CLASS_'+id.toUpperCase())))
+            .toMatchObject({ level:5, complete:true });
+    });
+    it('ranks relevant affordable upgrades while excluding locked mechanics and Annihilator rerolls', () => {
+        const game = { sparks:12, metaUpgrades:[] };
+        expect(recommendUpgrade(game,'tactician',{rerollsEmpty:5}).id).toBe('m_life');
+        for(let i=0;i<3;i++) earn('tactician',i);
+        const scenarios = { earlyHits:'m_shield', rerollsEmpty:'m_reroll', shopShort:'m_greed',
+            alliesPlayed:'m_minion_atk', slowTurns:'m_dmg', manaShort:'m_mana' };
+        for(const [stat,id] of Object.entries(scenarios)) {
+            expect(recommendUpgrade(game,'tactician',{[stat]:4}).id).toBe(id);
+        }
+        expect(recommendUpgrade(game,'annihilator',{rerollsEmpty:5}).id).toBe('m_life');
+        expect(recommendUpgrade({...game,_returnRecord:{first:true}},'tactician',{earlyHits:5}).id).toBe('m_life');
+        game.sparks=0;
+        expect(recommendUpgrade(game,'tactician',{earlyHits:5}).id).toBe('m_greed');
+        game.metaUpgrades=['m_life',...Object.values(scenarios)];
+        expect(recommendUpgrade(game,'tactician')).toBeNull();
+    });
     it.each(classes)('%s earns all five moves once and still earns lifetime XP', id => {
         expect(Progress.next(id).xp).toBe(100);
         expect(Progress.xp(id)).toBe(0);
@@ -172,6 +218,42 @@ describe('one career across six independent classes', () => {
         expect(Progress.seen('dealt-arcanist')).toBe(true);
         expect(Progress.seen('dealt-sentinel')).toBe(false);
     });
+    it.each(classes)('%s has a readable, reversible example for every unlock', id => {
+        const before = SaveSync.exportAll().data;
+        const host = document.createElement('section');
+        document.body.append(host);
+        for (const move of Progress.milestones(id)) {
+            const scene = abilityScene(id, move.xp);
+            expect(scene.length).toBeGreaterThanOrEqual(2);
+            const close = showAbilityPreview(host, id, move.xp, true);
+            const demo = host.querySelector('dialog[open]');
+            expect(demo.querySelector('h2').textContent).toBe(move.name);
+            const next = demo.querySelector('.move-actions button');
+            for (const [index, event] of scene.entries()) {
+                expect(demo.dataset.step).toBe(String(index + 1));
+                expect(demo.querySelector('[aria-current=true]').textContent).toBe(event.text);
+                expect(demo.querySelector('strong').textContent).toBe(event.cue);
+                next.click();
+            }
+            expect(demo.dataset.step).toBe('1');
+            close();
+            expect(host.childElementCount).toBe(0);
+        }
+        expect(SaveSync.exportAll().data).toEqual(before);
+    });
+
+    it('ties charge count and counter damage to contact and replaces a stale example safely', () => {
+        const [arm, fire, counter] = abilityScene('annihilator', 1000);
+        expect([exampleCue(arm,0),exampleCue(arm,1),exampleCue(fire,1)]).toEqual(['1 CHARGE','2 CHARGES','1 CHARGE LEFT']);
+        expect([exampleCue(counter,0),exampleCue(counter,.5),exampleCue(counter,1)]).toEqual(['ENEMY ATTACK','COUNTER','15 DAMAGE TO ALL']);
+        const stale = showAbilityPreview(document.body, 'annihilator', 1000);
+        showAbilityPreview(document.body, 'summoner', 1000);
+        stale();
+        expect(document.querySelectorAll('.move-sample')).toHaveLength(1);
+        expect(closeAbilityPreview()).toBe(true);
+        expect(closeAbilityPreview()).toBe(false);
+    });
+
     it('shows the settled loot and the next threshold without spending the offer on Watch', () => {
         const receipt = { options:['nano_shield'], loot:{frags:92, sparks:4} };
         const award = earn('tactician',1);

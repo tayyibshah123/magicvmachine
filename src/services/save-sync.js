@@ -20,15 +20,21 @@
 
 import { Progress } from './class-progress.js';
 import { validFabricator } from './fabricator.js';
+import { validRestSave } from './rest.js';
 const PREFIX = 'mvm_';
 import { PLAYER_CLASSES, UPGRADES_POOL, CORRUPTED_RELICS, MODULE_FUSIONS, DICE_UPGRADES, SPIRE_MODIFIERS, ELITE_AFFIXES, GLITCH_MODIFIERS } from '../constants.js';
 import { validRunRules } from './run-rules.js';
 import { validShopExchange } from './module-exchange.js';
+import { validBenefits, validReturn, validBossRecords } from './return-flow.js';
+import { validMasteryStyles } from '../ui/mastery.js';
+import { goalName } from './featured-objective.js';
 const RECOVERY_KEY = 'mvm_import_recovery_v1';
 const WALLET_KEY = 'mvm_wallet_pending_v1';
 const walletFields = new Set(['sparks', 'sparks_lifetime', 'upgrades', 'start_relic', 'start_receipt', 'encrypted', 'lore',
-    'achievements_v1', 'spark_receipts_v1', 'first_loss_support_v1', 'frag_to_spark_migrated']);
-export const CAMPAIGN_SCHEMA_VERSION = 15;
+    'achievements_v1', 'spark_receipts_v1', 'first_loss_support_v1', 'frag_to_spark_migrated',
+    'return_v1', 'boss_records_v1', 'oracle_banked_reroll', 'oracle_claim_date']);
+import { validRankSave } from './module-ranks.js';
+export const CAMPAIGN_SCHEMA_VERSION = 18;
 const regularRewardIds = new Set(UPGRADES_POOL.map(item => item.id));
 const rewardIds = new Set([...UPGRADES_POOL, ...CORRUPTED_RELICS, ...MODULE_FUSIONS].map(item => item.id));
 const plain = value => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -63,6 +69,13 @@ function validate(blob) {
     if (!plain(blob) || blob.version !== 1 || !safeSnapshot(blob.data) || !Object.keys(blob.data).length) return false;
     for (const [key, value] of Object.entries(blob.data)) {
         if (key === 'class_progress_v1' && !Progress.parse(value)) return false;
+        try {
+            if (key === 'return_v1' && !validReturn(JSON.parse(value))) return false;
+            if (key === 'boss_records_v1' && !validBossRecords(JSON.parse(value))) return false;
+            if (key === 'mastery_styles_v1' && !validMasteryStyles(JSON.parse(value))) return false;
+        } catch { return false; }
+        if (key === 'oracle_banked_reroll' && !/^[0-5]$/.test(value)) return false;
+        if (key === 'first_loss_support_v1' && value !== '1') return false;
         if (key === 'wallet_pending_v1') {
             try { if (!validWallet(JSON.parse(value))) return false; } catch (_) { return false; }
         }
@@ -83,6 +96,10 @@ function validate(blob) {
                 || !Number.isSafeInteger(save.sector) || save.sector < 1) return false;
             if (save.starterClaim != null && (!plain(save.starterClaim) || !rewardIds.has(save.starterClaim.id)
                 || !(save.starterClaim.receipt === null || typeof save.starterClaim.receipt === 'string'))) return false;
+            if (!validBenefits(save.runBenefits, rewardIds)
+                || (save.starterClaim && save.runBenefits?.recovered)
+                || (save.runStats?.featuredObjective != null && save.runStats.featuredObjective !== 'milestone'
+                    && !goalName(save.runStats.featuredObjective))) return false;
             if (!plain(save.map) || !Array.isArray(save.map.nodes) || !save.map.nodes.length
                 || !save.map.nodes.every(node => plain(node) && typeof node.id === 'string' && typeof node.type === 'string'
                     && Array.isArray(node.connections) && node.connections.every(id => typeof id === 'string'))) return false;
@@ -99,7 +116,7 @@ function validate(blob) {
             const completed = save.completedNode;
             if (completed != null && !SaveSync.validCompletedNode(save)) return false;
             const checkpoint = save.checkpoint;
-            if (!validFabricator(save.fabricator, checkpoint?.shop)) return false;
+            if (!validRankSave(save.player) || !validFabricator(save.fabricator, checkpoint?.shop) || !validRestSave(save)) return false;
             if (save.lastClassAward != null && (!Progress.validAward(save.lastClassAward)
                 || save.player.classId !== save.lastClassAward.classId)) return false;
             const opening = save.opening;
@@ -140,7 +157,10 @@ function validate(blob) {
                 || pending.payoutState !== 'settled' || typeof pending.nodeId !== 'string'
                 || !Number.isInteger(pending.sector) || pending.sector < 1
                 || !['combat', 'elite', 'boss'].includes(pending.encounterType)
-                || !Array.isArray(pending.options) || !pending.options.every(id => rewardIds.has(id))
+                || !Array.isArray(pending.options)
+                || (pending.promote != null && (!pending.options.includes(pending.promote)
+                    || !save.player.moduleProgress || (pending.status === 'offered' && !save.player.relics.some(m => m.id === pending.promote))))
+                || (pending.status === 'offered' && new Set(pending.options).size !== pending.options.length) || !pending.options.every(id => rewardIds.has(id))
                 || ['relicHpCost', 'sectorCrossDamage', 'fragDrainPerSector'].some(key => pending[key] !== undefined
                     && (!Number.isFinite(pending[key]) || pending[key] < 0))
                 || (pending.selectedId && !pending.options.includes(pending.selectedId)))) return false;
@@ -315,7 +335,7 @@ export const SaveSync = {
         const receipt = save?.lastClassAward;
         // v14 introduced the current XP receipt. Its saved maze migrates
         // when the run is loaded, with the same career checks as v15.
-        return (!save || save.v === 14 || save.v === CAMPAIGN_SCHEMA_VERSION) && (!receipt ||
+        return (!save || (save.v >= 14 && save.v <= CAMPAIGN_SCHEMA_VERSION)) && (!receipt ||
             (career.run === receipt.run && career.wins.includes(receipt.id) && career.xp[receipt.classId] === receipt.after));
     },
     importAll(blob) {

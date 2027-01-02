@@ -114,7 +114,7 @@ export const rewardScore = (text, player = {}) => {
 
 export function chooseRest(s) {
     if (s.hp < s.max * 0.86 || (s.hp < 30 && s.hp < s.max)) return 'sleep';
-    // Tinker gives a random eligible upgrade. Build towards two per sector
+    // Prefer a named die upgrade at the market. Build towards two per sector
     // through Sector 3 so the pilot has more than basic dice against the Mechs.
     let target = 2;
     if (s.classId === 'bloodstalker' && s.sector >= 2) {

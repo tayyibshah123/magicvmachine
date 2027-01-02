@@ -1,6 +1,6 @@
 // One effect per committed hit. Artwork follows the same presentation clock
 // as reveal, including stalls, slides between slots, and pause/resume.
-import { brush, ink, twin, cut, sat, mix, noi, PI, TAU, enemyDesign, bossWidth, bossHeight, bossOffset } from './enemy-art.js';
+import { brush, ink, twin, cut, sat, mix, noi, PI, TAU, enemyDesign, BOSS_SCALE, bossScaleY, bossOffset } from './enemy-art.js';
 
 const { sin, cos, min, max, abs, hypot, atan2 } = Math;
 const UNIT = 1080 / 390;
@@ -28,6 +28,7 @@ export function createEnemyAction(game, kind, source, target, options = {}) {
     const right = first && (first.x > source.x || (first.x === source.x && source.minions?.indexOf(first) > 0));
     return {
         type: 'enemy_action',
+        canvas: game.canvas,
         kind,
         source,
         target,
@@ -53,13 +54,13 @@ export function createEnemyAction(game, kind, source, target, options = {}) {
 function detach(e, actor, index, u) {
     const queen = actor.isVoidSpawn,
         hive = actor._isHiveDrone;
-    const socket = queen ? 71 * bossWidth(e.source.minions.length) : (hive ? 33 : 25) * UNIT;
+    const socket = queen ? 71 * BOSS_SCALE : (hive ? 33 : 25) * UNIT;
     const side = actor.x === e.source.x ? (index || e.mirrored ? 1 : -1) : Math.sign(actor.x - e.source.x);
     const local = sat((u - index * 0.057) / 0.74);
     const q = cut(local, 0.06, 0.94),
         swing = sin(q * PI);
     const dx = (e.source.x + socket * side - actor.x) * (1 - q) + side * 62 * swing;
-    const dy = (e.source.y + (queen ? bossOffset - 10 * bossHeight : 88) - actor.y) * (1 - q) - swing * 55;
+    const dy = (e.source.y + (queen ? bossOffset - 10 * bossScaleY(e.canvas) : 88) - actor.y) * (1 - q) - swing * 55;
     return { dx, dy, scale: cut(local, 0.01, 0.45) * (0.65 + 0.35 * q) };
 }
 export function enemyMotion(effects, actor, reduced = false, now) {
@@ -675,8 +676,8 @@ function paint(g, e, u, X, Y) {
                 py = (actor.y - e.source.y + dy) / UNIT;
             const q = sat((u - index * 0.057) / 0.74),
                 side = px >= 0 ? 1 : -1;
-            const ox = (actor.isVoidSpawn ? 71 * bossWidth(e.source.minions.length) / UNIT : actor._isHiveDrone ? 33 : 25) * side,
-                oy = actor.isVoidSpawn ? (bossOffset - 10 * bossHeight) / UNIT : 32;
+            const ox = (actor.isVoidSpawn ? 71 * BOSS_SCALE / UNIT : actor._isHiveDrone ? 33 : 25) * side,
+                oy = actor.isVoidSpawn ? (bossOffset - 10 * bossScaleY(e.canvas)) / UNIT : 32;
             const k = actor.isVoidSpawn ? purple : actor._isHiveDrone ? leaf : c;
             if (q < 0.68)
                 fade(cut(q, 0, 0.15) * (1 - cut(q, 0.29, 0.68)), () => {
@@ -836,9 +837,7 @@ function paint(g, e, u, X, Y) {
     }
     if (['shield', 'buff', 'dispel', 'heal', 'repair', 'charge'].includes(e.kind)) {
         const move = b === 3 ? 'Fortify' : b === 0 ? 'Plating' : 'Barrier';
-        // Match each armature's actual width when escorts flank a boss.
-        const allies = e.source.minions?.length || 0;
-        const scale = boss ? bossWidth(allies) / UNIT : 0.62;
+        const scale = boss ? BOSS_SCALE / UNIT : 0.62;
         fade(1 - cut(u, 0.75, 1), () =>
             tr(
                 0,
@@ -947,7 +946,7 @@ function paint(g, e, u, X, Y) {
                     shock(0, 0, blue, (u - 0.68) / 0.31, 0.74, 13);
                 },
                 scale,
-                boss ? bossHeight / UNIT : scale,
+                boss ? bossScaleY(e.canvas) / UNIT : scale,
             ),
         );
         return;

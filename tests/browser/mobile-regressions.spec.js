@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
-import { openGame, configureEncounter, tap, dragDie } from './game-driver.js';
+import { chooseCombatReward, openGame, configureEncounter, tap, dragDie } from './game-driver.js';
 import { DICE_TYPES, STATE } from '../../src/constants.js';
 import { readPaint } from '../helpers/paint.js';
 
@@ -44,7 +44,7 @@ test('every patrol, elite, boss phase and arena draws distinct moving pixels', a
       roster.forEach(({ name, elite }, i) => {
         const rig = enemyDesign({ name, isElite: !!elite, affixes: [ELITE_AFFIXES[0]] }, sector);
         if (rig?.b !== sector || rig.i !== i || rig.boss || !!rig.elite !== (i >= 15)) return errors.push({ name, rig });
-        frames(name, 0.42, t => paintEnemy(g, rig, t, idle, elite ? 2 : 0));
+        frames(name, 0.42, t => paintEnemy(g, rig, t, idle));
       });
     }
     for (const [sector, variant] of [1, 0, 0, 0, 1, 0, 1].entries()) {
@@ -58,7 +58,7 @@ test('every patrol, elite, boss phase and arena draws distinct moving pixels', a
         if (!rig?.boss || rig.b !== sector || rig.v !== variant || rig.p !== p) return errors.push({ label, rig });
         if (p && enemyDesign(boss, sector, { phase: p, currentHp: phases[p - 1], maxHp: 100 }).p !== p - 1)
           errors.push(label + ' revealed before contact');
-        const body = frames(label, sector ? 0.2 : 0.65, t => sector ? paintEnemy(g, rig, t, idle, 0) : paintWatchTower(g, t, idle));
+        const body = frames(label, sector ? 0.2 : 0.65, t => sector ? paintEnemy(g, rig, t, idle) : paintWatchTower(g, t, idle));
         if (previous && !body.some((value, i) => value !== previous[i])) errors.push(label + ' unchanged');
         previous = body;
         frames(label + ' arena', 0, t => paintEnemyArena(g, rig, t, 192, 192));
@@ -68,6 +68,74 @@ test('every patrol, elite, boss phase and arena draws distinct moving pixels', a
     return errors;
   });
   expect(failures).toEqual([]);
+});
+
+test('Sunwatch stays round and targetable behind escorts on narrow and tall phones', async ({ page }, testInfo) => {
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId:'annihilator', minions: Array.from({length:5}, () => ({playerSide:false})) });
+  await page.evaluate(async () => {
+    const { Enemy } = await import('/src/entities/enemy.js');
+    const { BOSS_DATA } = await import('/src/constants.js');
+    const escorts = Game.enemy.minions;
+    Game.enemy = new Enemy(BOSS_DATA[1], 0);
+    Object.assign(Game.enemy, { phase:2, currentHp:161, spawnTimer:0, minions:escorts,
+      nextIntents: [{type:'attack', val:33, target:Game.player}] });
+    Game.player._panopticonNullifyFirst = true;
+    Game.changeState(Game.currentState);
+    Game.updateMinionPositions();
+    Game._syncIntentPreview();
+  });
+  for (const [width, height] of [[320,568], [360,800], [390,844]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(() => Math.abs(Game.canvas.clientHeight - Game._fieldHeight) < 1);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const metrics = await page.evaluate(() => {
+      const { ctx, canvas, enemy } = Game;
+      const field = canvas.getBoundingClientRect();
+      const ellipse = ctx.ellipse;
+      const sizes = [];
+      // Measure the outer lens in displayed pixels, including the field transform.
+      ctx.ellipse = function(x, y, rx, ry, ...args) {
+        if (x === 0 && y === 0 && Math.abs(rx - 41.93) < .01 && rx === ry) {
+          const m = this.getTransform();
+          sizes.push([rx * Math.hypot(m.a, m.b) * field.width / canvas.width,
+            ry * Math.hypot(m.c, m.d) * field.height / canvas.height]);
+        }
+        return ellipse.call(this,x,y,rx,ry,...args);
+      };
+      const escorts = enemy.minions, point = [Game.mouseX, Game.mouseY];
+      const scene = Game._sceneMs;
+      Game._sceneMs = 1000;
+      const target = (x,y) => {
+        Game.mouseX = x;
+        Game.mouseY = y;
+        return Game.getDropTarget();
+      };
+      try {
+        for (const count of [0,2,5]) {
+          enemy.minions = escorts.slice(0,count);
+          Game.drawEntity(enemy, false, 0);
+        }
+        Game.updateMinionPositions();
+        return { sizes, minions: escorts.every(m => target(m.x,m.y) === m),
+          crown: target(enemy.x+70,enemy.y-203) === enemy,
+          wing: target(enemy.x+355,enemy.y-72) === enemy };
+      } finally {
+        ctx.ellipse = ellipse;
+        Game._sceneMs = scene;
+        enemy.minions = escorts;
+        [Game.mouseX,Game.mouseY] = point;
+      }
+    });
+    expect(metrics.sizes).toHaveLength(3);
+    for (const [rx,ry] of metrics.sizes) {
+      expect(Math.abs(rx / ry - 1)).toBeLessThan(.01);
+      expect(rx).toBeCloseTo(metrics.sizes[0][0],1);
+      expect(ry).toBeGreaterThan(width * .08);
+    }
+    expect(metrics).toMatchObject({ minions:true, crown:true, wing:true });
+    await testInfo.attach('boss-proportions-' + width,{ body:JSON.stringify(metrics),contentType:'application/json' });
+  }
 });
 
 test('defeat keeps the boss portrait, friendly damage, advice and Sanctuary separate', async ({ page }, testInfo) => {
@@ -199,8 +267,15 @@ test('spending Command deals seven reachable dice after a real turn transition',
     && !Game.player.bonusDrawNextTurn && Game.dicePool.length === 7, null, { timeout: 15000 });
   for (const [width, height] of [[320, 568], [360, 640], [360, 800], [390, 664], [390, 844], [414, 896], [768, 1024]]) {
     await page.setViewportSize({ width, height });
-    await page.waitForFunction(() => [...document.querySelectorAll('#dice-container .die')].every(el =>
-      !el.classList.contains('die-entering') && Number(getComputedStyle(el).opacity) > 0.99));
+    // Viewport emulation can resolve before the resize observer applies
+    // tablet zoom. Read all seven hit targets only once the field fits.
+    await page.waitForFunction(expected => {
+      const rect = document.querySelector('#game-container').getBoundingClientRect();
+      const dice = document.querySelectorAll('#dice-container .die');
+      return Math.abs(rect.width - expected) < 3 && Math.abs(Game._frameFit - expected) < 3 &&
+        dice.length === 7 && [...dice].every(el =>
+          !el.classList.contains('die-entering') && Number(getComputedStyle(el).opacity) > 0.99);
+    }, Math.min(width, height * 9 / 16));
     const result = await page.evaluate(() => {
       const box = el => {
         const b = el.getBoundingClientRect();
@@ -229,6 +304,7 @@ test('spending Command deals seven reachable dice after a real turn transition',
       const die = result.dice[id];
       const before = await page.evaluate(id => Game.dicePool[id].selected, id);
       await page.touchscreen.tap(die.left + die.width / 2, die.top + die.height / 2);
+      expect(await page.locator('body > .die').count(), name + ' leaves no stale die on tap').toBe(0);
       await expect.poll(() => page.evaluate(id => Game.dicePool[id].selected, id)).toBe(!before);
       await expect(page.locator('#tooltip')).toBeHidden();
     }
@@ -922,6 +998,12 @@ test('Fabricator keeps six item prices inside their cards at 140% text', async (
   await page.locator('#shop-purchase .secondary').tap();
   for (const [width, height] of [[320, 588], [360, 640], [390, 730], [800, 1280], [1280, 800]]) {
     await page.setViewportSize({ width, height });
+    // After rotation the previous frame may still fit its own cards even
+    // though its outer buttons are off the new display. Wait for the field.
+    await page.waitForFunction(({width,height}) => {
+      const f = document.getElementById('game-container').getBoundingClientRect();
+      return Math.abs(f.width - Math.min(width, height*9/16)) < 1 && f.right <= width+1 && f.bottom <= height+1;
+    }, {width,height});
     const rows = await cards.evaluateAll(elements => elements.map(card => {
       const price = card.querySelector('.shop-price').getBoundingClientRect();
       const bounds = card.getBoundingClientRect();
@@ -968,12 +1050,15 @@ test('screen hints leave reward, Fabricator and Rest actions unobstructed', asyn
   await page.setViewportSize({ width: 320, height: 588 });
   await page.addInitScript(prefix => {
     localStorage.setItem(prefix + 'mvm_settings_v1', JSON.stringify({ textScale: 140 }));
-    localStorage.setItem(prefix + 'mvm_hints_seen', JSON.stringify(['first_reward', 'first_shop']));
+    localStorage.setItem(prefix + 'mvm_hints_seen', JSON.stringify(['first_reward', 'first_shop', 'first_relic']));
   }, storagePrefix);
   await openGame(page, { returning: true });
   await configureEncounter(page, { classId: 'tactician', hp: 100 });
   await page.evaluate(async ({ rewardState }) => {
     const { Hints } = await import('/src/services/hints.js');
+    Game.map.nodes[0].connections.push('rest');
+    Game.map.nodes.push({ id: 'rest', type: 'rest', restKind: 'shrine', status: 'locked',
+      x: 50, y: 44, connections: [] });
     Game.changeState(rewardState);
     Hints.trigger('first_sparks');
   }, { rewardState: STATE.REWARD });
@@ -986,7 +1071,7 @@ test('screen hints leave reward, Fabricator and Rest actions unobstructed', asyn
     const box = card.getBoundingClientRect();
     return card.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
   })).toBe(true);
-  await page.evaluate(state => Game.changeState(state), STATE.MAP);
+  await chooseCombatReward(page, first);
   const rewardHint = page.locator('.hint-toast.open');
   await expect(rewardHint.locator('.hint-toast-title')).toContainText('SPARKS');
   const separation = (screen, top, bottom) => screen.evaluate((node, [top, bottom]) => {
@@ -1029,7 +1114,7 @@ test('screen hints leave reward, Fabricator and Rest actions unobstructed', asyn
     TooltipMgr.show('REST. Select to enter', 180, 480);
   }, { mapState: STATE.MAP });
   await expect(page.locator('#tooltip')).toBeVisible();
-  await page.evaluate(() => Game._enterNodeInstance({ type: 'rest' }));
+  await page.evaluate(() => Game.visitNode(Game.map.nodes.find(node => node.id === 'rest')));
   await expect(page.locator('#screen-rest.active')).toBeVisible();
   await expect(page.locator('#game-container > .hint-toast')).toBeHidden();
   await expect(page.locator('#tooltip')).toBeHidden();
@@ -1265,29 +1350,34 @@ test('reset from a live run returns to a clean first launch', async ({ page }) =
   await expect(page.locator('#first-launch-coach')).toContainText('ATTACK');
 });
 
-test('a pending reward cold-resumes with the same offer and can only be collected once', async ({ page }) => {
-  await openGame(page, { returning: true });
-  await configureEncounter(page, { classId: 'tactician' });
-  const before = await page.evaluate(() => {
-    Game._rewardContext = { encounterType: 'combat', killName: 'Browser checkpoint' };
-    Game.generateRewards({ prepareOnly: true });
-    if (!Game.saveGame() || !Game.hasCampaignSave()) throw new Error('Reward fixture did not produce a valid campaign checkpoint');
-    return structuredClone(Game.pendingReward);
+for (const ranked of [false, true]) {
+  const title = 'a pending reward cold-resumes with the same offer and can only be collected once';
+  test(title + (ranked ? ' on a ranked run' : ''), async ({ page }) => {
+    await openGame(page, { returning: true });
+    await configureEncounter(page, { classId: 'tactician', ranked });
+    const before = await page.evaluate(() => {
+      Game._rewardContext = { encounterType: 'combat', killName: 'Browser checkpoint' };
+      Game.generateRewards({ prepareOnly: true });
+      if (!Game.saveGame() || !Game.hasCampaignSave()) throw new Error('Reward fixture did not produce a valid campaign checkpoint');
+      return structuredClone(Game.pendingReward);
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.Game?.canvas);
+    await expect(page.locator('#screen-reward')).toBeVisible();
+    await expect(page.locator('#screen-reward.ranked-win')).toHaveCount(ranked ? 1 : 0);
+    expect(await page.evaluate(() => Game.pendingReward)).toEqual(before);
+    await chooseCombatReward(page);
+    await expect(page.locator('#screen-map')).toBeVisible();
+    const settled = () => page.evaluate(() => ({ receipt: Game.pendingReward,
+      relics: Game.player.relics.map(r => r.id), hp: Game.player.currentHp }));
+    const after = await settled();
+    expect(after.receipt).toBeNull();
+    await page.reload();
+    await page.waitForFunction(() => window.Game?.canvas);
+    await expect(page.locator('#screen-map')).toBeVisible();
+    expect(await settled()).toEqual(after);
   });
-  await page.reload();
-  await page.waitForFunction(() => window.Game?.canvas);
-  await expect(page.locator('#screen-reward')).toBeVisible();
-  expect(await page.evaluate(() => Game.pendingReward)).toEqual(before);
-  await tap(page, '.reward-card');
-  await expect(page.locator('#screen-map')).toBeVisible();
-  const after = await page.evaluate(() => ({ receipt: Game.pendingReward,
-    relics: Game.player.relics.map(r => r.id), hp: Game.player.currentHp }));
-  await page.reload();
-  await page.waitForFunction(() => window.Game?.canvas);
-  await expect(page.locator('#screen-map')).toBeVisible();
-  expect(await page.evaluate(() => ({ receipt: Game.pendingReward,
-    relics: Game.player.relics.map(r => r.id), hp: Game.player.currentHp }))).toEqual(after);
-});
+}
 
 test('a lethal native class-widget attack settles HP before its full visual and victory', async ({ page }) => {
   await openGame(page, { returning: true });
@@ -1386,4 +1476,64 @@ test('all class widgets accept one native touch action even without a compatibil
   await vent.press('Enter');
   expect(await actions()).toEqual(['heat-vent', 'heat-vent']);
   await expect.poll(() => page.evaluate(() => Game.player.currentHp)).toBe(0);
+});
+
+test.describe('iPhone browser framing', () => {
+  test.use({ deviceScaleFactor: 2 });
+  test('@quick proportional combat controls stay sharp after tablet rotation', async ({ page }, info) => {
+    await page.setViewportSize({ width: 432, height: 768 });
+    await openGame(page, { returning: true });
+    await configureEncounter(page, { classId: 'arcanist', dice: Array(6).fill('ARC_ATTACK') });
+    const ice = '.ca-glyph[data-idx="1"]', first = '#dice-container .die[data-die-id="0"]';
+    await page.waitForFunction(() => !document.querySelector('.die-entering')
+      && getComputedStyle(document.querySelector('#dice-container .die')).transform === 'none');
+    const sizes = [];
+    for (const [width, height] of [[432,768], [360,800], [1280,800], [800,1280]]) {
+      await page.setViewportSize({ width, height });
+      const expected = Math.min(width, height * 9 / 16);
+      await page.waitForFunction(w => {
+        const { canvas } = Game, rect = canvas.getBoundingClientRect();
+        return Math.abs(document.getElementById('game-container').getBoundingClientRect().width - w) < 3
+          && Math.abs(canvas.width - Math.ceil(rect.width * 2)) <= 2
+          && Math.abs(canvas.height - Math.ceil(rect.height * 2)) <= 2;
+      }, expected);
+      const result = await page.evaluate(selectors => {
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        const box = rect('#game-container');
+        const controls = selectors.map(selector => {
+          const { x, y, width, height } = rect(selector);
+          return { selector, width, height, left: x - box.x, top: y - box.y };
+        });
+        return { frame: box.toJSON(), controls, pixels: [Game.canvas.width, Game.canvas.height] };
+      }, [first, '#btn-end-turn', ice]);
+      sizes.push(result);
+      const { frame, controls } = result;
+      expect(Math.abs(frame.height - expected * 16 / 9)).toBeLessThan(3);
+      expect(Math.abs(frame.x + frame.width / 2 - width / 2)).toBeLessThan(3);
+      expect(Math.abs(frame.y + frame.height / 2 - height / 2)).toBeLessThan(3);
+      for (const [i, control] of controls.entries()) {
+        expect(Math.min(control.width, control.height), control.selector).toBeGreaterThanOrEqual(43.99);
+        if (width < 432) continue;
+        const scale = frame.width / sizes[0].frame.width;
+        for (const field of ['width', 'height', 'left', 'top']) {
+          expect(Math.abs(control[field] / scale - sizes[0].controls[i][field]), control.selector + ' ' + field).toBeLessThan(3);
+        }
+      }
+    }
+    await info.attach('phone-tablet-controls', { body: JSON.stringify(sizes), contentType: 'application/json' });
+    const die = page.locator(first), box = await die.boundingBox();
+    const touch = { pointerId: 19, isPrimary: true, pointerType: 'touch', buttons: 1,
+      clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+    await die.dispatchEvent('pointerdown', touch);
+    await die.dispatchEvent('pointermove', { ...touch, clientX: 400, clientY: 640 });
+    await expect.poll(() => page.evaluate(() => {
+      const r = Game.dragState.ghostElement?.getBoundingClientRect();
+      return r ? Math.hypot(r.x + r.width / 2 - 400, r.y + r.height / 2 - 640) : Infinity;
+    })).toBeLessThan(3);
+    await die.dispatchEvent('pointercancel', { ...touch, buttons: 0 });
+    await expect(page.locator('body > .die')).toHaveCount(0);
+    expect(await page.evaluate(() => Game.dragState.active || Game.dicePool[0].used)).toBe(false);
+    await page.locator(ice).tap();
+    await expect.poll(() => page.evaluate(() => Game.player.shield)).toBeGreaterThan(0);
+  });
 });

@@ -236,7 +236,7 @@ const POST_TUTORIAL_PAGES = [
                     "<li>⚔️ <strong>Combat:</strong> Engage security units.</li>" +
                     "<li>☠️ <strong>Elite:</strong> 10% chance to drop Encrypted Data.</li>" +
                     "<li>💠 <strong>Shop:</strong> Trade Fragments for Modules.</li>" +
-                    "<li>💤 <strong>Rest:</strong> Heal, Upgrade Skill, or Gain Max Rerolls.</li>" +
+                    "<li>💤 <strong>Rest:</strong> Recover, collect rewards or tune a die. Check the stop on the map.</li>" +
                  "</ul>"
     },
     {
@@ -320,8 +320,8 @@ const PLAYER_CLASSES = [
     },
     {
         id: 'annihilator', name: 'Annihilator', icon: ICONS.classAnnihilator, color: '#ff8800',
-        desc: 'Deals +50% damage.\nStarts each fight with 6 dice and 1 reroll token.\nEarn 1 token with your first damaging die each turn. Extra rerolls cost 20% max HP.\nMinion: Bomb Bot. 10 AoE on death.',
-        traits: { dmgMultiplier: 1.5, diceCount: 6, noRerolls: true, minionName: "Bomb Bot", minionTrait: "Death: 10 DMG to Enemies." },
+        desc: 'Deals +50% damage.\nStarts each fight with 6 dice and 1 reroll token.\nEarn 1 token with your first damaging die each turn. Extra rerolls cost 20% max HP.\nBomb Bots fire at all enemies at turn end. Use another ALLY die on a bot to add a charge.',
+        traits: { dmgMultiplier: 1.5, diceCount: 6, noRerolls: true, minionName: "Bomb Bot", minionTrait: "Fires once per turn until out of charges." },
         classDice: { attack: 'ANH_ATTACK', defend: 'ANH_DEFEND', mana: 'ANH_MANA', minion: 'ANH_MINION' }
     },
     {
@@ -350,6 +350,7 @@ const SKILL_DAMAGE = {
 };
 
 const REFLECT_DAMAGE = { elite: 0.5, mirror: 0.4 };
+export const FORGE_BONUS = Object.freeze({ attack: 3, defend: 5, mana: 1 });
 
 const DICE_TYPES = {
     // ─── TACTICIAN ───
@@ -374,7 +375,7 @@ const DICE_TYPES = {
     ANH_ATTACK: { name: "Overheat Salvo",   icon: ICONS.anhAttack, color: '#ff8800', desc: 'Deal 8 base damage. +10 Heat.', cost: 0, target: 'enemy', classId: 'annihilator', slot: 'attack' },
     ANH_DEFEND: { name: "Ricochet Plate",   icon: ICONS.anhDefend, color: '#ff6600', desc: 'Ricochet reduces direct hits by 20% per stack. Three stacks block the next direct hit.', cost: 0, target: 'self', classId: 'annihilator', slot: 'defend' },
     ANH_MANA:   { name: "Core Surge",       icon: ICONS.anhMana,   color: '#ff4400', desc: '+1 Mana. +5 Heat.', cost: 0, target: 'self', classId: 'annihilator', slot: 'mana' },
-    ANH_MINION: { name: "Deploy Bomb Bot",  icon: ICONS.anhMinion, color: '#ff8800', desc: 'Deploy Bomb Bot.', cost: 0, target: 'any', classId: 'annihilator', slot: 'minion' },
+    ANH_MINION: { name: "Deploy Bomb Bot",  icon: ICONS.anhMinion, color: '#ff8800', desc: 'Fire for 10 damage to all enemies at turn end. Drop another ALLY on this bot for one more charge.', cost: 0, target: 'any', classId: 'annihilator', slot: 'minion' },
 
     // ─── SENTINEL ───
     SEN_ATTACK: { name: "Bulwark Bash",     icon: ICONS.senAttack, color: '#ffffff', desc: 'Deal 3 base damage + 30% of current Shield.', cost: 0, target: 'enemy', classId: 'sentinel', slot: 'attack' },
@@ -797,7 +798,7 @@ const DICE_UPGRADES = {
     ANH_ATTACK: { name: "Plasma Cannon",      rarity: 'epic', gain: '+4 base damage, +5 Heat', desc: "Deal 12 base damage. +15 Heat. Other enemies take 20% of the damage.", cost: 190, icon: ICONS.anhAttack },
     ANH_DEFEND: { name: "Deflector Array",    rarity: 'epic', gain: 'Stronger Ricochet and reflection', desc: "Ricochet reduces direct hits by 30% per stack. Three stacks block the next direct hit. Reflect 5 damage when stacks are spent.", cost: 175, icon: ICONS.anhDefend },
     ANH_MANA:   { name: "Reactor Core",       rarity: 'rare', gain: '+1 Mana, +3 Heat', desc: "+2 Mana. Heal 1 HP. +8 Heat. If Heat > 50, +1 extra Mana.", cost: 200, icon: ICONS.anhMana },
-    ANH_MINION: { name: "Heavy Bomb Bot",     rarity: 'epic', gain: 'Level 2 Bomb Bot', desc: "Deploy L2 Bomb Bot (+5 Block, 15 DMG on death).", cost: 200, icon: ICONS.anhMinion },
+    ANH_MINION: { name: "Heavy Bomb Bot",     rarity: 'epic', gain: 'Level 2 Bomb Bot', desc: "Deploy a bot with 5 Shield and two charges. It hits all enemies for 10, then 15 on its final shot.", cost: 200, icon: ICONS.anhMinion },
 
     // ─── SENTINEL ───
     SEN_ATTACK: { name: "Fortress Strike",    rarity: 'epic', gain: '+2 base damage', desc: "Deal 5 base damage + 40% of current Shield. Carry half your remaining Shield into next turn (max 50).", cost: 190, icon: ICONS.senAttack },
@@ -1285,6 +1286,7 @@ const EVENTS_DB = [
         options: [
             { text: "Buy duplicate (-120 Fragments)", icon: 'coin-stack', effect: (g) => {
                 if (g.techFragments < 120) return "Insufficient fragments.";
+                if (g.player.moduleProgress) return g._promoteAtMarket();
                 g.techFragments -= 120;
                 const rel = g.player.relics[Math.floor(Math.random() * g.player.relics.length)];
                 g.player.addRelic({ ...rel });
