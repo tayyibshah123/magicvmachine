@@ -6970,38 +6970,38 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
     padding: var(--space-5) var(--space-4) var(--space-7);
     gap: var(--space-3);
 }
-#screen-event[data-event-risk] .event-hero {
+#screen-event:is([data-event-risk], :has(.event-option-card:nth-child(3))) .event-hero {
     width: clamp(108px, 36%, 160px);
     margin: var(--space-2) auto 0;
 }
-#screen-event[data-event-risk] .event-desc {
-    margin-bottom: var(--space-2);
-}
 @container (max-height: 640px) {
-    #screen-event[data-event-risk] {
+    #screen-event {
         padding: 10px 12px 16px;
         gap: 8px;
     }
-    #screen-event[data-event-risk] .event-hero {
-        width: clamp(52px, 17cqh, 90px);
+    #screen-event .event-hero {
+        width: min(22cqh, 132px);
         margin: 0 auto;
-        flex: 0 0 auto;
+        flex: none;
     }
-    #screen-event[data-event-risk] .event-title {
+    #screen-event:is([data-event-risk], :has(.event-option-card:nth-child(3))) .event-hero {
+        width: clamp(52px, 14cqh, 90px);
+        margin: 0 auto;
+    }
+    #screen-event .event-title {
         margin: 0;
         letter-spacing: 0.1em;
     }
-    #screen-event[data-event-risk] .event-desc {
+    #screen-event .event-desc {
         margin: 0 0 4px;
         padding: 0;
         line-height: 1.3;
     }
-    #screen-event[data-event-risk] .event-options {
-        flex: 0 0 auto;
+    #screen-event .event-options {
         padding: 0;
         gap: 8px;
     }
-    #screen-event[data-event-risk] .event-option-card {
+    #screen-event .event-option-card {
         min-height: 44px;
         padding: 8px;
         column-gap: 8px;
@@ -7092,8 +7092,10 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
 .event-title {
     font-family: var(--font-cyber);
     text-transform: uppercase;
-    letter-spacing: 0.18em;
-    font-size: clamp(1.4rem, 6vw, 2rem);
+    letter-spacing: 0.12em;
+    font-size: clamp(1rem, 5.5cqw, 2rem);
+    max-width: 100%;
+    overflow-wrap: anywhere;
     text-align: center;
     margin: 0 0 var(--space-2);
     color: var(--event-accent);
@@ -7106,17 +7108,20 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
 }
 
 .event-desc {
+    flex: none;
     font-family: var(--font-main);
-    color: var(--text-muted);
+    color: var(--text-primary);
+    text-shadow: 0 1px 4px #050819, 0 0 10px #050819;
     font-size: var(--text-base);
     line-height: 1.5;
     text-align: center;
-    margin: 0 auto var(--space-5);
+    margin: 0 auto var(--space-2);
     max-width: 520px;
     padding: 0 var(--space-3);
 }
 
 .event-options {
+    flex: none;
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
@@ -7133,7 +7138,7 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
 .event-option-card {
     --card-color: var(--event-accent);
     display: grid;
-    grid-template-columns: 44px 1fr auto;
+    grid-template-columns: 48px minmax(0, 1fr);
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
@@ -7204,6 +7209,7 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
     flex-direction: column;
     gap: 2px;
     min-width: 0;
+    overflow-wrap: anywhere;
 }
 .event-option-headline {
     font-weight: 700;
@@ -7232,6 +7238,7 @@ body.reduced-motion .reward-rarity.rarity-fusion             { animation: none; 
 /* Class-flavored option override — gold border/icon, "CLASS" tag pinned
    to the right column. Replaces the old gold flat button styling. */
 .event-option-card.event-option-class {
+    grid-template-columns: 48px minmax(0, 1fr) auto;
     --card-color: var(--neon-gold);
     border-color: rgba(255, 215, 106, 0.55);
 }
@@ -12735,6 +12742,9 @@ body.reduced-motion #screen-map[data-challenge="true"]::before { animation: none
     margin: 0 auto 6px;
     transform: none;
 }
+#game-container:has(#screen-event.active) > .hint-toast {
+    top: 8px;
+}
 #game-container:has(:is(#screen-rest.active, #screen-module-pick.active, #screen-event.active[data-event-risk])) > .hint-toast {
     visibility: hidden;
 }
@@ -17771,8 +17781,6 @@ body.perf-low #map-nodes :is(.sky-icon,.bridge-dot), body.perf-low #map-nodes .s
 #screen-shop .shop-title { font-family:var(--font-main); font-weight:700; text-shadow:none; letter-spacing:.01em; }
 #screen-shop .shop-info { min-width:0; }
 #screen-shop .shop-shortfall { color:#ffadb4; }
-#screen-event #event-story { width:100%; max-height:25cqh; overflow-y:auto; flex-shrink:0; }
-#screen-event #event-story summary,
 #settings-troubleshooting summary, .run-details summary {
     display:list-item; text-align:center; padding:10px 6px; color:#a8eaff;
     font:700 var(--text-sm,15px)/1.3 var(--font-main); cursor:pointer; min-height:44px;

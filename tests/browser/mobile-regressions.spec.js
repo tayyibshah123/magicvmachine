@@ -1190,6 +1190,46 @@ test('closing a shared result returns focus to the actual defeat or victory shar
   }
 });
 
+test('event stories appear above the choices without a dropdown @quick', async ({ page }, testInfo) => {
+  await openGame(page, { returning: true });
+  await configureEncounter(page);
+  const screen = page.locator('#screen-event');
+  const story = screen.locator('#event-desc');
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: width === 360 ? 740 : 844 });
+    await page.evaluate(() => Game.startEvent('SKYGLASS RELIC'));
+    await expect(screen).toHaveCSS('opacity', '1');
+    await expect(story).toBeVisible();
+    await expect(story).toHaveText('A mirrored obelisk reflects a younger you. Shattering it might grant a boon.');
+    await expect(story).toHaveCSS('opacity', '1');
+    await expect(screen.locator('details, summary')).toHaveCount(0);
+    const buttons = screen.getByRole('button').filter({ hasText: /Shatter|Bow respectfully/ });
+    await expect(buttons).toHaveCount(2);
+    await expect(buttons.last()).toHaveCSS('opacity', '1');
+    const bounds = await screen.evaluate(el => {
+      const rect = node => node.getBoundingClientRect().toJSON();
+      const hint = document.querySelector('#game-container > .hint-toast.open');
+      return { hint: hint && rect(hint), title: rect(el.querySelector('#event-title')), story: rect(el.querySelector('#event-desc')),
+        choices: [...el.querySelectorAll('.event-option-card')].map(node => {
+          const r = rect(node);
+          return { ...r, reachable: node.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)) };
+        }) };
+    });
+    if (bounds.hint) expect(bounds.hint.bottom).toBeLessThanOrEqual(bounds.title.top);
+    expect(bounds.story.top - bounds.title.bottom).toBeGreaterThanOrEqual(4);
+    expect(bounds.choices[0].top - bounds.story.bottom).toBeGreaterThanOrEqual(4);
+    for (const choice of bounds.choices) {
+      expect(choice.reachable).toBe(true);
+      expect(choice.height).toBeGreaterThanOrEqual(44);
+    }
+    const name = 'skyglass-story-' + width;
+    const path = testInfo.outputPath(name + '.png');
+    await page.screenshot({ path });
+    await testInfo.attach(name, { path, contentType: 'image/png' });
+    await testInfo.attach(name + '-bounds', { body: JSON.stringify(bounds), contentType: 'application/json' });
+  }
+});
+
 for (const { width, height, hp, roll } of [
   { width: 320, height: 588, hp: 1, roll: null },
   { width: 360, height: 800, hp: 30, roll: 0.49 },
@@ -1221,15 +1261,13 @@ for (const { width, height, hp, roll } of [
     }, { snapshot, prefix: storagePrefix, largeText: width === 320 });
     await page.goto('/');
     const event = page.locator('#screen-event');
-    const warning = event.getByText(/the distress signal may be a trap/i);
+    const warning = event.locator('#event-desc');
+    const story = 'The distress signal may be a trap. Choose the chance of an Elite fight or shut it down for 5 recoil damage.';
     const investigate = event.getByRole('button', { name: /Investigate the beacon.*50% chance of an Elite ambush.*50% chance of 100 Fragments/i });
     const retreat = event.getByRole('button', { name: /Disable the signal.*No fight.*5 recoil damage/i });
     await expect(warning).toBeVisible();
-    await expect(page.locator('#event-desc')).toBeHidden();
-    await warning.tap();
-    await expect(page.locator('#event-desc')).toBeVisible();
-    await warning.tap();
-    await expect(page.locator('#event-desc')).toBeHidden();
+    await expect(warning).toHaveText(story);
+    await expect(event.locator('details, summary')).toHaveCount(0);
     await expect(investigate).toHaveCSS('opacity', '1');
     await expect(retreat).toHaveCSS('opacity', '1');
     const bounds = await event.evaluate(screen => {
@@ -1239,7 +1277,7 @@ for (const { width, height, hp, roll } of [
         return { ...box.toJSON(), reachable: element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
           innerWidth: element.clientWidth, scrollWidth: element.scrollWidth };
       }
-      return { warning: rect('#event-story summary'), risk: rect('button.event-option-risk'),
+      return { warning: rect('#event-desc'), risk: rect('button.event-option-risk'),
         retreat: rect('button:not(.event-option-risk)'), screen: screen.getBoundingClientRect().toJSON() };
     });
     expect(bounds.risk.top - bounds.warning.bottom).toBeGreaterThanOrEqual(4);
@@ -1255,6 +1293,7 @@ for (const { width, height, hp, roll } of [
 
     await page.reload();
     await expect(warning).toBeVisible();
+    await expect(warning).toHaveText(story);
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('mvm_hints_pending_v1') || '[]'))).toContain('first_event');
     if (roll === null) {
       await retreat.tap();

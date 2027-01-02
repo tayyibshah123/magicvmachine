@@ -3014,9 +3014,9 @@ startDrag(e, die, el) {
                     || document.getElementById(id) !== el || !el.isConnected) return;
                 el.classList.remove('hidden');
                 if (el.classList.contains('active')) return;
-                // The reward cards have now had their initial layout. Reset once
-                // before revealing them, never again on the fallback timer.
-                if (newState === STATE.REWARD) el.scrollTop = 0;
+                // Start each reward or event at the top after layout. Don't
+                // reset a player's scroll again on the fallback timer.
+                if (newState === STATE.REWARD || newState === STATE.EVENT) el.scrollTop = 0;
                 el.classList.remove('screen-preparing');
                 el.classList.add('active');
                 if (newState === STATE.MAP || newState === STATE.MENU) this._offerGraphicsChoice();
@@ -10252,14 +10252,7 @@ triggerSystemCrash() {
         if (hero)   hero.innerHTML = getEventArt(artKey);
 
         document.getElementById('event-title').innerText = event.title;
-        const story = document.getElementById('event-story');
-        const beacon = event.title === 'BROKEN BEACON';
-        const summary = story?.querySelector('summary');
-        if (story) story.open = false;
-        // Keep the warning in view even with the optional story closed.
-        if (summary) summary.textContent = beacon ? 'The distress signal may be a trap' : 'Read the story';
-        document.getElementById('event-desc').innerText = beacon && summary
-            ? event.desc.slice(event.desc.indexOf('.') + 1).trim() : event.desc;
+        document.getElementById('event-desc').textContent = event.desc;
 
         const opts = document.getElementById('event-options');
         opts.innerHTML = '';
