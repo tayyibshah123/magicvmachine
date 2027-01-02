@@ -308,7 +308,7 @@ function stage(g, { boss, elite, sector, enemyName, classId, archive }) {
     };
 }
 
-// Cosmetic only. The caller already owns the saved offer. Cancelling an old
+// The caller already owns the saved offer. Cancelling an old
 // screen must never start the next screen's XP or unlock its controls.
 export function playVictoryReveal(game, host, {
     boss = false, elite = false, sector = game.sector || 1, enemyName = '',
@@ -316,56 +316,69 @@ export function playVictoryReveal(game, host, {
     finale = false, onFinish, onCancel
 } = {}) {
     playing.get(host)?.();
+    if (!host) {
+        onCancel?.();
+        return () => {};
+    }
     const canvas = document.createElement('canvas');
-    const width = host?.getBoundingClientRect?.().width || 390;
+    const width = host.getBoundingClientRect().width || 390;
     const density = Math.min(2, window.devicePixelRatio || 1);
     const scale = Perf.tier === 'low' ? 1 : Math.min(4, Math.max(2, width * density / 390));
     canvas.width = Math.ceil(390 * scale);
     canvas.height = Math.ceil(694 * scale);
     canvas.setAttribute('aria-hidden', 'true');
     let paint;
-    if (host && typeof Path2D !== 'undefined' && typeof requestAnimationFrame === 'function') {
+    if (typeof Path2D !== 'undefined' && typeof requestAnimationFrame === 'function') {
         try {
             const g = canvas.getContext('2d');
             if (g) {
                 g.scale(scale, scale);
                 paint = stage(g, { boss, elite, sector, enemyName, classId, archive });
             }
-        } catch { /* Keep the choices available if the browser cannot draw. */ }
-    }
-    if (!paint) {
-        onFinish?.();
-        return () => {};
+        } catch { /* Show the text-only victory instead. */ }
     }
 
     const overlay = document.createElement('div');
     overlay.className = 'victory-reveal';
     overlay.setAttribute('role', 'group');
     overlay.setAttribute('aria-label', boss ? 'Sector cleared' : 'Combat won');
-    const skip = document.createElement('button');
-    skip.className = 'victory-reveal-skip';
-    skip.type = 'button';
-    skip.textContent = finale ? 'Continue ›' : 'View rewards ›';
+    const proceed = document.createElement('button');
+    proceed.className = 'victory-continue';
+    proceed.type = 'button';
+    proceed.disabled = true;
+    const prompt = document.createElement('span');
+    prompt.textContent = finale ? 'Continue' : 'View rewards';
+    proceed.setAttribute('aria-label', prompt.textContent);
+    proceed.append(prompt);
+    function fallback() {
+        const title = document.createElement('strong');
+        title.textContent = boss ? 'Sector cleared' : elite ? 'Elite defeated' : 'Victory';
+        canvas.replaceWith(title);
+        paint = null;
+    }
     const locked = [...host.children].filter(element => !element.hasAttribute('inert'));
     for (const child of locked) child.setAttribute('inert', '');
     host.dataset.revealing = '';
-    overlay.append(canvas, skip);
+    overlay.append(canvas, proceed);
+    if (!paint) fallback();
     host.append(overlay);
-    skip.focus({ preventScroll: true });
 
     const offer = game.pendingReward, state = game.currentState;
     const current = () => overlay.isConnected && overlay.parentNode === host
         && game.pendingReward === offer && game.currentState === state;
     const still = game._userReducedMotion || game._isReducedMotion?.() || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const pace = boss ? 1 : elite ? .8 : .67;
-    let frame, elapsed = 0, last = performance.now();
+    // Full crest, heading and sector text, just before the exit choreography.
+    const hold = 2, exitDuration = .3;
+    let frame, elapsed = 0, last = performance.now(), exitTime = 0;
+    let leaving = false, press = null;
     let closed = false, impactPlayed = false, medalPlayed = false;
     const sounds = [];
     function close(finish) {
         if (closed) return;
         closed = true;
         const notify = finish && current();
-        cancelAnimationFrame(frame);
+        if (frame != null) cancelAnimationFrame(frame);
         playing.delete(host);
         delete host.dataset.revealing;
         overlay.remove();
@@ -376,44 +389,69 @@ export function playVictoryReveal(game, host, {
     }
     const cleanup = () => close(false);
     playing.set(host, cleanup);
-    skip.onclick = event => {
-        event.stopPropagation();
-        close(true);
+    function ready() {
+        proceed.disabled = false;
+        proceed.focus({ preventScroll: true });
+    }
+    // Only a press begun on the ready screen can advance it. Native keyboard
+    // and assistive activations have no pointing-device click count.
+    proceed.onpointerdown = event => {
+        press = !proceed.disabled && event.isPrimary && event.button === 0
+            ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
     };
-    skip.onkeydown = event => {
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            close(true);
-        }
+    proceed.onpointermove = proceed.onpointerup = event => {
+        if (press && (event.pointerId !== press.id ||
+            Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10)) press = null;
+    };
+    proceed.onpointercancel = () => { press = null; };
+    proceed.onkeydown = event => {
+        if (event.repeat || event.key === 'Escape') event.preventDefault();
+        event.stopPropagation();
+    };
+    proceed.onclick = event => {
+        event.stopPropagation();
+        const accepted = !event.detail || press;
+        press = null;
+        if (!accepted || proceed.disabled || closed || document.hidden || game.paused) return;
+        if (!current()) return cleanup();
+        leaving = true;
+        proceed.disabled = true;
+        if (typeof requestAnimationFrame !== 'function') return close(true);
+        last = performance.now();
+        frame = requestAnimationFrame(tick);
     };
     function tick(stamp) {
+        frame = null;
         if (closed || !current()) return cleanup();
         const dt = Math.min(.12, Math.max(0, stamp - last) / 1000);
         last = stamp;
         if (!document.hidden && !game.paused) {
-            const first = elapsed === 0;
-            elapsed += dt;
-            const u = still ? 1.95 : elapsed / pace;
-            if (still ? elapsed >= 1.2 : u >= 3.04) return close(true);
+            if (leaving) {
+                exitTime += dt;
+                if (exitTime >= exitDuration) return close(true);
+                overlay.style.opacity = 1 - cut(exitTime, .06, exitDuration);
+            } else elapsed += dt;
+            const u = still ? hold : leaving ? hold + exitTime / exitDuration : Math.min(hold, elapsed / pace);
             try {
-                if (!still || first) paint(u, still ? u * pace : elapsed);
+                if (paint && (!still || !medalPlayed)) paint(u, still ? hold * pace : elapsed + exitTime);
             } catch (error) {
                 console.warn('Could not draw the victory reveal', error);
-                return close(true);
+                fallback();
             }
-            if (!still && !impactPlayed && u >= .27) {
+            if (paint && !still && !impactPlayed && u >= .27) {
                 impactPlayed = true;
                 sounds.push(victoryCue('impact'));
             }
-            if (!medalPlayed && u >= 1.09) {
+            if (!medalPlayed && (u >= 1.09 || !paint)) {
                 medalPlayed = true;
                 sounds.push(victoryCue(boss ? 'crown' : 'crest'));
             }
-            overlay.style.opacity = 1 - cut(u, 2.36, 3.04);
+            // Leave the finished frame on the canvas without an idle render loop.
+            if (!leaving && (still || !paint ? elapsed >= .45 : u >= hold)) return ready();
         }
         frame = requestAnimationFrame(tick);
     }
-    tick(last);
+    if (typeof requestAnimationFrame === 'function') tick(last);
+    else ready();
     return cleanup;
 }

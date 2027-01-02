@@ -45,23 +45,17 @@ export async function openGame(page, { returning = false } = {}) {
 
 export const combatPicker = { screen: '#screen-reward', subtitle: '#reward-instruction', list: '#reward-options' };
 
-export async function skipVictoryReveal(page) {
+export async function continueVictory(page) {
   await expect(page.locator('#screen-reward.active')).toHaveCSS('opacity', '1');
-  const skip = page.locator('#screen-reward.active .victory-reveal-skip');
-  if (await skip.isVisible()) {
-    try {
-      await skip.tap({ timeout: 1500 });
-    } catch (error) {
-      // An intro can finish between observing the button and touching it.
-      if (await skip.isVisible()) throw error;
-    }
-  }
+  const proceed = page.locator('#screen-reward.active .victory-continue');
+  // A restored offer already shows its cards.
+  if (await proceed.count()) await proceed.tap();
   await expect(page.locator('#screen-reward .victory-reveal')).toHaveCount(0);
 }
 
 export async function chooseCombatReward(page, card = page.locator('#reward-options > .reward-card').first()) {
   await expect(page.locator('#screen-reward.active')).toBeVisible();
-  await skipVictoryReveal(page);
+  await continueVictory(page);
   const ranked = await page.locator('#screen-reward.ranked-win').isVisible();
   const proceed = page.locator('#reward-options .reward-continue');
   if (await proceed.isVisible()) {

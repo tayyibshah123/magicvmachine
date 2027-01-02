@@ -18116,27 +18116,50 @@ body.high-contrast #shop-grid .shop-item.on-sale { --stock-line: var(--workshop-
     position: absolute;
     pointer-events: none;
 }
-.victory-reveal > .victory-reveal-skip {
+.victory-reveal > strong {
     position: absolute;
-    left: 0;
-    bottom: 0;
+    inset: 42% 5% auto;
+    color: #ffe39f;
+    font: 900 7cqw/1.25 var(--font-cyber);
+    text-align: center;
+    text-transform: uppercase;
+}
+.victory-reveal > .victory-continue {
+    position: absolute;
+    inset: 0;
     width: 100%;
-    min-height: 48px;
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
     margin: 0;
-    padding: 10px 12px max(10px, env(safe-area-inset-bottom));
+    padding: 0 12px max(7cqh, env(safe-area-inset-bottom));
+    box-sizing: border-box;
     border: 0;
+    background: transparent;
     color: #fff9ed;
-    background: linear-gradient(transparent,#040519bd);
-    text-shadow: 0 1px 6px #040615;
     font: 700 calc(16px * var(--text-scale-multiplier, 1))/1.24 var(--font-main);
     letter-spacing: .03em;
     cursor: pointer;
     touch-action: manipulation;
 }
-.victory-reveal > .victory-reveal-skip:focus-visible {
-    outline: 2px solid #89fff9;
-    outline-offset: -5px;
+.victory-continue > span {
+    padding: 12px 26px;
+    background: #0a1025ed;
+    border: 1px solid #ffda89;
+    border-radius: 24px;
+    box-shadow: 0 0 18px #ffb54e25;
+    transition: opacity .16s ease;
 }
+.victory-continue > span::after { content: '  ›'; color: #ffda89; }
+.victory-continue:disabled { cursor: default; }
+.victory-continue:disabled > span { opacity: 0; }
+.victory-continue:focus-visible > span {
+    outline: 2px solid #89fff9;
+    outline-offset: 4px;
+}
+/* This heading is the reading position after the overlay closes, not a control. */
+#reward-title:focus { outline: none; }
 
 /* Run rewards. The card list scrolls independently of the award and inspector. */
 #screen-reward.ranked-win {
@@ -18222,7 +18245,8 @@ body.high-contrast #shop-grid .shop-item.on-sale { --stock-line: var(--workshop-
 .win-legend .win-glyph {width:30cqw;height:34cqw;animation:crestRise .6s cubic-bezier(.12,.9,.21,1.18) both;filter:drop-shadow(0 0 16px #ffbe6780);margin-bottom:12px}
 .win-legend .spotlight-close {width:65%;font-size:18px;text-align:center}
 @keyframes crestRise {from {transform:scale(.6) translateY(14px) rotate(-10deg);opacity:.3}to{transform:none;opacity:1}}
-#screen-reward[data-revealing] :is(.xp-meter::after,.xp-meter::before,.win-option,.win-stamp,.xp-move,.xp-caption) {animation-play-state:paused!important}
+#screen-reward[data-revealing] .xp-meter::after,
+#screen-reward[data-revealing] :is(.win-option,.win-stamp,.xp-move,.xp-caption) {animation-play-state:paused!important}
 #btn-end-turn[data-valve]::after {content:attr(data-valve);position:absolute;bottom:102%;left:50%;transform:translateX(-50%);color:#ffe494;background:#060d1c;border-radius:5px;font:700 13px var(--font-main);padding:1px 5px;white-space:nowrap}
 #relic-list [data-tier] dt {display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 9px}
 .rank-badge {font-size:.8em;white-space:nowrap}

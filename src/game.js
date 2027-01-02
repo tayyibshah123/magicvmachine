@@ -3032,7 +3032,7 @@ startDrag(e, die, el) {
             requestAnimationFrame(() => {
                 if (this._screenTransitionGen !== transition || !el.isConnected || el.classList.contains('active')) return;
                 const skip = '#tutorial-overlay,#tutorial-spotlight,#story-content,#ending-content,' +
-                    '[hidden],.hidden,.sr-only,.spacer,.vfx-host,.map-sector-bg,dialog:not([open])';
+                    '[hidden],.hidden,.sr-only,.spacer,.vfx-host,.map-sector-bg,.victory-reveal,dialog:not([open])';
                 const children = Array.from(el.children).filter(child =>
                     !child.matches(skip) && getComputedStyle(child).display !== 'none');
                 for (const child of el.querySelectorAll(':scope > .stagger-in')) {
@@ -5514,9 +5514,12 @@ triggerPhaseGlitch() {
                 // back into a live ring / boss attack. Other screens
                 // (menu, map, shop) can resume seamlessly — they're
                 // not time-pressured.
-                const inCombat = (this.currentState === STATE.COMBAT
-                    || this.currentState === STATE.TUTORIAL_COMBAT
-                    || this.currentState === STATE.BREAKOUT);
+                // The finale already waits for input and locks the combat HUD,
+                // including any previously created pause overlay.
+                const inCombat = !document.querySelector('#game-container > .victory-reveal')
+                    && (this.currentState === STATE.COMBAT
+                        || this.currentState === STATE.TUTORIAL_COMBAT
+                        || this.currentState === STATE.BREAKOUT);
                 if (this._helpSuspended) {
                     // Closing the frontmost help screen is the explicit resume action.
                 } else if (inCombat || this._shopMaze || (this.currentState === STATE.HEX && !this.hex?.finished)) {
@@ -23268,11 +23271,9 @@ drawEffects(dt = 1 / 60) {
         if (this._saveProblem || !this.pendingReward) return;
         const offer = this.pendingReward;
         const ranked = !!this.player?.moduleProgress;
-        if (!ranked) AudioMgr.playSound(this._lastClassAward?.unlocks?.length ? 'unlock'
-            : this._lastClassAward?.before < 1400 ? 'xp-count' : 'victory');
         this.changeState(STATE.REWARD);
         const host = document.getElementById('screen-reward');
-        if (!ranked || !host || this.pendingReward !== offer || this.currentState !== STATE.REWARD) return;
+        if (!host || this.pendingReward !== offer || this.currentState !== STATE.REWARD) return;
         const boss = offer.encounterType === 'boss';
         if (boss) AudioMgr.playVictoryMusic?.();
         this._stopWin = playVictoryReveal(this, host, { boss, elite: offer.encounterType === 'elite',
@@ -23280,11 +23281,13 @@ drawEffects(dt = 1 / 60) {
             onFinish: () => {
                 if (this.pendingReward !== offer) return;
                 const earned = this._lastClassAward;
-                if (earned && [1400,2800].some(x => earned.before < x && earned.after >= x)) {
+                if (!ranked) AudioMgr.playSound(earned?.unlocks?.length ? 'unlock' : earned?.before < 1400 ? 'xp-count' : 'victory');
+                else if (earned && [1400,2800].some(x => earned.before < x && earned.after >= x)) {
                     AudioMgr.recoveryCue('mastery', earned.classId);
                 } else if (offer.firstSparks) AudioMgr.recoveryCue('sparks');
                 else victoryCue('xp');
                 host.querySelector('#reward-options')?.scrollTo?.(0,0);
+                host.querySelector('#reward-title')?.focus({ preventScroll: true });
             }
         });
     },

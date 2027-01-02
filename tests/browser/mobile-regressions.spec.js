@@ -1359,12 +1359,16 @@ for (const ranked of [false, true]) {
       Game._rewardContext = { encounterType: 'combat', killName: 'Browser checkpoint' };
       Game.generateRewards({ prepareOnly: true });
       if (!Game.saveGame() || !Game.hasCampaignSave()) throw new Error('Reward fixture did not produce a valid campaign checkpoint');
+      Game.showCombatWin();
       return structuredClone(Game.pendingReward);
     });
+    await expect(page.locator('.victory-continue')).toBeEnabled();
+    await expect(page.locator('#reward-options')).toHaveAttribute('inert', '');
     await page.reload();
     await page.waitForFunction(() => window.Game?.canvas);
     await expect(page.locator('#screen-reward')).toBeVisible();
     await expect(page.locator('#screen-reward.ranked-win')).toHaveCount(ranked ? 1 : 0);
+    await expect(page.locator('.victory-reveal')).toHaveCount(0);
     expect(await page.evaluate(() => Game.pendingReward)).toEqual(before);
     await chooseCombatReward(page);
     await expect(page.locator('#screen-map')).toBeVisible();
@@ -1379,6 +1383,29 @@ for (const ranked of [false, true]) {
   });
 }
 
+test('a reduced motion finale stays on the crest after a browser interruption until tapped', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { ranked: true });
+  await page.evaluate(() => {
+    // Reuse a previously opened pause panel, as on a phone returning from another app.
+    Game._showPauseOverlay();
+    Game._hidePauseOverlay();
+    Game._presentFinalWin({ name: 'TESSERACT PRIME' }, 5).then(() => { window.finishedVictory = true; });
+  });
+  const proceed = page.locator('#game-container > .victory-reveal .victory-continue');
+  await expect(proceed).toBeEnabled();
+  await page.evaluate(() => {
+    Game._suspendScene();
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('#pause-overlay.active')).toHaveCount(0);
+  await expect(proceed).toHaveAccessibleName('Continue');
+  await proceed.tap();
+  await expect(proceed).toHaveCount(0);
+  expect(await page.evaluate(() => window.finishedVictory)).toBe(true);
+});
+
 test('a lethal native class-widget attack settles HP before its full visual and victory', async ({ page }) => {
   await openGame(page, { returning: true });
   await configureEncounter(page, { classId: 'arcanist', enemyHp: 5 });
@@ -1390,6 +1417,14 @@ test('a lethal native class-widget attack settles HP before its full visual and 
     lightning: Game.effects.some(e => e.type === 'lightning') }))).toEqual({ state: STATE.COMBAT, lightning: true });
   await expect.poll(() => page.evaluate(() => Game.currentState)).toBe(STATE.REWARD);
   expect(await page.evaluate(() => Game.effects.some(e => e.type === 'lightning'))).toBe(false);
+  const proceed = page.getByRole('button', { name: 'View rewards' });
+  await expect(proceed).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(proceed).toBeEnabled();
+  await page.keyboard.press('Enter');
+  await expect(proceed).toHaveCount(0);
+  await expect(page.locator('#reward-title')).toBeFocused();
+  expect(await page.evaluate(() => Game.pendingReward.status)).toBe('offered');
 });
 
 test('all class widgets accept one native touch action even without a compatibility click', async ({ page }) => {

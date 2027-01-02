@@ -426,6 +426,12 @@ async function play({
                 await click('#pause-overlay.active button');
                 continue;
             }
+            // A final boss has no draft. Its Continue button sits over the battlefield.
+            if (s.state === 'COMBAT' && !s.enemy?.hp && await visible('#game-container > .victory-reveal')) {
+                await click('#game-container > .victory-reveal .victory-continue');
+                await page.locator('#game-container > .victory-reveal').waitFor({ state: 'detached' });
+                continue;
+            }
             if (await visible('.class-briefing-overlay.active #cb-dismiss')) {
                 throw new Error('Unexpected blocking class briefing');
             }
@@ -559,14 +565,8 @@ async function play({
                 if (!s.career || s.career.amount !== amount || s.xp !== s.career.after || s.xp !== s.career.before + amount
                     || s.career.classId !== requestedClass) throw new Error('Invalid XP receipt ' + JSON.stringify(s.career));
                 log('earned XP', { sector:s.sector, ...s.career });
-                const skip = page.locator('#screen-reward .victory-reveal-skip');
-                if (await skip.isVisible()) {
-                    try {
-                        await skip.tap({ timeout: 1500 });
-                    } catch (error) {
-                        if (await skip.isVisible()) throw error;
-                    }
-                }
+                if (await page.locator('#screen-reward .victory-continue').count())
+                    await click('#screen-reward .victory-continue');
                 await page.locator('#screen-reward .victory-reveal').waitFor({ state: 'detached' });
                 if (!s.rewardReceipt.options.length) {
                     await click('#screen-reward .reward-continue');

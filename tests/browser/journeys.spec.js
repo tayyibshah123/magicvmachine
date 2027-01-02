@@ -1,14 +1,15 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, storagePrefix } from './fixtures.js';
 import { chooseCombatReward, combatPicker, configureEncounter, dragDie, openGame, playUntil, previewClass, readState,
-  skipVictoryReveal, tap, waitForPicker } from './game-driver.js';
+  continueVictory, tap, waitForPicker } from './game-driver.js';
 
 // Reuse the game's seedable rolls on each navigation, including an automatic
 // resume. This leaves the campaign mode, presentation clock and VFX untouched.
 async function seedJourney(page, seed) {
   await page.addInitScript(seed => {
     document.addEventListener('DOMContentLoaded', async () => {
-      const { startGauntletRolls } = await import('/src/services/gauntlet-preset.js');
+      // WebKit's injected script has no module base URL of its own.
+      const { startGauntletRolls } = await import(new URL('/src/services/gauntlet-preset.js', location.href).href);
       startGauntletRolls({ seed });
     }, { once: true });
   }, seed);
@@ -96,7 +97,7 @@ test('fresh profile learns the first four campaign fights through touch controls
     await expect(page.locator('.class-briefing-overlay.active')).toHaveCount(0);
     await playUntil(page, rewardScreen, options);
     await expect(page.locator('#screen-reward.ranked-win')).toBeVisible();
-    await skipVictoryReveal(page);
+    await continueVictory(page);
     await waitForPicker(page, combatPicker, 3);
     const rewardNames = page.locator('#reward-options .reward-name');
     await expect(rewardNames).toHaveCount(3);
@@ -664,19 +665,28 @@ async function rankedVictory(page, width, revealEvidence) {
     return performance.now();
   });
   const screen = page.locator('#screen-reward.active.ranked-win');
-  const skip = screen.locator('.victory-reveal-skip');
+  const proceed = screen.locator('.victory-continue');
   await expect(screen).toHaveCSS('opacity', '1');
-  await expect(skip).toBeVisible();
+  await expect(proceed).toBeEnabled();
+  await expect(proceed).toBeFocused();
+  await expect(proceed.locator('span')).toHaveCSS('opacity', '1');
   expect(await screen.locator('#reward-options').evaluate(el => !!el.closest('[inert]'))).toBe(true);
+  const meter = screen.locator('.xp-meter');
+  const meterState = () => meter.evaluate(el => getComputedStyle(el, '::after').animationPlayState);
+  expect(await meterState()).toBe('paused');
   if (revealEvidence) {
-    // Capture the crest during the elite sequence, then let it finish by itself.
-    await page.waitForFunction(start => performance.now() - start >= 1340, started);
-    await captureActions(page, revealEvidence, 'ranked-reveal-' + width, ['.victory-reveal-skip']);
-    await expect(screen.locator('.victory-reveal')).toHaveCount(0);
+    // Wait beyond the previous automatic transition before deliberately proceeding.
+    await page.waitForFunction(start => performance.now() - start >= 3400, started);
+    await captureActions(page, revealEvidence, 'ranked-reveal-' + width, ['.victory-continue > span']);
+    await slideAcross(page, proceed);
+    await expect(proceed).toBeEnabled();
+    await proceed.tap({ position: { x: 40, y: 90 } });
   } else {
-    await skip.tap();
-    await expect(screen.locator('.victory-reveal')).toHaveCount(0, { timeout: 700 });
+    await proceed.tap();
   }
+  await expect(screen.locator('.victory-reveal')).toHaveCount(0, { timeout: 700 });
+  expect(await meterState()).toBe('running');
+  await expect(screen.locator('#reward-review')).toHaveCount(0);
   await waitForPicker(page, combatPicker, 3);
   await expect(screen.locator('.earned-loot')).toContainText('+150 XP');
   await expect(screen.locator('#reward-options > .reward-card .reward-name').first()).toHaveText('Nano-Shield');
@@ -832,8 +842,9 @@ test('ranked Panopticon victory plays through to a saved reward and opens sector
   expect(before.pendingReward).toMatchObject({ status: 'offered', encounterType: 'boss', sector: 1,
     killName: 'THE PANOPTICON', payoutState: 'settled' });
   expect(before.lastClassAward).toMatchObject({ classId: 'arcanist', amount: 200, after: 1600 });
-  await page.waitForFunction(start => performance.now() - start >= 1700, started);
-  await captureActions(page, testInfo, 'ranked-boss-reveal-390', ['.victory-reveal-skip']);
+  await page.waitForFunction(start => performance.now() - start >= 3800, started);
+  await captureActions(page, testInfo, 'ranked-boss-reveal-390', ['.victory-continue > span']);
+  await reveal.locator('.victory-continue > span').click();
   await expect(reveal).toHaveCount(0);
   await waitForPicker(page, combatPicker, 3);
   await expect(page.locator('#screen-reward .win-mast')).toContainText('Cleared');
@@ -1094,7 +1105,7 @@ test.describe('save recovery', () => {
     expect((await recoverySave(page)).opening).toMatchObject({ pending: false, won: true, losses: 1 });
     // The first kill pays into the victory receipt. A separate toast would
     // cover the upgrade choice and repeat the same award.
-    await skipVictoryReveal(page);
+    await continueVictory(page);
     await waitForPicker(page, combatPicker, 3);
     const award = await page.evaluate(async () => {
       const { Achievements } = await import('/src/services/achievements.js');
