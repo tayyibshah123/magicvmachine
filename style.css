@@ -2358,16 +2358,16 @@ body[data-transition-dir] .screen.active {
 #intent-preview [data-kind="void"], #intent-preview [data-kind="shift"] { color:#de98ff; }
 #intent-preview [data-kind="shield"], #intent-preview [data-kind="frost"] { color:#74e6ff; }
 #intent-preview [data-kind="heal"] { color:#80ffbb; }
-#intent-preview rect { fill:#0c1025; stroke:currentColor; stroke-width:3; }
+#intent-preview rect { fill:url(#intent-info-bg); stroke:currentColor; stroke-width:3; }
 #intent-preview path { fill:none; stroke:currentColor; stroke-width:5; stroke-linejoin:round; stroke-linecap:round; }
-#intent-preview .intent-hit rect { fill:#230c20; stroke:#ff6782; stroke-width:3.5; }
+#intent-preview .intent-hit rect { fill:url(#intent-hit-bg); stroke:#ff6782; stroke-width:3.5; }
 #intent-preview .intent-route { stroke:#ff627d; stroke-width:4.5; }
 #intent-preview .intent-tip { stroke:#ffabb6; fill:#ff5877; stroke-width:2; animation:intent-point 1.65s ease-in-out infinite; }
 @keyframes hud-fade-in { from { opacity:0; } to { opacity:1; } }
 @keyframes intent-point { 50% { transform:translateY(5px); } }
 body.reduced-motion #intent-preview :is(svg,.intent-tip) { animation:none; }
 @media (prefers-reduced-motion:reduce) { #intent-preview :is(svg,.intent-tip) { animation:none; } }
-body.high-contrast #intent-preview rect { fill:#000; stroke:#fff; }
+body.high-contrast #intent-preview rect { fill:url(#intent-contrast-bg); stroke:#fff; }
 body.high-contrast #intent-preview .intent-route { stroke:#ffdf54; }
 body.high-contrast #intent-preview .intent-tip { fill:#ffdf54; stroke:#000; }
 

@@ -243,6 +243,13 @@ export function syncIntentArrows(game, enabled, frame = false) {
     const fragment = document.createDocumentFragment();
     const root = svg(fragment, 'svg', { viewBox: '0 0 ' + CONFIG.CANVAS_WIDTH + ' ' + CONFIG.CANVAS_HEIGHT,
         preserveAspectRatio: 'none', 'aria-hidden': 'true', focusable: 'false' });
+    // Night Mode treats solid SVG fills as foreground ink. A single stop
+    // paints the same flat colour but is handled as a background instead.
+    const defs = svg(root, 'defs', {});
+    for (const [id, colour] of [['intent-info-bg', '#0c1025'], ['intent-hit-bg', '#230c20'], ['intent-contrast-bg', '#000']]) {
+        const paint = svg(defs, 'linearGradient', { id });
+        svg(paint, 'stop', { offset: 0, 'stop-color': colour });
+    }
     for (const hit of targets) arrow(root, game, hit);
     if (area) teamWarning(root, game, area, targets.length > 0);
     details(root, notes, support, enemy);

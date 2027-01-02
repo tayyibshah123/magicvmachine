@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { test, expect, storagePrefix } from './fixtures.js';
-import { dragDie } from './game-driver.js';
+import { configureEncounter, dragDie, openGame } from './game-driver.js';
 import { readPaint } from '../helpers/paint.js';
 
 const darkReader = createRequire(import.meta.url).resolve('darkreader');
@@ -76,6 +76,49 @@ async function play(page, die, target) {
 }
 
 test.use({ serviceWorkers: 'block', deviceScaleFactor: 3 });
+
+test('Night Mode keeps enemy warnings and damage readable @quick', async ({ page }, info) => {
+  await openGame(page, { returning: true });
+  await configureEncounter(page, { classId: 'arcanist', minions: [] });
+  const host = page.locator('#intent-preview');
+  await page.evaluate(() => {
+    Game.enemy.nextIntents = [{ type: 'summon' }, { type: 'attack', val: 4 }, { type: 'attack', val: 2 }];
+    Game._syncIntentPreview();
+  });
+  await expect(host.locator('.intent-note')).toHaveText('Summon an ally');
+  await expect(host.locator('.intent-hit')).toHaveText('2 + 1');
+
+  async function check(name) {
+    await expect(host.locator('svg')).toHaveCSS('opacity', '1');
+    await page.evaluate(() => document.fonts.ready);
+    // Sample inside the text boxes. A bright border or arrow must not count as readable text.
+    const boxes = await host.locator('text').evaluateAll(items => Object.fromEntries(
+      items.map(item => [item.textContent, item.getBoundingClientRect().toJSON()])));
+    const png = await page.screenshot();
+    const paint = await readPaint(page, png, boxes, undefined, { high: 190, low: 80 });
+    await info.attach(name, { body: png, contentType: 'image/png' });
+    await info.attach(name + '-pixels', { body: JSON.stringify({ boxes, paint }), contentType: 'application/json' });
+    for (const [text, sample] of Object.entries(paint)) {
+      expect.soft(sample.dark, name + ' dark backing behind ' + text).toBeGreaterThan(.45);
+      expect.soft(sample.light, name + ' visible strokes in ' + text).toBeGreaterThan(.05);
+    }
+  }
+
+  await check('intent-original-390');
+  await nightMode(page);
+  await check('intent-night-390');
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.evaluate(() => {
+    Game.enemy.nextIntents = [{ type: 'shield', val: 8 }, { type: 'attack', val: 9 }];
+    Game._syncIntentPreview();
+  });
+  await expect(host.locator('.intent-support')).toHaveText('+8');
+  await expect(host.locator('.intent-hit')).toHaveText('5');
+  await check('intent-night-360');
+  await page.evaluate(() => document.body.classList.add('high-contrast'));
+  await check('intent-night-contrast-360');
+});
+
 for (const { width, height, reducedMotion, night } of [
   { width: 428, height: 749, reducedMotion: false, night: true },
   { width: 360, height: 800, reducedMotion: true, night: true },
