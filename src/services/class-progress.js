@@ -22,7 +22,7 @@ const moves = {
     bloodstalker: [
         ['Bite', 'Hit the enemy and heal 3 HP.'],
         ['Minor Tribute', 'Fill your Blood Pool and spend it on a Tribute.'],
-        ['Major Tribute', 'Spend more of the pool for a stronger Tribute.'],
+        ['Major Tribute', 'With a full pool, pay 15% of max HP to strike and inflict Bleed.'],
         ['Feeding Frenzy', 'Combine two attacks and a defence die to heal.'],
         ['Grand Tribute', 'Spend a full pool on your strongest Tribute.']
     ],
@@ -30,7 +30,7 @@ const moves = {
         ['Blast', 'Hit the enemy through its Shield.'],
         ['Vent', 'Release Heat before the core overheats.'],
         ['Blood reroll', 'Pay HP to reroll when you have no tokens left.'],
-        ['Bomb Bot counter', 'A destroyed Bomb Bot hits back.'],
+        ['Bomb Bot counter', 'A bot destroyed with a charge left hits all enemies. Drop another ALLY die on it to add a charge.'],
         ['Overload', 'Combine dice to power up an attack.']
     ],
     sentinel: [
@@ -41,7 +41,7 @@ const moves = {
         ['Fortress', 'Combine defensive dice to gain 5 Thorns.']
     ],
     summoner: [
-        ['Call', 'Summon a Spirit.'],
+        ['Call', 'Hit an enemy and summon a Spirit if there is room.'],
         ['Sacred Grove', 'Pick a bloom to summon a Spirit.'],
         ['Wild Pack', 'Combine dice to strengthen your Spirits.'],
         ['Spirit revival', 'A fallen Spirit can return to battle.'],

@@ -27,7 +27,7 @@ function choiceRow(type, value, item, extra = '') {
 }
 
 export const ModuleExchangePanel = {
-    renderButtons({ available, offer, relics, classId, manaCap, open }) {
+    renderButtons({ available, offer, relics, classId, manaCap, open, game }) {
         const actions = byId('shop-exchange-actions');
         if (!actions) return;
         actions.hidden = !available;
@@ -39,7 +39,7 @@ export const ModuleExchangePanel = {
         for (const [sourceTier, targetTier] of Object.entries(EXCHANGE_RECIPES)) {
             const button = byId(`btn-shop-exchange-${sourceTier}`);
             const count = getExchangeSources(sourceTier, relics).length;
-            const destinations = getExchangeDestinations(sourceTier, classId, relics, offer?.[sourceTier], manaCap);
+            const destinations = getExchangeDestinations(sourceTier, classId, relics, offer?.[sourceTier], manaCap, game);
             button.hidden = !!result;
             button.disabled = count < EXCHANGE_COUNT || !destinations.length || !!result;
             if (count < EXCHANGE_COUNT) {
@@ -53,7 +53,7 @@ export const ModuleExchangePanel = {
         }
     },
 
-    open({ sourceTier, sources, destinations, confirm }) {
+    open({ sourceTier, sources, destinations, confirm, valid }) {
         const dialog = byId('shop-exchange-dialog');
         if (!dialog || dialog.open || sources.length < EXCHANGE_COUNT || !destinations.length) return false;
         const form = byId('shop-exchange-form');
@@ -80,6 +80,11 @@ export const ModuleExchangePanel = {
                 input.disabled = count >= EXCHANGE_COUNT && !input.checked;
             }
             submit.disabled = count !== EXCHANGE_COUNT || !target;
+            if (!submit.disabled && valid && !valid(selected.map(input => Number(input.value)),target.value)) {
+                submit.disabled = true;
+                feedback.textContent = 'Keep a module needed by your other equipment.';
+                return;
+            }
             const module = getExchangeModule(target?.value);
             feedback.textContent = submit.disabled ? `${count} of ${EXCHANGE_COUNT} selected`
                 : `Give up ${selected.map(input => input.getAttribute('aria-label')).join(', ')}. Install ${module.name}.`;

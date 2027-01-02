@@ -34,8 +34,9 @@ const TooltipMgr = {
         }
         top = Math.max(8, Math.min(top, cRect.height - tRect.height - 10));
         
-        this.el.style.top = `${top}px`;
-        this.el.style.left = `${left}px`;
+        const zoom = container.offsetWidth ? cRect.width / container.offsetWidth || 1 : 1;
+        this.el.style.top = `${top / zoom}px`;
+        this.el.style.left = `${left / zoom}px`;
     },
     hide() { if(this.el) this.el.classList.add('hidden'); }
 };

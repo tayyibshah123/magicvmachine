@@ -113,8 +113,9 @@ const UI = {
         }
         const cRect = container.getBoundingClientRect();
         const aRect = active.getBoundingClientRect();
-        container.style.setProperty('--_indicator-x', `${aRect.left - cRect.left}px`);
-        container.style.setProperty('--_indicator-w', `${aRect.width}px`);
+        const zoom = container.offsetWidth ? cRect.width / container.offsetWidth || 1 : 1;
+        container.style.setProperty('--_indicator-x', `${(aRect.left - cRect.left) / zoom}px`);
+        container.style.setProperty('--_indicator-w', `${aRect.width / zoom}px`);
     },
 
     /* Modal helpers — manage the .is-open class with a forced reflow

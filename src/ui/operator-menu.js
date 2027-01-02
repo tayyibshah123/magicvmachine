@@ -1,4 +1,5 @@
 import { STATE, PLAYER_CLASSES, getSpireSector } from '../constants.js';
+import { getMastery } from './mastery.js';
 import { Progress } from '../services/class-progress.js';
 import { SaveSync } from '../services/save-sync.js';
 import { bindPortrait } from './operator-motion.js';
@@ -99,7 +100,11 @@ export const OperatorMenu = {
     paint(id, classId) { draw(byId(id), classId); },
 
     launch(game, resume, fresh, lesson, chooseClass, roomIndex) {
-        const save = resume ? decode(game._readSaveRaw()) : null;
+        let save = resume ? decode(game._readSaveRaw()) : null;
+        const result = game._returnRecord;
+        if (resume && result?.status === 'pending' && (!save || save.runStartedAt === result.run)) {
+            save = { sector: result.sector, player: { classId: result.classId, hp: 0 } };
+        }
         const summary = describe(save);
         let lead = summary?.cls || PLAYER_CLASSES[0];
         if (!fresh && !resume) {
@@ -153,7 +158,7 @@ export const OperatorMenu = {
             }
             root.style.setProperty('--pilot', cls.color);
             game._homeClass = switchable ? cls : null;
-            setText('menu-operator', fresh ? '' : summary?.label || cls.name);
+            setText('menu-operator', fresh ? '' : summary?.label || getMastery(cls.id, Progress.xp(cls.id)).next);
             setText('menu-location', summary ? (save.pendingReward ? 'Choose your reward' : summary.place) : '');
             setText('btn-start-label', choose ? 'CHOOSE CLASS' : fresh ? lesson ? 'Resume escape' : 'Play'
                 : save ? 'New run' : 'Play as ' + cls.name);

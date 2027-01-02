@@ -1,4 +1,4 @@
-import { BOSS_DATA, ELITE_AFFIXES } from '../constants.js';
+import { BOSS_DATA, CONFIG, ELITE_AFFIXES } from '../constants.js';
 // Coordinates in the boss arenas use a 390 by 694 stage. Each rig is drawn in local space.
 
 const glows = new Map();
@@ -8992,17 +8992,23 @@ export function paintWatchTower(g, t, motion) {
     beast(g, 0, variants[0], 0, t, motion.m, motion.u);
     g.restore();
 }
-// Share these dimensions with the shield plates, summon sockets and drag area.
-export const bossWidth = (companions) => (companions > 2 ? 1.32 : companions ? 1.8 : 2.65);
-export const bossHeight = 1.36;
-export const bossOffset = 6;
-export function paintEnemy(g, design, t, motion, companionCount, summon = false) {
+// Boss shapes are authored with circular bearings. Keep one scale as allies
+// arrive or die, and compensate for the field's non-square logical pixels.
+export const BOSS_SCALE = 2.4;
+export const bossOffset = -10;
+// Place boss HP in the free middle of the toolbar, above attack warnings.
+export const healthBarTop = entity => entity.isBoss ? 80 : entity.y - entity.radius - 46;
+export function bossScaleY(canvas) {
+    const { width, height } = canvas || {};
+    return width && height ? BOSS_SCALE * (width / CONFIG.CANVAS_WIDTH) / (height / CONFIG.CANVAS_HEIGHT) : BOSS_SCALE;
+}
+export function paintEnemy(g, design, t, motion, summon = false, heightScale = BOSS_SCALE) {
     const { b, v, i, p, boss, elite, trait } = design;
     const { u, m, mirrored } = motion;
     g.save();
     if (boss) {
         g.translate(0, bossOffset);
-        g.scale(bossWidth(companionCount), bossHeight);
+        g.scale(BOSS_SCALE, heightScale);
         beast(g, b, v, p, t, m, u, mirrored);
     } else {
         const factor = summon ? 0.85 : elite ? 2.12 : 1.78;

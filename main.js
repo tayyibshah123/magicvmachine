@@ -181,7 +181,8 @@ if ('serviceWorker' in navigator) {
             // A browser can disable registration while exposing the API.
             if (!reg) return;
             OfflineAudio.start(reg);
-            if (reg.waiting && isOwnController(navigator.serviceWorker.controller)) showUpdateBanner(reg);
+            const controller = navigator.serviceWorker.controller;
+            if (reg.waiting && reg.waiting !== controller && isOwnController(controller)) showUpdateBanner(reg);
             // An existing Guided installation needs its own retirement update.
             const retiredScope = new URL('guided/', import.meta.url).href;
             navigator.serviceWorker.getRegistration?.(retiredScope).then(retired => {
@@ -191,16 +192,13 @@ if ('serviceWorker' in navigator) {
             // updatefound fires when a new SW is being installed.
             reg.addEventListener('updatefound', () => {
                 const newWorker = reg.installing;
-                if (!newWorker) return;
+                // Some engines deliver the first install's state change after
+                // that worker has claimed the page. Only offer a replacement
+                // if a different version was in control when installation began.
+                const previous = navigator.serviceWorker.controller;
+                if (!newWorker || newWorker === previous || !isOwnController(previous)) return;
                 newWorker.addEventListener('statechange', () => {
-                    // Only show the banner when the new worker is
-                    // INSTALLED and there's already an active
-                    // controller (so this is an update, not first
-                    // install). On first install navigator.serviceWorker
-                    // .controller is null — we don't want to show
-                    // "REFRESH" before the player has even loaded once.
-                    if (newWorker.state === 'installed'
-                        && isOwnController(navigator.serviceWorker.controller)) {
+                    if (newWorker.state === 'installed' && navigator.serviceWorker.controller === previous) {
                         showUpdateBanner(reg);
                     }
                 });

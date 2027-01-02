@@ -30,12 +30,16 @@ export function wordmark() {
 // A single static paint. CSS handles the camera move and the existing
 // portrait clock handles the character. Never consume the campaign RNG.
 export function skyline(canvas) {
-    if (!canvas || canvas.dataset.painted) return;
+    if (!canvas) return;
+    const density = Math.min(window.devicePixelRatio || 1, 2);
+    const width = document.getElementById('game-container')?.getBoundingClientRect().width || 390;
+    const scale = Math.min(4, Math.max(2, width * density / 390));
+    if (canvas.dataset.painted && canvas.width >= Math.ceil(390 * scale)) return;
     const ctx = canvas.getContext('2d');
     if (!ctx?.createLinearGradient || !ctx.createRadialGradient || !ctx.setTransform) return;
-    canvas.width = 780;
-    canvas.height = 1388;
-    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    canvas.width = Math.ceil(390 * scale);
+    canvas.height = Math.ceil(694 * scale);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
     const gradient = (y, h, colours) => {
         const fill = ctx.createLinearGradient(0, y, 0, y + h);
         colours.forEach((c, i) => fill.addColorStop(i / (colours.length - 1), c));

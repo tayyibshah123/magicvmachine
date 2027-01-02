@@ -1,4 +1,6 @@
 // Keep fixed-price, irreversible choices out of the live underlying controls.
+import { getMastery } from './mastery.js';
+
 export function confirmAction({ id, title, body, action, danger = false, accept, cancel = 'Back' }) {
     if (document.getElementById(id)) return;
     const dialog = document.createElement('dialog');
@@ -60,50 +62,13 @@ export function validMaze(maze) {
     return found.has(r * n + c) && found.has((n - 2) * n + n - 2);
 }
 
-export function recovery(player, fraction) {
+export function recovery(player, fraction, amount = Math.floor(player.maxHp * fraction)) {
     const { currentHp: before, maxHp } = player;
-    const amount = Math.floor(maxHp * fraction);
     const reduced = player.hasEffect?.('constrict');
     const after = player.hasEffect?.('reality_shift') && amount > 0
         ? Math.max(0, before - amount)
         : Math.min(maxHp, before + (reduced ? Math.floor(amount * reduced.val) : amount));
     return { before, after, text: before + ' → ' + after + ' / ' + maxHp + ' HP' };
-}
-
-export function prepareRest(game, available) {
-    const host = document.getElementById('screen-rest');
-    if (!host) return;
-    const heal = host.querySelector('#btn-rest-sleep');
-    const tinker = host.querySelector('#btn-rest-tinker');
-    const more = host.querySelector('#btn-rest-more');
-    const grant = recovery(game.player, 0.5);
-    if (heal) {
-        heal.disabled = grant.before === grant.after || grant.after <= 0;
-        heal.classList.toggle('at-risk', grant.after < grant.before);
-        const desc = heal.querySelector('.rest-option-desc');
-        const label = heal.querySelector('.rest-option-label');
-        if (label) label.textContent = grant.after < grant.before ? 'Inverted heal' : 'Recover';
-        if (desc) desc.textContent = grant.before === grant.after ? 'No healing needed' : grant.text;
-    }
-    if (tinker) {
-        const locked = !available.length && game._availableDiceUpgrades({ includeLocked: true }).length > 0;
-        tinker.disabled = locked;
-        const desc = tinker.querySelector('.rest-option-desc');
-        const label = tinker.querySelector('.rest-option-label');
-        if (label) label.textContent = available.length || locked ? 'Tinker' : 'Shop';
-        if (desc) desc.textContent = locked ? 'Learn another die to upgrade it'
-            : available.length ? 'Upgrade a random die' : 'All dice upgraded';
-    }
-    if (!more) return;
-    const compact = !game.runStats?.restVisits && !game._campaignCheckpoint?.restOfferIds
-        && grant.after > grant.before;
-    host.classList.toggle('first-stop', compact);
-    more.hidden = !compact;
-    more.onclick = () => {
-        host.classList.remove('first-stop');
-        more.hidden = true;
-        host.querySelector('#btn-rest-tinker:enabled, #btn-rest-module')?.focus();
-    };
 }
 
 export function classStanding(progress, cls, target, earned) {
@@ -115,11 +80,19 @@ export function classStanding(progress, cls, target, earned) {
     const total = document.createElement('strong');
     total.textContent = (delta ? '+' + delta + ' XP  ·  ' : '') + xp.toLocaleString() + ' XP';
     const meter = document.createElement('progress');
-    meter.max = next?.xp || 1400;
+    const mastery = getMastery(cls.id, xp);
+    meter.max = next?.xp || 2800;
     meter.value = Math.min(meter.max, xp);
     meter.style.accentColor = cls.color;
     meter.setAttribute('aria-label', cls.name + ' XP');
     const label = document.createElement('span');
     label.textContent = next ? 'Next · ' + next.name + ' at ' + next.xp.toLocaleString() + ' XP' : 'All abilities unlocked';
+    if (!next) label.textContent = mastery.next;
     target.append(total, meter, label);
+    if (mastery.crest) {
+        const badge = document.createElement('span');
+        badge.className = 'ending-crest';
+        badge.textContent = '✦ ' + cls.name + ' crest · Sanctuary restored';
+        target.append(badge);
+    }
 }

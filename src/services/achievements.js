@@ -241,7 +241,7 @@ export const Achievements = {
                 }) ?? paid;
             } catch (_) {}
         }
-        _showToast(ach, paid);
+        if (!game?._winCombatRunning && !game?.pendingReward?.loot) _showToast(ach, paid);
         return true;
     },
 

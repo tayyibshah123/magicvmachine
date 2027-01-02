@@ -4,10 +4,11 @@ import { ParticleSys } from '../effects/particles.js';
 import { Entity } from './entity.js';
 import { Game } from '../game.js';
 import { ClassAbility } from '../ui/class-ability.js';
+import { phalanxCount, step } from '../services/module-ranks.js';
 
 
 class Minion extends Entity {
-    constructor(x, y, id, isPlayerSide, tier = 1) {
+    constructor(x, y, id, isPlayerSide, tier = 1, { decoyHp } = {}) {
         let name = isPlayerSide ? "Wisp Lv." + id : "Bot Unit " + id;
 
         if (isPlayerSide && Game.player) {
@@ -71,29 +72,59 @@ class Minion extends Entity {
         this.level = 1;
         this.isPlayerSide = isPlayerSide;
         
-        // Relic: Wisp Vitality (+5 HP)
-        if(isPlayerSide && Game.player && Game.player.hasRelic('wisp_hp')) {
-            const stacks = Game.stackCount('wisp_hp');
-            this.maxHp += (5 * stacks);
-            this.currentHp += (5 * stacks);
+        // Construct a decoy with its own base stats before applying ally
+        // bonuses. It can receive protection but never gains an attack.
+        if (isPlayerSide && decoyHp != null) {
+            this.name = 'Bait Drone';
+            this.isDecoy = true;
+            this.currentHp = this.maxHp = decoyHp;
+            this.dmg = 0;
+            const bait = step(Game.player, 'bait_drone');
+            this.interceptions = bait < 0 ? 0 : bait === 2 ? 2 : 1;
+            if (bait >= 1) this.addShield(6, { silent: true });
         }
 
         // Both initial allies and die summons come through this constructor.
-        if (isPlayerSide && Game.player?.hasRelic('neural_link')) {
-            const bonus = 3 * Game.stackCount('neural_link');
-            this.maxHp += bonus;
-            this.currentHp += bonus;
-            this.dmg += bonus;
+        if(isPlayerSide && Game.player && Game.player.hasRelic('wisp_hp')) {
+            const rank = step(Game.player, 'wisp_hp');
+            const hp = [5, 7, 9, 10][rank] ?? 5 * Game.stackCount('wisp_hp');
+            this.maxHp += hp;
+            this.currentHp += hp;
+            if (rank === 3) this.addShield(3, { silent: true });
         }
 
-        // Module: PHALANX DRIVE — minion damage scales by the count of
-        // OTHER minion-affecting modules the player owns. Counts
-        // neural_link, wisp_hp, warden_protocol, nano_forge, minion_core,
-        // ghost_cache. +1 dmg per matching module.
-        if (isPlayerSide && Game.player && Game.player.hasRelic && Game.player.hasRelic('phalanx_drive')) {
-            const minionRelics = ['neural_link', 'wisp_hp', 'warden_protocol', 'nano_forge', 'minion_core', 'ghost_cache'];
-            const owned = minionRelics.reduce((n, id) => n + (Game.player.hasRelic(id) ? 1 : 0), 0);
-            if (owned > 0) this.dmg += owned;
+        if (isPlayerSide && Game.player?.hasRelic('neural_link')) {
+            const rank = step(Game.player, 'neural_link');
+            const bonus = rank === 1 ? 5 : 3 * Game.stackCount('neural_link');
+            this.maxHp += bonus;
+            this.currentHp += bonus;
+            if (!this.isDecoy) this.dmg += rank === 1 ? 4 : bonus;
+            if (rank === 1 && !(Game._moduleFight ??= {}).neuralUsed) {
+                Game._moduleFight.neuralUsed = true;
+                this.addShield(5, { silent: true });
+            }
+        }
+
+        if (isPlayerSide && Game.player?.hasRelic('phalanx_drive')) {
+            const rank = step(Game.player, 'phalanx_drive');
+            const owned = rank >= 0 ? phalanxCount(Game.player)
+                : ['neural_link', 'wisp_hp', 'warden_protocol', 'nano_forge', 'minion_core', 'ghost_cache']
+                    .filter(id => Game.player.hasRelic(id)).length;
+            if (!this.isDecoy) this.dmg += owned;
+            if (rank === 1) {
+                this.maxHp += 2 * owned;
+                this.currentHp += 2 * owned;
+            }
+        }
+
+        // Opening Wisp Engine packages are distributed by combat setup.
+        if (isPlayerSide && Game.player?.moduleProgress && Game.turnCount > 0) {
+            if (Game.player.hasRelic('fusion_wisp_engine')) {
+                this.maxHp += 5;
+                this.currentHp += 5;
+                this.addShield(5, { silent: true });
+            }
+            if (step(Game.player, 'warden_protocol') === 2) this.addShield(3, { silent: true });
         }
 
         // Broadcast player-minion summon so class-ability widgets (e.g. the

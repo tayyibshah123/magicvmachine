@@ -152,6 +152,7 @@
     font: 700 clamp(17px, 5.3cqw, 28px)/1.12 var(--font-main);
     text-shadow: 0 1px 4px #050a17;
 }
+#menu-operator { line-height:1.26; }
 #menu-location { color: #c2d5ef; font: 600 clamp(14px, 4.3cqw, 24px)/1.1 var(--font-main); }
 #menu-location:empty { display: none; }
 #home-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: max(8px, 1.55cqh) 2cqw; }

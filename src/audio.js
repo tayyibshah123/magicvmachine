@@ -73,6 +73,7 @@ const AudioMgr = {
 
     toggleMusic(enabled) {
         this.musicEnabled = enabled;
+        if (!enabled) this.stopVictoryMusic();
         this._syncAmbient();
         if (enabled) this.startMusic();
         else this.fadeMusicOut();
@@ -81,6 +82,7 @@ const AudioMgr = {
     setSceneSuspended(suspended) {
         if (this._sceneSuspended === suspended) return;
         this._sceneSuspended = suspended;
+        if (suspended) this.stopVictoryMusic();
         this._syncSfxMaster();
         this._syncAmbient();
         if (suspended) {
@@ -467,8 +469,36 @@ const AudioMgr = {
         }, durationMs);
     },
 
+    // Original Sound cue, 3.2 seconds. Decoded alongside the local samples,
+    // but routed through the music control rather than the effects bus.
+    stopVictoryMusic() {
+        try { this._victorySource?.stop(); } catch {}
+        this._victorySource = this._victoryGain = null;
+    },
+    playVictoryMusic() {
+        this.stopVictoryMusic();
+        const buffer = this._sfxBuffers['victory-crown'];
+        if (!this.ctx || !buffer || !this._musicMayPlay() || this._baseVol === 0) return;
+        try {
+            const source = this.ctx.createBufferSource(), gain = this.ctx.createGain();
+            this._victoryGain = gain;
+            this._victorySource = source;
+            gain.gain.value = (this._baseVol ?? .3) * .8;
+            source.buffer = buffer;
+            source.connect(gain);
+            gain.connect(this.ctx.destination);
+            this.duck(.04, 3150);
+            source.onended = () => {
+                source.disconnect();
+                gain.disconnect();
+                if (source === this._victorySource) this._victorySource = this._victoryGain = null;
+            };
+            source.start();
+        } catch { this.stopVictoryMusic(); }
+    },
     setMusicVolume(v) {
         this._baseVol = Math.max(0, Math.min(1, v));
+        if (this._victoryGain) this._victoryGain.gain.value = this._baseVol * .8;
         if (this.bgm) this.bgm.muted = this._baseVol === 0;
         this._setBgmVolume(this._fadingOut ? Math.min(this.bgm?.volume ?? 0, this._baseVol) : this._musicTargetVolume());
     },
@@ -593,7 +623,7 @@ const AudioMgr = {
     // the WebAudio synth (`_playSoundSynth`) only if the load failed or
     // the decode is still pending on first request.
     SFX_IDS: new Set([
-        'ambush', 'attack', 'beam', 'buy', 'chains', 'click', 'dart', 'defend',
+        'victory-crown', 'ambush', 'attack', 'beam', 'buy', 'chains', 'click', 'dart', 'defend',
         'digital_sever', 'earthquake', 'explosion', 'glitch_attack',
         'grid_fracture', 'guard-break', 'heartbeat', 'hex_barrier', 'hit', 'laser',
         'mana', 'meteor', 'orbital_strike', 'overclock', 'print',
@@ -823,6 +853,43 @@ const AudioMgr = {
         heartbeat: { sample: 'heartbeat', volume: .55 }
     },
 
+    // Short in-engine cues. Scheduling on the audio clock avoids timers surviving a screen.
+    recoveryCue(event, classId) {
+        const c = this.ctx;
+        if (!c || !this._sfxMayPlay() || !this.sfxVolume || globalThis.document?.hidden) return;
+        if (c.state !== 'running') { this.resumeContext(); return; }
+        const palette = {
+            defeat: [268, 191, 100], sanctuary: [196, 294, 392], sparks: [878, 1318, 1760],
+            upgrade: [294, 440, 587, 880], recovery: [159, 318, 635], mastery: [330, 495, 740, 990],
+            best: [523, 784], restore: [147, 220, 293, 440, 660]
+        };
+        const tones = palette[event];
+        if (!tones || !c.createOscillator) return;
+        const warm = event === 'sanctuary' || event === 'restore';
+        const fall = event === 'defeat';
+        const pitch = event === 'mastery' ? ({tactician:1, sentinel:.75, arcanist:1.25, bloodstalker:.89,
+            annihilator:.66, summoner:1.125}[classId] || 1) : 1;
+        if (event === 'recovery') this.playSound('latch', {volume:.34});
+        try {
+            tones.forEach((frequency, i) => {
+                const osc = c.createOscillator(), env = c.createGain();
+                const t = c.currentTime + i * (warm ? .16 : fall ? .115 : .076);
+                const end = t + (warm ? 1.65 : fall ? .49 : .32);
+                osc.type = fall || event === 'recovery' ? 'triangle' : 'sine';
+                osc.frequency.setValueAtTime(frequency * pitch, t);
+                if (fall) osc.frequency.exponentialRampToValueAtTime(frequency * .34, end);
+                env.gain.setValueAtTime(.0001, t);
+                env.gain.exponentialRampToValueAtTime((warm ? .045 : .076) / (1 + i * .2), t + (warm ? .26 : .014));
+                env.gain.exponentialRampToValueAtTime(.0001, end);
+                osc.connect(env);
+                env.connect(this._sfxMaster || c.destination);
+                osc.onended = () => { osc.disconnect(); env.disconnect(); };
+                osc.start(t);
+                osc.stop(end);
+            });
+        } catch (_) { /* Audio can be interrupted during a mobile app switch. */ }
+    },
+
     playSound(type, opts = {}) {
         if (deferImpact(() => this.playSound(...arguments))) return;
         // Check SFX flag specifically (Phase 6: sfxVolume of 0 acts as mute)
@@ -850,6 +917,7 @@ const AudioMgr = {
             if (this.ctx.state !== 'running') return;
         }
 
+        if (typeof type === 'string' && type.startsWith('reward-')) return this._rewardSound(type.slice(7));
         const edit = this._edits[type];
         if (edit) {
             type = edit.sample;
@@ -875,6 +943,92 @@ const AudioMgr = {
         }
 
         return this._playSoundSynth(this._sfxFallback[type] || type, opts);
+    },
+
+    // Short, non-musical effects. Schedule the layers on the audio clock so a
+    // slow render cannot spread them out. A skipped reveal can fade its bus.
+    _rewardSound(name) {
+        const ctx = this.ctx, now = ctx.currentTime;
+        const bus = ctx.createGain();
+        bus.gain.value = this._sfxMaster ? 1 : (this.sfxVolume ?? .8);
+        bus.connect(this._sfxMaster || ctx.destination);
+        let active = 0;
+        function sweep(delay, length, start, end, level, type = 'sine', rise = .004) {
+            const tone = ctx.createOscillator(), envelope = ctx.createGain();
+            const t = now + delay;
+            tone.type = type;
+            tone.frequency.setValueAtTime(start, t);
+            tone.frequency.exponentialRampToValueAtTime(end, t + length);
+            envelope.gain.setValueAtTime(0, t);
+            envelope.gain.linearRampToValueAtTime(level, t + rise);
+            envelope.gain.exponentialRampToValueAtTime(.0001, t + length);
+            tone.connect(envelope);
+            envelope.connect(bus);
+            active++;
+            tone.onended = () => {
+                tone.disconnect();
+                envelope.disconnect();
+                if (--active === 0) bus.disconnect();
+            };
+            tone.start(t);
+            tone.stop(t + length);
+        }
+        switch (name) {
+            case 'impact':
+                sweep(0, .48, 180, 32, .36);
+                sweep(0, .13, 650, 64, .14, 'triangle');
+                sweep(.004, .07, 2940, 135, .046, 'sawtooth');
+                break;
+            case 'crown':
+            case 'crest':
+                sweep(0, .42, 370, 112, .12, 'triangle');
+                sweep(.012, .54, 844, 830, .09);
+                sweep(.016, .28, 2217, 2190, .038);
+                if (name === 'crown') {
+                    sweep(.08, .89, 1212, 1190, .072, 'sine', .048);
+                    sweep(.12, .74, 3059, 3020, .028, 'sine', .08);
+                }
+                break;
+            case 'xp':
+                for (let i = 0; i < 7; i++)
+                    sweep(i * .044, .074, 600 + i * 78, 728 + i * 78, .043, 'triangle');
+                break;
+            case 'corrupted':
+                sweep(0, .45, 251, 54, .115, 'triangle');
+                for (let i = 0; i < 4; i++)
+                    sweep(i * .046, .071, i % 2 ? 1790 : 376, 124, .032, 'sawtooth');
+                break;
+            case 'fusion':
+                sweep(0, .32, 208, 973, .12, 'triangle', .19);
+                sweep(0, .32, 1802, 970, .077, 'sine', .19);
+                sweep(.21, .52, 291, 60, .24);
+                sweep(.21, .48, 1854, 1840, .064);
+                break;
+            case 'legendary':
+                sweep(0, .36, 275, 1640, .082, 'triangle', .17);
+                sweep(.16, .69, 238, 81, .17);
+                for (const hz of [1004, 1010, 2587, 3451])
+                    sweep(.17, .96, hz * 1.03, hz, hz < 2000 ? .055 : .024);
+                break;
+            case 'rare':
+            case 'epic':
+            case 'promote':
+                sweep(0, .20, 410, 1300, .092, 'triangle', .068);
+                sweep(.08, .36, 1435, 1410, .063);
+                if (name !== 'rare') sweep(.084, .54, 2087, 2076, .039);
+                if (name === 'promote') sweep(.09, .28, 349, 91, .16);
+                break;
+            case 'pick':
+                sweep(0, .11, 960, 291, .10, 'triangle');
+                sweep(.023, .17, 1242, 1170, .038);
+                break;
+            default:
+                bus.disconnect();
+                return;
+        }
+        return () => {
+            if (active) bus.gain.setTargetAtTime(0, ctx.currentTime, .009);
+        };
     },
 
     // Original WebAudio-synth implementation — kept as a fallback for any

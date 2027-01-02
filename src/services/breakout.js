@@ -3,9 +3,8 @@
  * A scripted, hand-authored prologue that replaces the legacy auto-tutorial
  * for first-time players. Five short combats, each one a multi-beat
  * teaching sequence (intro → spotlight intent → spotlight die → wait for
- * action → spotlight next → resolve). On completion the player is granted
- * the Cellkey Shard relic and dropped into Sector 1 with their selected
- * class.
+ * action → spotlight next → resolve). On completion the player enters
+ * Sector 1 with their selected class.
  *
  * Sequence model
  * --------------
@@ -1345,11 +1344,12 @@ export const Breakout = {
         const host = spotlight.parentElement;
         if (!host) return;
         const bounds = host.getBoundingClientRect();
+        const zoom = host.offsetWidth ? bounds.width / host.offsetWidth || 1 : 1;
         const styles = {
-            top: `${rect.top - bounds.top - host.clientTop}px`,
-            left: `${rect.left - bounds.left - host.clientLeft}px`,
-            width: `${rect.width}px`,
-            height: `${rect.height}px`,
+            top: `${(rect.top - bounds.top) / zoom - host.clientTop}px`,
+            left: `${(rect.left - bounds.left) / zoom - host.clientLeft}px`,
+            width: `${rect.width / zoom}px`,
+            height: `${rect.height / zoom}px`,
             borderRadius: target === 'enemy' || target === 'player' ? '50%' : '8px'
         };
         for (const [property, value] of Object.entries(styles)) {
@@ -1358,7 +1358,7 @@ export const Breakout = {
         if (this._staged && target.startsWith('die:')) {
             const card = document.getElementById('first-launch-coach');
             if (card) {
-                const anchor = Math.round(rect.left + rect.width / 2 - card.getBoundingClientRect().left) + 'px';
+                const anchor = Math.round((rect.left + rect.width / 2 - card.getBoundingClientRect().left) / zoom) + 'px';
                 if (card.style.getPropertyValue('--lesson-focus') !== anchor) {
                     card.classList.add('coach-pointing');
                     card.style.setProperty('--lesson-focus', anchor);
@@ -1637,7 +1637,7 @@ export const Breakout = {
         }, 900);
     },
 
-    /* Final beat: grant Cellkey Shard, set persistence flag, route into
+    /* Final beat: set the persistence flag and route into
      * the regular run on the sector map. Plays a closing warden line
      * tuned to the player's class. */
     _finish() {
@@ -1717,7 +1717,8 @@ export const Breakout = {
     },
 
     _grantCellkey(game) {
-        if (!game || !game.player || !game.player.addRelic) return;
+        // Both the skip and completion routes share this legacy reward.
+        if (!game?.player?.addRelic || game.player.moduleProgress) return;
         if (game.player.hasRelic && game.player.hasRelic('cellkey_shard')) return;
         // The relic is always defined in UPGRADES_POOL (constants.js).
         // No icon-set fallback needed — if the pool entry is missing,

@@ -5,16 +5,25 @@ import { isRegularModuleEligible, pickRankedRewards } from '../services/reward-r
 import { ParticleSys } from '../effects/particles.js';
 import { Entity } from './entity.js';
 import { Minion } from './minion.js';
+import { rankUp, canOffer } from '../services/module-ranks.js';
 import { Game } from '../game.js';
 
 
 class Player extends Entity {
-    constructor(classConfig) {
+    static preview(classConfig) {
+        return new Player(classConfig, false, { preview: true });
+    }
+
+    constructor(classConfig, ranked = false, { preview = false, restoring = false, reserved = null } = {}) {
         super(540, 1080, classConfig.name, 30);
         
         // Initialize Arrays FIRST to prevent crashes
         this.minions = [];
         this.relics = [];
+        if (ranked) {
+            this.classId = classConfig.id;
+            this.moduleProgress = {v:1, drafts:0, rotation:[]};
+        }
         this.diceUpgrades = [];
         this.signatureTier = 1;
 
@@ -25,6 +34,15 @@ class Player extends Entity {
         // subsequent runs (each Sentinel would get +8, +16, +24 shield).
         this.traits = Object.assign({}, classConfig.traits || {});
         this.baseMana = this.traits.baseMana || 3;
+
+        // Character art must not roll Data Cache, award pickups or spawn
+        // allies using the previous run's inventory. Keep Entity's pose.
+        if (preview) {
+            this.classId = classConfig.id;
+            this.mana = this.baseMana;
+            this.spawnTimer = 0;
+            return;
+        }
 
         // Meta: Gaia's Heart (+20 Max HP)
         if(Game.hasMetaUpgrade('m_life')) this.maxHp += 20;
@@ -59,7 +77,7 @@ class Player extends Entity {
         }
         
         // Meta: Double Edge (Formerly Thorns)
-        if(Game.hasMetaUpgrade('m_thorn')) {
+        if (!restoring && Game.hasMetaUpgrade('m_thorn')) {
             this.addRelic({ id: 'spike_armor', name: "Double Edge", desc: "Reflect 30% damage.", icon: ICONS.relicDoubleEdge });
         }
         
@@ -68,9 +86,12 @@ class Player extends Entity {
         // start with a Bloodstalker-locked module. classId hasn't been
         // assigned by the caller yet at constructor time, so fall back
         // to classConfig.id which DOES carry the picked class.
-        if(Game.hasMetaUpgrade('m_relic')) {
+        if (!restoring && Game.hasMetaUpgrade('m_relic')) {
             const cid = this.classId || (classConfig && classConfig.id);
-            const pool = UPGRADES_POOL.filter(item => !item.instant && isRegularModuleEligible(item, cid, this.relics, this.baseMana + 5));
+            // Draw a distinct item, so Data Cache cannot promote a starter.
+            const pool = UPGRADES_POOL.filter(item => item.id !== reserved && !item.instant
+                && (!ranked || canOffer({player:this,_customDisableReroll:Game._customDisableReroll},item))
+                && isRegularModuleEligible(item, cid, this.relics, this.baseMana + 5));
             const [randomRelic] = pickRankedRewards(pool, 1, 'combat', gameplayRandom);
             if (randomRelic) this.addRelic(randomRelic);
         }
@@ -101,6 +122,17 @@ class Player extends Entity {
     }
     
     addRelic(relic, announce = effect => effect()) {
+        if (this.moduleProgress) {
+            if (this.relics.some(m => m.id === relic.id)) {
+                const promoted = rankUp(this, relic.id, { perk: relic.perk });
+                if (!promoted) return false;
+                Game.invalidateStackCache?.();
+                Game.renderRelics?.();
+                if (Game.player === this) Game.checkSynergies?.(promoted, announce);
+                return promoted;
+            }
+            relic = { ...relic, rank: 0 };
+        }
         this.relics.push(relic);
         // v1.8.4 — invalidate Game.stackCount() Map cache. The cache
         // returns sums per relic id; any push/splice on the relic list
@@ -129,9 +161,10 @@ class Player extends Entity {
             ParticleSys.createFloatingText(this.x, this.y - 100, "-5 MAX HP", "#ff0000");
         }
         if (relic.id === 'c_quantum_core') {
-            this.maxHp = Math.max(1, this.maxHp - 15);
+            const cost = this.moduleProgress ? 10 : 15;
+            this.maxHp = Math.max(1, this.maxHp - cost);
             if (this.currentHp > this.maxHp) this.currentHp = this.maxHp;
-            ParticleSys.createFloatingText(this.x, this.y - 100, "-15 MAX HP", "#ff0000");
+            ParticleSys.createFloatingText(this.x, this.y - 100, `-${cost} MAX HP`, "#ff0000");
         }
         if (relic.id === 'c_overclock') {
             this.baseMana = (this.baseMana || 3) + 2;

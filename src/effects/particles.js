@@ -164,15 +164,13 @@ const ParticleSys = {
             this.activeCount++;
             return p;
         }
-        // Pool exhausted — round-robin evict instead of linear-scanning
-        // for the oldest. Audit 2026-05: under boss-dissolve cascades the
-        // O(n) scan was costing ~0.3-0.6ms per spawn for ~200ms while at
-        // capacity. Round-robin is O(1) and produces visually identical
-        // results (the evicted particle is "old enough" since we cycle
-        // through every slot). 15 call sites assume _acquire returns a
-        // usable particle, so we never return null — just reuse a slot.
+        // Prefer evicting sparks over active damage labels. Bound the search
+        // even during a dense boss dissolve and always return a usable slot.
         if (this._evictIdx == null) this._evictIdx = 0;
-        this._evictIdx = (this._evictIdx + 1) % this.pool.length;
+        for (let i = 0; i < 8; i++) {
+            this._evictIdx = (this._evictIdx + 1) % this.pool.length;
+            if (!this.pool[this._evictIdx].text) break;
+        }
         const p = this.pool[this._evictIdx];
         p.text = null;
         p.cue = null;

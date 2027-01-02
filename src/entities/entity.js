@@ -10,6 +10,7 @@ import { Game } from '../game.js';
 import { ClassAbility } from '../ui/class-ability.js';
 import { Hints } from '../services/hints.js';
 import { CombatStats } from '../services/combat-stats.js';
+import { step } from '../services/module-ranks.js';
 
 // Late-bound class refs (set by registerEntityClasses() after all modules load).
 // Avoids circular import TDZ: entity.js cannot eagerly import its own subclasses
@@ -17,6 +18,146 @@ import { CombatStats } from '../services/combat-stats.js';
 // in Entity's methods only run after registration, so module-local lets are safe.
 let Player, Minion, Enemy;
 export function registerEntityClasses(p, m, e) { Player = p; Minion = m; Enemy = e; }
+
+function hostile(entity) {
+    return entity instanceof Enemy || (entity instanceof Minion && !entity.isPlayerSide);
+}
+
+function otherFoe(exclude) {
+    const pool = [Game.enemy, ...(Game.enemy?.minions || [])].filter(e => e && e !== exclude && e.currentHp > 0);
+    if (pool.length < 2) return pool[0];
+    return pool[Math.floor(gameplayRandom() * pool.length)];
+}
+
+// Credit a counter without simulating a second contact with thorns or a mirror.
+function counter(target, amount, label) {
+    if (!target || target.currentHp <= 0 || amount <= 0) return;
+    ParticleSys.createFloatingText(target.x, target.y - 100, `${label} ${amount}`, COLORS.GOLD);
+    if (target.takeDamage(amount, null, false, false, { cause: 'reflection', playerOwned: true })) {
+        _resolveEnemyKill(target);
+    }
+}
+
+function dodge(player, source) {
+    if (!player.hasRelic('hologram')) return false;
+    const fight = Game._moduleFight ??= {};
+    const rank = step(player, 'hologram');
+    const guaranteed = rank === 2 && !fight.hologramUsed;
+    if (!guaranteed && !Game._luckyChance(rank > 0 ? 0.2 : 0.15)) return false;
+    if (guaranteed) fight.hologramUsed = true;
+    ParticleSys.createFloatingText(player.x, player.y - 60, 'DODGE!', '#fff');
+    if (player.hasRelic('reflection_glass')) {
+        const glass = step(player, 'reflection_glass');
+        if (glass === 3) player.addShield(4);
+        counter(source, [8, 12, 16, 16][glass] ?? 8 * Game.stackCount('reflection_glass'), 'GLASS');
+    }
+    return true;
+}
+
+function onShieldBreak(player, attacker) {
+    const fight = Game._moduleFight ??= {};
+    const firstBreak = fight.breakTurn !== Game.turnCount;
+    fight.breakTurn = Game.turnCount;
+    if (player.currentHp > 0 && (firstBreak || !player.moduleProgress)) {
+        const loop = step(player, 'coolant_loop');
+        if (player.hasRelic('coolant_loop')) {
+            player.heal(loop < 0 ? 2 * Game.stackCount('coolant_loop') : 2 + loop);
+            if (loop === 3 && player.currentHp > 0) player.addShield(2);
+        }
+        if (player.hasRelic('fusion_bramble_cycle') && player.currentHp > 0) player.heal(5);
+    }
+    // A committed break still counters a lethal strike. Rescue and death
+    // settle after both sides of that hit, including a carrier's explosion.
+    if (!fight.nanoUsed && step(player, 'nano_shield') === 3) {
+        fight.nanoUsed = true;
+        const perk = player.hasRelic('nano_shield').perk;
+        if (perk === 'rebound' && player.currentHp > 0) player.addShield(5);
+        if (perk === 'backlash' && attacker) counter(attacker, 8, 'BACKLASH');
+    }
+    if (attacker && player.traits?.shieldCounter && Progress.has('sentinel', 600)) {
+        const sectorScale = Math.max(0, (Game.sector || 1) - 1) * 2;
+        counter(attacker, player.traits.shieldCounter + sectorScale, 'COUNTER');
+    }
+}
+
+function returnDamage(player, attacker, lost) {
+    const reflect = (amount, splash) => {
+        if (attacker.currentHp <= 0) return;
+        counter(attacker, amount, 'REFLECT');
+        if (splash) counter(otherFoe(attacker), Math.max(1, Math.floor(amount * splash)), 'SPLASH');
+    };
+    if (player.hasRelic('spike_armor')) {
+        const rank = step(player, 'spike_armor');
+        const percent = rank < 0 ? 30 * Game.stackCount('spike_armor') : 30 + rank * 10;
+        reflect(Math.max(1, Math.floor(lost * percent / 100)), rank === 2 ? 0.5 : 0);
+    }
+    if (player.hasRelic('fusion_reflective_plating')) reflect(Math.max(1, Math.floor(lost * 0.3)), 0.3);
+    if (player.hasRelic('fusion_wounded_beast')) {
+        const wounded = player._woundedBeastActive;
+        if (lost >= (wounded ? 10 : 20)) counter(attacker, wounded ? 30 : 10, 'WOUNDED');
+    } else if (player.hasRelic('retaliator')) {
+        const rank = step(player, 'retaliator');
+        const threshold = rank < 0 ? 20 : Math.min(20, Math.ceil(player.maxHp / 2));
+        if (lost >= threshold) {
+            if (rank === 2) player.addShield(5);
+            counter(attacker, rank < 0 ? 10 * Game.stackCount('retaliator') : 10 + 5 * rank, 'RETALIATE');
+        }
+    }
+    if (player.hasRelic('c_mirror_shard')) counter(otherFoe(), Math.max(1, Math.floor(lost / 2)), 'MIRROR');
+}
+
+// All player-owned kills use the same combat counter, including allied shots,
+// passives, reflected damage and the last tick of a damaging status.
+function rewardKill(player, victim) {
+    const fight = Game._moduleFight ??= {};
+    const ranked = !!player.moduleProgress;
+    const count = fight.killCount = (fight.killCount || 0) + 1;
+    const finishing = victim === Game.enemy;
+    if (player.hasRelic('c_thanatos') && (!ranked || count <= 2)) {
+        Game.techFragments += 20;
+        Game.gainMana(2);
+        if (victim instanceof Minion) Game._thanatosDebt = true;
+        ParticleSys.createFloatingText(victim.x, victim.y - 110, 'THANATOS +20 FRAGS', COLORS.GOLD);
+    }
+    if (player.traits?.bloodTierPerKill > 0) {
+        const previous = player.bloodTier || 0;
+        player.bloodTier = previous + player.traits.bloodTierPerKill + Game.stackCount('vermilion_hunger');
+        ParticleSys.createFloatingText(player.x, player.y - 150, `BLOOD TIER ${previous} → ${player.bloodTier}`, '#ff2244');
+    }
+    const poison = victim.hasEffect('poison');
+    if (!finishing && poison?.spread) {
+        otherFoe(victim)?.addPlayerPoison(3, poison.val, true, false);
+    }
+    if (player.currentHp > 0 && player.hasRelic('predators_mark') && victim.hasEffect('bleed')) {
+        const rank = step(player, 'predators_mark');
+        const rolls = ranked ? 1 : Game.stackCount('predators_mark');
+        const hp = rank > 0 ? 7 : 5 * rolls;
+        player.heal(hp + (ranked && finishing ? 2 : 0));
+        if (!ranked || !finishing) {
+            Game.rerolls = (Game.rerolls || 0) + rolls;
+            ParticleSys.createFloatingText(player.x, player.y - 130, `PREDATOR +${rolls} REROLL`, '#ff1a3a');
+        }
+        if (rank === 2 && !finishing) otherFoe(victim)?.addPlayerBleed(2, 2);
+    }
+    if (player.currentHp > 0 && player.hasRelic('med_dispenser') && (!ranked || count <= 3)) {
+        const rank = step(player, 'med_dispenser');
+        if (rank === 2 && count === 1) {
+            const index = player.effects.findIndex(e => e.id === 'poison' || e.id === 'bleed');
+            if (index !== -1) player.effects.splice(index, 1);
+        }
+        player.heal(ranked ? 3 + rank : 3 * Game.stackCount('med_dispenser'));
+    }
+    if (player.currentHp > 0 && player.hasRelic('siphon_blade')) {
+        const rank = step(player, 'siphon_blade');
+        const amount = !ranked ? 4 * Game.stackCount('siphon_blade') : count <= 3 ? 4 + rank : 0;
+        const heal = amount + (finishing && rank === 1 ? 2 : 0);
+        if (heal) player.heal(heal);
+        if (amount && player.currentHp > 0 && (!ranked || !finishing)) {
+            const gain = Game.gainMana(1, { silent: true });
+            if (gain) ParticleSys.createFloatingText(player.x, player.y - 130, 'SIPHON +1 MANA', COLORS.MANA);
+        }
+    }
+}
 
 // After dealing damage from a reflect/retaliate path, resolve the kill so
 // the boss-death win condition (or minion removal) fires immediately rather
@@ -72,20 +213,22 @@ class Entity {
 
     // Deterministic part of a hit before expendable armour and Shield.
     // Both combat and enemy intent inspection use this order of rounding.
-    _incomingPower(amount, source, appliesFrail = false) {
+    _incomingPower(amount, source, appliesFrail = false, visible = this, hasAllies) {
         const player = this instanceof Player;
         if (player && amount > 0 && !Game.assistDisabled && Game.currentState !== STATE.BREAKOUT
             && Game._isNewcomer?.()) amount = Math.max(1, Math.floor(amount * 0.85));
-        if (player && this.incomingDamageMult > 1) amount = Math.floor(amount * this.incomingDamageMult);
+        const multiplier = visible.incomingDamageMult ?? this.incomingDamageMult;
+        if (player && multiplier > 1) amount = Math.floor(amount * multiplier);
         if (player && source && Game._customDmgInMult) amount = Math.floor(amount * Game._customDmgInMult);
         if (this instanceof Enemy && this.kind === 'armored') amount = Math.floor(amount * 0.5);
         if (this instanceof Enemy && this.affixes?.includes('Brittle')) amount = Math.floor(amount * 1.5);
         if (player && source === Game.enemy && Game.enemy?.eyeLockTurns > 0
-            && !this.minions?.some(m => m && m.currentHp > 0)) amount = Math.floor(amount * 2);
+            && !(hasAllies ?? this.minions?.some(m => m && m.currentHp > 0))) amount = Math.floor(amount * 2);
         if (player && amount > 0 && Game._ascEffects?.incomingFlat > 0) amount += Game._ascEffects.incomingFlat;
-        const overcharge = this.hasEffect('overcharge');
+        const effects = visible.effects ?? this.effects;
+        const overcharge = effects.find(e => e.id === 'overcharge');
         if (overcharge) amount = Math.floor(amount * (overcharge.val > 0 ? 2 : 1.5));
-        if (appliesFrail || this.hasEffect('frail')) amount = Math.floor(amount * 1.5);
+        if (appliesFrail || effects.some(e => e.id === 'frail')) amount = Math.floor(amount * 1.5);
         if (source instanceof Player && source.hasRelic('c_blood_pact')) amount = Math.floor(amount * 1.5);
         if (player && source && !(source instanceof Player) && !(source instanceof Minion && source.isPlayerSide)
             && this.hasRelic('c_entropy')) amount = Math.floor(amount * 1.5);
@@ -134,6 +277,11 @@ class Entity {
     takeDamage(amount, source = null, suppressBlockText = false, bypassShield = false, attribution = null) {
         // A settled death cannot take more damage or pay out another kill.
         if (this.currentHp <= 0) return true;
+        const attacker = this instanceof Player && hostile(source) && attribution?.cause !== 'reflection' ? source : null;
+        const ranked = !!Game.player?.moduleProgress;
+        const toll = attribution?.cause === 'toll';
+        const linked = attribution?.cause === 'void_link';
+        const owned = !!(attribution?.playerOwned || attribution?.playerBleed || attribution?.cause === 'bomb_bot');
         // --- GOD MODE INVINCIBILITY ---
         if (this instanceof Player && Game.godMode) {
             ParticleSys.createFloatingText(this.x, this.y - 60, "GOD MODE", "#ff0055");
@@ -193,8 +341,9 @@ class Entity {
         // When flagged "shield", incoming damage becomes shield-damage only.
         if (this instanceof Enemy && this.affixes && this.affixes.includes('Phase')) {
             this.phaseFlag = !this.phaseFlag;
-            if (this.phaseFlag) {
+            if (this.phaseFlag && !attribution?.ignoreShield) {
                 if (this.shield > 0) {
+                    if (attribution && source instanceof Player) attribution.connected = true;
                     const take = Math.min(this.shield, amount);
                     this.shield -= take;
                     this._recordContact(source, 0, take, !this.shield, false);
@@ -232,7 +381,7 @@ class Entity {
         // PANOPTICON blind protocol (phase 3): miss chance on both sides
         // when the boss is in blind mode. Default 20% with a `blindRate`
         // override picked up from the phase-3 mechanic block (currently 35%).
-        if (Game.enemy && Game.enemy.blindProtocol) {
+        if (!linked && Game.enemy?.blindProtocol && (!(this instanceof Player) || attacker)) {
             const rate = (typeof Game.enemy.blindRate === 'number') ? Game.enemy.blindRate : 0.2;
             if (gameplayRandom() < rate) {
                 ParticleSys.createFloatingText(this.x, this.y - 90, "BLIND MISS", "#88eaff");
@@ -240,14 +389,16 @@ class Entity {
             }
         }
 
-        actualDmg = this._incomingPower(actualDmg, source);
+        if (attacker && actualDmg > 0 && dodge(this, attacker)) return false;
+        if (attribution && (source instanceof Player || attribution.playerOwned)) attribution.connected = true;
+        if (!toll && !linked) actualDmg = this._incomingPower(actualDmg, source);
         if (this instanceof Player && source === Game.enemy && Game.enemy?.eyeLockTurns > 0
             && !this.minions?.some(m => m && m.currentHp > 0)) {
             ParticleSys.createFloatingText(this.x, this.y - 170, "EYE LOCK x2", "#00ffff");
         }
 
         // --- NEW: ARMOR PLATING (90% Reduction) ---
-        if (this.armorPlating > 0) {
+        if (!toll && !linked && this.armorPlating > 0) {
              actualDmg = Math.floor(actualDmg * 0.1); // Take 10%, mitigate 90%
              if (attribution?.block && amount > 0 && !actualDmg) attribution.block.prevented = true;
              this.armorPlating--;
@@ -264,8 +415,8 @@ class Entity {
             // Compiler in its shrapnel phase pierce half of the victim's
             // shield. Halve the effective shield for this absorption pass
             // then put the untouched half back after resolve.
-            let effShield = this.shield;
-            let pierced = 0;
+            let pierced = Math.min(this.shield, Math.max(0, attribution?.ignoreShield || 0));
+            let effShield = this.shield - pierced;
             if (source && source.armorProjectileMode && source.name === 'THE COMPILER') {
                 pierced = Math.floor(this.shield * 0.5);
                 effShield = this.shield - pierced;
@@ -285,63 +436,38 @@ class Entity {
             if (shieldBroken) {
                 if (Player && this instanceof Player) atImpact(() => Hints.trigger('first_shield_break'));
             }
-            // Coolant Loop: shield just broke this hit → heal per stack.
-            if (this instanceof Player && shieldWas > 0 && this.shield === 0 && this.hasRelic('coolant_loop')) {
-                const stacks = Game.stackCount('coolant_loop');
-                this.heal(2 * stacks);
-                ParticleSys.createFloatingText(this.x, this.y - 100, "COOLANT +" + (2 * stacks), COLORS.SHIELD);
-            }
-            // FUSION: BRAMBLE CYCLE — +5 heal on shield break (was +2
-            // from coolant_loop). thorn_mail half lives in game.js
-            // damage-dealt path; this is the coolant half.
-            if (this instanceof Player && shieldWas > 0 && this.shield === 0 && this.hasRelic('fusion_bramble_cycle')) {
-                this.heal(5);
-                ParticleSys.createFloatingText(this.x, this.y - 100, "BRAMBLE +5", '#0f0');
-            }
-            // Sentinel trait: shield-break counterattack retaliates against
-            // the attacker. Damage scales with sector so Sector 5 bosses
-            // don't trivialise the trait — a base 4 dmg ping vs a 1000-HP
-            // boss is meaningless. Each sector adds a flat +2 on top of
-            // the trait's base value.
-            if (this instanceof Player && shieldWas > 0 && this.shield === 0 && this.traits?.shieldCounter && Progress.has('sentinel', 600)) {
-                const sectorScale = Math.max(0, ((Game && Game.sector) || 1) - 1) * 2;
-                const retaliateDmg = this.traits.shieldCounter + sectorScale;
-                const target = source || (Game && Game.enemy);
-                if (target && target.currentHp > 0 && target !== this) {
-                    ParticleSys.createFloatingText(target.x, target.y - 100, `COUNTER ${retaliateDmg}`, '#ffffff');
-                    if (target.takeDamage(retaliateDmg)) _resolveEnemyKill(target);
-                }
-            }
         }
 
-        // Firewall — reactive softening: when you take a 30+ damage hit,
-        // block 15 of it and gain 15 Shield back. Once per combat per stack
-        // (stacks raise both the block and the shield refund, and allow
-        // re-triggering within the same fight).
-        if (this instanceof Player && this.hasRelic('firewall') && actualDmg >= FIREWALL.threshold) {
-            const stacks = Game.stackCount('firewall');
+        if (attribution?.beltPierce) {
+            (Game._moduleFight ??= {}).beltSpent = true;
+            if (Number.isFinite(attribution.ignoreShield)) attribution.ignoreShield = 0;
+        }
+
+        // Shield absorbs the strike first, then Firewall can spend a charge.
+        if (this instanceof Player && this.hasRelic('firewall')
+            && actualDmg >= (ranked ? 20 : FIREWALL.threshold)) {
+            const stacks = ranked ? 1 + step(this, 'firewall') : Game.stackCount('firewall');
             const triggersUsed = this._firewallTriggersUsed || 0;
             if (triggersUsed < stacks) {
-                const block = FIREWALL.baseReduction + (stacks - 1) * FIREWALL.reductionPerExtraStack;
+                const block = ranked ? (stacks === 2 ? 16 : 12)
+                    : FIREWALL.baseReduction + (stacks - 1) * FIREWALL.reductionPerExtraStack;
                 actualDmg = Math.max(0, actualDmg - block);
                 if (attribution?.block && actualDmg === 0) attribution.block.prevented = true;
-                this.addShield && this.addShield(block, { silent: true });
+                const before = this.shield;
+                this.addShield(block, { silent: true });
                 this._firewallTriggersUsed = triggersUsed + 1;
                 ParticleSys.createFloatingText(this.x, this.y - 140, `FIREWALL -${block}`, COLORS.SHIELD);
-                ParticleSys.createFloatingText(this.x, this.y - 170, `+${block} SHIELD`, COLORS.SHIELD);
+                if (this.shield > before) ParticleSys.createFloatingText(this.x, this.y - 170, `+${this.shield - before} SHIELD`, COLORS.SHIELD);
                 AudioMgr.playSound('defend');
             }
         }
         
-        if (this instanceof Player && this.traits.vulnerable && actualDmg > 0) {
+        if (!toll && this instanceof Player && this.traits.vulnerable && actualDmg > 0) {
             actualDmg += 1;
         }
-        // Module: GLASS LENS — pending +1 incoming-damage debt from a
-        // previous turn's lens-empowered first attack. Consumes one
-        // stack per hit landed.
-        if (this instanceof Player && (this._glassLensIncomingDebt || 0) > 0 && actualDmg > 0) {
+        if (attacker && this._glassLensIncomingDebt > 0 && actualDmg > 0) {
             actualDmg += 1;
-            this._glassLensIncomingDebt -= 1;
+            this._glassLensIncomingDebt = 0;
         }
 
         // Soft cap on a single player-bound hit so the multiplicative stack
@@ -351,7 +477,7 @@ class Entity {
         // feel that hit" tension while removing the unwinnable softlock
         // vector the audit flagged for Bloodstalker. Boss-side damage
         // (Enemy taking damage) is unaffected.
-        if (this instanceof Player && this.maxHp > 0 && actualDmg > 0) {
+        if (!toll && this instanceof Player && this.maxHp > 0 && actualDmg > 0) {
             // Max HP costs can leave a player at 1. A zero cap would then
             // grant permanent immunity, even to unshielded combat hits.
             const burstCap = Math.max(1, Math.floor(this.maxHp * 0.85));
@@ -378,22 +504,6 @@ class Entity {
         // Track penetration before dodges or healing. One leaking hit
         // disqualifies the whole attack even if later hits are blocked.
         if (attribution?.block && actualDmg > 0) attribution.block.penetrated = true;
-        // Hologram: 15% Dodge — routed through Game._luckyChance so
-        // Ascension 17 (Aurelia's Curse) halves it as advertised.
-        if (this instanceof Player && this.hasRelic('hologram')
-            && Game && Game._luckyChance && Game._luckyChance(0.15)) {
-            actualDmg = 0;
-            ParticleSys.createFloatingText(this.x, this.y - 60, "DODGE!", "#fff");
-            // Relic: REFLECTION GLASS — dodging an attack deals 8 DMG back.
-            if (this.hasRelic('reflection_glass')) {
-                const target = source || (Game && Game.enemy);
-                if (target && target.currentHp > 0 && target !== this) {
-                    const stacks = Game.stackCount('reflection_glass');
-                    ParticleSys.createFloatingText(this.x, this.y - 100, `GLASS ${8 * stacks}`, "#aaffff");
-                    if (target.takeDamage(8 * stacks)) _resolveEnemyKill(target);
-                }
-            }
-        }
 
         // Phase 3: Training Dummy is unkillable until the player reaches the final tutorial step.
         if (this.isTutorialDummy && Game.tutorialStep < 12 && (this.currentHp - actualDmg) <= 0) {
@@ -545,7 +655,7 @@ class Entity {
                      attribution?.cause, this.currentHp <= 0);
              } else if ((this instanceof Enemy || (this instanceof Minion && !this.isPlayerSide))
                  && (source instanceof Player || (source instanceof Minion && source.isPlayerSide)
-                     || attribution?.cause === 'bomb_bot')) {
+                     || owned)) {
                  CombatStats.recordPartyHit(actualDmg, this.name);
              }
              
@@ -556,32 +666,6 @@ class Entity {
                  }
              }
 
-             // Null Pointer phase 3 — voidling shared HP. Damage to one
-             // splashes 50% to each sibling. Siblings take raw damage (no
-             // shield recurse) so the splash feels like a linked pool, not
-             // a chain of discrete hits. Suppress if this IS the splash
-             // (via _voidSplashing flag on source) to prevent recursion.
-             // v1.8.3 — filter dead siblings out of the array right here so
-             // they don't linger as visible 0-HP corpses (the splash mutates
-             // currentHp directly without going through the damage path that
-             // normally filters dead minions; user-reported regression).
-             if (this instanceof Minion && !this.isPlayerSide && actualDmg > 0
-                 && Game.enemy && Game.enemy.name === 'NULL_POINTER'
-                 && Game.enemy.voidShared && !source?._voidSplashing) {
-                 const splash = Math.floor(actualDmg * 0.5);
-                 if (splash > 0 && Array.isArray(Game.enemy.minions)) {
-                     Game.enemy.minions.forEach(sib => {
-                         if (sib !== this && sib.currentHp > 0) {
-                             sib.currentHp = Math.max(0, sib.currentHp - splash);
-                             ParticleSys.createFloatingText(sib.x, sib.y - 60, `VOID LINK -${splash}`, '#ff00ff');
-                         }
-                     });
-                     // Cull any sibling that hit 0 from the splash.
-                     Game.enemy.minions = Game.enemy.minions.filter(
-                         m => m && m.currentHp > 0
-                     );
-                 }
-             }
         } else {
              if (amount > 0 && !suppressBlockText) ParticleSys.createFloatingText(this.x, this.y - 60, "BLOCKED", COLORS.SHIELD);
              if (!shieldAbsorbed && amount > 0) AudioMgr.playSound('defend');
@@ -612,94 +696,14 @@ class Entity {
                 }
             } catch (_) {}
             
-             // Relic: Double Edge (Reflect 30%)
-             if(this.hasRelic('spike_armor')) {
-                const stacks = Game.stackCount('spike_armor');
-                const reflectPct = 0.3 * stacks; // 30% per stack
-                const reflectDmg = Math.max(1, Math.floor(actualDmg * reflectPct));
-
-                const target = source || Game.enemy;
-
-                if (target && target.currentHp > 0) {
-                    ParticleSys.createFloatingText(this.x, this.y - 120, `REFLECT ${reflectDmg}`, COLORS.GOLD);
-
-                    if(target.takeDamage(reflectDmg)) {
-                        if (target === Game.enemy) {
-                            Game.winCombat();
-                        } else {
-                            Game.enemy.minions = Game.enemy.minions.filter(m => m !== target);
-                            if(Game.player.hasRelic('brutalize') && !target.isPlayerSide) {
-                                Game.triggerBrutalize(target);
-                            }
-                        }
-                    }
-                }
-            }
-            // FUSION: REFLECTIVE PLATING (shield_gen × spike_armor) — same
-            // reflect-on-hit behaviour at 30% but ALSO splashes 30% of
-            // the reflected damage to a random secondary enemy. Source
-            // spike_armor is spliced out at fusion pickup so this is
-            // the only reflect path for fused players.
-            if (this.hasRelic('fusion_reflective_plating')) {
-                const reflectDmg = Math.max(1, Math.floor(actualDmg * 0.3));
-                const target = source || Game.enemy;
-                if (target && target.currentHp > 0) {
-                    ParticleSys.createFloatingText(this.x, this.y - 120, `REFLECT ${reflectDmg}`, COLORS.GOLD);
-                    if (target.takeDamage(reflectDmg)) _resolveEnemyKill(target);
-                    // Splash — pick another enemy and chip them too.
-                    if (Game.enemy && Game._enemyMinions) {
-                        const pool = [Game.enemy, ...Game._enemyMinions()].filter(e => e && e !== target && e.currentHp > 0);
-                        if (pool.length > 0) {
-                            const splashTarget = pool[Math.floor(gameplayRandom() * pool.length)];
-                            const splashDmg = Math.max(1, Math.floor(reflectDmg * 0.3));
-                            ParticleSys.createFloatingText(splashTarget.x, splashTarget.y - 90, `SPLASH ${splashDmg}`, '#ffd76a');
-                            if (splashTarget.takeDamage(splashDmg)) _resolveEnemyKill(splashTarget);
-                        }
-                    }
-                }
-            }
-            
-            // Relic: RETALIATOR — after taking 20+ DMG in one hit, deal 10 DMG back.
-            if (this.hasRelic('retaliator') && actualDmg >= 20) {
-                const target = source || Game.enemy;
-                if (target && target.currentHp > 0 && target !== this) {
-                    const stacks = Game.stackCount('retaliator');
-                    ParticleSys.createFloatingText(this.x, this.y - 130, `RETALIATE ${10 * stacks}`, "#ff3333");
-                    if (target.takeDamage(10 * stacks)) _resolveEnemyKill(target);
-                }
-            }
-            // FUSION: WOUNDED BEAST (last_stand × retaliator). Below 33%
-            // HP, the retaliator hit triples (10 → 30) AND the gate
-            // drops to any 10+ damage hit instead of 20+. Last-stand
-            // damage bonus still rides on _lastStandActive (set in
-            // startTurn alongside _woundedBeastActive).
-            if (this.hasRelic('fusion_wounded_beast') && this instanceof Player
-                && this._woundedBeastActive && actualDmg >= 10) {
-                const target = source || Game.enemy;
-                if (target && target.currentHp > 0 && target !== this) {
-                    ParticleSys.createFloatingText(this.x, this.y - 130, `WOUNDED 30`, '#ff0044');
-                    if (target.takeDamage(30)) _resolveEnemyKill(target);
-                }
-            }
-
-            // Corrupted: MIRROR SHARD — 50% of damage taken is also dealt to a random enemy.
-            if (this.hasRelic('c_mirror_shard') && actualDmg > 0 && Game) {
-                const pool = [Game.enemy, ...(Game._enemyMinions ? Game._enemyMinions() : [])].filter(e => e && e.currentHp > 0);
-                if (pool.length > 0) {
-                    const victim = pool[Math.floor(gameplayRandom() * pool.length)];
-                    const mirror = Math.max(1, Math.floor(actualDmg * 0.5));
-                    ParticleSys.createFloatingText(victim.x, victim.y - 110, `MIRROR ${mirror}`, "#cc00ff");
-                    if (victim.takeDamage(mirror)) _resolveEnemyKill(victim);
-                }
-            }
-
             // Relic: Emergency Kit (Consumable)
             if (this.currentHp < (this.maxHp * 0.3)) {
                 const kitIndex = this.relics.findIndex(r => r.id === 'emergency_kit');
-                if (kitIndex !== -1) {
-                    const healAmt = Math.max(1, Math.floor(this.maxHp * 0.3));
+                const healAmt = Math.max(1, Math.floor(this.maxHp * 0.3));
+                const canHeal = !this.hasEffect('reality_shift') && Math.floor(healAmt * (this.hasEffect('constrict')?.val ?? 1)) > 0;
+                if (kitIndex !== -1 && (!ranked || canHeal)) {
+                    this.relics.splice(kitIndex, 1);
                     this.heal(healAmt, { emergencyKit: true });
-                    this.relics.splice(kitIndex, 1); // Consume
                     // v1.8.4 — invalidate Game.stackCount() cache.
                     if (Game && Game.invalidateStackCache) Game.invalidateStackCache();
                     Game.renderRelics();
@@ -708,6 +712,12 @@ class Entity {
             }
         }
         
+        // Reactions see actual HP lost, even if the kit just rescued the player.
+        if (this instanceof Player) {
+            if (shieldBroken) onShieldBreak(this, attacker);
+            if (attacker && directLoss > 0) returnDamage(this, attacker, directLoss);
+        }
+
         if (this.currentHp <= 0 && this instanceof Enemy && this.glitchMod && this.glitchMod.id === 'volatile') {
             Game.player.takeDamage(15);
             ParticleSys.createExplosion(this.x, this.y, 50, "#ff0000");
@@ -795,49 +805,14 @@ class Entity {
             }
         }
 
-        // Med Dispenser: heal player when an enemy (or enemy minion) is killed by player damage.
-        const diedByPlayer = this.currentHp <= 0 && (source instanceof Player
-            || (source instanceof Minion && source.isPlayerSide) || attribution?.playerBleed);
-        const killedTargetIsHostile = (this instanceof Enemy) || (this instanceof Minion && !this.isPlayerSide);
+        // Status damage and passives carry ownership without replaying contact effects.
+        const playerOwned = source instanceof Player || (source instanceof Minion && source.isPlayerSide) || owned;
+        const diedByPlayer = this.currentHp <= 0 && playerOwned;
+        const killedTargetIsHostile = hostile(this);
         if (this.currentHp <= 0 && this instanceof Minion && !this.isPlayerSide && Game.player?.hasRelic('salvage_protocol')) {
             Game._salvageKills = (Game._salvageKills || 0) + 1;
         }
-        if (diedByPlayer && killedTargetIsHostile && Game.player?.hasRelic('c_thanatos')) {
-            Game.techFragments += 20;
-            Game.gainMana(2);
-            if (this instanceof Minion) Game._thanatosDebt = true;
-            ParticleSys.createFloatingText(this.x, this.y - 110, 'THANATOS +20 FRAGS', COLORS.GOLD);
-        }
-
-        // Bloodstalker class rework: Blood Tier ramps on every kill; each tier
-        // grants +1 lifesteal via traits.bloodTierLifestealBonus (see Game.player.bloodTier reader in useDie).
-        if (diedByPlayer && killedTargetIsHostile && Game.player && Game.player.traits && Game.player.traits.bloodTierPerKill > 0) {
-            // Bloodstalker module: VERMILION HUNGER — every kill grants
-            // an extra +1 Blood Tier per stack on top of the base trait.
-            const hungerStacks = (Game.player.hasRelic && Game.player.hasRelic('vermilion_hunger') && Game.stackCount)
-                ? Game.stackCount('vermilion_hunger') : 0;
-            const tierGain = Game.player.traits.bloodTierPerKill + hungerStacks;
-            Game.player.bloodTier = (Game.player.bloodTier || 0) + tierGain;
-            ParticleSys.createFloatingText(Game.player.x, Game.player.y - 150, `BLOOD TIER ${Game.player.bloodTier}`, '#ff2244');
-        }
-        // Bloodstalker module: PREDATOR'S MARK — killing an enemy that
-        // has Bleed heals 5 HP and grants +1 reroll per stack. Read
-        // BEFORE the effects array gets cleared elsewhere; check here
-        // while the corpse still carries its status icons.
-        if (diedByPlayer && killedTargetIsHostile && Game.player?.currentHp > 0 && Game.player.hasRelic
-            && Game.player.hasRelic('predators_mark')
-            && this.hasEffect && this.hasEffect('bleed')) {
-            const stacks = (Game.stackCount && Game.stackCount('predators_mark')) || 1;
-            Game.player.heal(5 * stacks);
-            Game.rerolls = (Game.rerolls || 0) + stacks;
-            ParticleSys.createFloatingText(Game.player.x, Game.player.y - 130,
-                `PREDATOR +${5 * stacks} HP +${stacks} REROLL`, '#ff1a3a');
-        }
-        if (diedByPlayer && killedTargetIsHostile && Game.player?.currentHp > 0 && Game.player.hasRelic('med_dispenser')) {
-            const stacks = Game.stackCount('med_dispenser');
-            Game.player.heal(3 * stacks);
-            ParticleSys.createFloatingText(Game.player.x, Game.player.y - 100, "MED +" + (3 * stacks), COLORS.NATURE_LIGHT);
-        }
+        if (diedByPlayer && killedTargetIsHostile && Game.player) rewardKill(Game.player, this);
         // Momentum: every player-side kill bumps combat momentum.
         if (diedByPlayer && killedTargetIsHostile && Game._tickMomentum) {
             try { Game._tickMomentum('kill', 1); } catch (_) {}
@@ -888,20 +863,31 @@ class Entity {
             && Game.enemy.minions.includes(this)) {
             _resolveEnemyKill(this);
         }
-        // Module: SIPHON BLADE — kills heal +4 HP and refund 1 Mana. Stacks
-        // multiply the heal but the mana refund stays at 1 (otherwise
-        // stacking trivialises the mana economy).
-        if (diedByPlayer && killedTargetIsHostile && Game.player?.currentHp > 0 && Game.player.hasRelic('siphon_blade')) {
-            const stacks = Game.stackCount('siphon_blade');
-            Game.player.heal(4 * stacks);
-            if (Game.gainMana) Game.gainMana(1, { silent: true });
-            ParticleSys.createFloatingText(Game.player.x, Game.player.y - 130, `SIPHON +${4*stacks}/+1M`, '#ff5577');
+        // NULL_POINTER's linked damage bypasses Shield and damage modifiers.
+        // Route it through death handling once, including credit for Poison
+        // and allied damage. An explosion stays an explosion across the link.
+        if (this instanceof Minion && !this.isPlayerSide && !linked && actualDmg >= 2
+            && Game.enemy?.name === 'NULL_POINTER' && Game.enemy.voidShared) {
+            const splash = Math.floor(actualDmg / 2);
+            for (const sibling of Game.enemy.minions.slice()) {
+                if (sibling === this || sibling.currentHp <= 0) continue;
+                sibling.takeDamage(splash, null, true, true, {
+                    cause: 'void_link', playerOwned, explosion: attribution?.brutalize || attribution?.explosion
+                });
+                ParticleSys.createFloatingText(sibling.x, sibling.y - 60, `VOID LINK -${splash}`, '#ff00ff');
+            }
+        }
+        if (diedByPlayer && killedTargetIsHostile && this instanceof Minion
+            && !attribution?.brutalize && !attribution?.explosion && Game.player?.hasRelic('brutalize')) {
+            Game.triggerBrutalize(this);
         }
 
         // Run stats tracking — damage taken (player side) for the victory
         // breakdown. Counts only actual HP hits, not blocked damage.
         if (Game.runStats && this instanceof Player && actualDmg > 0) {
             Game.runStats.damageTaken = (Game.runStats.damageTaken || 0) + actualDmg;
+            if (Game.currentState === STATE.COMBAT && Game.turnCount <= 2 && source && source !== this)
+                Game.runStats.earlyHits = (Game.runStats.earlyHits || 0) + 1;
         }
 
         // Record combat totals separately from run stats.
@@ -1094,6 +1080,10 @@ class Entity {
             ParticleSys.createFloatingText(this.x, this.y - 80, "SHIELD BLOCKED", "#555");
             return;
         }
+        if (this instanceof Player && this.moduleProgress && this.hasRelic('c_mirror_shard')) {
+            amount = Math.floor(amount * 0.8);
+            if (amount <= 0) return;
+        }
         // Bloodstalker thralls don't wear armour — the class fantasy is flesh
         // paying the cost, not metal. Any would-be shield (Bulwark augments,
         // Sentinel shield-on-defend bonuses, relic payouts, forced startup
@@ -1129,11 +1119,8 @@ class Entity {
                 Game.turnStats.shieldGained = (Game.turnStats.shieldGained || 0) + amount;
             }
         }
-        // Module: KINETIC BATTERY — every 5 shields gained crosses a
-        // threshold; each cross hands the player +1 reroll PER stack.
-        // Stacking now scales the REWARD (not the threshold), so 2x
-        // reads as "every 5 shields → +2 rerolls" instead of the old
-        // "every 6 shields → +2 rerolls" (same ratio = no benefit).
+        // Only the Shield that actually landed counts. Preserve the remainder
+        // towards the next five, without banking unused whole rerolls.
         if (!silent && this instanceof Player && amount > 0 && Game
             && (this.hasRelic('kinetic_battery') || this.hasRelic('fusion_voltaic_bulwark'))) {
             this._kineticCounter = (this._kineticCounter || 0) + amount;
@@ -1141,7 +1128,18 @@ class Entity {
             if (triggers > 0) {
                 this._kineticCounter -= triggers * 5;
                 const stacks = Game.stackCount('kinetic_battery') + (this.hasRelic('fusion_voltaic_bulwark') ? 1 : 0);
-                const rolls = triggers * stacks;
+                let rolls = triggers * stacks;
+                if (this.moduleProgress) {
+                    if (Game._customDisableReroll || this.traits.noRerolls || !Progress.shared('reroll')) return;
+                    const fight = Game._moduleFight ??= {};
+                    if (fight.kineticTurn !== Game.turnCount) {
+                        fight.kineticTurn = Game.turnCount;
+                        fight.kineticUses = 0;
+                    }
+                    rolls = Math.min(triggers, 2 - fight.kineticUses);
+                    if (!rolls) return;
+                    fight.kineticUses += rolls;
+                }
                 Game.rerolls = (Game.rerolls || 0) + rolls;
                 ParticleSys.createFloatingText(this.x, this.y - 140, `KINETIC +${rolls} REROLL`, '#00f3ff');
             }
@@ -1151,6 +1149,61 @@ class Entity {
     addPlayerBleed(duration, val) {
         const bleed = this.addEffect('bleed', duration, val, '🩸', `Takes ${val} DMG at end of turn.`, 'BLEED');
         if (bleed) bleed.playerOwned = true;
+    }
+
+    addPlayerPoison(duration, val, spread = false, allowExtra = true) {
+        if (this.currentHp <= 0) return false;
+        const again = this.hasEffect('poison');
+        const poison = this.addEffect('poison', duration, val, '☣', `${val} damage per turn for ${duration} turns.`, 'POISON');
+        if (!poison) return false;
+        poison.playerOwned = true;
+        poison.spread ||= spread;
+        if (!allowExtra || !again || !Game.player?.moduleProgress || !Game.player.hasRelic('venom_edge')) return false;
+        const fight = Game._moduleFight ??= {};
+        if (fight.poisonTurn === Game.turnCount) return false;
+        fight.poisonTurn = Game.turnCount;
+        return this._tickStatus(poison);
+    }
+
+    _ownedStatus(effect) {
+        // Before ownership tags, all Poison on foes came from player modules.
+        return hostile(this) && (effect.playerOwned || (effect.id === 'poison' && !Game.player?.moduleProgress));
+    }
+
+    _statusDamage(effect) {
+        if (!this._ownedStatus(effect) || !Game.player?.hasRelic('kindling')) return effect.val;
+        const rank = step(Game.player, 'kindling');
+        const both = rank === 2 && this.hasEffect('bleed') && this.hasEffect('poison');
+        const bonus = rank < 0 ? Game.stackCount('kindling') : rank === 0 ? 1 : both ? 3 : 2;
+        return effect.val + bonus;
+    }
+
+    _tickStatus(effect) {
+        const amount = this._statusDamage(effect);
+        const poison = effect.id === 'poison';
+        const label = poison ? 'POISON' : 'BLEED';
+        ParticleSys.createFloatingText(this.x, this.y - 80, `${label} ${amount}`, poison ? '#88ff00' : '#ff3333');
+        const credit = this._ownedStatus(effect) ? { playerOwned: true, cause: effect.id } : null;
+        return this.takeDamage(amount, null, true, false, credit);
+    }
+
+    // Recasting and natural expiry both consume the original curse before
+    // damage. A lethal hit cannot leave another pending detonation.
+    applyVoodooExpiry(effect) {
+        if (!effect || this.currentHp <= 0) return false;
+        this.effects = this.effects.filter(entry => entry !== effect);
+        let dmg = effect.val;
+        if (dmg === 0) {
+            const critical = gameplayRandom() < 0.5;
+            if (critical) ParticleSys.createFloatingText(this.x, this.y - 50, 'VOID CRUSH!', '#f00');
+            dmg = Game.calculateCardDamage(critical ? 500 : 150);
+        }
+        const killed = Game.player?.moduleProgress
+            ? this.takeDamage(dmg, null, false, false, { playerOwned: true, cause: 'voodoo' })
+            : this.takeDamage(dmg);
+        ParticleSys.createFloatingText(this.x, this.y, 'CURSE TRIGGERED!', '#f00');
+        if (killed && Game.player?.minions?.includes(this)) _resolveEnemyKill(this);
+        return killed;
     }
 
     addEffect(id, duration, val, icon, desc, displayName = null) {
@@ -1188,14 +1241,10 @@ class Entity {
         const fxColor = FX_COLOR[id] || '#ff00ff';
 
         if (existing) {
-            // ── Duration now stacks CUMULATIVELY across every effect type
-            // (bleed, poison, constrict / digital rot, weak, frail,
-            // overcharge, voodoo, etc.). Re-applying the same status
-            // adds its turns on top of the remaining ones instead of
-            // taking the max. Effect STRENGTH never stacks — `val`
-            // takes the maximum so a stronger source still raises the
-            // floor, but a weaker re-apply doesn't drop the bar.
-            existing.duration = (existing.duration || 0) + (duration || 0);
+            // Ranked Poison and Overcharge refresh. Older runs add duration.
+            const refresh = Game.player?.moduleProgress && (id === 'overcharge' || id === 'poison');
+            existing.duration = refresh ? duration : (existing.duration || 0) + (duration || 0);
+            if (refresh) existing.desc = desc;
             if (displayName) existing.name = displayName;
             // weak's val is "incoming-damage multiplier" (lower = harsher),
             // so the inverse rule applies — keep the SMALLER value.
@@ -1273,29 +1322,8 @@ class Entity {
             if (!(Enemy && this instanceof Enemy && e.id === 'stun')
                 && !(Player && this instanceof Player && e.id === 'reality_shift')) e.duration--;
 
-            // Damage-over-time ticks. DoTs no longer multi-stack — tick
-            // damage is plain `val`. Re-applying bleed/poison extends
-            // duration instead of multiplying tick magnitude. Kindling
-            // still adds its flat per-stack bonus on top.
             if ((e.id === 'bleed' || e.id === 'poison') && this.currentHp > 0 && e.val > 0) {
-                let tickDmg = e.val;
-                // Module: KINDLING — DoT ticks gain +1 damage per stack of
-                // Kindling the player owns. Stacks the relic by relic count
-                // rather than DoT count, so two Kindlings = +2 per tick on
-                // every active bleed/poison.
-                if (Game && Game.player && Game.player.hasRelic && Game.player.hasRelic('kindling')) {
-                    const kStacks = (Game.stackCount && Game.stackCount('kindling')) || 1;
-                    tickDmg += kStacks;
-                }
-                const color = e.id === 'poison' ? '#88ff00' : '#ff3333';
-                ParticleSys.createFloatingText(this.x, this.y - 80, `${e.id === 'poison' ? 'POISON' : 'BLEED'} ${tickDmg}`, color);
-                // Credit the kill without replaying contact effects such as
-                // reflection. Self-inflicted Overheal Rot has no player credit.
-                const credit = e.id === 'bleed' && e.playerOwned ? { playerBleed: true } : null;
-                const isDead = this.takeDamage(tickDmg, null, true, false, credit);
-                if (isDead) {
-                    // startTurn settles hero/boss deaths after pending actions.
-                    // takeDamage has already dispatched hostile roster hooks.
+                if (this._tickStatus(e)) {
                     if (Game.player?.minions?.includes(this)) _resolveEnemyKill(this);
                     break;
                 }
@@ -1305,29 +1333,7 @@ class Entity {
                 // Commit the curse now. Presentation cannot apply damage to
                 // this entity after the player has left the encounter.
                 pendingActions.push(Game._runCombatAction(() => {
-                    let dmg = e.val;
-                    if (dmg === 0) { 
-                        // FIX: Updated Base to 150
-                        let base = 150; 
-                        // Logic: 50% chance for 500 (Critical Curse)
-                        if (gameplayRandom() < 0.5) {
-                            base = 500;
-                            ParticleSys.createFloatingText(this.x, this.y - 50, "VOID CRUSH!", "#f00");
-                        }
-                        dmg = Game.calculateCardDamage(base);
-                    }
-                    
-                    const isDead = this.takeDamage(dmg);
-                    ParticleSys.createFloatingText(this.x, this.y, "CURSE TRIGGERED!", "#f00");
-
-                    if (isDead) {
-                        if (Game.enemy && Game.enemy.minions.includes(this)) {
-                            Game.enemy.minions = Game.enemy.minions.filter(m => m !== this);
-                        } 
-                        else if (Game.player && Game.player.minions.includes(this)) {
-                            Game.player.minions = Game.player.minions.filter(m => m !== this);
-                        }
-                    }
+                    this.applyVoodooExpiry(e);
                 }, async current => {
                     if (!current()) return;
                     Game.triggerVFX('voodoo_hit', null, this);

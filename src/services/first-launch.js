@@ -74,6 +74,7 @@ export const FirstLaunch = {
         for (const node of map.nodes) {
             const fight = OPENING_FIGHTS[node.layer];
             if (!fight) continue;
+            delete node.restKind;
             Object.assign(node, { type: 'combat', shifting: false, enemyName: fight.patrols[node.lane], teachDiceLabels: true });
             if (node.layer === 1) node.x = 25;
         }

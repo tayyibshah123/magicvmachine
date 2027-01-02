@@ -1,3 +1,4 @@
+import { rankName, describeModule, canOffer, phalanxCount } from './module-ranks.js';
 import { UPGRADES_POOL } from '../constants.js';
 import { getRewardTier, isRegularModuleEligible } from './reward-rarity.js';
 
@@ -15,20 +16,24 @@ function isPassiveModule(item) {
 export function getExchangeSources(sourceTier, relics) {
     return relics.flatMap((relic, index) => {
         const item = modules.get(relic.id);
-        return isPassiveModule(item) && !relic.fused && getRewardTier(item) === sourceTier ? [{ item, index }] : [];
+        const ranked = relic.rank != null;
+        if (!isPassiveModule(item) || relic.fused || rankName(relic) !== sourceTier
+            || (ranked && ['ghost_cache','emergency_kit'].includes(item.id))) return [];
+        return [{item:ranked ? {...item, desc:describeModule(relic)} : item,index}];
     });
 }
 
-export function getExchangeDestinations(sourceTier, classId, relics, offerIds = null, manaCap) {
+export function getExchangeDestinations(sourceTier, classId, relics, offerIds = null, manaCap, game) {
     if (!Object.hasOwn(EXCHANGE_RECIPES, sourceTier)) return [];
     const targetTier = EXCHANGE_RECIPES[sourceTier];
     const pool = offerIds ? offerIds.map(id => modules.get(id)) : UPGRADES_POOL;
     return pool.filter(item => isPassiveModule(item) && getRewardTier(item) === targetTier
-        && isRegularModuleEligible(item, classId, relics, manaCap));
+        && isRegularModuleEligible(item, classId, relics, manaCap) && (!game || canOffer(game,item)))
+        .map(item=>game?.player.moduleProgress ? {...item, rank:0, desc:describeModule(item)} : item);
 }
 
-export function selectExchangeOffer(sourceTier, classId, relics, random, manaCap) {
-    const pool = getExchangeDestinations(sourceTier, classId, relics, null, manaCap);
+export function selectExchangeOffer(sourceTier, classId, relics, random, manaCap, game) {
+    const pool = getExchangeDestinations(sourceTier, classId, relics, null, manaCap, game);
     const choices = [];
     while (pool.length && choices.length < 2) {
         const index = Math.floor(random() * pool.length);
@@ -37,16 +42,21 @@ export function selectExchangeOffer(sourceTier, classId, relics, random, manaCap
     return choices;
 }
 
-export function planModuleExchange(offer, sourceTier, selected, targetId, classId, relics, manaCap) {
+export function planModuleExchange(offer, sourceTier, selected, targetId, classId, relics, manaCap, game) {
     if (!Object.hasOwn(EXCHANGE_RECIPES, sourceTier) || !Array.isArray(offer?.[sourceTier])
         || offer.used || !Array.isArray(selected) || selected.length !== EXCHANGE_COUNT) return null;
     const sources = new Set(selected);
     const eligible = new Set(getExchangeSources(sourceTier, relics).map(entry => entry.index));
     if (sources.size !== EXCHANGE_COUNT || selected.some(index => !eligible.has(index))) return null;
-    const module = getExchangeDestinations(sourceTier, classId, relics, offer[sourceTier], manaCap).find(item => item.id === targetId);
+    const module = getExchangeDestinations(sourceTier, classId, relics, offer[sourceTier], manaCap,game).find(item => item.id === targetId);
     if (!module) return null;
     const remaining = relics.filter((_, index) => !sources.has(index));
-    return { module, relics: [...remaining, { ...module }] };
+    const result = [...remaining, { ...module }];
+    const has = id => result.some(item=>item.id===id);
+    if (has('reflection_glass') && !has('hologram')) return null;
+    if (game?.player.moduleProgress && has('phalanx_drive') &&
+        !phalanxCount({moduleProgress:game.player.moduleProgress, relics:result})) return null;
+    return { module, relics:result };
 }
 
 export function validShopExchange(value) {

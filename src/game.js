@@ -1,11 +1,12 @@
 import { drawEncounter } from './services/encounter-roster.js';
-import { paintEnemy, paintEnemyArena, enemyDesign, bossWidth } from './effects/enemy-art.js';
+import { paintEnemy, paintEnemyArena, enemyDesign, BOSS_SCALE, bossScaleY, bossOffset, healthBarTop } from './effects/enemy-art.js';
 import { createEnemyAction, drawEnemyAction, enemyMotion } from './effects/enemy-actions.js';
 import { Progress } from './services/class-progress.js';
-import { renderClassReward, showAbilityPreview } from './ui/ability-preview.js';
+import { chooseObjective, celebrateObjective } from './services/featured-objective.js';
+import { renderClassReward, showAbilityPreview, closeAbilityPreview } from './ui/ability-preview.js';
 import { ImpactTimeline, atImpact, deferImpact, beginReaction, reactionPose, drawContact, drawGuard, drawRicochet, drawReturnResult } from './effects/impact.js';
 import { CONFIG, COLORS, IMPACT_COLORS, SECTOR_CONFIG, SECTOR_MECHANICS, STATE, LORE_DATABASE, TUTORIAL_PAGES, POST_TUTORIAL_PAGES, TUTORIAL_NARRATION, PLAYER_CLASSES, DICE_TYPES, META_UPGRADES, SPARKS_UPGRADES, UPGRADES_POOL, CORRUPTED_RELICS, GLITCH_MODIFIERS, DICE_UPGRADES, SIGNATURE_DICE, ENEMIES, BOSS_DATA, EVENTS_DB, SYNERGIES, MODULE_FUSIONS, CUSTOM_RUN_MODIFIERS, FEATURE_CUSTOM_RUNS, DMG_TYPES, SECTOR_DMG_TYPE, FIREWALL } from './constants.js';
-import { REFLECT_DAMAGE, SKILL_DAMAGE } from './constants.js';
+import { FORGE_BONUS, REFLECT_DAMAGE, SKILL_DAMAGE } from './constants.js';
 import { AudioMgr } from './audio.js';
 import { intelFile, operatorPortrait, showEnemyCodex, showResidents, showSpecialisations, healthPreview, showStockSections, reviewPurchase, showShopTransfer, rewardComparison } from './ui/progression.js';
 import { Entity, registerEntityClasses } from './entities/entity.js';
@@ -15,14 +16,15 @@ import { Enemy } from './entities/enemy.js';
 import { paintOperator, paintSignature, signatureTime, signatureLaunch, signatureImpact, paintBackdrop, mountSectorLight, tickSectorLights, paintMachine } from './effects/facets.js';
 import { ParticleSys } from './effects/particles.js';
 import { showRoutes } from './ui/route-choice.js';
-import { prepareRest, confirmAction, recovery, classStanding } from './ui/station.js';
+import { confirmAction, recovery, classStanding } from './ui/station.js';
+import { assignRestStops, rollMarket, marketOffer, forgeOptions, repairOffer, splitChoices, forgeRepair } from './services/rest.js';
+import { showRest } from './ui/rest-stop.js';
 import { challenges, drawChallenge, limit } from './services/fabricator.js';
 import { playFabricator } from './ui/fabricator.js';
 import { TooltipMgr } from './ui/tooltip.js';
 import { IntelModal } from './ui/intel-modal.js';
 import { getIntelEntry, getHiddenEntries } from './data/intel-codex.js';
 import { getEventArt, getOptionIcon } from './ui/event-art.js';
-import { getClassEmblemSvg } from './ui/class-emblems.js';
 import { CombatMetrics } from './services/combat-metrics.js';
 import { ClassAbility } from './ui/class-ability.js';
 import { ICONS, moduleIcon, iconImage, drawIcon, preloadCombatIcons } from './ui/icons.js';
@@ -45,8 +47,16 @@ import { readGauntletPreset, gauntletPresetUrl, startGauntletRolls, gameplayRand
 import { DieActions, announce as announceDieAction } from './ui/die-actions.js';
 import { Assist } from './services/assist.js';
 import { Intel } from './services/intel.js';
+import { discoverySets, freshChoices, step, canPromote, canOffer, describeModule, rankName, rankedDraft, rankCost, rankUp, refundFor, moduleIncome, partIds, validRankSave, moduleHelp, fieldRepair, hasModuleFuture, promoteCandidates } from './services/module-ranks.js';
+import { showRankedDraft, shopPromotions, moduleDetail, rewardSpotlight } from './ui/module-rewards.js';
+import { playVictoryReveal, victoryCue } from './ui/victory-reveal.js';
 import { CAMPAIGN_SCHEMA_VERSION, SaveSync } from './services/save-sync.js';
-import { bindPortrait, tickPortraits, outcomePortrait } from './ui/operator-motion.js';
+import { RETURN_KEY, readReturn, validReturn, bank, makeReturn, bossOutcome, genuineCampaign, recoverable, standardRun } from './services/return-flow.js';
+import { showReturn, cleanupReturn, departReturn } from './ui/return-screen.js';
+import { bindPortrait, tickPortraits, outcomePortrait, sizePortraits } from './ui/operator-motion.js';
+import { getMastery, refreshMastery, mountMastery } from './ui/mastery.js';
+import { addCategory, featureUpgrade, recommendUpgrade, refreshWorld, setWorld, showSanctuaryIntro } from './ui/sanctuary.js';
+import { drawSanctuaryWorld } from './ui/sanctuary-art.js';
 import { prepareEscape, showSkyline, drawEscape, acceptsEscapeDrop, waitForEscape } from './ui/prison-escape.js';
 import { OperatorMenu } from './ui/operator-menu.js';
 import { SpecialRoutes } from './ui/special-routes.js';
@@ -205,10 +215,10 @@ function drawStableLabel(game, entity, visible, x, y, width, height, hero, showM
         // at an integral backing-pixel origin to avoid resampling the text.
         const padding = hero ? 160 : 80;
         const left = Math.floor((x - padding) * sx);
-        const top = Math.floor((y - 34) * sy);
+        const top = Math.floor((y - (entity.isBoss ? 54 : 34)) * sy);
         const tile = label?.tile || document.createElement('canvas');
         tile.width = Math.ceil((width + padding + (visible.shield > 0 ? 220 : 80)) * sx) + 1;
-        tile.height = Math.ceil((height + 72) * sy);
+        tile.height = Math.ceil((height + (entity.isBoss ? 92 : 72)) * sy);
         const oc = tile.getContext('2d');
         if (!oc) return false;
         oc.setTransform(sx, 0, 0, sy, -left, -top);
@@ -607,9 +617,7 @@ const Game = {
         // before the DOM has any .ui-* nodes — event delegation picks
         // them up as the screens migrate in Phase 3+.
         try { UI.init(); } catch (_) {}
-        // Runtime FPS watchdog — downgrades tier if sustained sub-48fps,
-        // bounces back on sustained 58+. Respects user override (no-op if
-        // they've pinned a specific tier in Settings).
+        // Only Automatic can change quality without the player's input.
         Perf.startMonitor();
 
         const markCanvasSizeDirty = () => { this._canvasSizeDirty = true; };
@@ -645,12 +653,24 @@ const Game = {
         }
         this._syncCanvasSize();
         window.addEventListener('resize', () => {
+            this._fitGameFrame();
             markCanvasSizeDirty();
             // A rotation or moving browser toolbar changes every drop coordinate.
             // Release the old gesture without spending a die or keeping its tip.
             this._cancelDrag();
+            // A released die can still be snapping back to its old coordinates.
+            document.querySelectorAll('body > [data-drag-copy]').forEach(copy => copy.remove());
         });
-        if (typeof ResizeObserver === 'function') new ResizeObserver(markCanvasSizeDirty).observe(this.canvas);
+        if (typeof ResizeObserver === 'function') {
+            // WebKit can settle the viewport after the window resize event.
+            // Apply the frame before paint, even when the game loop is idle.
+            const sizeObserver = new ResizeObserver(entries => {
+                if (entries.some(e => e.target === document.body)) this._fitGameFrame();
+                markCanvasSizeDirty();
+            });
+            sizeObserver.observe(document.body);
+            sizeObserver.observe(this.canvas);
+        }
 
         this.shopInventory = null;
         this.inputCooldown = 0; 
@@ -799,11 +819,14 @@ const Game = {
         if (intro && this._sharedGauntlet) {
             this._renderGauntletIntro(intro);
         } else if (intro) {
+            this._returnRecord = readReturn();
             const resumeCampaign = this.shouldAutoResumeCampaign();
-            const isNewPlayer = this.shouldStartFirstLaunchTutorial();
+            const resumeReturn = this._returnRecord?.status === 'pending'
+                && (!resumeCampaign || JSON.parse(this._readSaveRaw())?.runStartedAt === this._returnRecord.run);
+            const isNewPlayer = !resumeReturn && this.shouldStartFirstLaunchTutorial();
             const resumeLesson = isNewPlayer && this.hasFirstLaunchCheckpoint();
             const chooseClass = resumeLesson && this.firstClassPending();
-            const autoDelay = OperatorMenu.launch(this, resumeCampaign, isNewPlayer, resumeLesson, chooseClass,
+            const autoDelay = OperatorMenu.launch(this, resumeCampaign || resumeReturn, isNewPlayer, resumeLesson, chooseClass,
                 resumeLesson && FirstLaunch.readProgress()?.roomIndex);
             const dismissIntro = () => {
                 if (intro.dataset.dismissed) return;
@@ -812,6 +835,7 @@ const Game = {
                 setTimeout(() => { intro.remove(); Hints.resume(); }, 400);
 
                 if (this._protectedSaveError) { this._showSaveProblem(this._protectedSaveError); return; }
+                if (resumeReturn) { this.showReturn(); return; }
                 if (resumeCampaign && this.loadGame()) return;
                 if (isNewPlayer && this.startFirstLaunchTutorial()) return;
                 if (this.currentState === STATE.BOOT) this.changeState(STATE.MENU);
@@ -883,8 +907,26 @@ const Game = {
         requestAnimationFrame(this._boundLoop);
     },
 
+    _fitGameFrame() {
+        const body = document.body;
+        const style = getComputedStyle(body);
+        const available = (size, a, b) => size - (parseFloat(style[a]) || 0) - (parseFloat(style[b]) || 0);
+        const width = available(body.clientWidth, 'paddingLeft', 'paddingRight');
+        const height = available(body.clientHeight, 'paddingTop', 'paddingBottom');
+        const fit = Math.min(width, height * 9 / 16);
+        if (fit <= 0 || this._frameFit === fit) return;
+        this._frameFit = fit;
+        const zoom = Math.max(1, fit / 432);
+        const root = document.documentElement.style;
+        root.setProperty('--frame-width', fit / zoom + 'px');
+        root.setProperty('--frame-height', fit * 16 / 9 / zoom + 'px');
+        root.setProperty('--frame-zoom', String(zoom));
+        sizePortraits(zoom);
+    },
+
     _syncCanvasSize() {
         this._canvasSizeDirty = false;
+        this._fitGameFrame();
         const { canvas, ctx } = this;
         const { clientWidth, clientHeight } = canvas;
         if (!clientWidth || !clientHeight) return;
@@ -895,8 +937,11 @@ const Game = {
         // drawing and touch coordinates in the existing logical field.
         const maxDpr = Perf.tier === 'low' ? 1 : Perf.tier === 'mid' ? 1.5 : 2;
         const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
-        const width = Math.ceil(clientWidth * dpr);
-        const height = Math.ceil(clientHeight * dpr);
+        // CSS zoom doesn't change clientWidth. Allocate pixels for the
+        // displayed field, while keeping the logical hand layout above.
+        const zoom = Math.max(1, (this._frameFit || 0) / 432);
+        const width = Math.ceil(clientWidth * zoom * dpr);
+        const height = Math.ceil(clientHeight * zoom * dpr);
         const scaleX = width / CONFIG.CANVAS_WIDTH;
         const scaleY = height / CONFIG.CANVAS_HEIGHT;
         const tierGlow = Perf.tier === 'low' ? 0 : Perf.tier === 'mid' ? 0.4 : 1;
@@ -1108,26 +1153,16 @@ const Game = {
             this.changeState(STATE.META);
         });
         attachButtonEvent('btn-back-meta', () => {
-            const screen = d.getElementById('screen-meta');
-            const btn = d.getElementById('btn-view-sanctuary');
-            screen.classList.remove('viewing-mode');
-            btn.innerText = "VIEW WORLD";
-            d.getElementById('upgrade-list').style.opacity = "";
-            d.getElementById('fragment-count').style.opacity = "";
-            const h2 = d.querySelector('#screen-meta h2');
-            if(h2) h2.style.opacity = "";
+            this.setSanctuaryView(false);
+            if (this._browsingReturn) return this.showReturn();
             this.changeState(STATE.MENU);
         });
         attachButtonEvent('btn-view-sanctuary', () => {
-            const screen = d.getElementById('screen-meta');
-            const btn = d.getElementById('btn-view-sanctuary');
-            if (screen.classList.contains('viewing-mode')) {
-                screen.classList.remove('viewing-mode');
-                btn.innerText = "VIEW WORLD";
-            } else {
-                screen.classList.add('viewing-mode');
-                btn.innerText = "BACK TO UPGRADES";
-            }
+            this.setSanctuaryView(true);
+            AudioMgr.recoveryCue?.('sanctuary');
+        });
+        attachButtonEvent('btn-sanctuary-upgrades', () => {
+            this.setSanctuaryView(false);
             AudioMgr.playSound('click');
         });
         attachButtonEvent('btn-reroll', () => this.rerollDice());
@@ -1150,10 +1185,10 @@ const Game = {
         attachButtonEvent('btn-quit', () => OperatorMenu.confirmReturn(this));
         attachButtonEvent('btn-map-settings', handleSettings);
         attachButtonEvent('btn-abandon-run', () => OperatorMenu.confirmAbandon(this));
-        attachButtonEvent('btn-menu', () => this.changeState(STATE.MENU));
-        attachButtonEvent('btn-retry-class', () => this.retrySameClass());
+        attachButtonEvent('btn-menu', () => this.leaveReturn());
+        attachButtonEvent('btn-retry-class', () => this.retryReturn(null));
         attachButtonEvent('btn-defeat-sanctuary', () => {
-            if (this.currentState === STATE.GAMEOVER) this.changeState(STATE.META);
+            if (this.currentState === STATE.GAMEOVER) this.browseReturnUpgrades();
         });
         attachButtonEvent('btn-share-run', event => {
             Share.shareRun(this._resultShareSummary?.win === false
@@ -1338,23 +1373,34 @@ const Game = {
                 FirstLaunch.writeProfileSetting(() => window.MVMConsent.write(event.target.checked));
             };
         }
-        hookSetting('sel-perf-tier', (el) => {
-            const tier = el.value;
-            try {
-                const apply = () => Perf.setOverride(tier);
-                if (this._firstLaunchSession) FirstLaunch.writeProfileSetting(apply);
-                else apply();
-            } catch (_) {}
-            const message = tier === 'auto' ? 'GRAPHICS: AUTO' : 'GRAPHICS LOCKED: ' + tier.toUpperCase();
-            ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, 800, message, '#00f3ff');
-        });
+        const quality = d.getElementById('sel-perf-tier');
+        if (quality) quality.onchange = () => this._chooseGraphics(quality.value);
+        const prompt = d.getElementById('graphics-prompt');
+        if (prompt) {
+            prompt.onclick = event => {
+                const choice = event.target.closest('[data-quality]')?.dataset.quality;
+                if (choice && prompt.open) this._chooseGraphics(choice);
+            };
+            prompt.oncancel = event => {
+                event.preventDefault();
+                this._chooseGraphics('high');
+            };
+        }
         hookSetting('chk-show-fps', (el) => {
             FpsHud.toggle(!!el.checked);
         });
 
         // --- Achievements viewer ---
         attachButtonEvent('btn-achievements', () => this.changeState(STATE.ACHIEVEMENTS));
-        attachButtonEvent('btn-back-achievements', () => this.changeState(STATE.META));
+        attachButtonEvent('btn-intel-achievements', () => {
+            this._achievementsFromIntel = true;
+            this.changeState(STATE.ACHIEVEMENTS);
+        });
+        attachButtonEvent('btn-back-achievements', () => {
+            const destination = this._achievementsFromIntel ? STATE.INTEL : STATE.META;
+            this._achievementsFromIntel = false;
+            this.changeState(destination);
+        });
 
         // Replay-tutorial setting was removed: testers had already cleared
         // it and a returning player has no reason to re-run the scripted
@@ -1449,10 +1495,6 @@ const Game = {
             const target = d.activeElement === close && body.scrollHeight > body.clientHeight ? body : close;
             target.focus({ preventScroll: true });
         });
-        attachButtonEvent('btn-rest-sleep', () => this.handleRest('sleep'));
-        attachButtonEvent('btn-rest-meditate', () => this.handleRest('salvage'));
-        attachButtonEvent('btn-rest-tinker', () => this.handleRest('tinker'));
-        attachButtonEvent('btn-rest-module', () => this.handleRest('module'));
         attachButtonEvent('btn-pact-cancel', () => {
             // Back to the rest screen — only relevant when the pact picker
             // was opened from a rest. Pact-node and event invocations
@@ -1479,12 +1521,8 @@ const Game = {
                 return;
             }
             const goSanctuary = () => {
-                this.renderMeta();
                 this.changeState(STATE.META);
-                const screen = document.getElementById('screen-meta');
-                const btn = document.getElementById('btn-view-sanctuary');
-                screen.classList.add('viewing-mode');
-                btn.innerText = "BACK TO UPGRADES";
+                this.setSanctuaryView(true);
             };
             this._drainFinaleLorePopupQueue(goSanctuary);
         });
@@ -1617,15 +1655,6 @@ const Game = {
              this.mouseX = coords.x;
              this.mouseY = coords.y;
 
-             // Sanctuary NPC tap — open the matching service modal.
-             if (this.currentState === STATE.META) {
-                const hit = this._sanctuaryHit(this.mouseX, this.mouseY);
-                if (hit) {
-                    this.openSanctuaryNPC(hit);
-                    AudioMgr.playSound('click');
-                    return;
-                }
-             }
         };
 
         this.canvas.addEventListener('mousedown', handleInteraction);
@@ -1661,7 +1690,7 @@ const Game = {
                             // 84px lift and put the die above the finger.
                             const fingerLift = this.dragState.fingerLift ?? 0;
                             this.dragState.ghostElement.style.transform =
-                                `translate(${cx - 32}px, ${cy - 32 - fingerLift}px) scale(1.1) rotate(5deg)`;
+                                `translate(${cx}px, ${cy - fingerLift}px) translate(-50%, -50%) scale(1.1) rotate(5deg)`;
                         }
                         // Live valid-target highlight. Update Game.mouseX/Y
                         // (canvas-space) so getDropTarget can resolve the
@@ -2148,14 +2177,7 @@ const Game = {
         if(this.currentState !== STATE.COMBAT && this.currentState !== STATE.TUTORIAL_COMBAT && this.currentState !== STATE.BREAKOUT) { TooltipMgr.hide(); return; }
         if (this.dragState.active || this._combatActionDepth > 0) { TooltipMgr.hide(); return; }
 
-        // Effect icon hit-test — mirrors the drawHealthBar effect bar geometry.
-        // Day 6 — bar slimmed to 22px and y shifted by +4 to preserve its
-        // visual centre. New offsets:
-        //   Enemy bar drawn below HP bar at y + height + 6
-        //     = (entity.y - radius - 46) + 22 + 6 = entity.y - radius - 18
-        //   Player + player-minion bars sit ABOVE so buffs don't crowd the
-        //   dice tray. Drawn at y - barHeight - 6
-        //     = (entity.y - radius - 46) - 28 - 6 = entity.y - radius - 80
+        // Match the status strip on the live bar, including the boss toolbar.
         // Use the same synthesized list the renderer uses so derived
         // buffs/debuffs (overclock, charged, tact_primed, aegis_primed,
         // exposed, armor, sig_thorns, firewall, blood_tier, elite affixes)
@@ -2171,7 +2193,7 @@ const Game = {
                 if (!statusList || statusList.length === 0) continue;
                 const buffsAbove = (ent instanceof Player) ||
                                    (ent instanceof Minion && ent.isPlayerSide);
-                const barY = buffsAbove ? (ent.y - ent.radius - 80) : (ent.y - ent.radius - 18);
+                const barY = healthBarTop(ent) + (buffsAbove ? -34 : 28);
                 const totalW = statusList.length * ICON_W;
                 const barX = ent.x - totalW / 2;
                 if (this.mouseY < barY - PAD || this.mouseY > barY + BAR_H + PAD) continue;
@@ -2192,14 +2214,14 @@ const Game = {
         let hoveredEntity = null;
 
         const entities = [];
-        if(this.enemy) { entities.push(this.enemy); entities.push(...this.enemy.minions); }
+        if (this.enemy) entities.push(...this.enemy.minions, this.enemy);
         if(this.player) { entities.push(this.player); entities.push(...this.player.minions); }
 
         for(let ent of entities) {
             if(!ent || ent.currentHp <= 0) continue;
             const _hdx = this.mouseX - ent.x, _hdy = this.mouseY - ent.y;
             const _hr = ent.radius;
-            if(_hdx * _hdx + _hdy * _hdy < _hr * _hr) {
+            if (_hdx * _hdx + _hdy * _hdy < _hr * _hr || (ent.isBoss && this._overBoss(ent))) {
                 hoveredEntity = ent;
                 let txt = `<strong>${ent.name}</strong>\nHP: ${ent.currentHp}/${ent.maxHp}`;
                 if(ent.shield > 0) txt += `\nShield: ${ent.shield}`;
@@ -2251,10 +2273,17 @@ const Game = {
                     });
                 }
 
-                if(ent instanceof Minion) {
+                if (ent instanceof Minion && ent.isPlayerSide && !ent.isDecoy && this.player.classId === 'annihilator') {
+                    const final = ent.level >= 2 ? 15 : 10;
+                    txt += '\nCharges: ' + ent.charges + ' (spends 1 at turn end)';
+                    txt += '\nNext shot: ' + (ent.charges > 1 ? 10 : final) + ' damage to all enemies.';
+                    if (ent.charges > 1) txt += '\nFinal shot: ' + final + ' damage.';
+                    txt += '\nDrop another ALLY here for +1 charge.';
+                    if (Progress.has('annihilator', 1000)) txt += '\nDestroyed early? Fires once for ' + final + ' damage to all enemies.';
+                } else if (ent instanceof Minion) {
                     const rawAtk = ent.dmg || 0;
                     const effAtk = ent.isPlayerSide
-                        ? (this.player.traits.minionName === 'Bomb Bot' ? rawAtk : this._alliedShotPower(ent))
+                        ? this._alliedShotPower(ent)
                         : this._hostileShotPower(ent, this.enemy?.kind === 'mirror');
                     if (effAtk !== rawAtk) {
                         txt += `\nAtk: ${effAtk} <span style="color:#888; text-decoration:line-through;">${rawAtk}</span>`;
@@ -2262,10 +2291,7 @@ const Game = {
                         txt += `\nAtk: ${rawAtk}`;
                     }
                     if (ent.name.includes("Glitch")) txt += `\n(Gains +10% DMG per turn)`;
-                    if (ent.name.includes("Bomb") && typeof ent.charges === 'number') {
-                        txt += `\nCharges: ${ent.charges}`;
-                    }
-                    if (ent.isPlayerSide && Game.player.traits.minionTrait) txt += `\n${Game.player.traits.minionTrait}`;
+                    if (ent.isPlayerSide && !ent.isDecoy && Game.player.traits.minionTrait) txt += '\n' + Game.player.traits.minionTrait;
                 }
                 TooltipMgr.show(txt, screenX, screenY);
                 break;
@@ -2313,11 +2339,18 @@ startDrag(e, die, el) {
         
         // 4. Create Ghost Element
         const ghost = el.cloneNode(true);
+        ghost.setAttribute('data-drag-copy', '');
+        ghost.setAttribute('aria-hidden', 'true');
+        ghost.removeAttribute('tabindex');
         
         // CRITICAL FIX: Remove the focus class so 'position: fixed' works
         ghost.classList.remove('tutorial-focus'); 
         
         ghost.style.position = 'fixed';
+        const slotWidth = el.parentElement?.getBoundingClientRect().width;
+        const size = el.classList.contains('die') && el.parentElement?.classList.contains('die-slot')
+            ? slotWidth : el.getBoundingClientRect().width;
+        if (size) ghost.style.setProperty('--drag-size', size + 'px');
         // FIX: Z-Index 6000 ensures it floats above Tutorial Text (6000) and Overlay
         ghost.style.zIndex = '6001';
         ghost.style.pointerEvents = 'none';
@@ -2339,7 +2372,7 @@ startDrag(e, die, el) {
         this.dragState.hoverTarget = null;
         ghost.style.left = '0';
         ghost.style.top = '0';
-        ghost.style.transform = `translate(${clientX - 32}px, ${clientY - 32 - fingerLift}px) scale(1.1) rotate(5deg)`;
+        ghost.style.transform = `translate(${clientX}px, ${clientY - fingerLift}px) translate(-50%, -50%) scale(1.1) rotate(5deg)`;
 
         document.body.appendChild(ghost);
         this.dragState.ghostElement = ghost;
@@ -2472,7 +2505,7 @@ startDrag(e, die, el) {
             if (src) {
                 const r = src.getBoundingClientRect();
                 ghost.style.transition = 'transform 240ms cubic-bezier(0.25, 0.9, 0.3, 1.2), opacity 240ms';
-                ghost.style.transform = `translate(${r.left}px, ${r.top}px) scale(1) rotate(0deg)`;
+                ghost.style.transform = `translate(${r.left + r.width / 2}px, ${r.top + r.height / 2}px) translate(-50%, -50%) scale(1) rotate(0deg)`;
                 ghost.style.opacity = '0.6';
                 setTimeout(() => { if (ghost && ghost.parentNode) ghost.remove(); }, 260);
             } else {
@@ -2492,8 +2525,10 @@ startDrag(e, die, el) {
         this.dragState.hoverTarget = null;
 
         if (dist < 10) {
-            // Tap, not drag — toggle selection. Snap ghost back since no use happened.
-            snapBackGhost();
+            // A tap has no return journey. The original face already shows
+            // the new keep state and must not be covered by a second copy.
+            this.dragState.ghostElement?.remove();
+            this.dragState.ghostElement = null;
             const die = this.dragState.die;
             if (this.selectAndApply) DieActions.open(this, die, this.dragState.dieElement, e);
             else this._toggleDieSelection(die);
@@ -2548,7 +2583,7 @@ startDrag(e, die, el) {
                     const aimClientX = (aimEntity ? aimEntity.x : CONFIG.CANVAS_WIDTH / 2) / sx + cRect.left;
                     const aimClientY = (aimEntity ? aimEntity.y : CONFIG.CANVAS_HEIGHT * 0.75) / sy + cRect.top;
                     ghost.style.transition = 'transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1.4), opacity 160ms ease-out';
-                    ghost.style.transform = `translate(${aimClientX - 32}px, ${aimClientY - 32}px) scale(0.45) rotate(0deg)`;
+                    ghost.style.transform = `translate(${aimClientX}px, ${aimClientY}px) translate(-50%, -50%) scale(0.45) rotate(0deg)`;
                     ghost.style.opacity = '0';
                     setTimeout(() => { if (ghost && ghost.parentNode) ghost.remove(); }, 180);
                     this.dragState.ghostElement = null;
@@ -2582,7 +2617,7 @@ startDrag(e, die, el) {
 
     getDropTarget() {
         const entities = [];
-        if(this.enemy) { entities.push(this.enemy); entities.push(...this.enemy.minions); }
+        if (this.enemy) entities.push(...this.enemy.minions, this.enemy);
         if(this.player) { entities.push(this.player); entities.push(...this.player.minions); }
 
         for(let ent of entities) {
@@ -2596,11 +2631,15 @@ startDrag(e, die, el) {
         }
         // Let a wide wing or claw accept a drop, after testing every live unit.
         const foe = this.enemy;
-        if (foe?.isBoss && foe.currentHp > 0) {
-            const reach = 162 * bossWidth(foe.minions.length);
-            if (Math.abs(this.mouseX - foe.x) <= reach && Math.abs(this.mouseY - foe.y) <= 157) return foe;
-        }
-        return null;
+        return foe?.isBoss && foe.currentHp > 0 && this._overBoss(foe) ? foe : null;
+    },
+
+    _overBoss(foe) {
+        // The six rigs reach 181 units across and 120 vertically from centre.
+        // Keep the empty corners above and below the wings out of the drop zone.
+        const dx = Math.abs(this.mouseX - foe.x) / BOSS_SCALE;
+        const dy = Math.abs(this.mouseY - foe.y - bossOffset) / bossScaleY(this.canvas);
+        return dx <= 182 && dy <= 120 && dx + dy <= 255;
     },
 
     // Single source of truth for reduced-motion checks across all
@@ -2773,6 +2812,16 @@ startDrag(e, die, el) {
     },
 
     changeState(newState, { firstCampaign = false, browse = false } = {}) {
+        refreshMastery();
+        closeAbilityPreview();
+        if (this._stopWin) {
+            this._stopWin();
+            this._stopWin = null;
+        }
+        if (newState !== STATE.REWARD) {
+            document.querySelector('#reward-review .win-back')?.click();
+            AudioMgr.stopVictoryMusic?.();
+        }
         if (newState === STATE.MENU) {
             this._skipClassicPrologue = false;
             if (this._sharedGauntletStarted) {
@@ -2792,7 +2841,14 @@ startDrag(e, die, el) {
         const FORWARD = new Set([STATE.CHAR_SELECT, STATE.MAP, STATE.COMBAT, STATE.TUTORIAL_COMBAT, STATE.BREAKOUT, STATE.REWARD, STATE.COMBAT_WIN, STATE.SHOP, STATE.EVENT, STATE.HEX, STATE.STORY, STATE.ENDING, STATE.VICTORY]);
         const BACKWARD = new Set([STATE.MENU, STATE.GAMEOVER]);
         const prev = this.currentState;
+        if (prev === STATE.GAMEOVER && newState !== prev) {
+            cleanupReturn();
+            const old = document.getElementById('screen-gameover');
+            if (old) { old.classList.remove('return-departing'); old.inert = false; }
+        }
         if (newState !== prev) {
+            Perf.resetCombatSample();
+            document.querySelector('#graphics-prompt[open]')?.close();
             if (prev === STATE.BREAKOUT) AudioMgr.setBossMusic(null);
             DieActions.close(false);
             this.closeLoadout(false);
@@ -2858,7 +2914,10 @@ startDrag(e, die, el) {
         // test stripping a node, third-party script removing a div)
         // would otherwise crash the entire transition.
         const _hud = document.getElementById('hud');
-        if (_hud) _hud.classList.add('hidden');
+        if (_hud) {
+            _hud.classList.add('hidden');
+            _hud.classList.toggle('boss-fight', !!this.enemy?.isBoss && newState === STATE.COMBAT);
+        }
         const _settings = document.getElementById('modal-settings');
         if (_settings && !_settings.classList.contains('hidden')) this._closeSettings(false);
 
@@ -2960,6 +3019,7 @@ startDrag(e, die, el) {
                 if (newState === STATE.REWARD) el.scrollTop = 0;
                 el.classList.remove('screen-preparing');
                 el.classList.add('active');
+                if (newState === STATE.MAP || newState === STATE.MENU) this._offerGraphicsChoice();
             };
             el.classList.add('screen-preparing');
             el.classList.remove('hidden');
@@ -3033,9 +3093,9 @@ startDrag(e, die, el) {
                 this._trophySectors = null;
                 activate('screen-meta');
                 document.getElementById('fragment-count').innerText = `Fragments: ${this.techFragments}`;
-                const metaProgress = Math.min(1, (this.metaUpgrades ? this.metaUpgrades.length : 0) / (META_UPGRADES ? META_UPGRADES.length : 10));
-                const metaScreen = document.getElementById('screen-meta');
-                if (metaScreen) metaScreen.dataset.restoration = metaProgress >= 0.7 ? 'restored' : metaProgress >= 0.35 ? 'healing' : 'corrupted';
+                this._sanctuaryCache = null;
+                this.setSanctuaryView(false);
+                document.getElementById('upgrade-list').scrollTop = 0;
                 this.showSkeleton('upgrade-list', 4);
                 setTimeout(() => {
                     if (this._screenTransitionGen === transition && this.currentState === STATE.META) this.renderMeta();
@@ -3046,7 +3106,7 @@ startDrag(e, die, el) {
                 // installs are permanent. Persisted via
                 // `mvm_sanctuary_seen` so a player who has already
                 // read it never sees it again.
-                this._maybeShowSanctuaryIntro && this._maybeShowSanctuaryIntro();
+                if (!this._browsingReturn && !this._returnRecord) this._maybeShowSanctuaryIntro?.();
                 AudioMgr.clearSectorMusic();
             }
                 break;
@@ -3096,6 +3156,10 @@ startDrag(e, die, el) {
                     rewardTitle.textContent = type === 'boss' ? 'SECTOR CLEARED' : type === 'elite' ? 'ELITE DEFEATED' : 'COMBAT WON';
                 }
                 if (rewardScreen) {
+                    rewardScreen.classList.toggle('ranked-win', !!this.player?.moduleProgress);
+                    rewardScreen.classList.toggle('still-win', !!this._userReducedMotion);
+                    rewardScreen.querySelector('#reward-review')?.querySelector('.win-back')?.click();
+                    rewardScreen.querySelectorAll('.win-mast,.win-picks,.win-stamp,.win-legend').forEach(n => n.remove());
                     rewardScreen.style.backgroundImage = '';
                     rewardScreen.classList.remove('reward-has-snap');
                 }
@@ -3416,6 +3480,7 @@ startDrag(e, die, el) {
         if (seen) return;
         const overlay = document.getElementById('sanctuary-intro');
         if (!overlay) return;
+        showSanctuaryIntro(this, overlay);
         if (overlay.classList.contains('show')) return;
         overlay.classList.remove('hidden');
         overlay.setAttribute('aria-hidden', 'false');
@@ -3449,12 +3514,12 @@ startDrag(e, die, el) {
         // covers both menu-pill and sanctuary-pill ids in one call.
         this.renderSparks && this.renderSparks();
         const list = document.getElementById('upgrade-list');
-        list.innerHTML = '';
+        const scroll = list.scrollTop;
+        const expanded = [...list.querySelectorAll('details[open] summary')].map(title => title.textContent);
+        const recommended = recommendUpgrade(this);
+        list.replaceChildren();
         list.className = 'meta-grid sanctuary-compact';
-        const guide = document.createElement('p');
-        guide.className = 'currency-guide';
-        guide.textContent = 'Sparks buy permanent upgrades. Class XP unlocks moves automatically. Fragments last one run.';
-        list.append(guide);
+        refreshWorld(this);
         showResidents(this, this.corruptionLevel > 0 || Ascension.getSelected() > 0);
 
         // Compact toggle-aware card. Three states: not-owned (BUY for ✦),
@@ -3473,7 +3538,10 @@ startDrag(e, die, el) {
             if (u.id === 's_signature') descText = 'Your signature unlocks at 100 class XP. Evolve it after the Sector 2 and 4 bosses.';
             if (['m_mana', 'm_bias_mana'].includes(u.id) && !Progress.shared('mana')) descText += ' Active once Mana is learned.';
             if (['m_minion_atk', 'm_bias_minion'].includes(u.id) && !Progress.shared('ally')) descText += ' Active once allies are learned.';
-            if (u.id === 'm_reroll' && !Progress.shared('reroll')) descText += ' Active once rerolls are learned.';
+            if (u.id === 'm_reroll') {
+                if (!Progress.shared('reroll')) descText += ' Active once rerolls are learned.';
+                descText += ' No effect for Annihilator.';
+            }
             if (u.id === 's_endless') {
                 try {
                     const best = parseInt(localStorage.getItem('mvm_endless_best') || '0', 10) || 0;
@@ -3482,7 +3550,11 @@ startDrag(e, die, el) {
             }
             const div = document.createElement('button');
             div.type = 'button';
-            div.className = `upgrade-card ${owned ? 'unlocked' : ''}${enabled ? '' : ' meta-toggled-off'}`;
+            div.className = 'upgrade-card';
+            div.dataset.upgrade = u.id;
+            div.classList.toggle('unlocked', owned);
+            div.classList.toggle('meta-toggled-off', owned && !enabled);
+            if (owned) div.setAttribute('aria-pressed',String(enabled));
             const shortfall = (u.cost || 0) - (this.sparks || 0);
             if (!owned && shortfall > 0) {
                 div.classList.add('unaffordable');
@@ -3510,9 +3582,10 @@ startDrag(e, die, el) {
                     return;
                 }
                 if ((this.sparks || 0) >= u.cost) {
-                    if (!this.isMetaOwned(u.id) && this.spendSparks(u.cost, 'meta_' + u.id,
+                    if (list.contains(div) && !this.isMetaOwned(u.id) && this.spendSparks(u.cost, 'meta_' + u.id,
                         { upgrades: JSON.stringify([...this.metaUpgrades, u.id]) })) {
-                        AudioMgr.playSound('upgrade');
+                        const restored = [1,3].includes(this.metaUpgrades.length);
+                        AudioMgr.recoveryCue?.(restored ? 'restore' : 'upgrade');
                         this.renderMeta();
                     }
                 } else {
@@ -3524,49 +3597,24 @@ startDrag(e, die, el) {
             return div;
         };
 
-        // Section helper — heading bar + responsive 2-col grid of cards.
-        // Returns the inner grid so the caller can append filtered cards.
-        const addSection = (title, accent) => {
-            const header = document.createElement('div');
-            header.className = 'sanctuary-section-header';
-            header.style.setProperty('--section-accent', accent);
-            header.innerHTML = `<span class="sanctuary-section-title">${title}</span>`;
-            list.appendChild(header);
-            const grid = document.createElement('div');
-            grid.className = 'sanctuary-section-grid';
-            list.appendChild(grid);
-            return grid;
-        };
-
-        // ── Section ordering. Each row is { title, accent, ids[], src }.
-        // src 'meta' = META_UPGRADES, src 'sparks' = SPARKS_UPGRADES. ids
-        // pin the order within a section. Anything in META/SPARKS not
-        // listed below falls into a final "OTHER" sink so a forgotten
-        // entry can't disappear from the UI.
-        const META_BY_ID = new Map((typeof META_UPGRADES !== 'undefined' ? META_UPGRADES : []).map(u => [u.id, u]));
-        const SPARKS_BY_ID = new Map((typeof SPARKS_UPGRADES !== 'undefined' ? SPARKS_UPGRADES : []).map(u => [u.id, u]));
+        featureUpgrade(list, recommended, buildCard, this.sparks || 0);
+        const addSection = (title, accent) => addCategory(list, title, accent, expanded);
+        const all = [...META_UPGRADES, ...SPARKS_UPGRADES];
         const seen = new Set();
-        const SECTIONS = [
-            { title: 'STARTING LOADOUT', accent: '#5eead4',
-              ids: ['m_life', 'm_mana', 'm_shield', 'm_cache_primer', 'm_relic'] },
-            { title: 'COMBAT EDGE', accent: '#ff5577',
-              ids: ['m_dmg', 'm_reroll', 'm_thorn', 'm_minion_atk'] },
-            { title: 'ECONOMY', accent: '#ffd76a',
-              ids: ['m_greed', 'm_discount'] },
-            { title: 'DICE TUNING', accent: '#bc13fe',
-              ids: ['m_bias_attack', 'm_bias_defend', 'm_bias_mana', 'm_bias_minion'] },
-            { title: 'ENDGAME', accent: '#ffd76a',
-              ids: ['s_signature', 's_endless', 's_archivist_key'] },
-        ];
-
-        for (const sec of SECTIONS) {
-            const grid = addSection(sec.title, sec.accent);
-            for (const id of sec.ids) {
-                const u = META_BY_ID.get(id) || SPARKS_BY_ID.get(id);
+        for (const [title, accent, ids] of [
+            ['Starting loadout','#86ffdd',['m_life','m_mana','m_shield','m_cache_primer','m_relic']],
+            ['Combat','#ff94a2',['m_dmg','m_reroll','m_thorn','m_minion_atk']],
+            ['Economy','#ffdd88',['m_greed','m_discount']],
+            ['Dice','#c9abff',['m_bias_attack','m_bias_defend','m_bias_mana','m_bias_minion']]
+        ]) {
+            const grid = addSection(title,accent);
+            for(const id of ids) {
+                const u = all.find(option => option.id === id);
                 if (!u) continue;
                 seen.add(id);
-                grid.appendChild(buildCard(u, { accent: sec.accent }));
+                if (u !== recommended) grid.append(buildCard(u, { accent }));
             }
+            if (!grid.childElementCount) grid.parentElement.remove();
         }
 
         // ── CLASS SPECIALISATION — class-locked sanctuary upgrades that
@@ -3583,7 +3631,7 @@ startDrag(e, die, el) {
         const classUpgrades = (typeof META_UPGRADES !== 'undefined' ? META_UPGRADES : [])
             .filter(u => u.appliesToClass);
         if (classUpgrades.length > 0) {
-            const grid = addSection('CLASS SPECIALISATION', '#ffd76a');
+            const grid = addSection('Classes', '#ffd76a');
             grid.classList.add('sanctuary-class-grid');
             // Stable order matches PLAYER_CLASSES so the column reads in the
             // same sequence as the character-select carousel.
@@ -3595,34 +3643,19 @@ startDrag(e, die, el) {
             }));
         }
 
-        // Catch-all for any META/SPARKS entries not picked up by an
-        // explicit section above. Belt-and-suspenders so adding a new
-        // upgrade in constants.js without updating SECTIONS still surfaces.
-        const orphans = [];
-        if (typeof META_UPGRADES !== 'undefined') {
-            for (const u of META_UPGRADES) if (!seen.has(u.id) && !u.appliesToClass) orphans.push(u);
-        }
-        if (typeof SPARKS_UPGRADES !== 'undefined') {
-            for (const u of SPARKS_UPGRADES) if (!seen.has(u.id)) orphans.push(u);
-        }
-        if (orphans.length > 0) {
-            const grid = addSection('OTHER', '#888');
-            for (const u of orphans) grid.appendChild(buildCard(u, { accent: '#aaa' }));
-        }
-
-        // Optional earned menu styles. The standard menu already includes
-        // Glitch Overlay and Drift Echo without a Sparks purchase.
+        // Keep future offers reachable even before they have a dedicated category.
+        const endgame = addSection('Endgame','#ffd76a');
+        for (const u of all) if (!seen.has(u.id)) endgame.append(buildCard(u, {accent:'#ffd76a'}));
         if (typeof Cosmetics !== 'undefined') {
-            const cosHeader = document.createElement('div');
-            cosHeader.className = 'meta-section-header';
-            cosHeader.style.cssText = 'grid-column: 1 / -1; padding: 14px 0 6px; color: #5eead4; font-family: Orbitron; letter-spacing: 0.12em; border-top: 1px solid rgba(94,234,212,0.35); margin-top: 8px; text-align: center;';
-            cosHeader.textContent = '◆ MENU STYLE';
-            list.appendChild(cosHeader);
+            const cosHeader = document.createElement('h3');
+            cosHeader.textContent = 'Menu style';
+            endgame.appendChild(cosHeader);
             const equipped = Cosmetics.equipped();
             Cosmetics.all().forEach(c => {
                 const owned = Cosmetics.isOwned(c.id);
                 const isEquipped = owned && c.id === equipped;
-                const div = document.createElement('div');
+                const div = document.createElement('button');
+                div.type = 'button';
                 div.className = `upgrade-card ${owned ? 'unlocked' : ''} cosmetic-card`;
                 if (!owned) div.style.borderColor = 'rgba(94,234,212,0.45)';
                 let priceText;
@@ -3650,290 +3683,21 @@ startDrag(e, die, el) {
                     AudioMgr.playSound('click');
                     this.renderMeta();
                 };
-                list.appendChild(div);
+                endgame.appendChild(div);
             });
         }
+        list.scrollTop = scroll;
     },
 
-    // Bake the static Sanctuary backdrop (sky gradient, moon, grid, ground,
-    // trees + leaves) into an offscreen canvas. All the expensive recursive
-    // tree/shadowBlur work happens ONCE here; per-frame we just blit.
-    _buildSanctuaryCache(w, h, unlockedCount, progress) {
-        const cache = document.createElement('canvas');
-        cache.width = w; cache.height = h;
-        const ctx = cache.getContext('2d');
-
-        // Sky
-        const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
-        skyGrad.addColorStop(0, '#020014');
-        skyGrad.addColorStop(1, '#0a1a10');
-        ctx.fillStyle = skyGrad;
-        ctx.fillRect(0, 0, w, h);
-
-        // Moon
-        const sunY = h * 0.3;
-        ctx.save();
-        ctx.shadowBlur = 50;
-        ctx.shadowColor = progress > 0.5 ? COLORS.NATURE_LIGHT : '#555';
-        ctx.fillStyle = progress > 0.5 ? '#ccffdd' : '#333';
-        ctx.beginPath();
-        ctx.arc(w/2, sunY, 60, 0, Math.PI*2);
-        ctx.fill();
-        ctx.restore();
-
-        // Perspective grid
-        ctx.save();
-        ctx.strokeStyle = 'rgba(0, 255, 153, 0.1)';
-        ctx.lineWidth = 1;
-        const horizon = h * 0.75;
-        for (let i = 0; i < w; i += 40) {
-            ctx.beginPath();
-            ctx.moveTo(i, horizon);
-            const xOffset = (i - w/2) * 2;
-            ctx.lineTo(w/2 + xOffset, h);
-            ctx.stroke();
-        }
-        for (let i = 0; i < h - horizon; i += 20) {
-            const y = horizon + i;
-            ctx.beginPath();
-            ctx.moveTo(0, y);
-            ctx.lineTo(w, y);
-            ctx.stroke();
-        }
-        ctx.restore();
-
-        // Ground
-        const groundY = h * 0.75;
-        const groundGrad = ctx.createLinearGradient(0, groundY, 0, h);
-        groundGrad.addColorStop(0, '#001a05');
-        groundGrad.addColorStop(1, '#000');
-        ctx.fillStyle = groundGrad;
-        ctx.fillRect(0, groundY, w, h - groundY);
-
-        ctx.fillStyle = COLORS.NATURE_DARK;
-        ctx.fillRect(0, groundY, w, 2);
-
-        // Procedural trees — static (no sway, no per-frame allocs)
-        const treeCount = Math.min(8, 2 + Math.ceil(unlockedCount / 1.2));
-        const maxDepth = Math.min(5, 3 + Math.floor(progress * 2));
-        const spacing = w / (treeCount + 1);
-
-        const drawBranch = (x, y, len, angle, depth, width) => {
-            ctx.save();
-            ctx.translate(x, y);
-            ctx.rotate(angle * Math.PI / 180);
-
-            ctx.beginPath();
-            ctx.moveTo(0, 0);
-            ctx.quadraticCurveTo(0, -len/2, 0, -len);
-
-            ctx.strokeStyle = depth > 1 ? COLORS.NATURE_DARK : COLORS.NATURE_LIGHT;
-            if (depth === maxDepth) ctx.strokeStyle = '#0f3a1a';
-            ctx.lineWidth = width;
-            ctx.lineCap = 'round';
-            ctx.stroke();
-
-            if (depth <= 0) {
-                if (progress > 0.2) {
-                    // Deterministic leaf color so rebuilds look stable
-                    ctx.fillStyle = ((x + y) | 0) % 2 === 0 ? COLORS.GOLD : COLORS.NATURE_LIGHT;
-                    ctx.shadowBlur = 10;
-                    ctx.shadowColor = ctx.fillStyle;
-                    ctx.beginPath();
-                    ctx.moveTo(0, -len);
-                    ctx.lineTo(3, -len - 5);
-                    ctx.lineTo(0, -len - 10);
-                    ctx.lineTo(-3, -len - 5);
-                    ctx.fill();
-                    ctx.shadowBlur = 0;
-                }
-                ctx.restore();
-                return;
-            }
-
-            ctx.translate(0, -len);
-            const spread = 25;
-            const nextLen = len * 0.75;
-            const nextWidth = width * 0.7;
-            drawBranch(0, 0, nextLen, -spread, depth - 1, nextWidth);
-            drawBranch(0, 0, nextLen,  spread, depth - 1, nextWidth);
-            if (progress > 0.6 && depth % 2 === 0) {
-                drawBranch(0, 0, nextLen * 0.8, 0, depth - 1, nextWidth);
-            }
-            ctx.restore();
-        };
-
-        for (let i = 1; i <= treeCount; i++) {
-            const seed = i * 937;
-            const x = (i * spacing) + (Math.sin(seed) * 30);
-            const scale = 0.8 + (Math.cos(seed) * 0.2);
-            const height = (100 + (unlockedCount * 12)) * scale;
-            drawBranch(x, groundY + 10, height, 0, maxDepth, 8 * scale);
-        }
-
-        return cache;
+    setSanctuaryView(world) {
+        setWorld(world);
     },
 
-    drawSanctuary(dt) {
-        const ctx = this.ctx;
-        // Always use logical coords — the ctx transform handles DPR scaling.
-        const w = CONFIG.CANVAS_WIDTH;
-        const h = CONFIG.CANVAS_HEIGHT;
-        const time = Date.now() / 1000;
-
-        const totalUpgrades = META_UPGRADES.length;
-        const unlockedCount = this.metaUpgrades.length;
-        const progress = Math.max(0.1, unlockedCount / totalUpgrades);
-
-        // Build / reuse offscreen cache. Invalidates on size or content change.
-        const cacheKey = `${w}x${h}_${unlockedCount}_${progress.toFixed(2)}`;
-        if (!this._sanctuaryCache || this._sanctuaryCacheKey !== cacheKey) {
-            this._sanctuaryCache = this._buildSanctuaryCache(w, h, unlockedCount, progress);
-            this._sanctuaryCacheKey = cacheKey;
-        }
-        ctx.drawImage(this._sanctuaryCache, 0, 0);
-
-        // --- ANIMATED OVERLAYS (cheap) ---
-        // Fireflies / spores — simple arcs, no gradients, no shadow blur.
-        if (progress > 0.1) {
-            const groundY = h * 0.75;
-            const particleCount = Math.min(40, 10 + unlockedCount * 5);
-            for (let i = 0; i < particleCount; i++) {
-                const seed = i * 1234;
-                const fx = (time * 20 + seed * 100) % w;
-                const fy = (groundY) - ((time * 30 + seed * 50) % (groundY * 0.8));
-                const alpha = 0.5 + Math.sin(time * 3 + seed) * 0.5;
-                ctx.globalAlpha = alpha;
-                ctx.fillStyle = (i % 3 === 0) ? COLORS.GOLD : COLORS.NATURE_LIGHT;
-                ctx.beginPath();
-                ctx.arc(fx, fy, (i % 2 === 0) ? 2 : 1, 0, Math.PI*2);
-                ctx.fill();
-            }
-            ctx.globalAlpha = 1.0;
-        }
-
-        // --- WEATHER CYCLE (time-of-day based on total playtime) ---
-        this._drawSanctuaryWeather(ctx, w, h, time);
-
-        // --- NPCs — unlock as meta milestones hit ---
-        this._drawSanctuaryNPCs(ctx, w, h, time, unlockedCount);
-
-        // --- Trophy wall — rendered above ground, right side. Only shows
-        // frames for sectors the player has beaten at least once.
-        this._drawTrophyWall(ctx, w, h, time);
-    },
-
-    // Playtime-driven day/dusk/night/dawn tint overlay. Uses total boot count
-    // so each session advances the cycle subtly.
-    _drawSanctuaryWeather(ctx, w, h, time) {
-        // Cycle phase based on time-of-day (local clock) — gives the sanctuary
-        // a living feel without needing a separate timer. 6 / 12 / 18 / 0h.
-        const hour = new Date().getHours();
-        let tint = null;
-        if (hour >= 6 && hour < 11) tint = 'rgba(255, 200, 120, 0.08)';   // dawn
-        else if (hour >= 11 && hour < 17) tint = null;                     // day
-        else if (hour >= 17 && hour < 20) tint = 'rgba(255, 120, 80, 0.15)'; // dusk
-        else tint = 'rgba(10, 20, 60, 0.25)';                              // night
-        if (tint) {
-            ctx.save();
-            ctx.fillStyle = tint;
-            ctx.fillRect(0, 0, w, h);
-            ctx.restore();
-        }
-        // Corruption rain — intensity fades as progress grows (0% at full restoration).
-        const unlockedCount = this.metaUpgrades ? this.metaUpgrades.length : 0;
-        const totalUpgrades = META_UPGRADES ? META_UPGRADES.length : 10;
-        const sanctProgress = Math.max(0.1, unlockedCount / totalUpgrades);
-        const rainIntensity = Math.max(0, 1.0 - sanctProgress * 1.5);
-        if (rainIntensity > 0.05) {
-            const rainDrops = Math.floor(rainIntensity * 60);
-            ctx.save();
-            ctx.strokeStyle = `rgba(100, 180, 255, ${0.15 * rainIntensity})`;
-            ctx.lineWidth = 1;
-            for (let i = 0; i < rainDrops; i++) {
-                const rx = (time * 80 + i * 197) % w;
-                const ry = (time * 320 + i * 131) % h;
-                ctx.beginPath();
-                ctx.moveTo(rx, ry);
-                ctx.lineTo(rx - 2, ry + 12);
-                ctx.stroke();
-            }
-            ctx.restore();
-        }
-
-        // Stars at night
-        if (hour >= 20 || hour < 6) {
-            ctx.fillStyle = '#fff';
-            for (let i = 0; i < 30; i++) {
-                const sx = (i * 131) % w;
-                const sy = (i * 47) % (h * 0.4);
-                const tw = 0.4 + 0.4 * Math.sin(time * 2 + i);
-                ctx.globalAlpha = tw;
-                ctx.fillRect(sx, sy, 1.4, 1.4);
-            }
-            ctx.globalAlpha = 1;
-        }
-    },
-
-    // Draw unlock-gated NPCs at fixed sanctuary positions. Each NPC is a
-    // small silhouette with a class-themed idle animation.
-    _drawSanctuaryNPCs(ctx, w, h, time, unlockedCount) {
-        // v1.9.40 — compute the currently-hovered NPC so the draw path
-        // can apply an aura glow on the active one. Cheap: one squared-
-        // distance check per NPC, mirrors the _sanctuaryHit logic.
-        const ascUnlocked = this.corruptionLevel > 0 || Ascension.getSelected() > 0;
-        const hovered = this._sanctuaryHit(this.mouseX || -999, this.mouseY || -999, ascUnlocked);
-
-        // Gatekeeper — always visible
-        this._drawSanctuaryNPC(ctx, time, {
-            x: w * 0.16, y: h * 0.72, color: '#00f3ff',
-            label: 'GATEKEEPER', size: 1.0, sway: 0.6,
-            hovered: hovered === 'gatekeeper'
-        });
-
-        // Smith — unlocks after 5 metas bought.
-        if (unlockedCount >= 5) {
-            this._drawSanctuaryNPC(ctx, time, {
-                x: w * 0.82, y: h * 0.74, color: '#ff8800',
-                label: 'SMITH', size: 1.0, sway: 0.2, toolSpark: true,
-                hovered: hovered === 'smith'
-            });
-        }
-
-        // Oracle — unlocks after first Ascension run.
-        if (ascUnlocked) {
-            this._drawSanctuaryNPC(ctx, time, {
-                x: w * 0.5, y: h * 0.55, color: '#bc13fe',
-                label: 'ORACLE', size: 1.0, sway: 0.4, float: true,
-                hovered: hovered === 'oracle'
-            });
-        }
-
-        // Curator — unlocks once at least 6 lore fragments have been decrypted
-        // (roughly the first third of LORE_DATABASE). Trophy-room custodian.
-        if ((this.unlockedLore && this.unlockedLore.length >= 6)) {
-            this._drawSanctuaryNPC(ctx, time, {
-                x: w * 0.36, y: h * 0.68, color: '#ffd700',
-                label: 'CURATOR', size: 1.0, sway: 0.35,
-                hovered: hovered === 'curator'
-            });
-        }
-    },
-
-    // Hit-test and open the matching NPC modal. Called from the canvas
-    // click handler when currentState === STATE.META.
-    _sanctuaryHit(x, y, ascUnlocked = this.corruptionLevel > 0 || Ascension.getSelected() > 0) {
-        const w = CONFIG.CANVAS_WIDTH;
-        const h = CONFIG.CANVAS_HEIGHT;
-        const R = 60; // generous tap target
-        const unlockedCount = (this.metaUpgrades || []).length;
-        const loreUnlocked = (this.unlockedLore && this.unlockedLore.length >= 6);
-        const R2 = R * R;
-        const within = (nx, ny) => { const _dx = x - nx, _dy = y - ny; return _dx * _dx + _dy * _dy < R2; };
-        if (unlockedCount >= 5 && within(w * 0.82, h * 0.74)) return 'smith';
-        if (ascUnlocked && within(w * 0.5, h * 0.55)) return 'oracle';
-        if (loreUnlocked && within(w * 0.36, h * 0.68)) return 'curator';
-        return null;
+    drawSanctuary() {
+        if (!this._trophySectors || !this._sanctuaryCache) refreshWorld(this);
+        const scene = this._sanctuaryCache;
+        drawSanctuaryWorld(this.ctx, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT * .554,
+            scene, performance.now(), scene.selected);
     },
 
     // Display the NPC modal with the right service UI. Fragments/persistence
@@ -3967,10 +3731,13 @@ startDrag(e, die, el) {
             // player picks a starting module BEFORE they pick a class,
             // and a class-locked module would either lock them into one
             // class or roll dead if they pick a different one.
-            const pool = UPGRADES_POOL.filter(item => !item.instant && isRegularModuleEligible(item, null, [], 0));
+            // A starter must work with an empty inventory before class selection.
+            const starter = { player: { moduleProgress: {}, relics: [] } };
+            const pool = UPGRADES_POOL.filter(item => !item.instant && isRegularModuleEligible(item, null, [], 0)
+                && canOffer(starter, item));
             picks.push(...pickRankedRewards(pool, 3, 'combat', Math.random));
             const curLine = current
-                ? `<p>Your banked starting relic: <b style="color:var(--neon-gold)">${current.name}</b>${currentFusion ? ' <span style="color:var(--neon-pink)">(FUSED)</span>' : ''}. It will be granted on your next run.</p>`
+                ? `<p>Your banked starting relic: <b style="color:var(--neon-gold)">${current.name}</b>${currentFusion ? ' <span style="color:var(--neon-pink)">(FUSED)</span>' : ''}. It stays banked until your next eligible run.</p>`
                 : `<p>Choose a starting module for your next run.</p>`;
             const sparkLine = `<p>Sparks: <b style="color:var(--neon-gold)">${this.sparks || 0} ✦</b> &nbsp;·&nbsp; Each starter costs <b>${cost} ✦</b> &nbsp;·&nbsp; Fusion Forge: <b>${fusionCost} ✦</b></p>`;
             body.innerHTML = `
@@ -3980,7 +3747,7 @@ startDrag(e, die, el) {
                     ${picks.map(p => `
                         <button type="button" class="npc-relic-pick" data-relic-id="${p.id}">
                             <div class="npc-relic-name">${p.name} ${rewardTierBadge(getRewardTier(p))} <b>${cost} ✦</b></div>
-                            <div class="npc-relic-desc">${p.desc || ''}</div>
+                            <div class="npc-relic-desc">${describeModule(p)}</div>
                         </button>
                     `).join('')}
                 </div>
@@ -4003,6 +3770,10 @@ startDrag(e, die, el) {
             });
             const forgeBtn = document.getElementById('btn-smith-fusion-forge');
             if (forgeBtn) forgeBtn.onclick = () => this._openFusionForge();
+            if (current || this._returnRecord?.selected) {
+                body.querySelectorAll('button').forEach(button => { button.disabled = true; });
+                if (!current) body.querySelector('p').textContent = 'Use your recovered module before buying a starter.';
+            }
         }
         else if (which === 'oracle') {
             title.textContent = 'ORACLE';
@@ -4057,10 +3828,15 @@ startDrag(e, die, el) {
             const claimBtn = document.getElementById('btn-oracle-claim-reroll');
             if (claimBtn) {
                 claimBtn.onclick = () => {
-                    try {
-                        localStorage.setItem('mvm_oracle_banked_reroll', String(Math.min(5, banked + 1)));
-                        localStorage.setItem('mvm_oracle_claim_date', today);
-                    } catch (_) {}
+                    const latest = bank();
+                    if (!claimBtn.isConnected || this._saveProblem || !this._ownsCampaign()
+                        || latest?.oracle !== banked || (latest.oracleDate || '') !== lastClaim) return;
+                    const wallet = { sparks:String(this.sparks || 0), oracle_claim_date:today,
+                        oracle_banked_reroll: String(Math.min(5, banked + 1)) };
+                    if (!this._commitWallet(wallet, this.sparks || 0)) {
+                        this._afterSaveRetry(() => this.openSanctuaryNPC('oracle'));
+                        return;
+                    }
                     AudioMgr.playSound('upgrade');
                     ParticleSys.createFloatingText(540, 800, '+1 REROLL BANKED', '#ffd76a');
                     this.openSanctuaryNPC('oracle');
@@ -4182,13 +3958,15 @@ startDrag(e, die, el) {
         const list = MODULE_FUSIONS.map(f => `
             <button type="button" class="npc-relic-pick npc-fusion-pick" data-fusion-id="${f.id}">
                 <div class="npc-relic-name">${f.icon || ''} ${f.name} <b>${cost} ✦</b></div>
-                <div class="npc-relic-desc">${f.desc || ''}</div>
-                <div class="npc-fusion-net">${f.netGain || ''}</div>
+                <div class="npc-relic-desc">${describeModule(f)}</div>
+                ${f.id === 'fusion_aegis_field' ? '<div class="npc-fusion-net">Sentinel only.</div>'
+                    : f.id === 'fusion_phoenix_protocol' ? '<div class="npc-fusion-net">You get the Kit after revival. This stays banked if you start with a Kit or Second Life.</div>'
+                    : f.id === 'fusion_voltaic_bulwark' ? '<div class="npc-fusion-net">Requires rerolls.</div>' : ''}
             </button>
         `).join('');
         body.innerHTML = `
             ${sparkLine}
-            <p style="opacity:0.85">Pick a fused module to start your next run with. Replaces any banked starter relic.</p>
+            <p style="opacity:0.85">Choose a fusion for your next eligible run. Use any banked starter first.</p>
             <div class="npc-fusion-list">${list}</div>
         `;
         body.scrollTop = 0;
@@ -4214,156 +3992,6 @@ startDrag(e, die, el) {
                 this.openSanctuaryNPC('smith');
             };
         });
-    },
-
-    // Render up to 5 small "trophy" frames on a vertical strip to the right
-    // of the sanctuary. Each trophy is the boss-death snapshot for that
-    // sector, with a sector-colored neon border + tick-marks.
-    _drawTrophyWall(ctx, w, h, time) {
-        // Avoid rereading five JPEG data URLs from storage on every frame.
-        // Recheck on entry or a storage change and reuse already decoded images.
-        if (!this._trophySectors) {
-            const trophies = this._readTrophyWall();
-            const images = {};
-            this._trophySectors = Object.keys(trophies).map(Number).sort((a, b) => a - b);
-            for (const s of this._trophySectors) {
-                const url = trophies[s];
-                const cached = this._trophyImgCache?.[s];
-                if (cached?.src === url) {
-                    images[s] = cached;
-                    continue;
-                }
-                const entry = { src: url, img: new Image(), ready: false };
-                entry.img.onload = () => { entry.ready = true; };
-                entry.img.src = url;
-                images[s] = entry;
-            }
-            this._trophyImgCache = images;
-        }
-        const sectors = this._trophySectors;
-        if (!sectors.length) return;
-
-        const frameW = 140, frameH = 100;
-        const gap = 22;
-        const startY = h * 0.18;
-        const xCol = w - frameW - 28;
-        const sectorColor = { 1: '#00f3ff', 2: '#88eaff', 3: '#ff8800', 4: '#7fff00', 5: '#ff3355' };
-
-        // Wall backdrop — subtle dark strip behind the frames
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-        ctx.fillRect(xCol - 14, startY - 14, frameW + 28, sectors.length * (frameH + gap) + 14);
-
-        sectors.forEach((s, i) => {
-            const y = startY + i * (frameH + gap);
-            const entry = this._trophyImgCache[s];
-            const color = sectorColor[s] || '#ffd700';
-
-            // Slight bob so the frames feel alive
-            const bob = Math.sin(time * 0.8 + i) * 2;
-
-            // Neon frame
-            ctx.save();
-            ctx.translate(xCol, y + bob);
-            ctx.fillStyle = '#000';
-            ctx.fillRect(0, 0, frameW, frameH);
-            // Trophy image (if loaded)
-            if (entry && entry.ready) {
-                try { ctx.drawImage(entry.img, 2, 2, frameW - 4, frameH - 4); } catch (e) {}
-            }
-            // Sector glow border
-            ctx.strokeStyle = color;
-            ctx.shadowColor = color;
-            ctx.shadowBlur = 10;
-            ctx.lineWidth = 2;
-            ctx.strokeRect(0, 0, frameW, frameH);
-            ctx.shadowBlur = 0;
-            // Sector label plate
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-            ctx.fillRect(4, frameH - 22, 68, 18);
-            ctx.fillStyle = color;
-            ctx.font = "bold 11px 'Orbitron', monospace";
-            ctx.fillText(`SECTOR ${s}`, 9, frameH - 8);
-            ctx.restore();
-        });
-
-        // "TROPHIES" caption above the strip
-        ctx.save();
-        ctx.fillStyle = 'rgba(255, 215, 0, 0.75)';
-        ctx.font = "bold 14px 'Orbitron', monospace";
-        ctx.textAlign = 'center';
-        ctx.fillText('// TROPHIES', xCol + frameW / 2, startY - 22);
-        ctx.restore();
-    },
-
-    _drawSanctuaryNPC(ctx, time, opts) {
-        ctx.save();
-        const floatOff = opts.float ? Math.sin(time * 1.2) * 8 : 0;
-        ctx.translate(opts.x, opts.y + floatOff);
-        const sway = Math.sin(time * opts.sway) * 2;
-        // v1.9.40 — hover aura ring under the NPC. Pulses brightness
-        // (0.6 -> 1.0) at ~1.5Hz so the player gets clear "this NPC is
-        // selectable" feedback before they tap.
-        if (opts.hovered) {
-            const pulse = 0.6 + 0.4 * Math.sin(time * 4.5);
-            ctx.save();
-            ctx.shadowColor = opts.color;
-            ctx.shadowBlur = 28;
-            ctx.strokeStyle = opts.color;
-            ctx.lineWidth = 2;
-            ctx.globalAlpha = 0.35 + 0.35 * pulse;
-            ctx.beginPath();
-            ctx.ellipse(0, 14, 50, 14, 0, 0, Math.PI * 2);
-            ctx.stroke();
-            // Inner brighter ring for depth
-            ctx.globalAlpha = 0.5 * pulse;
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.ellipse(0, 14, 38, 10, 0, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.restore();
-        }
-        // Shadow pool
-        ctx.fillStyle = 'rgba(0,0,0,0.45)';
-        ctx.beginPath();
-        ctx.ellipse(0, 14, 22, 5, 0, 0, Math.PI * 2);
-        ctx.fill();
-        // Body — simple silhouette (head + cloak triangle)
-        ctx.fillStyle = '#0a0a18';
-        ctx.strokeStyle = opts.color;
-        ctx.lineWidth = 2;
-        ctx.shadowColor = opts.color;
-        ctx.shadowBlur = opts.hovered ? 22 : 12;
-        ctx.beginPath();
-        ctx.moveTo(-18 + sway, 10);
-        ctx.lineTo(-14 + sway, -30);
-        ctx.lineTo(0 + sway, -40);
-        ctx.lineTo(14 + sway, -30);
-        ctx.lineTo(18 + sway, 10);
-        ctx.closePath();
-        ctx.fill(); ctx.stroke();
-        // Hood glow / face
-        ctx.fillStyle = opts.color;
-        ctx.shadowBlur = 8;
-        ctx.beginPath();
-        ctx.arc(0 + sway, -30, 3, 0, Math.PI * 2);
-        ctx.fill();
-        // Tool spark for Smith
-        if (opts.toolSpark && Math.random() < 0.12) {
-            ctx.fillStyle = '#ffdd33';
-            ctx.shadowColor = '#ffaa00';
-            ctx.shadowBlur = 6;
-            const sx = 22 + sway, sy = -4 + (Math.random() - 0.5) * 6;
-            ctx.fillRect(sx, sy, 2, 2);
-        }
-        ctx.shadowBlur = 0;
-        // Label
-        ctx.globalAlpha = 0.6;
-        ctx.fillStyle = '#ffffff';
-        ctx.font = "bold 11px 'Orbitron', monospace";
-        ctx.textAlign = 'center';
-        ctx.fillText(opts.label, 0, 28);
-        ctx.globalAlpha = 1;
-        ctx.restore();
     },
 
     goToCharSelect() {
@@ -4404,7 +4032,7 @@ startDrag(e, die, el) {
         annihilator: {
             description: "A reckless overcharger whose output is +50%, paid for in HP whenever the rerolls run dry.",
             style: "Start with one reroll token. Earn one on your first damaging die each turn. Further rerolls cost 20% of maximum HP.",
-            minion: "Bomb Bot. Detonates on death for 10 AoE damage to every enemy.",
+            minion: "Bomb Bot. Fires at all enemies at turn end. Drop another ALLY die on the same bot to add a charge.",
             ability: "Overheat Core gains +10% heat per die used. Vent yellow (50%+) for x1.4 next attack. Vent red (80%+) for 20 AoE and 5 self damage. Hit 100% without venting and you auto-take 5.",
             attack: "Blast, Barrage, Annihilate. Shield-piercing hammer that picks up Stun and Weak at higher tiers.",
             combo:  "OVERLOAD (2 ATK + 1 MANA). Next attack x1.5 damage at climax.",
@@ -4460,17 +4088,7 @@ startDrag(e, die, el) {
         this._applyDifficultyVisibility();
 
         // Minion previews read the owner's class, independent of a saved run.
-        this._charPreviewPlayers = PLAYER_CLASSES.map(cls => {
-            const p = new Player(cls);
-            p.classId = cls.id;
-            p.anim = { type: 'idle', timer: 0, startVal: 0 };
-            p.flashTimer = 0;
-            p.spawnTimer = 0;
-            p.effects = [];
-            p.minions = [];
-            p.nextIntents = null;
-            return p;
-        });
+        this._charPreviewPlayers = PLAYER_CLASSES.map(cls => Player.preview(cls));
 
         // Mirror set of mock Minions — one per class — for the detail-overlay
         // minion preview. We bypass the Minion constructor (which reads
@@ -4534,7 +4152,7 @@ startDrag(e, die, el) {
         try {
             ctx.save();
             ctx.translate(canvas.width / 2, canvas.height / 2);
-            const scale = enemy.isBoss ? Math.min(canvas.width / 965, canvas.height / 392)
+            const scale = enemy.isBoss ? Math.min(canvas.width / (380 * BOSS_SCALE), canvas.height / (260 * BOSS_SCALE))
                 : Math.min(canvas.width / 490, canvas.height / 320);
             ctx.scale(scale, scale);
             this.drawEntity(portrait, true);
@@ -4614,13 +4232,15 @@ startDrag(e, die, el) {
         }
 
         overlay.querySelector('.char-detail-name').textContent = cls.name.toUpperCase();
-        const xp = Progress.xp(cls.id), next = Progress.next(cls.id);
+        const xp = Progress.xp(cls.id);
+        const mastery = getMastery(cls.id, xp);
         const progress = overlay.querySelector('.char-detail-desc');
         const total = document.createElement('strong');
         total.textContent = xp.toLocaleString('en-GB') + ' lifetime XP';
         const nextLabel = document.createElement('p');
-        nextLabel.textContent = next ? next.name + ' at ' + next.xp.toLocaleString('en-GB') + ' XP' : 'All class abilities learned';
+        nextLabel.textContent = mastery.trail && mastery.crest ? 'Mastered' : mastery.next;
         progress.replaceChildren(total, nextLabel);
+        mountMastery(overlay, cls.id, SaveSync, () => AudioMgr.recoveryCue('mastery', cls.id));
         const rows = overlay.querySelector('.char-detail-rows');
         rows.replaceChildren();
         const describe = (heading, text) => {
@@ -4644,11 +4264,11 @@ startDrag(e, die, el) {
             watch.className = 'watch-move';
             watch.textContent = 'Watch';
             watch.setAttribute('aria-label', 'Watch ' + move.name);
+            watch.setAttribute('aria-haspopup', 'dialog');
             const demo = document.createElement('div');
             watch.onclick = () => {
                 this._endClassPreview?.();
-                this._endClassPreview = showAbilityPreview(demo, cls.id, move.xp);
-                demo.scrollIntoView?.({ block: 'nearest' });
+                this._endClassPreview = showAbilityPreview(demo, cls.id, move.xp, this._userReducedMotion);
             };
             row.append(watch,demo);
         }
@@ -4699,6 +4319,21 @@ startDrag(e, die, el) {
     },
 
     selectClass(cls, { firstCampaign = false } = {}) {
+        if (this._saveProblem) return;
+        const benefits = bank();
+        if (!benefits) return this._showSaveProblem('Starting rewards could not be checked. Allow storage and reload to keep them safe.');
+        const record = readReturn();
+        if (this._returnRecord !== undefined && !this._ownsReturn()) return;
+        this._returnRecord = record;
+        const standard = standardRun(this, true);
+        const pending = standard && record && record.status !== 'claimed' ? record : null;
+        const selected = pending?.selected;
+        if (selected && (benefits.smith || !recoverable(selected, {
+            classId: cls.id, traits: cls.traits, baseMana: cls.traits?.baseMana, relics: [], moduleProgress: {}
+        }))) {
+            this.showHintToast?.('Your recovered module is still banked. Choose another class or start without it.', 3500);
+            return this.showReturn();
+        }
         if (!this._confirmNewRun('start a new run')) return;
         if (!this._clearSave()) { this.showHintToast?.('Could not replace the checkpoint. Existing progress is preserved.', 3000); return; }
         this._captureRunRules({ starting: true });
@@ -4723,6 +4358,9 @@ startDrag(e, die, el) {
         this.firedFusions = new Set();
         this._ghostCacheUsed = false;
         this._bankedRerollTokens = 0;
+        this.repairKit = false;
+        this.forgeBoost = null;
+        this.lastRest = null;
 
         // The confirmed checkpoint replacement succeeded before run setup.
         this._newRunConsent = null;
@@ -4763,7 +4401,11 @@ startDrag(e, die, el) {
             }, 600);
         }
 
-        this.player = new Player(cls);
+        // Starter modules are drawn before custom costs and duplicates go live.
+        this._customRelicPickDupe = false;
+        this._customRelicPickDmg = 0;
+        this._customDisableReroll = CUSTOM_RUN_MODIFIERS.some(m => m.disableReroll && this.customRunModifiers?.has(m.id));
+        this.player = new Player(cls, true, { reserved: standard ? benefits.smith || selected : null });
         this.player.classId = cls.id;
         this.sector = 1;
         this._endlessActive = false;
@@ -4797,55 +4439,30 @@ startDrag(e, die, el) {
         this._lastClassAward = null;
         this._newIntelCount = 0;
         this._newRunUpgrade = null;
-        this.runStartedAt = Date.now();
+        this.runStartedAt = Math.max(Date.now(), (record?.run || 0) + 1);
         this._sparksAtStart = this.sparksLifetime || 0;
         // Custom run modifiers applied here so every downstream spawn
         // (first combat, starting HP, trait overrides) sees the change.
         this._applyCustomRunModifiers();
         this._fabricator = this._shopChallenge = null;
 
-        // Oracle's banked rerolls — consume the entire bank on run start
-        // and stash as bonus rerolls for the player's first turn. Each
-        // banked entry adds +1 reroll on combat-1 turn-1 only; afterwards
-        // the per-turn reroll formula at line ~15144 takes over.
-        try {
-            const oracleBanked = parseInt(localStorage.getItem('mvm_oracle_banked_reroll') || '0', 10) || 0;
-            if (oracleBanked > 0) {
-                this._oracleBankedRerolls = oracleBanked;
-                localStorage.removeItem('mvm_oracle_banked_reroll');
+        // Reserve first, consume only after the starting map is committed.
+        const oracle = standard && !this.player.traits.noRerolls && Progress.shared('reroll') ? benefits.oracle : 0;
+        this._oracleBankedRerolls = oracle;
+        if (standard && benefits.smith && this._grantSmithStarter(benefits.smith)) {
+            this._starterClaim = { id: benefits.smith, receipt: benefits.smithReceipt };
+        }
+        if (selected) {
+            const base = UPGRADES_POOL.find(m => m.id === selected);
+            if (!recoverable(selected, this.player) || this.player.addRelic({ ...base }) === false) {
+                this.showHintToast?.('Your recovered module is still banked. Choose again or run without it.', 3500);
+                return this.showReturn();
             }
-        } catch (_) {}
-
-        // Smith's banked starting relic — consume on run start (one-shot).
-        // Fusion Forge purchases store a MODULE_FUSIONS id here too, so
-        // the lookup falls through to the fusion table if the id isn't a
-        // base relic. Fused starters are still single relics and stand
-        // on their own (the fusion's effect is wired by the fusion id
-        // alone, not by the input-pair).
-        try {
-            const bankedId = localStorage.getItem('mvm_start_relic');
-            if (bankedId) {
-                let relic = UPGRADES_POOL.find(r => r.id === bankedId);
-                if (!relic && typeof MODULE_FUSIONS !== 'undefined') {
-                    const fusion = MODULE_FUSIONS.find(f => f.id === bankedId);
-                    if (fusion) {
-                        relic = {
-                            id: fusion.id,
-                            name: fusion.name,
-                            desc: fusion.desc,
-                            icon: fusion.icon,
-                            rarity: fusion.rarity || 'red'
-                        };
-                    }
-                }
-                if (relic && this.player.addRelic) {
-                    this.player.addRelic(relic);
-                    ParticleSys.createFloatingText(540, 220, `RELIC: ${relic.name}`, '#ffd76a');
-                    // The banked module belongs to this map only once that map is durable.
-                    this._starterClaim = { id: bankedId, receipt: localStorage.getItem('mvm_start_receipt') };
-                }
-            }
-        } catch (e) { /* ignore storage errors */ }
+        }
+        this._runBenefits = {
+            sources: [...new Set(this.player.relics.map(m => m.id))],
+            returnRun: pending?.run || null, recovered: selected || null, oracle, oracleDate: benefits.oracleDate
+        };
 
         Analytics.emit('run_start', {
             class: cls.id,
@@ -4862,6 +4479,7 @@ startDrag(e, die, el) {
         this.firstSynergyAwardedRun = false;
         
         this.generateMap();
+        this.runStats.featuredObjective = chooseObjective(this, firstCampaign);
         if (firstCampaign) FirstLaunch.prepareCampaignMap(this.map);
         this.renderRelics();
 
@@ -4877,8 +4495,7 @@ startDrag(e, die, el) {
             // Sector 0 — The Breakout. New cyber-prison prologue replaces
             // the legacy auto-tutorial for fresh installs. Walks the
             // player through 5 mechanic-teaching rooms + a Cage Guardian
-            // boss, then drops them into Sector 1 with the Cellkey Shard
-            // relic. Only fires the FIRST time per profile (own flag).
+            // boss, then drops them into Sector 1. Runs once per profile.
             // Veterans (`mvm_breakout_done === '1'`) fall back to the
             // legacy auto-tutorial OR are skipped depending on their
             // preference; we keep the legacy path live so existing
@@ -4907,7 +4524,22 @@ startDrag(e, die, el) {
 
     },
 
+    _grantSmithStarter(id) {
+        const item = UPGRADES_POOL.find(m => m.id === id) || MODULE_FUSIONS.find(m => m.id === id);
+        if (!item || item.instant || item.rarity === 'story' || this.player.hasRelic(id) || !canOffer(this, item)) return false;
+        // A purchased starter does not consume a recipe. Keep Phoenix banked
+        // if Data Cache or the Starter Kit supplied either of its ingredients.
+        if (id === 'fusion_phoenix_protocol' && item.ids.some(part => this.player.hasRelic(part))) return false;
+        if (this.player.addRelic({ ...item, desc: describeModule(item) }) === false) return false;
+        ParticleSys.createFloatingText(540, 220, 'STARTER · ' + item.name, '#ffd76a');
+        return true;
+    },
+
     getRelicDescription(relic, count) {
+        if (this.player?.moduleProgress && !relic.instant) {
+            const item = this.player.relics.find(m => m.id === relic.id) || relic;
+            return describeModule(item);
+        }
         if (relic.id === 'relentless') {
             if (count === 1) return "3rd Attack in a turn deals TRIPLE damage.";
             if (count === 2) return "2nd Attack in a turn deals TRIPLE damage.";
@@ -5104,6 +4736,7 @@ startDrag(e, die, el) {
             const effect = document.createElement('dd');
             effect.textContent = this.getRelicDescription(base, count) || 'Effect unavailable.';
             row.append(name, effect);
+            if (this.player.moduleProgress) moduleDetail(this, row, this.player.relics.find(m => m.id === id));
             rows.append(row);
         }
         list.replaceChildren(rows);
@@ -5210,13 +4843,13 @@ triggerPhaseGlitch() {
 
     checkSynergies(newRelic, announce = effect => effect()) {
         if (!this.player || !Array.isArray(SYNERGIES)) return;
-        if (this.runStats && this._buildAwardsEligible() && getRewardTier(newRelic) === 'legendary'
+        if (this.runStats && this._buildAwardsEligible() && rankName(newRelic) === 'legendary'
             && this.player.hasRelic(newRelic.id)) {
             this.runStats.collectedLegendary = true;
         }
-        const ownedIds = new Set(this.player.relics.map(r => r.id));
+        const ownedIds = partIds(this.player, true);
         this.synergiesTriggered = this.synergiesTriggered || new Set();
-        for (const s of SYNERGIES) {
+        for (const s of discoverySets(this.player)) {
             if (this.synergiesTriggered.has(s.id)) continue;
             const complete = s.ids.every(id => ownedIds.has(id));
             if (!complete) continue;
@@ -5514,6 +5147,7 @@ triggerPhaseGlitch() {
     },
     _suspendScene() {
         this._cancelDrag();
+        Perf.resetCombatSample();
         this.paused = true;
         this._pauseStarted ??= performance.now();
         if (this._archivistTimerLoopId != null) this._sampleArchivistClock();
@@ -5692,6 +5326,11 @@ triggerPhaseGlitch() {
     },
 
     dismissOpenOverlay() {
+        if (closeAbilityPreview()) return true;
+        if (document.getElementById('graphics-prompt')?.open) {
+            this._chooseGraphics('high');
+            return true;
+        }
         const shopPrompt = document.querySelector('#shop-purchase[open], #shop-exit[open], #hack-preview[open]');
         if (shopPrompt) {
             shopPrompt.querySelector('.secondary')?.click();
@@ -5821,6 +5460,7 @@ triggerPhaseGlitch() {
         // A boss kill or a reset in another tab can change the visible trophy wall.
         window.addEventListener('storage', ({ key }) => {
             if (key == null || key.includes('mvm_trophy_s')) this._trophySectors = null;
+            if (key == null || /mvm_(mastery_styles|achievements|class_progress)_v1$/.test(key)) refreshMastery();
         });
 
         // When returning from background on mobile the AudioContext often
@@ -5844,6 +5484,7 @@ triggerPhaseGlitch() {
         };
 
         document.addEventListener('visibilitychange', () => {
+            Perf.resetCombatSample();
             if (document.hidden) {
                 // Auto-pause: freeze the main loop so animations / sleep
                 // chains / particle ticks don't try to advance while the
@@ -7789,6 +7430,9 @@ triggerSystemCrash() {
             : boss._observePattern ? 'watch' : this.player?.hasEffect('reality_shift') ? 'shift' : '' : '';
         if (status.dataset.hazard !== hazard) status.dataset.hazard = hazard;
         const end = document.getElementById('btn-end-turn');
+        const valve = step(this.player,'pressure_valve') >= 0 ? this._pressureDamage() : 0;
+        if (valve) end?.setAttribute('data-valve',valve + ' DMG');
+        else end?.removeAttribute('data-valve');
         end?.classList.toggle('detonation-risk', hazard === 'detonate');
         if (end && (hazard === 'detonate' || end.getAttribute('aria-label')?.startsWith('End turn. Self-destruct'))) {
             end.setAttribute('aria-label', hazard === 'detonate' ? 'End turn. Self-destruct on your next turn.' : 'End turn');
@@ -7835,10 +7479,10 @@ triggerSystemCrash() {
                 body = `When the timer hits 0, detonates for <strong>${eff.val || 150}+ damage</strong> (50% chance to crit for <strong>500</strong>).`;
                 break;
             case 'bleed':
-                body = `Takes <strong>${eff.val} damage</strong> at the end of each turn. Re-applying extends the duration instead of stacking magnitude.`;
+                body = `Takes <strong>${entity?._statusDamage?.(eff) ?? eff.val} damage</strong> at the end of each turn. Re-applying extends the duration instead of stacking magnitude.`;
                 break;
             case 'poison':
-                body = `Takes <strong>${eff.val} poison damage</strong> at the end of each turn. Re-applying extends the duration instead of stacking magnitude.`;
+                body = `Takes <strong>${entity?._statusDamage?.(eff) ?? eff.val} poison damage</strong> each turn. ${this.player?.moduleProgress ? 'Reapplying refreshes Poison and gives one extra tick per turn.' : 'Reapplying extends the duration.'}`;
                 break;
             // --- Synthesized player/enemy status entries from _collectStatusDisplay.
             // These don't live on entity.effects so they have no `desc` — describe
@@ -8294,6 +7938,7 @@ triggerSystemCrash() {
         // startCombat picks BOSS_DATA[sector].
         if (this.challengeMode) {
             this._generateChallengeMap();
+            assignRestStops(this.map, this.lastRest);
             return;
         }
         // Organic branching map — variable node count per level, merges + crossings,
@@ -8401,6 +8046,7 @@ triggerSystemCrash() {
         }
 
         this.map.currentIdx = 'start';
+        assignRestStops(this.map, this.lastRest);
         if (this.sector === 2) this._applySectorMapSpecials();
     },
 
@@ -8450,7 +8096,7 @@ triggerSystemCrash() {
                 const restY = bottomY - layer * stepY;
                 this.map.nodes.push({
                     id: restId, layer, lane: -1, x: REST_X, y: restY,
-                    type: 'rest', connections: [],
+                    type: 'rest', nodeSector: s, connections: [],
                     status: 'locked'
                 });
                 const prev = this.map.nodes.find(n => n.id === prevId);
@@ -8855,10 +8501,12 @@ triggerSystemCrash() {
     },
 
     renderMap() {
+        assignRestStops(this.map, this.lastRest);
         const spire = this._spireSector();
         const modifier = spire && SPIRE_MODIFIERS[spire.modifier];
         const screen = document.getElementById('screen-map');
         if (!screen) return;
+        screen.inert = !!document.querySelector('#screen-rest.active:not(.hidden)');
         screen.dataset.sector = String(this.sector);
         if (this.challengeMode) screen.dataset.challenge = 'true';
         else delete screen.dataset.challenge;
@@ -8892,7 +8540,10 @@ triggerSystemCrash() {
         if (node?.status === 'completed') return true;
         if (node) {
             if (this.runStats && node.type === 'event') this.runStats.eventsResolved = (this.runStats.eventsResolved || 0) + 1;
-            if (this.runStats && node.type === 'rest' && !this._customDisableRest) this.runStats.restVisits = (this.runStats.restVisits || 0) + 1;
+            if (node.type === 'rest' && !this._customDisableRest) {
+                this.lastRest = node.restKind || null;
+                if (this.runStats) this.runStats.restVisits = (this.runStats.restVisits || 0) + 1;
+            }
             this._campaignCheckpoint = null;
             this._encounterCheckpoint = null;
             node.status = 'completed';
@@ -8989,6 +8640,10 @@ triggerSystemCrash() {
 
         this._campaignCheckpoint = { kind: ['combat', 'elite', 'boss'].includes(node.type) ? 'combat' : 'instance',
             nodeId: node.id, type: node.type };
+        if (node.type === 'rest' && !this._customDisableRest) {
+            assignRestStops(this.map, this.lastRest);
+            if (node.restKind === 'market') this._campaignCheckpoint.market = rollMarket(this);
+        }
         if (this.saveGame() === false) {
             this._afterSaveRetry(() => this._enterNodeInstance(node));
             return;
@@ -9045,126 +8700,127 @@ triggerSystemCrash() {
                 this.renderMap();
                 return;
             }
-            const available = this._availableDiceUpgrades();
-            prepareRest(this, available);
-
-            // Bottom-right slot: MODULE is now the universal default for
-            // every run — tapping opens a 3-of-N picker (see
-            // _openModulePicker). Pacts are no longer offered at rest;
-            // they live on a dedicated pact node at Challenge run start
-            // and as a Corrupted Shrine event in normal runs.
-            const btnModule = document.getElementById('btn-rest-module');
-            if (btnModule) btnModule.classList.remove('hidden');
-            // Belt-and-braces: a stale build of index.html might still
-            // ship the old btn-rest-pact element. Force-hide it so the
-            // bottom-right slot never double-renders.
-            const btnPactStale = document.getElementById('btn-rest-pact');
-            if (btnPactStale) btnPactStale.classList.add('hidden');
-            if (!btnModule) {
-                console.warn('[rest] btn-rest-module missing from DOM — Android assets likely out of sync. Run `npm run android:sync` to refresh.');
+            const entry = this._campaignCheckpoint;
+            if (entry?.restOfferIds) {
+                // Keep the exact module draft a player opened before updating.
+                this._openModulePicker();
+                return;
             }
-
-            // Centre figure: animated class emblem (SVG keyed to the
-            // active class). Replaces the old canvas portrait so the
-            // particle streams converge cleanly on a centered glyph
-            // regardless of class. Re-rendered on every visit so a
-            // debug class swap picks up the new emblem immediately.
-            const restEmblem = document.getElementById('rest-class-emblem');
-            if (restEmblem && this.player && this.player.classId) {
-                restEmblem.dataset.classId = this.player.classId;
-                restEmblem.innerHTML = getClassEmblemSvg(this.player.classId);
+            if (!entry || entry.nodeId !== node.id) return;
+            const present = () => {
+                if (this._campaignCheckpoint !== entry || this.currentState !== STATE.MAP) return;
+                showRest(this, node, entry);
+                Hints.resume();
+            };
+            if (node.restKind === 'market' && !entry.market) {
+                entry.market = rollMarket(this);
+                if (!this.saveGame()) return this._afterSaveRetry(present);
             }
-
-            document.getElementById('screen-rest').classList.remove('hidden');
-            document.getElementById('screen-rest').classList.add('active');
-            if (checkpoint?.restOfferIds) this._openModulePicker();
-            Hints.resume();
+            present();
         } else {
             this.renderMap();
         }
     },
 
-    handleRest(action, confirmed = false) {
-        const rest = document.getElementById('screen-rest');
-        if (!rest?.classList.contains('active') || this._saveProblem || !this._ownsCampaign()) return;
-        // Close the rest screen before applying a one-tap reward.
-        if (action === 'sleep') {
-            const result = recovery(this.player, 0.5);
-            if (!result.after || result.after === result.before) return;
-            if (!confirmed && result.after < result.before) {
-                return confirmAction({ id: 'rest-confirm', title: 'Inverted healing', body: result.text + '. Allies take damage too.',
-                    danger: true, action: 'Lose HP', accept: () => this.handleRest('sleep', true) });
-            }
-            rest.classList.remove('active');
-            rest.classList.add('hidden');
-            const healAmt = Math.floor(this.player.maxHp * 0.5);
-            this.player.heal(healAmt);
-            ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH/2, CONFIG.CANVAS_HEIGHT/2,
-                result.after < result.before ? "HEAL INVERTED" : "SYSTEM RESTORED",
-                result.after < result.before ? '#ff8588' : COLORS.NATURE_LIGHT);
-            AudioMgr.playSound('mana');
-            this.completeCurrentNode();
-            this.renderMap();
-            Hints.resume();
-        } else if (action === 'salvage') {
-            rest.classList.remove('active');
-            rest.classList.add('hidden');
-            this.techFragments += 40;
-            ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2, '+40 FRAGMENTS', COLORS.GOLD);
-            AudioMgr.playSound('mana');
-            this.completeCurrentNode();
-            this.renderMap();
-            Hints.resume();
-        } else if (action === 'module') {
-            // Pick 1 of 3 modules — default for every run. Hand off to
-            // _openModulePicker which builds the eligible pool, renders
-            // three cards, and resolves the rest node on selection.
-            this._openModulePicker();
-        } else if (action === 'tinker') {
-            const available = this._availableDiceUpgrades();
-
-            if (available.length > 0) {
-                rest.classList.remove('active');
-                rest.classList.add('hidden');
-                const up = available[Math.floor(gameplayRandom() * available.length)];
-                this.player.diceUpgrades.push(up);
-                const upName = (DICE_UPGRADES[up] && DICE_UPGRADES[up].name) || up;
-                ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH/2, CONFIG.CANVAS_HEIGHT/2, `UPGRADE: ${upName}`, COLORS.GOLD);
-                AudioMgr.playSound('mana');
-                this.completeCurrentNode();
-                this.renderMap();
-                Hints.resume();
-            } else {
-                if (this._availableDiceUpgrades({ includeLocked: true }).length) return;
-                // All dice upgraded. Allow a visit to the shop instead.
-                // Hide rest screen
-                rest.classList.remove('active');
-                rest.classList.add('hidden');
-
-                this._campaignCheckpoint = { kind: 'instance', nodeId: this.map.currentIdx, type: 'shop' };
-                this.generateShop();
-                this.changeState(STATE.SHOP);
-                this.saveGame();
-                // Note: Node completion happens in leaveShop()
-            }
-        }
+    useRepairKit() {
+        const player = this.player;
+        const ready = () => this.currentState === STATE.MAP && !this._campaignCheckpoint
+            && !this.pendingReward && !this._saveProblem && this.repairKit && player === this.player
+            && player?.currentHp > 0 && this._ownsCampaign();
+        if (!ready()) return;
+        const heal = repairOffer(this, 15);
+        if (heal.gain <= 0) return;
+        confirmAction({ id: 'kit-confirm', title: 'Use repair kit?', action: 'Use kit',
+            body: heal.text + (heal.risk ? '. Overhealing causes Bleed.' : '. This uses your only kit.'),
+            accept: () => {
+                if (!ready() || repairOffer(this, 15).gain !== heal.gain) return;
+                this.repairKit = false;
+                player.heal(15);
+                const present = () => this.renderMap();
+                if (!this.saveGame()) return this._afterSaveRetry(present);
+                present();
+            } });
     },
 
-    // ----- REST: pick 1 of 3 modules (default for every run) -------------
-    // Builds the eligible relic pool the same way generateRewards does
-    // (class-locked filter, drop owned uniques + maxed stacks) and surfaces
-    // three random options on screen-module-pick. Cards reuse the post-
-    // combat reward-card markup so the rest pick reads identically to the
-    // sector-clear reward screen — same rarity tag, icon, name, desc,
-    // stack/synergy hints. Picking one installs it and resolves the rest.
+    handleRest(action, value, entry = this._campaignCheckpoint, perk) {
+        const rest = document.getElementById('screen-rest');
+        const node = this.map.nodes.find(n => n.id === this.map.currentIdx);
+        if (this.currentState !== STATE.MAP || !rest?.classList.contains('active')
+            || this._saveProblem || !this._ownsCampaign() || !entry || entry !== this._campaignCheckpoint
+            || entry.type !== 'rest' || entry.nodeId !== node?.id || node.status === 'completed') return;
+        const kind = node.restKind;
+        const full = repairOffer(this);
+        const close = () => {
+            rest.classList.remove('active');
+            rest.classList.add('hidden');
+            rest.querySelector('#rest-scene')?.replaceChildren();
+            document.getElementById('screen-map')?.removeAttribute('inert');
+        };
+        let item;
+        if (action === 'sleep' && ['market', 'shrine'].includes(kind) && full.gain > 0) {
+            close();
+            this.player.heal(full.amount);
+        } else if (action === 'salvage' && (kind === 'market' || kind === 'shrine')
+            && (full.gain <= 0 || (kind === 'shrine' && this.repairKit)
+                || (kind === 'market' && !entry.market.some(id => marketOffer(this, id))))) {
+            close();
+            this.techFragments += 40;
+        } else if (action === 'kit' && kind === 'shrine' && !this.repairKit) {
+            close();
+            this.repairKit = true;
+        } else if (action === 'split' && kind === 'split') {
+            const choice = splitChoices(this)[value];
+            if (!Number.isInteger(value) || !choice?.available) return;
+            close();
+            if (choice.gain > 0) this.player.heal(choice.amount);
+            this.techFragments += choice.fragments;
+        } else if (action === 'forge' && kind === 'forge' && forgeOptions(this).includes(value)) {
+            const repair = forgeRepair(this);
+            close();
+            if (repair.gain > 0) this.player.heal(repair.amount);
+            this.forgeBoost = value;
+        } else if (action === 'market' && kind === 'market' && entry.market?.includes(value)) {
+            const offer = marketOffer(this, value);
+            if (!offer || (offer.perk && !['backlash','rebound'].includes(perk))) return;
+            close();
+            if (offer.die) {
+                this.player.diceUpgrades.push(value);
+                this._newRunUpgrade = { name: offer.name, instant: true };
+            }
+            else item = offer.perk ? {...offer.item,perk} : offer.item;
+        } else return;
+
+        if (item) this._applyRestModule(item);
+        AudioMgr.playSound('ui-confirm');
+        const present = () => {
+            this.renderMap();
+            Hints.resume();
+        };
+        if (!this.completeCurrentNode()) return this._afterSaveRetry(present);
+        present();
+    },
+    // The original module picker remains available for saved drafts.
+    _marketPromotions() {
+        // This event has no branch selector. Never consume the player's final perk choice.
+        return promoteCandidates(this).filter(m => m.id !== 'nano_shield' || step(this.player,m.id) < 2);
+    },
+
+    _promoteAtMarket() {
+        const pool = this._marketPromotions();
+        const item = pool[Math.floor(gameplayRandom() * pool.length)];
+        if (!item || this.techFragments < 120 || !this.player.addRelic(item)) return 'No module upgraded. You keep your Fragments.';
+        this.techFragments -= 120;
+        return item.name + ' upgraded.';
+    },
+
     _rollInstalledModule() {
         const { classId, relics } = this.player;
-        const pool = UPGRADES_POOL.filter(item => !item.instant && isRegularModuleEligible(item, classId, relics, this._manaCap()));
+        const pool = UPGRADES_POOL.filter(item => !item.instant && canOffer(this, item) && isRegularModuleEligible(item, classId, relics, this._manaCap()));
         return pickRankedRewards(pool, 1, 'combat', gameplayRandom)[0];
     },
 
     _rollCorruptedModule() {
-        const pool = eligibleCorruptedModules(this.player.relics);
+        const pool = eligibleCorruptedModules(this.player.relics).filter(item => canOffer(this,item));
         return pool.length ? pool[Math.floor(gameplayRandom() * pool.length)] : null;
     },
 
@@ -9287,7 +8943,6 @@ triggerSystemCrash() {
         const pickScreen = document.getElementById('screen-module-pick');
         if (!item || !this.player || !pickScreen?.classList.contains('active') || !pickScreen.contains(card)) return;
         if (this._saveProblem || !this._ownsCampaign()) return;
-        this._newRunUpgrade = item;
         AudioMgr.playSound('ui-confirm');
         // Optimistic UI — fly the picked card toward the relic strip,
         // matching the post-combat reward screen pickup animation.
@@ -9298,6 +8953,13 @@ triggerSystemCrash() {
         // reads against the map backdrop, not a half-faded screen.
         pickScreen.classList.remove('active');
         pickScreen.classList.add('hidden');
+        this._applyRestModule(item);
+        this.completeCurrentNode();
+        this.changeState(STATE.MAP);
+    },
+
+    _applyRestModule(item) {
+        this._newRunUpgrade = item;
         // Instant-effect items mirror the reward-screen handling so the
         // rest picker can also drop heals / max-hp bumps / mana boosts
         // when they show up in the pool.
@@ -9320,8 +8982,6 @@ triggerSystemCrash() {
         }
         Analytics && Analytics.emit && Analytics.emit('relic_picked', { id: item.id, rarity: getRewardTier(item), src: 'rest' });
         Hints && Hints.trigger && Hints.trigger('first_relic');
-        this.completeCurrentNode();
-        this.changeState(STATE.MAP);
     },
 
     openLoadout() {
@@ -9547,6 +9207,24 @@ triggerSystemCrash() {
         };
     },
 
+    _offerGraphicsChoice() {
+        if (!Perf.suggestQuality || Perf.choice !== 'high' || this.paused || document.hidden ||
+            this._firstLaunchSession || this._saveProblem || this.dragState?.active ||
+            (this.currentState !== STATE.MAP && this.currentState !== STATE.MENU) ||
+            document.querySelector('dialog[open], #intro-overlay, .modal:not(.hidden), #pause-overlay.active')) return;
+        const prompt = document.getElementById('graphics-prompt');
+        if (prompt?.showModal && prompt.isConnected) prompt.showModal();
+    },
+
+    _chooseGraphics(choice) {
+        const select = document.getElementById('sel-perf-tier');
+        if (!select || ![...select.options].some(o => o.value === choice)) return;
+        FirstLaunch.writeProfileSetting(() => Perf.setOverride(choice));
+        select.value = Perf.choice;
+        this.saveSettings();
+        document.querySelector('#graphics-prompt[open]')?.close();
+    },
+
     saveSettings() {
         try {
             const d = document;
@@ -9582,7 +9260,7 @@ triggerSystemCrash() {
                 reducedGlow: get('chk-reduced-glow'),
                 largeTouch: get('chk-large-touch'),
                 selectAndApply: get('chk-select-apply'),
-                perfTier: get('sel-perf-tier', 'value') || 'auto',
+                perfTier: Perf.choice,
                 showFps: get('chk-show-fps'),
                 combatPace: Number(get('sld-combat-pace', 'value')) || 100,
                 handedness: get('sel-handedness', 'value') || 'right'
@@ -9594,6 +9272,8 @@ triggerSystemCrash() {
     },
 
     loadSettings() {
+        const quality = document.getElementById('sel-perf-tier');
+        if (quality) quality.value = Perf.choice;
         this.fastPhaseBanners = false;
         this.selectAndApply = false;
         document.body.classList.remove('select-and-apply');
@@ -9638,7 +9318,6 @@ triggerSystemCrash() {
             this.selectAndApply = !!s.selectAndApply;
             setCheck('chk-select-apply', this.selectAndApply);
             document.body.classList.toggle('select-and-apply', this.selectAndApply);
-            setVal('sel-perf-tier', s.perfTier || 'auto');
             setCheck('chk-show-fps', !!s.showFps);
             if (s.showFps) FpsHud.show();
             if (s.reducedGlow) { document.body.classList.add('reduced-glow'); this.reducedGlow = true; }
@@ -9772,17 +9451,29 @@ triggerSystemCrash() {
     _saveFailure(retry) {
         return this._showSaveProblem('Your progress could not be saved. Keep this screen open, check that storage is available and try again.', retry, 'Retry Save');
     },
-    _finishStarterClaim(claim) {
-        if (!claim) return true;
+    _finishStarterClaim(claim, benefits) {
+        if (!claim && !benefits) return true;
         try {
-            if (localStorage.getItem('mvm_start_relic') === claim.id
+            if (claim && localStorage.getItem('mvm_start_relic') === claim.id
                 && localStorage.getItem('mvm_start_receipt') === claim.receipt) {
                 localStorage.removeItem('mvm_start_relic');
+            }
+            if (benefits?.oracle && localStorage.getItem('mvm_oracle_claim_date') === benefits.oracleDate
+                && Number(localStorage.getItem('mvm_oracle_banked_reroll')) === benefits.oracle) {
+                localStorage.removeItem('mvm_oracle_banked_reroll');
+            }
+            if (benefits?.returnRun) {
+                const previous = readReturn();
+                if (previous?.run === benefits.returnRun && previous.status !== 'claimed') {
+                    const done = { ...previous, status: 'claimed', offers: [], selected: null };
+                    localStorage.setItem('mvm_' + RETURN_KEY, JSON.stringify(done));
+                    this._returnRecord = done;
+                }
             }
             this._starterClaim = null;
             return true;
         } catch (_) {
-            return this._saveFailure(() => this._finishStarterClaim(claim));
+            return this._saveFailure(() => this._finishStarterClaim(claim, benefits));
         }
     },
     _showSavedMap() {
@@ -9878,7 +9569,7 @@ triggerSystemCrash() {
             this._loadedCampaign = json;
             Progress.commit(JSON.parse(json).lastClassAward);
             this._saveQuotaWarned = false;
-            if (!this._finishStarterClaim(this._starterClaim)) return false;
+            if (!this._finishStarterClaim(this._starterClaim, this._runBenefits)) return false;
             // An unfinished combat saves its entry, not live battle progress.
             if (this.currentState !== STATE.COMBAT || this.pendingReward || this._campaignFinale) {
                 Achievements.checkCampaignProgress(this);
@@ -9952,7 +9643,7 @@ triggerSystemCrash() {
             encounterType: enemy?.isBoss ? 'boss' : (enemy?.isElite ? 'elite' : 'combat'),
             enemy: enemy ? {
                 name: enemy.name, hp: enemy.currentHp, maxHp: enemy.maxHp,
-                damage: enemy.baseDmg, isBoss: !!enemy.isBoss, isElite: !!enemy.isElite
+                damage: enemy.baseDmg, isBoss: !!enemy.isBoss, isElite: !!enemy.isElite, assistActive: !!enemy.assistActive
             } : null
         };
     },
@@ -9966,10 +9657,14 @@ triggerSystemCrash() {
             fabricator: this._fabricator || null,
             completedNode: this._completedNode || null,
             starterClaim: this._starterClaim || null,
+            runBenefits: this._runBenefits || null,
             opening: this._opening || null,
             firedFusions: [...(this.firedFusions || [])],
             ghostCacheUsed: !!this._ghostCacheUsed,
             bankedRerollTokens: this._bankedRerollTokens || 0,
+            repairKit: !!this.repairKit,
+            forgeBoost: this.forgeBoost || null,
+            lastRest: this.lastRest || null,
             checkpoint: this._campaignCheckpoint || null,
             combatRecovery: this._combatRecoverySnapshot(),
             pendingReward: this.pendingReward || null,
@@ -10016,6 +9711,7 @@ triggerSystemCrash() {
                 maxHp: this.player.maxHp,
                 mana: this.player.baseMana,
                 relics: this.player.relics,
+                moduleProgress: this.player.moduleProgress,
                 upgrades: this.player.diceUpgrades,
                 signatureTier: this.player.signatureTier || 1
             }
@@ -10028,7 +9724,7 @@ triggerSystemCrash() {
                     purchased: !!item.purchased, isDiscount: !!item.isDiscount,
                     hackOutcome: item.hackOutcome || null
                 })), hacked: !!this._shopHacked, outcome: this._shopHackOutcome || null,
-                    challenge: this._shopChallenge, exchange: this._shopExchange || null,
+                    promotionUsed: !!this._promotionUsed, challenge: this._shopChallenge, exchange: this._shopExchange || null,
                     ...(this._shopMaze && { maze: this._shopMaze }) };
             }
             if (data.checkpoint.type === 'event') data.checkpoint.eventTitle = this._currentEventTitle || null;
@@ -10053,6 +9749,12 @@ triggerSystemCrash() {
                 return this._writeSaveRaw(JSON.stringify({ ...entry.data, opening: {
                     ...this._opening, pending: true, losses: this._opening.losses + 1
                 } }), expectedSave);
+            }
+            // Carry just the player's preference over to the entry save. Combat state
+            // and spent charges must always come from the pre-fight snapshot.
+            const progress = entry.data.player?.moduleProgress;
+            if (progress && this.player.moduleProgress) {
+                progress.favourite = this.player.moduleProgress.favourite;
             }
             data = entry.data;
         }
@@ -10187,6 +9889,40 @@ triggerSystemCrash() {
                 if (shop.maze) shop.maze.key = 'maze';
                 delete shop.hasHacked;
             }
+        },
+        {
+            from: 15, to: 16,
+            migrate(data) {
+                // Older saves have neither a banked kit nor a tuned die.
+                // Keep an already opened module draft and legacy shop intact.
+                for (const snapshot of [data, data.completedNode]) {
+                    if (snapshot?.map?.nodes?.some(n => n.type === 'rest')) {
+                        assignRestStops(snapshot.map);
+                    }
+                }
+            }
+        },
+        {
+            from: 16, to: 17,
+            migrate(data) {
+                // Leave paid stacks and pending receipts untouched until a new run.
+                for (const snapshot of [data, data.completedNode]) {
+                    if (snapshot?.player) delete snapshot.player.moduleProgress;
+                }
+            }
+        },
+        {
+            from: 17, to: 18,
+            migrate(data) {
+                // A paid receipt is the only definitive starter source in a
+                // v17 checkpoint. Do not reroll or replace an existing hand.
+                for (const save of [data, data.completedNode]) {
+                    if (!save) continue;
+                    if (save.starterClaim) save.runBenefits = { sources: [save.starterClaim.id],
+                        returnRun: null, recovered: null, oracle: 0, oracleDate: null };
+                    else delete save.runBenefits;
+                }
+            }
         }
         // Future migrations append here. Example:
         // { from: 2, to: 3, migrate(data) { data.player.bloodTier = data.player.bloodTier || 0; } }
@@ -10212,7 +9948,7 @@ triggerSystemCrash() {
 
         // Walk the migration chain. Each step must advance the version by
         // exactly 1 — guards against loops if the registry is misconfigured.
-        let safety = 16;
+        let safety = target;
         while (v < target && safety-- > 0) {
             const step = this.SAVE_MIGRATIONS.find(m => m.from === v);
             if (!step) break; // gap in the chain — bail with what we have
@@ -10246,7 +9982,9 @@ triggerSystemCrash() {
                 ? { type: pinned.type, turnsLeft: pinned.turnsLeft, awaitingFirstHand: !!pinned.awaitingFirstHand } : null;
             try { Progress.commit(this._lastClassAward); }
             catch { return this._saveFailure(() => this.loadGame({ retryOpening })); }
-            if (!this._finishStarterClaim(data.starterClaim)) {
+            this._runBenefits = data.runBenefits || null;
+            this._oracleBankedRerolls = this._runBenefits?.oracle || 0;
+            if (!this._finishStarterClaim(data.starterClaim, this._runBenefits)) {
                 this._afterSaveRetry(() => this.loadGame({ retryOpening }));
                 return false;
             }
@@ -10257,6 +9995,9 @@ triggerSystemCrash() {
             this.firedFusions = new Set(data.firedFusions || data.player.relics?.filter(r => r.id.startsWith('fusion_')).map(r => r.id));
             this._ghostCacheUsed = !!data.ghostCacheUsed;
             this._bankedRerollTokens = Number.isSafeInteger(data.bankedRerollTokens) ? Math.max(0, data.bankedRerollTokens) : 0;
+            this.repairKit = data.repairKit === true;
+            this.forgeBoost = data.forgeBoost || null;
+            this.lastRest = data.lastRest || null;
             this._suppressAutoResume = false;
             this._encounterCheckpoint = null;
             this._campaignCheckpoint = data.checkpoint || null;
@@ -10309,7 +10050,9 @@ triggerSystemCrash() {
             // pickup-only rules from queuing a duplicate or charging a curse.
             this._customRelicPickDupe = false;
             this._customRelicPickDmg = 0;
-            this.player = new Player(classConfig);
+            if (!validRankSave(data.player)) throw new Error('Invalid module ranks');
+            this.player = new Player(classConfig, false, { restoring: true });
+            this.player.moduleProgress = data.player.moduleProgress;
 
             this.player.maxHp = typeof data.player.maxHp === 'number' ? data.player.maxHp : this.player.maxHp;
             // Preserve a committed death through reload. Recovery below
@@ -10354,7 +10097,7 @@ triggerSystemCrash() {
             if (completed('shop') || data.checkpoint?.type === 'shop') this.runStats.visitedShop = true;
             Achievements.checkCampaignProgress(this);
             const discovered = Array.isArray(data.runStats?.synergies) ? data.runStats.synergies : [];
-            this.synergiesTriggered = new Set(SYNERGIES.filter(synergy => discovered.includes(synergy.name)).map(synergy => synergy.id));
+            this.synergiesTriggered = new Set(discoverySets(this.player).filter(synergy => discovered.includes(synergy.name)).map(synergy => synergy.id));
             this.firstSynergyAwardedRun = discovered.length > 0;
 
             AudioMgr.startMusic();
@@ -10448,6 +10191,7 @@ triggerSystemCrash() {
             this.enemy.maxHp = Math.max(1, summary.maxHp || this.enemy.maxHp);
             this.enemy.currentHp = typeof summary.hp === 'number' ? Math.max(0, summary.hp) : this.enemy.maxHp;
             this.enemy.baseDmg = summary.damage || this.enemy.baseDmg;
+            this.enemy.assistActive = !!summary.assistActive;
         }
         this.changeState(STATE.COMBAT);
         if (recovery.outcome === 'revive' && this.player.currentHp > 0) {
@@ -10468,6 +10212,7 @@ triggerSystemCrash() {
             if (['CAPTIVE OPERATOR', "TACTICIAN'S CACHE", 'DETONATION DRILL'].includes(e.title)) return Progress.shared('reroll');
             if (['OVERFLOW CONDUIT', "GLYPHWRIGHT'S DEBT"].includes(e.title)) return Progress.shared('mana');
             if (['LIGHT SENTRY','GROVE SAPLING'].includes(e.title)) return Progress.shared('ally');
+            if (e.title === 'RECURSIVE MARKET' && this.player.moduleProgress) return this._marketPromotions().length > 0;
             if (e.title === 'BLOOD ARCHIVE') return Progress.has('bloodstalker', 300);
             return true;
         });
@@ -10481,7 +10226,11 @@ triggerSystemCrash() {
         const fresh = validEvents.filter(e => !this._recentEvents.includes(e.title));
         const pool = fresh.length > 0 ? fresh : (validEvents.length > 0 ? validEvents : EVENTS_DB);
 
-        const event = EVENTS_DB.find(item => item.title === savedTitle) || pool[Math.floor(gameplayRandom() * pool.length)];
+        let event = EVENTS_DB.find(item => item.title === savedTitle) || pool[Math.floor(gameplayRandom() * pool.length)];
+        if (event.title === 'RECURSIVE MARKET' && this.player.moduleProgress) {
+            event = { ...event, desc: 'The market can raise a random module by one rank.',
+                options: [{ ...event.options[0], text: 'Upgrade a random module (-120 Fragments)' }, event.options[1]] };
+        }
         this._currentEventTitle = event.title;
         if (event && event.title) {
             this._recentEvents.push(event.title);
@@ -10593,6 +10342,7 @@ triggerSystemCrash() {
         const grid = document.getElementById('shop-grid');
         if (grid) grid.dataset.section = 'all';
         this._shopExchange = saved?.exchange || null;
+        this._promotionUsed = !!saved?.promotionUsed;
         // Fresh shop → hack attempt available again, clear prior hack glow.
         this._shopHacked = false;
         this._shopMaze = null;
@@ -10616,7 +10366,7 @@ triggerSystemCrash() {
                 id: 'repair', type: 'item', name: "Nano-Repair", cost: 15, icon: ICONS.intentHeal,
                 desc: "Restores 30% HP.",
                 action: () => {
-                    const amt = Math.floor(this.player.maxHp * 0.3);
+                    const amt = this.player.moduleProgress ? fieldRepair(this.player) : Math.floor(this.player.maxHp * 0.3);
                     this.player.heal(amt);
                 }
             },
@@ -10670,9 +10420,11 @@ triggerSystemCrash() {
         for (const item of items) {
             const module = UPGRADES_POOL.find(def => def.id === item.id);
             if (module && !module.instant) Object.assign(item, { name: module.name, icon: module.icon });
+            if (module && this.player.moduleProgress) item.desc = describeModule(module);
         }
         items = items.filter(item => Progress.module(item.id));
         const catalog = [...items];
+        items = items.filter(item => canOffer(this,item));
         // Keep the catalog intact for a saved offer, even if a fresh
         // repair would now heal nothing or harm the player.
         if (recovery(this.player, 0.3).after <= this.player.currentHp) items = items.filter(item => item.id !== 'repair');
@@ -10841,11 +10593,11 @@ triggerSystemCrash() {
         // green/red cost-chip glow without continuing to vibrate.
         const buzzClass = won ? 'hack-buzz-win' : 'hack-buzz-fail';
         grid.classList.add(buzzClass);
-        // Big floating banner over the shop area — clear success/fail cue.
-        const banner = won
-            ? `HACK SUCCESS. ${affectedCount} PRICES −25%`
-            : `HACK FAILED. PRICES DOUBLED`;
-        ParticleSys.createFloatingText(540, 780, banner, won ? '#00ff99' : '#ff3355');
+        const result = document.querySelector('#btn-hack-shop .hack-sub');
+        if (result && won) {
+            result.textContent = '25% off · ' + affectedCount + (affectedCount === 1 ? ' price cut' : ' prices cut');
+            result.closest('button')?.animate?.([{boxShadow:'0 0 24px #57efc3aa'}, {boxShadow:'none'}], {duration:750});
+        }
         if (this.haptic) this.haptic(won ? 'heavy' : 'warn');
 
         setTimeout(() => {
@@ -10883,7 +10635,7 @@ triggerSystemCrash() {
     //   2. Either class-agnostic (no classId — shared skill dice) OR
     //      matching the player's classId (e.g. Summoner only sees SUM_*)
     //   3. Locked skill dice require the appropriate unlock relic
-    // Used by the shop, rest-node tinker button, and rest-node availability check.
+    // The shop and Night Market share the same upgrade eligibility rules.
     _availableDiceUpgrades({ includeLocked = false } = {}) {
         const playerClass = this.player && this.player.classId;
         return Object.keys(DICE_UPGRADES).filter(key => {
@@ -10922,7 +10674,7 @@ triggerSystemCrash() {
             || JSON.stringify(stored.player.relics) !== JSON.stringify(relics)
             || JSON.stringify(stored.checkpoint.shop?.exchange || null) !== JSON.stringify(this._shopExchange || null)) return false;
         const previous = this._shopExchange;
-        const choices = previous?.[sourceTier] || selectExchangeOffer(sourceTier, classId, relics, gameplayRandom, this._manaCap());
+        const choices = previous?.[sourceTier] || selectExchangeOffer(sourceTier, classId, relics, gameplayRandom, this._manaCap(),this);
         if (!choices.length) return false;
         if (!previous?.[sourceTier]) {
             this._shopExchange = { used: null, ...previous, [sourceTier]: choices };
@@ -10936,7 +10688,8 @@ triggerSystemCrash() {
         return ModuleExchangePanel.open({
             sourceTier,
             sources,
-            destinations: getExchangeDestinations(sourceTier, classId, relics, choices, this._manaCap()),
+            destinations: getExchangeDestinations(sourceTier, classId, relics, choices, this._manaCap(),this),
+            valid: (selected,target) => !!planModuleExchange(this._shopExchange,sourceTier,selected,target,classId,relics,this._manaCap(),this),
             confirm: (selected, targetId) => this._commitModuleExchange(sourceTier, selected, targetId, relics, baseline),
         });
     },
@@ -10946,12 +10699,17 @@ triggerSystemCrash() {
         const saved = JSON.parse(baseline);
         if (JSON.stringify(this.player.relics) !== JSON.stringify(saved.player.relics)) return false;
         const plan = planModuleExchange(this._shopExchange, sourceTier, selected, targetId,
-            this.player.classId, originalRelics, this._manaCap());
+            this.player.classId, originalRelics, this._manaCap(),this);
         if (!plan) return false;
 
         const previous = { _shopExchange: this._shopExchange, runStats: this.runStats,
             synergiesTriggered: this.synergiesTriggered, firstSynergyAwardedRun: this.firstSynergyAwardedRun,
             techFragments: this.techFragments };
+        const previousProgress = this.player.moduleProgress;
+        if (previousProgress?.favourite && !plan.relics.some(m => m.id === previousProgress.favourite)) {
+            this.player.moduleProgress = { ...previousProgress };
+            delete this.player.moduleProgress.favourite;
+        }
         this._shopExchange = { ...this._shopExchange, used: targetId };
         this.player.relics = plan.relics;
         this.invalidateStackCache();
@@ -10963,6 +10721,7 @@ triggerSystemCrash() {
         if (!this.saveGame(baseline)) {
             Object.assign(this, previous);
             this.player.relics = originalRelics;
+            if (previousProgress) this.player.moduleProgress = previousProgress;
             this.invalidateStackCache();
             return false;
         }
@@ -10972,6 +10731,40 @@ triggerSystemCrash() {
         this.renderShop();
         AudioMgr.playSound('upgrade');
         return true;
+    },
+
+    buyPromotion(stock,item,cost,perk) {
+        const p=this.player;
+        if (this.currentState!==STATE.SHOP || this.shopInventory!==stock || !p.moduleProgress || this._promotionUsed
+            || this._saveProblem || !this._ownsCampaign() || !p.relics.includes(item) || this.techFragments < cost
+            || rankCost(p,item.id,this.sector)!==cost || !canOffer(this,item,true)) return false;
+        const result=rankUp(p,item.id,{cost,perk,sector:this.sector});
+        if (!result) return false;
+        this.techFragments-=cost;
+        this._promotionUsed=true;
+        if (this.runStats) this.runStats.shopPurchases=(this.runStats.shopPurchases||0)+1;
+        this.invalidateStackCache();
+        const after=[];
+        this.checkSynergies(result,fn=>after.push(fn));
+        const finish=()=>{
+            after.forEach(fn=>fn());
+            victoryCue(rankName(result)==='legendary'?'legendary':'promote');
+            this.renderShop();
+        };
+        if (this.saveGame()===false) this._afterSaveRetry(finish);
+        else finish();
+        return true;
+    },
+    refreshModuleShop(stock) {
+        const p=this.player?.moduleProgress;
+        if (!p?.freeRefresh || this.currentState!==STATE.SHOP || this._saveProblem || !this._ownsCampaign()
+            || this.shopInventory!==stock || this._shopHacked || stock.some(m=>m.purchased)) return;
+        p.freeRefresh=false;
+        p.refreshUsed=true;
+        const challenge=this._shopChallenge, exchange=this._shopExchange, promotionUsed=this._promotionUsed;
+        this.generateShop({challenge,exchange,promotionUsed});
+        if (this.saveGame()===false) return this._afterSaveRetry(()=>this.renderShop());
+        this.renderShop();
     },
 
     renderShop() {
@@ -10999,8 +10792,10 @@ triggerSystemCrash() {
         // after the Fabricator has already saved this stock.
         const canBuy = item => item.type === 'upgrade'
             ? this._availableDiceUpgrades().includes(item.key)
+            : item.id === 'repair' && this.player.moduleProgress
+                ? recovery(this.player, 0, fieldRepair(this.player)).after > this.player.currentHp
             : ['repair', 'hp_up', 'mana_up'].includes(item.id)
-                || isRegularModuleEligible(item, this.player.classId, this.player.relics, this._manaCap());
+                || (canOffer(this,item) && isRegularModuleEligible(item, this.player.classId, this.player.relics, this._manaCap()));
         this.shopInventory.forEach(item => {
             if (item.purchased) {
                 const receipt = document.createElement('div');
@@ -11024,7 +10819,8 @@ triggerSystemCrash() {
             button.dataset.shelf = upgrade ? 'upgrade' : 'item';
             const sourceDie = upgrade ? (DICE_TYPES[item.key]?.name || item.key) : null;
             const gain = upgrade && DICE_UPGRADES[item.key]?.gain;
-            const repair = item.id === 'repair' && healthPreview(this.player, 0.3);
+            const repair = item.id === 'repair' && (this.player.moduleProgress
+                ? recovery(this.player, 0, fieldRepair(this.player)).text : healthPreview(this.player, 0.3));
             const tier = REWARD_TIERS[getRewardTier(item)];
             const cost = item.cost;
             button.innerHTML = `
@@ -11065,8 +10861,10 @@ triggerSystemCrash() {
         });
 
         // Fusion panel: if any relic has 2+ un-fused copies, offer FUSE for 40 frags.
-        this.renderFusionPanel(grid);
+        if (this.player.moduleProgress) shopPromotions(this,grid);
+        else this.renderFusionPanel(grid);
         ModuleExchangePanel.renderButtons({
+            game:this,
             manaCap: this._manaCap(),
             available: this._canExchangeModules(),
             offer: this._shopExchange,
@@ -11202,6 +11000,10 @@ triggerSystemCrash() {
 
     leaveShop() {
         if (this._shopMaze || this.currentState !== STATE.SHOP || this._saveProblem || !this._ownsCampaign()) return;
+        const stock = this.shopInventory || [];
+        if (this.runStats && stock.length && stock.every(item => !item.purchased && item.cost > this.techFragments)) {
+            this.runStats.shopShort = (this.runStats.shopShort || 0) + 1;
+        }
         AudioMgr.playSound('click');
         this.shopInventory = null; 
         this.completeCurrentNode(); // ADD THIS
@@ -12004,7 +11806,7 @@ triggerSystemCrash() {
                 this.player.currentHp = Math.max(1, Math.floor(this.player.maxHp * m.startHpPct));
             }
             if (m.diceCount && this.player.traits) {
-                this.player.traits.diceCount = m.diceCount;
+                this.player.traits.diceCount = this.player.diceCount = m.diceCount;
             }
             if (m.extraRerollPerTurn) {
                 this.player._customExtraRerolls = (this.player._customExtraRerolls || 0) + m.extraRerollPerTurn;
@@ -12022,20 +11824,18 @@ triggerSystemCrash() {
             if (m.attackCritVariance)   this._customCritVariance = m.attackCritVariance;
             if (m.disableLore)          this._customDisableLore = true;
             if (m.relicPickDupe)        this._customRelicPickDupe = true;
-            // Starter relic pack: seed N relics from the regular pool.
-            // The starter pack grants installed Common modules only.
-            if (!restore && m.startRelicCount && typeof UPGRADES_POOL !== 'undefined') {
-                const cidStart = this.player && this.player.classId;
-                const eligible = UPGRADES_POOL.filter(item => !item.instant && getRewardTier(item) === 'common'
-                    && isRegularModuleEligible(item, cidStart, this.player.relics, this._manaCap()));
-                for (let i = 0; i < m.startRelicCount && eligible.length > 0; i++) {
-                    const pick = eligible[Math.floor(gameplayRandom() * eligible.length)];
-                    if (pick && this.player.addRelic) {
-                        this.player.addRelic({ id: pick.id, name: pick.name, desc: pick.desc, icon: pick.icon });
-                    }
-                }
-            }
         });
+        // Resolve the whole modifier set first, including any reroll lock.
+        // Recheck ownership and prerequisites after each successful draw.
+        const starterCount = restore ? 0 : active.reduce((count, m) => count + (m.startRelicCount || 0), 0);
+        for (let i = 0; i < starterCount; i++) {
+            const choices = UPGRADES_POOL.filter(item => !item.instant && getRewardTier(item) === 'common'
+                && isRegularModuleEligible(item, this.player.classId, this.player.relics, this._manaCap())
+                && canOffer(this, item));
+            if (!choices.length) break;
+            const item = choices[Math.floor(gameplayRandom() * choices.length)];
+            this.player.addRelic({ ...item, desc: this.player.moduleProgress ? describeModule(item) : item.desc });
+        }
         this._customBaseDmgOutMult = this._customDmgOutMult;
         this._customBaseDmgInMult = this._customDmgInMult;
         if (this._customDisableReroll || !Progress.shared('reroll')) this.rerolls = 0;
@@ -13052,6 +12852,11 @@ async startCombat(type, { eventTitle = null } = {}) {
         this.effects = [];
         ParticleSys.clear();
         this.player.minions = [];
+        this._moduleFight = {};
+        this._carriedUnusedDice = 0;
+        this.player.shield = 0;
+        this.player._glassLensIncomingDebt = 0;
+        this.player.nextAttackFlatBonus = 0;
         // v1.8.4 — fresh combat-metrics buffer. Sampler runs once per
         // endTurn; snapshot folds into Diag.dump on gameOver / win.
         try { CombatMetrics.start(); } catch (_) {}
@@ -13083,6 +12888,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         if (sectorDisplay) sectorDisplay.innerText = this.archiveMode ? 'SECTOR X' : `SECTOR ${this.sector}`;
 
         this.turnCount = 0;
+        this._lastRerollTurn = this._manaShortTurn = null;
         this.deadMinionsThisTurn = 0;
         this.player.emergencyKitUsed = false;
         this.player.firewallTriggered = false;
@@ -13395,7 +13201,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         // sector's boss 3+ times in a row (and they're not on any Ascension)
         // silently drop boss HP 10% and flag the boss so the UI can render
         // a visible "adaptive" badge. Never hidden from the player.
-        if (this.enemy.isBoss && !this.assistDisabled) {
+        if (this.enemy.isBoss && Assist.eligible(this)) {
             const ascLevel = this._getRunAscension();
             const mult = Assist.hpMultiplier(this.sector, ascLevel);
             if (mult !== 1.0) {
@@ -13681,23 +13487,8 @@ async startCombat(type, { eventTitle = null } = {}) {
 
         this.player.mana = this.player.baseMana;
         CombatStats.startCombat();
-        // Bucket 6 — 30Hz / low-refresh device probe. Runs once per
-        // session, samples 60 frames after combat starts, fires the
-        // low_refresh hint if the panel averages <=36fps sustained.
-        try {
-            if (Perf && typeof Perf.probeRefreshOnce === 'function') {
-                const probe = Perf.probeRefreshOnce();
-                if (probe && typeof probe.then === 'function') {
-                    probe.then(avgMs => {
-                        if (avgMs >= 28 && typeof Hints !== 'undefined' && Hints.trigger) {
-                            Hints.trigger('low_refresh');
-                        }
-                    });
-                }
-            }
-        } catch (_) {}
         // Reset per-combat class-rework counters so they don't leak across fights.
-        this.player.bloodTier = 0;
+        this.player.bloodTier = step(this.player, 'vermilion_hunger') > 0 ? 1 : 0;
         // Event tokens last through the next fight, even if the class has ordinary rerolls.
         this.player.rerollTokens = !Progress.shared('reroll') ? 0 : (this.player.classId === 'annihilator' ? 1 : 0)
             + (this._bankedRerollTokens || 0);
@@ -13767,7 +13558,7 @@ async startCombat(type, { eventTitle = null } = {}) {
         const reserved = (this.player.hasRelic('bait_drone') ? 1 : 0) + (this.player.hasRelic('nano_forge') ? 1 : 0);
         const limit = this.player.maxMinions - reserved;
         const wisps = this.player.hasRelic('fusion_wisp_engine') ? 2 : 0;
-        const coreStacks = this.stackCount('minion_core');
+        const coreStacks = step(this.player, 'minion_core') > 0 ? 2 : this.stackCount('minion_core');
         const overflow = [];
         for (let i = 0; i < wisps + coreStacks; i++) {
             if (this.player.minions.length >= limit) {
@@ -13786,12 +13577,9 @@ async startCombat(type, { eventTitle = null } = {}) {
         // Relic: BAIT DRONE — decoy whose HP scales with sector so it stays
         // viable past Sector 1. Stacks add flat HP per drone deployed.
         if (this.player.hasRelic('bait_drone')) {
-            const stacks = this.stackCount('bait_drone');
-            const scaledHp = 10 + (this.sector || 1) * 5 + (stacks - 1) * 4;
-            const bait = new Minion(0, 0, this.player.minions.length + 1, true);
-            bait.name = "Bait Drone";
-            bait.maxHp = scaledHp; bait.currentHp = scaledHp; bait.dmg = 0;
-            bait.isDecoy = true;
+            const scaledHp = 10 + (this.sector || 1) * 5 + (this.stackCount('bait_drone') - 1) * 4;
+            const bait = new Minion(0, 0, this.player.minions.length + 1, true, 1, { decoyHp: scaledHp });
+            if (!this.player.moduleProgress) bait.maxHp = bait.currentHp = scaledHp;
             this.player.minions.push(bait);
             // Defer the label so updateMinionPositions has placed the drone
             // at its slot; otherwise the text spawns at (0,0). Use cyan
@@ -13808,11 +13596,21 @@ async startCombat(type, { eventTitle = null } = {}) {
         // on entity.name.includes('Wisp'|'Bomb'|'Pawn'|...)) draws the right
         // sprite for the active class instead of always picking the Wisp.
         if (this.player.hasRelic('nano_forge')) {
-            const forge = this._newClassMinion();
-            forge.name = "Forged " + forge.name;
-            forge.maxHp = Math.floor(forge.maxHp * 1.5); forge.currentHp = forge.maxHp;
-            forge.dmg = Math.floor(forge.dmg * 1.5);
-            this.player.minions.push(forge);
+            const rank = step(this.player, 'nano_forge');
+            const room = this.player.minions.length < this.player.maxMinions;
+            const forge = room ? this._newClassMinion() : this.player.minions
+                .filter(ally => !ally.isDecoy && ally.level === 1)
+                .sort((a, b) => a.currentHp - b.currentHp)[0];
+            if (forge) {
+                const scale = rank > 0 ? 2 : 1.5;
+                const round = rank < 0 ? Math.floor : Math.ceil;
+                forge.name = "Forged " + forge.name;
+                forge.maxHp = round(forge.maxHp * scale);
+                forge.currentHp = forge.maxHp;
+                forge.dmg = round(forge.dmg * scale);
+                if (rank > 0) forge.addShield(5);
+                if (room) this.player.minions.push(forge);
+            }
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "NANO FORGE", COLORS.GOLD);
         }
 
@@ -14142,6 +13940,12 @@ async startCombat(type, { eventTitle = null } = {}) {
                         && !await this._delayCombatPresentation(presentation, this._combatDelay(200))) break;
                     if (!current()) break;
                     const effect = queued[i];
+                    if (effect.arrival) {
+                        const { source, target, counters } = effect.arrival;
+                        await this._presentCombatHits('nature_dart', source, target, 1, current, { settledDamage: true });
+                        if (current()) await this._presentBombCounters(counters, enemy, current);
+                        continue;
+                    }
                     this._captureCombatPresentation(presentation, () => {
                         if (effect.signature) {
                             this.triggerSignatureVFX(effect.signature, effect.source, effect.target, effect.source.currentHp > effect.hpBefore);
@@ -14340,7 +14144,60 @@ async startCombat(type, { eventTitle = null } = {}) {
         return this.enemy === enemy && this.player === player && inCombat();
     },
 
-async startTurn() {
+    _payModuleHp(amount, name) {
+        const player = this.player;
+        if (player.currentHp <= amount) {
+            ParticleSys.createFloatingText(player.x, player.y - 100, name + ' inactive', COLORS.GOLD);
+            return false;
+        }
+        player.currentHp -= amount;
+        CombatStats.recordPlayerHit(amount, name, 'self', false);
+        ClassAbility.refreshTributes?.();
+        ParticleSys.createFloatingText(player.x, player.y - 100, name + ' -' + amount + ' HP', '#ff4400');
+        return true;
+    },
+
+    _moduleDischarge(id, amount, text, colour) {
+        const player = this.player;
+        const enemies = [this.enemy, ...this._enemyMinions()].filter(foe => foe?.currentHp > 0);
+        if (!enemies.length) return true;
+        const target = id === 'static_field' && player.moduleProgress
+            ? enemies.reduce((weakest, foe) => foe.currentHp < weakest.currentHp ? foe : weakest)
+            : enemies[Math.floor(gameplayRandom() * enemies.length)];
+        return this._runCombatAction(() => {
+            const hit = { playerOwned: true };
+            const killed = target.takeDamage(amount, null, false, false, hit);
+            if (id === 'static_capacitor' && hit.connected && step(player, id) === 2) player.addShield(2);
+            if (!killed && id === 'fusion_toxic_coil') {
+                if (player.moduleProgress) target.addPlayerPoison(3, 4);
+                else target.addEffect('poison', 3, 4, '☣', '4 damage per turn for 3 turns.', 'POISON');
+            }
+            this._cullEnemyMinions();
+        }, () => {
+            ParticleSys.createFloatingText(target.x, target.y - 80, text + ' ' + amount, colour);
+            if (id === 'fusion_tesla_lens') this.triggerScreenFlash?.('rgba(255, 215, 106, 0.35)', 240);
+        });
+    },
+
+    _restoreGhost() {
+        const player = this.player;
+        const state = player.moduleProgress;
+        const rank = step(player, 'ghost_cache');
+        const ally = this._moduleFight.ghost;
+        if (rank < 0 || !ally || player.minions.length >= player.maxMinions
+            || state.ghostUsed === 'run' || state.ghostUsed === this.sector) return;
+        state.ghostUsed = rank === 3 ? this.sector : 'run';
+        this._moduleFight.ghost = null;
+        ally.currentHp = rank === 0 ? 1 : rank === 1 ? Math.max(1, Math.floor(ally.maxHp / 2)) : ally.maxHp;
+        ally.effects = [];
+        ally.shield = 0;
+        if (rank === 3) ally.addShield(5);
+        ally.spawnTimer = 1;
+        player.minions.push(ally);
+        ParticleSys.createFloatingText(ally.x, ally.y - 80, 'GHOST REVIVE', '#aaffff');
+    },
+
+    async startTurn() {
       const gen = this._combatGen || 0;
       const player = this.player;
       const enemy = this.enemy;
@@ -14385,6 +14242,10 @@ async startTurn() {
         // +5 flat DMG bonus.
         this._voltPrimerUsedThisTurn = false;
         this._pulseHammerUsedThisTurn = false;
+        this._moduleFight ??= {};
+        this._moduleFight.hexSpent = false;
+        this._moduleFight.beltSpent = false;
+        this._moduleFight.echoThisTurn = false;
 
         await this.showPhaseBanner("PLAYER PHASE", "COMMAND LINK ESTABLISHED", { variant: 'player', routine: true });
         if (settleDeath()) return;
@@ -14556,6 +14417,9 @@ async startTurn() {
         // Set the base before Shield, Kinetic Battery or Wounded Beast can grant rerolls.
         let rerollStacks = this.stackCount('reroll_chip');
         const gamblerStacks = this.stackCount('gamblers_chip');
+        const carriedRoll = step(player, 'reroll_chip') > 0 && this.turnCount > 1 && this.rerolls > 0;
+        this._moduleFight.carriedRoll = carriedRoll;
+        if (carriedRoll) rerollStacks++;
         if (this.hasMetaUpgrade('m_reroll')) rerollStacks++;
         if (this.turnCount === 1 && this.player.hasRelic('cellkey_shard')) rerollStacks++;
         this.rerolls = !Progress.shared('reroll') || this.player.traits.noRerolls ? 0 : 2 + rerollStacks + (gamblerStacks * 2);
@@ -14603,6 +14467,12 @@ async startTurn() {
 
         // Run-summary tracking
         if (this.runStats) this.runStats.turns = (this.runStats.turns || 0) + 1;
+        if (this.runStats && this.currentState === STATE.COMBAT && this.turnCount >= 6) {
+            const entry = this._encounterCheckpoint;
+            const before = entry?.gen === this._combatGen ? entry?.data?.runStats?.totalDamage : null;
+            if (Number.isFinite(before) && this.runStats.totalDamage - before < (this.turnCount - 1) * 8)
+                this.runStats.slowTurns = (this.runStats.slowTurns || 0) + 1;
+        }
 
         // Turn counter HUD (Phase 4e)
         const turnEl = document.getElementById('turn-display');
@@ -14625,31 +14495,42 @@ async startTurn() {
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "VOID SHELL", "#555");
         }
         
-        if (this.turnCount === 1 && this.player.hasRelic('c_oracle')) {
-            this.player.takeDamage(this.sector, null, true, true, { sourceName: "Oracle's Tax", cause: 'self' });
-            if (settleDeath()) return;
+        if (this.turnCount === 1 && player.hasRelic('c_oracle')) {
+            if (player.moduleProgress) {
+                this._moduleFight.oracle = !enemy.isImmuneToStatuses && this._payModuleHp(this.sector, 'Oracle');
+            } else {
+                player.takeDamage(this.sector, null, true, true, { sourceName: "Oracle's Tax", cause: 'self' });
+                if (settleDeath()) return;
+            }
         }
-        if (this.player.hasRelic('c_inferno')) {
-            this.player.takeDamage(5, null, true, true, { sourceName: 'Inferno', cause: 'self' });
-            if (settleDeath()) return;
+        if (player.hasRelic('c_inferno')) {
+            if (player.moduleProgress) this._moduleFight.inferno = this._payModuleHp(4, 'Inferno');
+            else {
+                player.takeDamage(5, null, true, true, { sourceName: 'Inferno', cause: 'self' });
+                if (settleDeath()) return;
+            }
         }
 
         if (this.player.hasRelic('c_blood_pact')) {
-            this.player.takeDamage(2);
+            this.player.takeDamage(2, null, false, false, player.moduleProgress ? { cause: 'toll' } : null);
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "BLOOD PACT", "#ff0000");
             if (settleDeath()) return;
         }
 
         if (this.player.hasRelic('c_overclock')) {
-            this.player.takeDamage(3);
+            this.player.takeDamage(3, null, false, false, player.moduleProgress ? { cause: 'toll' } : null);
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "OVERCLOCK", "#ff4400");
             if (settleDeath()) return;
         }
 
+        if (this.turnCount === 1 && player.moduleProgress?.stimShield) {
+            player.addShield(player.moduleProgress.stimShield);
+            player.moduleProgress.stimShield = 0;
+        }
         const shieldStacks = this.stackCount('nano_shield');
         if(shieldStacks > 0 && this.turnCount === 1) {
             const before = this.player.shield;
-            this.player.addShield(5 * shieldStacks);
+            this.player.addShield([5, 8, 12, 12][step(player, 'nano_shield')] ?? 5 * shieldStacks);
             const gain = this.player.shield - before;
             const icon = document.querySelector('#relic-list [data-module="nano_shield"]');
             if (gain && icon && !this._isReducedMotion()) icon.animate?.([
@@ -14674,8 +14555,10 @@ async startTurn() {
 
         const shieldGen = this.stackCount('shield_gen');
         if(shieldGen > 0) {
-            this.player.addShield(5 * shieldGen);
-            ParticleSys.createFloatingText(this.player.x, this.player.y + 75, `SHIELD GEN +${5 * shieldGen}`, COLORS.SHIELD);
+            const before = player.shield;
+            player.addShield(step(player, 'shield_gen') > 0 ? (this.turnCount === 1 ? 10 : 7) : 5 * shieldGen);
+            const gain = player.shield - before;
+            if (gain) ParticleSys.createFloatingText(player.x, player.y + 75, `SHIELD GEN +${gain}`, COLORS.SHIELD);
         }
         // FUSION: REFLECTIVE PLATING (shield_gen × spike_armor) — bumped
         // shield tick to 8/turn, and the fused thorn behaviour is wired
@@ -14687,7 +14570,8 @@ async startTurn() {
 
         const manaStacks = this.stackCount('mana_syphon');
         if(manaStacks > 0) {
-            const got = this.gainMana(manaStacks, { silent: true });
+            const opener = this.turnCount === 1 && step(player, 'mana_syphon') > 0 ? 2 : 0;
+            const got = this.gainMana(manaStacks + opener, { silent: true });
             if (settleDeath()) return;
             if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 120, `SYPHON +${got}`, COLORS.MANA);
         }
@@ -14700,105 +14584,32 @@ async startTurn() {
             if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 120, `FLUX CYCLER +${got}`, COLORS.MANA);
         }
 
-        // Relic: STATIC CAPACITOR — zap random enemy for 10 DMG if holding 3+ Mana.
-        if (this.player.hasRelic('static_capacitor') && this.player.mana >= 3 && this.enemy) {
-            const pool = [this.enemy, ...this._enemyMinions()].filter(e => e && e.currentHp > 0);
-            if (pool.length > 0) {
-                const t = pool[Math.floor(gameplayRandom() * pool.length)];
-                const stacks = this.stackCount('static_capacitor');
-                const dmg = 10 * stacks;
-                ParticleSys.createFloatingText(t.x, t.y - 80, `CAPACITOR ${dmg}`, "#00f3ff");
-                if (t.takeDamage(dmg)) {
-                    if (t === this.enemy) { this.winCombat(); return; }
-                    else if (this.enemy) this.enemy.minions = this.enemy.minions.filter(m => m !== t);
-                }
-            }
-        }
-        // FUSION: TESLA LENS (static_capacitor × crit_lens). Same trigger
-        // gate (3+ mana, start of turn) but the zap deals 25 DMG and
-        // counts as a guaranteed crit (visual: golden flash).
-        if (this.player.hasRelic('fusion_tesla_lens') && this.player.mana >= 3 && this.enemy) {
-            const pool = [this.enemy, ...this._enemyMinions()].filter(e => e && e.currentHp > 0);
-            if (pool.length > 0) {
-                const t = pool[Math.floor(gameplayRandom() * pool.length)];
-                ParticleSys.createFloatingText(t.x, t.y - 80, `TESLA CRIT 25`, '#ffd76a');
-                if (this.triggerScreenFlash) this.triggerScreenFlash('rgba(255, 215, 106, 0.35)', 240);
-                if (t.takeDamage(25)) {
-                    if (t === this.enemy) { this.winCombat(); return; }
-                    else if (this.enemy) this.enemy.minions = this.enemy.minions.filter(m => m !== t);
-                }
-            }
-        }
-
         // Relic: WARDEN PROTOCOL — player minions gain +3 Shield at start of turn.
         if (this.player.hasRelic('warden_protocol') && this.player.minions.length > 0) {
-            const stacks = this.stackCount('warden_protocol');
-            this.player.minions.forEach(m => m.addShield(3 * stacks));
-            ParticleSys.createFloatingText(this.player.x, this.player.y - 80, `WARDEN +${3 * stacks}`, COLORS.SHIELD);
+            const amount = [3, 5, 6][step(player, 'warden_protocol')] ?? 3 * this.stackCount('warden_protocol');
+            player.minions.forEach(m => m.addShield(amount));
+            ParticleSys.createFloatingText(player.x, player.y - 80, `WARDEN +${amount}`, COLORS.SHIELD);
         }
 
         // Relic: TEMPO LOOP — unused dice from previous turn → +3 Shield each.
         if (this.player.hasRelic('tempo_loop') && this._carriedUnusedDice > 0) {
-            const stacks = this.stackCount('tempo_loop');
-            const bonus = this._carriedUnusedDice * 3 * stacks;
+            const rank = step(player, 'tempo_loop');
+            const bonus = this._carriedUnusedDice * ([3, 4, 5][rank] ?? 3 * this.stackCount('tempo_loop'));
+            if (rank === 2 && this._carriedUnusedDice >= 2) {
+                this.gainMana(1);
+                if (settleDeath()) return;
+            }
             this.player.addShield(bonus);
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, `TEMPO +${bonus}`, COLORS.SHIELD);
             this._carriedUnusedDice = 0;
         }
 
-        if (this.player.hasRelic('static_field') && this.enemy) {
-             const targets = [this.enemy, ...this._enemyMinions()];
-             const t = targets[Math.floor(gameplayRandom() * targets.length)];
-             if (t) {
-                 const isDead = t.takeDamage(15);
-                 ParticleSys.createFloatingText(t.x, t.y - 80, "STATIC", "#00f3ff");
-                 if (isDead) {
-                     if (t === this.enemy) { this.winCombat(); return; }
-                     else if (this.enemy) { this.enemy.minions = this.enemy.minions.filter(m => m !== t); }
-                 }
-             }
-        }
-        // Toxic Coil replaces Static Field and Venom Edge. Poison refreshes rather
-        // than stacking. Each tick is twice the strength of one Venom Edge.
-        if (this.player.hasRelic('fusion_toxic_coil') && this.enemy) {
-            const targets = [this.enemy, ...this._enemyMinions()].filter(e => e && e.currentHp > 0);
-            const t = targets[Math.floor(gameplayRandom() * targets.length)];
-            if (t) {
-                const isDead = t.takeDamage(18);
-                if (!isDead && t.addEffect) t.addEffect('poison', 3, 4, '☣', '4 damage per turn for 3 turns.', 'POISON');
-                ParticleSys.createFloatingText(t.x, t.y - 80, "TOXIC COIL", '#7fff00');
-                if (isDead) {
-                    if (t === this.enemy) { this.winCombat(); return; }
-                    else if (this.enemy) { this.enemy.minions = this.enemy.minions.filter(m => m !== t); }
-                }
-            }
-        }
-
-        // Relic: AEGIS CYCLER — at start of turn, convert 5 Shield → +3 DMG next attack.
-        // Cost is FIXED at 5 Shield no matter how many stacks the player owns;
-        // only the +DMG bonus scales. Previously the consume scaled with stacks
-        // too (5/10/15…), which meant stacking made the relic strictly more
-        // expensive to trigger — at 2+ stacks a single 5-shield round would
-        // fail the gate entirely. Net effect was that stacking made it worse,
-        // contradicting "upgraded versions are always better".
-        if (this.player.hasRelic('aegis_cycler') && (this.player.shield || 0) >= 5) {
-            const stacks = this.stackCount('aegis_cycler');
-            const consume = 5;
-            const dmgBonus = 3 * stacks;
-            this.player.shield -= consume;
-            this.player.nextAttackFlatBonus = (this.player.nextAttackFlatBonus || 0) + dmgBonus;
-            ParticleSys.createFloatingText(this.player.x, this.player.y - 100, `AEGIS CYCLE +${dmgBonus}`, COLORS.GOLD);
-        }
-
-        // Relic: STATIC CAPACITOR — reset per-turn mana counter for trigger.
-        this._staticCapMana = 0;
-        // Module: TIDAL RECYCLER — when shield > maxHp/2 at turn start,
-        // gain +1 mana (per stack). Routes through gainMana for the
-        // cap; silent because we render our own custom floater.
-        if (this.player.hasRelic('tidal_recycler') && this.player.shield > Math.floor((this.player.maxHp || 0) / 2)) {
-            const stacks = this.stackCount('tidal_recycler');
-            const got = this.gainMana(stacks, { silent: true });
-            if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 100, `TIDAL +${got}`, COLORS.SHIELD);
+        // Legacy Cycler banks the bonus at turn entry. Ranked Cycler pays on play.
+        if (!player.moduleProgress && player.hasRelic('aegis_cycler') && player.shield >= 5) {
+            const bonus = 3 * this.stackCount('aegis_cycler');
+            player.shield -= 5;
+            player.nextAttackFlatBonus = (player.nextAttackFlatBonus || 0) + bonus;
+            ParticleSys.createFloatingText(player.x, player.y - 100, 'AEGIS CYCLE +' + bonus, COLORS.GOLD);
         }
         // Module: GLASS LENS — first attack each turn deals +50% but
         // next incoming hit takes +1 dmg. Set the flag here; consumed
@@ -14811,7 +14622,7 @@ async startTurn() {
         // Stacking now multiplies the +2 reward by stack count (was a
         // flat +2 regardless of how many stacks the player owned, so
         // additional copies were strictly wasted).
-        if (this.player.hasRelic && this.player.hasRelic('overcharge_vent')) {
+        if (!player.moduleProgress && player.hasRelic('overcharge_vent')) {
             const spent = this._manaSpentThisCombat || 0;
             const stacks = this.stackCount('overcharge_vent') || 1;
             const expectedBonus = Math.floor(spent / 5) * 2 * stacks;
@@ -14847,13 +14658,55 @@ async startTurn() {
         }
         // Relic: DERVISH MODE — track attacks this turn (uses existing attacksThisTurn).
 
-        if (this.player.hasRelic('solar_battery') && this.turnCount % 2 === 0) {
-             const stacks = this.stackCount('solar_battery');
-             const got = this.gainMana(stacks, { silent: true });
-             if (settleDeath()) return;
-             if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 80, `SOLAR (+${got})`, COLORS.GOLD);
+        // Resolve all recurring gains before either Mana threshold is checked.
+        if (player.hasRelic('solar_battery')) {
+            const rank = step(player, 'solar_battery');
+            const points = this.turnCount % 2 === 0 ? (rank > 0 ? 2 : this.stackCount('solar_battery'))
+                : Number(rank === 3 || (rank === 2 && this.turnCount === 1));
+            if (points) this.gainMana(points);
+            if (settleDeath()) return;
         }
-        
+        if (this.deadMinionsThisTurn > 0) {
+            if (player.traits.baseMana === 5 && Progress.has('arcanist', 1000)) {
+                this.gainMana(this.deadMinionsThisTurn);
+                if (settleDeath()) return;
+            }
+            if (player.hasRelic('shard_reactor')) {
+                const rank = step(player, 'shard_reactor');
+                const points = rank < 0 ? this.deadMinionsThisTurn * this.stackCount('shard_reactor')
+                    : Math.min(rank === 0 ? 2 : 3, this.deadMinionsThisTurn);
+                if (rank === 2) player.addShield(3 * points);
+                this.gainMana(points);
+                if (settleDeath()) return;
+            }
+        }
+        if (player.hasRelic('tidal_recycler')) {
+            const rank = step(player, 'tidal_recycler');
+            const threshold = rank <= 0 ? Math.floor(player.maxHp / 2) + 1
+                : Math.ceil(player.maxHp * (rank === 3 ? 3 : 4) / 10);
+            if (player.shield >= threshold) {
+                this.gainMana(rank >= 2 ? 2 : this.stackCount('tidal_recycler'));
+                if (settleDeath()) return;
+                if (rank === 3) player.addShield(3);
+            }
+        }
+        if (player.traits.manaPassive > 0) {
+            const opening = this.turnCount === 1 && step(player, 'flux_overload') > 0 ? 2 : 0;
+            const gain = this.gainMana(player.traits.manaPassive + this.stackCount('flux_overload') + opening, { silent: true });
+            if (settleDeath()) return;
+            if (gain > 0) ParticleSys.createFloatingText(player.x, player.y - 110, '+' + gain + ' FLUX', '#bc13fe');
+        }
+        const capacitor = step(player, 'static_capacitor');
+        const discharges = [
+            ['static_capacitor', capacitor < 0 ? 3 : 4, [10, 14, 16][capacitor] ?? 10 * this.stackCount('static_capacitor'), 'CAPACITOR', COLORS.SHIELD],
+            ['fusion_tesla_lens', 3, 25, 'TESLA CRIT', COLORS.GOLD],
+            ['static_field', 0, 15, 'STATIC', '#00f3ff'],
+            ['fusion_toxic_coil', 0, 18, 'TOXIC COIL', '#7fff00']
+        ];
+        for (const [id, mana, damage, label, colour] of discharges) {
+            if (!player.hasRelic(id) || player.mana < mana) continue;
+            if (!await this._moduleDischarge(id, damage, label, colour) || settleDeath()) return;
+        }
         if (this.enemy && this.enemy.glitchMod && this.enemy.glitchMod.id === 'regen'
             && this.enemy._detonatedOnPlayerTurn !== this.turnCount) {
             const healAmt = Math.floor(this.enemy.maxHp * 0.05);
@@ -14870,15 +14723,15 @@ async startTurn() {
              if (!stillLive()) return;
              // A DoT can finish a carrier immediately after its blast.
              if (settleDeath()) return;
-             // Bleed ticks once before intents. A lethal tick can remove
-             // a minion, kill a linked sibling or trigger a boss roster hook.
+             // Snapshot the roster. An expiry can remove a minion or trigger a linked kill.
              for (const minion of this._enemyMinions().slice()) {
-                 if (!minion || minion.isPlayerSide || minion.currentHp <= 0
-                     || !minion.hasEffect?.('bleed') || !this._enemyMinions().includes(minion)) continue;
-                 minion.updateEffects('bleed');
-                 if (settleDeath()) return;
+                 if (!minion || minion.isPlayerSide || minion.currentHp <= 0 || !minion.effects?.length
+                     || !this._enemyMinions().includes(minion)) continue;
+                 if (player.moduleProgress) await minion.updateEffects();
+                 else if (minion.hasEffect?.('bleed')) await minion.updateEffects('bleed');
+                 if (!stillLive() || settleDeath()) return;
              }
-             if (this.turnCount === 1 && this.player.hasRelic('c_oracle')) {
+             if (this.turnCount === 1 && player.hasRelic('c_oracle') && (!player.moduleProgress || this._moduleFight.oracle)) {
                  this.enemy.addEffect('weak', 2, 0.5, '↓', 'Deals half damage.', 'WEAK');
              }
              if (this.enemy._detonatedOnPlayerTurn !== this.turnCount) {
@@ -14892,6 +14745,7 @@ async startTurn() {
              // picks intents, so corpses can't be targeted as if alive.
              this._cullEnemyMinions();
              // Choose once, after the opening effects and the living roster settle.
+             this._restoreGhost();
              this.enemy.decideTurn();
         }
         // Sector 0 Breakout — enemy phase resolved, new turn beginning.
@@ -14914,6 +14768,7 @@ async startTurn() {
              const gift = this._oracleBankedRerolls;
              this.rerolls = (this.rerolls || 0) + gift;
              this._oracleBankedRerolls = 0;
+             if (this._runBenefits) this._runBenefits = { ...this._runBenefits, oracle: 0 };
              ParticleSys.createFloatingText(this.player.x, this.player.y - 130, `ORACLE +${gift} REROLL`, '#ffd76a');
          }
         
@@ -14927,19 +14782,6 @@ async startTurn() {
                  this.rerolls += this.deadMinionsThisTurn;
                  ParticleSys.createFloatingText(this.player.x, this.player.y, `+${this.deadMinionsThisTurn} REROLLS`, "#00f3ff");
             }
-            if (this.player.traits.baseMana === 5 && Progress.has('arcanist', 1000)) {
-                 const got = this.gainMana(this.deadMinionsThisTurn, { silent: true });
-                 if (settleDeath()) return;
-                 if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y, `+${got} MANA`, "#bc13fe");
-            }
-            // Relic: SHARD REACTOR — gain +1 Mana per minion death.
-            if (this.player.hasRelic('shard_reactor')) {
-                const stacks = this.stackCount('shard_reactor');
-                const gain = this.deadMinionsThisTurn * stacks;
-                const got = this.gainMana(gain, { silent: true });
-                if (settleDeath()) return;
-                if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 40, `SHARD +${got}`, "#ff88cc");
-            }
             // Relic: GHOST CACHE — once per run, revive a dead minion at 1 HP.
             // Previously this picked `minions[0]` after dead minions had
             // already been spliced out — a STILL-ALIVE minion got its HP
@@ -14947,7 +14789,7 @@ async startTurn() {
             // a fresh minion at 1 HP only if at least one minion actually
             // died this turn AND we're under maxMinions, mirroring the
             // class's normal summon path.
-            if (this.player.hasRelic('ghost_cache') && !this._ghostCacheUsed && this.deadMinionsThisTurn > 0) {
+            if (!player.moduleProgress && player.hasRelic('ghost_cache') && !this._ghostCacheUsed && this.deadMinionsThisTurn > 0) {
                 const cap = this.player.maxMinions || 2;
                 if (this.player.minions.length < cap) {
                     this._ghostCacheUsed = true;
@@ -15003,20 +14845,6 @@ async startTurn() {
             ParticleSys.createFloatingText(this.player.x, this.player.y - 160, `+${this.bonusRerollsNextTurn} REROLL`, "#00f3ff");
             this.bonusRerollsNextTurn = 0;
         }
-        // Arcanist Flux Regen: passive mana tick at the start of every turn.
-        // Capped at baseMana + 5 so the Mana Bank can't balloon infinitely if
-        // the player hoards — still encourages spending within a few turns.
-        // Module: FLUX OVERLOAD (arcanist-locked) — adds +1 to the per-turn
-        // tick per stack on top of the class trait. Lifts the cap by the
-        // same amount so the extra flux can actually land.
-        if (this.player.traits.manaPassive > 0) {
-            const fluxStacks = this.stackCount('flux_overload');
-            const passive = this.player.traits.manaPassive + fluxStacks;
-            const gain = this.gainMana(passive, { silent: true });
-            if (settleDeath()) return;
-            if (gain > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 110, `+${gain} FLUX`, "#bc13fe");
-        }
-
         this.inputLocked = false;
         this.rollDice(diceToRoll);
 
@@ -15053,11 +14881,31 @@ async startTurn() {
       }
     },
 
+    _swarmArrival(minion) {
+        if (step(this.player, 'swarm_beacon') < 1 || this.player.minions.length !== 1 || minion.isDecoy
+            || this._moduleFight?.swarmTurn === this.turnCount || this.enemy?.currentHp <= 0) return;
+        const target = this._allyTarget();
+        if (!target) return;
+        (this._moduleFight ??= {}).swarmTurn = this.turnCount;
+        // A summon die is already settling. A Grove summon arrives independently.
+        this._placePlayerMinion(this.player, minion, 0);
+        if (!this._settledCombatVfx) return this._resolvePlayerMinionStrike(minion, target);
+        this._activeCombatPresentation?.impacts?.addArrival(minion);
+        const shots = [];
+        this._resolvePlayerMinionStrike(minion, target, shots);
+        const arrival = shots[0];
+        if (!arrival) return;
+        if (arrival.counters.length) this._settledCombatVfx.push({ arrival });
+        else this.triggerVFX('nature_dart', minion, target, null, { settledDamage: true });
+    },
+
     _alliedShotPower(minion) {
         const player = this.player;
+        if (player.moduleProgress && minion.isDecoy) return 0;
         let swarmBonus = 0;
         if (player.hasRelic('swarm_beacon')) {
-            swarmBonus = player.minions.filter(m => m && m.currentHp > 0).length * this.stackCount('swarm_beacon');
+            const alive = player.minions.filter(m => m && m.currentHp > 0).length;
+            swarmBonus = player.moduleProgress ? Math.min(4, alive) : alive * this.stackCount('swarm_beacon');
         }
         const base = typeof minion.getEffectiveDamage === 'function'
             ? minion.getEffectiveDamage(minion.dmg) : minion.dmg;
@@ -15082,7 +14930,6 @@ async startTurn() {
             finally { if (group) group.alliedStriker = previous; }
             if (target !== enemy && target.currentHp <= 0) {
                 enemy.minions = enemy.minions.filter(m => m !== target);
-                if (player.hasRelic('brutalize') && !target.isPlayerSide) this.triggerBrutalize(target);
             }
             if (minion.currentHp <= 0 && player.minions.includes(minion)) this._cullPlayerMinions(counters);
         };
@@ -15358,6 +15205,45 @@ async startTurn() {
         }
     },
 
+    // One object per action, shared by its hits. Only live dice consume the opener.
+    _strikeInfo(type, { classAction = false, peek = false } = {}) {
+        const player = this.player;
+        const hit = { critical: false, counted: false, classAction };
+        if (!player.moduleProgress) return hit;
+        const belt = ['METEOR', 'EARTHQUAKE', 'SIGNATURE'].includes(type);
+        hit.beltPierce = belt && step(player, 'munitions_belt') === 2 && !this._moduleFight?.beltSpent;
+        const primer = (this._dieSlot(type) === 'attack' || type === 'SIGNATURE')
+            && step(player, 'volt_primer') > 0 && !this._voltPrimerUsedThisTurn;
+        const titan = !classAction && step(player, 'titan_module') > 0 && !this._moduleFight?.titanSpent;
+        if (titan && !peek) (this._moduleFight ??= {}).titanSpent = true;
+        hit.ignoreShield = titan ? Infinity : hit.beltPierce || primer ? 5 : 0;
+        return hit;
+    },
+
+    _eyeBonus(slot) {
+        const rank = step(this.player, 'tacticians_eye');
+        if (slot === 'minion') return rank > 0 ? 4 : 2;
+        if (slot === 'mana') return this.stackCount('tacticians_eye') || 1;
+        return rank > 0 ? 3 : 2 * (this.stackCount('tacticians_eye') || 1);
+    },
+
+    _aegisTrade() {
+        const rank = step(this.player, 'aegis_cycler');
+        return rank >= 0 && !this.attacksThisTurn && this.player.shield >= 5 ? [3, 5, 7, 8][rank] : 0;
+    },
+
+    _titheBonus(hitNumber) {
+        const rank = step(this.player, 'crimson_tithe');
+        if (rank < 0) return 2 * this.stackCount('crimson_tithe');
+        return hitNumber <= 3 ? 2 + rank : 0;
+    },
+
+    _lensChance() {
+        const rank = step(this.player, 'crit_lens');
+        if (rank === 2 && this._moduleFight?.critMisses >= 4) return 1;
+        return [0.15, 0.22, 0.3][rank] ?? Math.min(1, 0.15 * this.stackCount('crit_lens'));
+    },
+
     calculateCardDamage(baseDmg, dieType = null, target = null, opts = {}) {
         const peek = !!opts.peek;
         // Signatures count as attacks for Command, Overclock and first-hit
@@ -15368,20 +15254,22 @@ async startTurn() {
         // Class Ability: additive bonus (Tactician COMMAND +dmg pip)
         dmg += peek ? ClassAbility.peekPreDamageBonus(type) : ClassAbility.consumePreDamageBonus(type);
 
-        // Module: OVERCHARGE VENT — flat +2 per 5 mana spent in combat,
-        // banked into _overchargeVentBonus by the turn-start checker.
-        // Additive (not multiplicative) so it scales clean late-game.
+        // Ranked Primer applies before damage multipliers, including class abilities.
+        if (this._dieSlot(type) === 'attack' && step(this.player, 'volt_primer') >= 0 && !this._voltPrimerUsedThisTurn) {
+            dmg += step(this.player, 'volt_primer') > 0 ? 8 : 5;
+            if (!peek) this._voltPrimerUsedThisTurn = true;
+        }
+
+        // Vent pays out after the triggering die, or next turn in a legacy run.
         if (this.player && this.player._overchargeVentBonus > 0) {
             dmg += this.player._overchargeVentBonus;
         }
 
-        // Module: MUNITIONS BELT — skill dice (METEOR, EARTHQUAKE,
-        // SIGNATURE) gain +25% effect. Applied at the base layer so
-        // every downstream multiplier (titan, charge, dawn, etc.)
-        // composes on top.
+        // The red Vent class action also uses Earthquake damage.
         if ((dieType === 'METEOR' || dieType === 'EARTHQUAKE' || dieType === 'SIGNATURE')
             && this.player && this.player.hasRelic && this.player.hasRelic('munitions_belt')) {
-            dmg = Math.floor(dmg * 1.25);
+            const percent = [125, 135, 140][step(this.player, 'munitions_belt')] ?? 125;
+            dmg = Math.floor(dmg * percent / 100);
         }
 
         // Meta: Solar Flare (+30%)
@@ -15399,9 +15287,11 @@ async startTurn() {
             dmg = Math.floor(dmg * 1.5);
         }
 
-        if(this.player.hasRelic('titan_module')) {
+        const eligibleDie = !this.player.moduleProgress || (dieType && !opts.strikeInfo?.classAction);
+        if (eligibleDie && this.player.hasRelic('titan_module')) {
             const stacks = this.stackCount('titan_module');
-            dmg = Math.floor(dmg * Math.pow(1.25, stacks));
+            dmg = step(this.player, 'titan_module') > 0 ? Math.floor(dmg * 135 / 100)
+                : Math.floor(dmg * Math.pow(1.25, stacks));
             // Pop once per combat so the player sees what's boosting every
             // hit. Flag lives on Game so it resets with each combat start.
             if (!peek && !this._titanPopThisCombat && stacks > 0) {
@@ -15409,16 +15299,9 @@ async startTurn() {
                 ParticleSys.createFloatingText(this.player.x, this.player.y - 160, `TITAN ×${stacks}`, COLORS.GOLD);
             }
         }
-        // FUSION: TYRANT ENGINE (relentless × titan_module). +50%
-        // outgoing damage per stack (multiplicative, like Titan).
-        // Originally +35% flat, which was strictly worse than two
-        // stacked Titan Modules (1.5625x). Now 1.50x per stack so
-        // a single Tyrant beats single Titan handily, two Tyrants
-        // (2.25x) dominate any Titan stack arrangement, and the
-        // fused trade always feels like an upgrade. The triple-damage
-        // trigger also advances with Tyrant Engine stacks.
-        if (this.player.hasRelic('fusion_tyrant_engine')) {
-            const tyrantStacks = this.stackCount('fusion_tyrant_engine') || 1;
+        // Old saves can hold multiple engines. Ranked runs have one.
+        if (eligibleDie && this.player.hasRelic('fusion_tyrant_engine')) {
+            const tyrantStacks = this.player.moduleProgress ? 1 : this.stackCount('fusion_tyrant_engine') || 1;
             dmg = Math.floor(dmg * Math.pow(1.5, tyrantStacks));
             if (!peek && !this._tyrantPopThisCombat) {
                 this._tyrantPopThisCombat = true;
@@ -15427,8 +15310,9 @@ async startTurn() {
             }
         }
         
-        // Played dice consume their charge separately, after flat bonuses.
-        if (!opts.die && (this._dieSlot(type) === 'attack' || type === 'METEOR') && this.player.nextAttackMult > 1) {
+        // A ranked Reckless charge belongs to the next damaging die.
+        const reservedCharge = this.player.moduleProgress && opts.strikeInfo?.classAction && this.player.incomingDamageMult > 1;
+        if (!opts.die && !reservedCharge && (this._dieSlot(type) === 'attack' || type === 'METEOR') && this.player.nextAttackMult > 1) {
             dmg = Math.floor(dmg * this.player.nextAttackMult);
         }
         
@@ -15444,14 +15328,15 @@ async startTurn() {
         // Relic: VOLT PRIMER — first attack of each turn gets +5 flat DMG.
         // Peek path intentionally doesn't consume the flag so tooltips read
         // consistently while the player is considering their play.
-        if (this._dieSlot(type) === 'attack' && this.player.hasRelic('volt_primer')
+        if (!this.player.moduleProgress && this._dieSlot(type) === 'attack' && this.player.hasRelic('volt_primer')
                 && !this._voltPrimerUsedThisTurn) {
             dmg += 5;
             if (!peek) this._voltPrimerUsedThisTurn = true;
         }
         // Resolve the bonus and crit together. Signatures and class abilities
         // also pass through here, but never enter the regular die's crit path.
-        if (this._dieSlot(type) === 'attack' && this.player.hasRelic('fusion_pulse_hammer')
+        if ((!this.player.moduleProgress || !opts.strikeInfo?.classAction)
+            && this._dieSlot(type) === 'attack' && this.player.hasRelic('fusion_pulse_hammer')
                 && !this._pulseHammerUsedThisTurn) {
             dmg = (dmg + 12) * 2;
             if (!peek) {
@@ -15473,7 +15358,7 @@ async startTurn() {
         dmg = Math.floor(dmg * (peek ? ClassAbility.peekDamageMultiplier(type) : ClassAbility.consumeDamageMultiplier(type)));
 
         if (DICE_TYPES[type]?.slot === 'attack') {
-            if (this.player.hasRelic('c_inferno')) dmg += 5;
+            if (this.player.hasRelic('c_inferno') && (!this.player.moduleProgress || this._moduleFight?.inferno)) dmg += 5;
             if (this.player.hasRelic('c_amputation')) dmg = Math.floor(dmg * 1.5);
         }
 
@@ -15516,13 +15401,14 @@ async startTurn() {
                 dmg = Math.floor(dmg * this._diePowerFactor() * charge);
             } else if (this._dieSlot(type) === 'attack') {
                 const bonuses = this._attackDieBonuses();
-                if (opts.die._tacticiansEye) dmg += 2 * (this.stackCount('tacticians_eye') || 1);
-                dmg += this.player.nextAttackFlatBonus || 0;
+                if (opts.die._tacticiansEye) dmg += this._eyeBonus('attack');
+                dmg += (this.player.nextAttackFlatBonus || 0) + this._aegisTrade();
                 let power = this._diePowerFactor();
                 if (this._isRelentlessAttack((this.attacksThisTurn || 0) + 1)) power *= 3;
-                dmg = this._scaleAttackDie(dmg, bonuses, charge, power);
+                dmg = this._scaleAttackDie(dmg, bonuses, charge, power, opts.glitch ?? 1);
                 if (type === 'BLD_ATTACK' && target?.hasEffect('bleed')
                     && target.currentHp <= Math.floor(target.maxHp / 2)) dmg = Math.floor(dmg * 1.5);
+                if (this._lensChance() === 1) dmg *= 2;
                 dmg = Math.min(dmg, opts.upgraded ? 100 : 50);
             } else if (type === 'EARTHQUAKE' || type === 'METEOR') {
                 dmg = Math.floor(dmg * this._diePowerFactor() * charge);
@@ -15577,6 +15463,14 @@ async startTurn() {
     // Finish all removals before the first counter snapshots the party.
     // Damage actions supply a list of launch slots for later presentation.
     // Passive cleanup (e.g. inverted healing) never queues a stray missile.
+    _recordAllyLosses(fallen) {
+        this.deadMinionsThisTurn = (this.deadMinionsThisTurn || 0) + fallen.length;
+        if (step(this.player, 'ghost_cache') >= 0) {
+            const fight = this._moduleFight ??= {};
+            fight.ghost ??= fallen.find(ally => !ally.isDecoy);
+        }
+    },
+
     _cullPlayerMinions(counters) {
         if (!this.player || !Array.isArray(this.player.minions)) return 0;
         const fallen = [];
@@ -15595,7 +15489,7 @@ async startTurn() {
             fallen.push(m);
             return false;
         });
-        this.deadMinionsThisTurn = (this.deadMinionsThisTurn || 0) + fallen.length;
+        this._recordAllyLosses(fallen);
         if (counters && this.enemy?.currentHp > 0 && this.player.classId === 'annihilator' && Progress.has('annihilator', 1000)) {
             for (const bot of fallen) {
                 if (bot.isDecoy) continue;
@@ -15819,7 +15713,7 @@ async startTurn() {
     // actually play the die. Mirrors the routing inside useDie:
     //   attack-slot dice (incl. METEOR/EARTHQUAKE/SIGNATURE) → enemy side
     //   defend-slot + mana-slot dice → player side (heal / shield / mana)
-    //   minion-slot → empty space (no target match required)
+    //   minion-slot → summon in empty space or reinforce a friendly minion
     _isValidDropEntity(die, entity) {
         if (!die || !entity || entity.currentHp <= 0) return false;
         const slot = this._dieSlot(die.type);
@@ -15833,7 +15727,7 @@ async startTurn() {
             (entity instanceof Minion && entity.isPlayerSide === true);
         if (this._isAttackSlot(die.type)) return isEnemySide;
         if (slot === 'defend' || slot === 'mana') return isPlayerSide;
-        if (slot === 'minion') return false; // minion summons go to empty space
+        if (slot === 'minion') return entity instanceof Minion && entity.isPlayerSide && !entity.isDecoy;
         return false;
     },
 
@@ -16296,15 +16190,16 @@ async startTurn() {
         const base = this.rerolls || 0;
         const campaign = this.currentState === STATE.COMBAT;
         let cost = 0;
+        let free = false;
         let unavailable = !count;
         if (campaign) {
             const locked = !Progress.shared('reroll');
             btn?.parentElement?.classList.toggle('progress-locked', locked);
             const canPay = this.player?.classId === 'annihilator' && Progress.has('annihilator', 600);
-            const free = this.hasPact('silence') || (!this.freeRerollUsedThisTurn && this.player.hasRelic('dice_cache'));
-            const fracture = this.player.hasRelic('c_fracture');
+            free = this.hasPact('silence') || (!this.freeRerollUsedThisTurn && !!this.player.hasRelic('dice_cache'));
+            const fracture = this.player.hasRelic('c_fracture') && (!this.player.moduleProgress || !base && !tokens);
             cost = free ? 0 : fracture ? 2 : canPay && !base && !tokens ? Math.floor(this.player.maxHp * .2) : 0;
-            unavailable ||= locked || !!this._customDisableReroll ||
+            unavailable ||= locked || !!this._customDisableReroll || (this.player.moduleProgress && cost > 0 && this.player.currentHp <= cost) ||
                 (!free && !fracture && !base && !tokens && (!canPay || this.player.currentHp <= cost));
         } else if (this.currentState === STATE.BREAKOUT || this.currentState === STATE.TUTORIAL_COMBAT) {
             btn?.parentElement?.classList.remove('progress-locked');
@@ -16313,13 +16208,18 @@ async startTurn() {
             btn.disabled = unavailable;
             const release = !count && this.dicePool.some(d => !d.used && !d.sealed && !d.archived && d.selected);
             btn.setAttribute('aria-label', release ? 'Release a kept die to reroll' : !count ? 'No dice to reroll'
-                : cost ? 'Reroll for ' + cost + ' HP' : 'Reroll');
+                : cost ? 'Reroll for ' + cost + ' HP' : free && this.player.moduleProgress ? 'Free reroll' : 'Reroll');
+            btn.title = release || !count || cost ? btn.getAttribute('aria-label')
+                : unavailable ? 'No rerolls available' : 'Reroll unused dice. Kept dice stay the same.';
+            btn.setAttribute('aria-description', btn.title);
         }
         if (badge) {
             // Keep earned tokens visible separately from per-turn rerolls.
-            badge.innerText = cost ? cost + ' HP' : tokens ? (base || '') + '+' + tokens : String(base);
+            const banked = this.player?.moduleProgress && this._moduleFight?.carriedRoll && base > 0;
+            badge.innerText = cost ? cost + ' HP' : free && this.player.moduleProgress ? 'FREE'
+                : tokens ? (base || '') + '+' + tokens : banked ? (base - 1) + '+1' : String(base);
             badge.dataset.reroll = count;
-            badge.classList.toggle('hp-price', !!cost);
+            badge.classList.toggle('hp-price', !!(cost || banked || (free && this.player.moduleProgress)));
             badge.classList.toggle('has-reroll-token', tokens > 0);
         }
     },
@@ -16375,6 +16275,10 @@ async startTurn() {
                 const slot = Game._dieSlot(d.type);
                 if (slot && bySlot[slot] && bySlot[slot].length >= 2) {
                     d._tacticiansEye = true;
+                    if (step(this.player, 'tacticians_eye') > 0 && !this._moduleFight?.eyeUsed && !this._customDisableReroll) {
+                        (this._moduleFight ??= {}).eyeUsed = true;
+                        this.rerolls++;
+                    }
                 }
             }
         }
@@ -16684,9 +16588,29 @@ async startTurn() {
         return values[this.player.classId]?.[tier - 1] ?? 8 + tier * 3;
     },
 
+    _forgeBonus(type) {
+        if (!this.forgeBoost || this.currentState !== STATE.COMBAT || this._stagedOnboarding) return 0;
+        const die = DICE_TYPES[type];
+        if (die?.slot !== this.forgeBoost || die.classId !== this.player.classId || !Progress.die(die)) return 0;
+        return FORGE_BONUS[die.slot] || 0;
+    },
+
+    _forgeBonusText(type) {
+        const bonus = this._forgeBonus(type);
+        if (!bonus) return '';
+        const unit = { attack: 'base damage', defend: 'Shield', mana: 'Mana' }[this.forgeBoost];
+        return `Die Forge adds ${bonus} ${unit} this fight.`;
+    },
+
     _attackDieBaseDamage(type, upgraded, mana = this.player.mana) {
         const skill = SKILL_DAMAGE[type];
         if (skill) return upgraded ? skill.upgraded : skill.base;
+        // The preview and the committed play share the same base. Keep the
+        // forge outside calculateCardDamage, which also powers class abilities.
+        return this._classAttackBase(upgraded, mana) + this._forgeBonus(type);
+    },
+
+    _classAttackBase(upgraded, mana) {
         switch (this.player.classId) {
             case 'tactician': return upgraded ? 8 : 5;
             case 'arcanist': return (upgraded ? 6 : 4) + Math.min(5, mana || 0) * (upgraded ? 2 : 1);
@@ -16704,12 +16628,16 @@ async startTurn() {
     // Read these before the attack consumes its one-use bonuses. The preview
     // and the committed roll share the same factors and rounding order.
     _attackDieBonuses() {
+        const dawnRank = step(this.player, 'dawn_protocol');
+        const duskRank = step(this.player, 'dusk_protocol');
+        const turns = this.turnCount - (duskRank < 0 ? 5 : duskRank === 0 ? 3 : 2);
+        const limit = [8, 10, 12][duskRank] ?? 15;
         return {
-            dawn: !this.firstAttackDealt && this.player.hasRelic('dawn_protocol') ? 2 : 1,
-            dusk: this.turnCount > 5 && this.player.hasRelic('dusk_protocol')
-                ? 1 + Math.min(1.5, (this.turnCount - 5) * 0.1) : 1,
-            lastStand: this.player._lastStandActive ? 1.3 : 1,
-            lens: this.player._glassLensActive ? 1.5 : 1,
+            dawn: !this.firstAttackDealt && this.player.hasRelic('dawn_protocol') ? 2
+                : dawnRank > 0 && this._moduleFight?.dawnHits === 1 ? 1.5 : 1,
+            dusk: turns > 0 && this.player.hasRelic('dusk_protocol') ? (10 + Math.min(limit, turns)) / 10 : 1,
+            lastStand: this.player._lastStandActive ? (step(this.player, 'last_stand') > 0 ? 1.4 : 1.3) : 1,
+            lens: this.player._glassLensActive ? (step(this.player, 'glass_lens') > 0 ? 1.65 : 1.5) : 1,
             apex: this._momentumApexArmed ? 1.5 : 1,
             quantum: this.player.hasRelic('c_quantum_core') && ((this.attacksThisTurn || 0) + 1) % 3 === 0 ? 1.5 : 1,
             pyre: this.player.hasRelic('c_pyre') ? 1.3 : 1
@@ -16722,6 +16650,8 @@ async startTurn() {
     },
 
     _isRelentlessAttack(attackNumber) {
+        if (this.player.moduleProgress) return attackNumber === 3
+            && !!(this.player.hasRelic('relentless') || this.player.hasRelic('fusion_tyrant_engine'));
         const relentless = this.stackCount('relentless');
         const tyrant = this.stackCount('fusion_tyrant_engine');
         return (relentless > 0 && attackNumber === Math.max(1, 4 - relentless))
@@ -16729,9 +16659,25 @@ async startTurn() {
     },
 
     _updateRelentlessDice() {
-        const ready = this._isRelentlessAttack((this.attacksThisTurn || 0) + 1);
+        const played = this.attacksThisTurn || 0;
+        const ready = this._isRelentlessAttack(played + 1);
+        const tracksThird = this.player.moduleProgress && (this._isRelentlessAttack(3)
+            || this.player.hasRelic('dervish_mode') || this.player.hasRelic('echo_round')
+            || step(this.player, 'thorn_mail') > 0);
+        const quantum = step(this.player, 'c_quantum_core') >= 0;
+        const marks = quantum ? played % 3 : Math.min(played, 3);
         for (const die of document.querySelectorAll('#dice-container .die[data-slot="attack"]:not(.used):not(.die-archived)')) {
-            die.classList.toggle('die-relentless', ready);
+            die.classList.toggle('die-relentless', ready || (quantum && marks === 2));
+            if (tracksThird || quantum) {
+                let progress = die.querySelector('.die-attack-progress');
+                if (!progress) {
+                    progress = document.createElement('span');
+                    progress.className = 'die-attack-progress';
+                    die.append(progress);
+                }
+                progress.textContent = '●'.repeat(marks) + '○'.repeat(3 - marks);
+                progress.setAttribute('aria-label', played + ' Attack dice played this turn');
+            }
         }
     },
 
@@ -16741,9 +16687,49 @@ async startTurn() {
         const paradox = this.player.hasRelic('c_paradox');
         const paradoxFree = paradox && !this.diceUsedThisTurn;
         const price = paradoxFree ? 0 : (base + (paradox ? 1 : 0));
-        const discount = data?.isSkill ? Math.min(price, this.stackCount('hex_fragment')) : 0;
-        const usesEchoChamber = data?.isSkill && this.player.hasRelic('echo_chamber') && !this._echoChamberUsedThisCombat;
-        return { effectiveCost: usesEchoChamber ? 0 : price - discount, usesEchoChamber, paradoxFree, discount };
+        const fight = this._moduleFight;
+        const hex = data?.isSkill ? this.stackCount('hex_fragment') : 0;
+        const extra = hex > 0 && price > hex && step(this.player, 'hex_fragment') > 0 && !fight?.hexSpent;
+        const discount = Math.min(price, hex + Number(extra));
+        const echo = step(this.player, 'echo_chamber');
+        const usesEchoChamber = !!data?.isSkill && !!this.player.hasRelic('echo_chamber')
+            && (echo < 0 ? !this._echoChamberUsedThisCombat
+                : price > discount && !fight?.echoThisTurn && (fight?.echoUses || 0) < 1 + echo);
+        const fizzle = !!data?.isSkill && step(this.player, 'c_unstable_core') >= 0
+            && (fight?.unstableSkills || 0) % 4 === 3;
+        return { effectiveCost: usesEchoChamber ? 0 : price - discount, usesEchoChamber, paradoxFree, discount, extra, fizzle };
+    },
+
+    _advanceVent(spend) {
+        const player = this.player;
+        const rank = step(player, 'overcharge_vent');
+        if (rank < 0 || !spend || player.currentHp <= 0) return;
+        const before = this._manaSpentThisCombat || 0;
+        this._manaSpentThisCombat = Math.min(25, before + spend);
+        const tier = Math.floor(this._manaSpentThisCombat / 5);
+        if (tier <= Math.floor(before / 5)) return;
+        player._overchargeVentBonus = tier * (rank > 0 ? 3 : 2);
+        if (rank === 2 && before < 5) {
+            if (Progress.shared('reroll') && !this._customDisableReroll && !player.traits.noRerolls) {
+                this.rerolls++;
+                this._refreshRerolls();
+            } else player.addShield(5);
+        }
+        ParticleSys.createFloatingText(player.x, player.y - 100, 'VENT +' + player._overchargeVentBonus, COLORS.GOLD);
+    },
+
+    _moduleWarning(die, fizzle) {
+        if (!this.player.moduleProgress || die.used || die.archived) return '';
+        if (fizzle) return 'This fourth skill will fail. You keep your Mana.';
+        if (die.type === 'RECKLESS_CHARGE' && !this.dicePool.some(other =>
+            !other.used && !other.archived && this._isAttackSlot(other.type))) return 'No damaging die left in this hand.';
+        if (this._dieSlot(die.type) === 'attack' && this.player.hasRelic('c_pyre')) {
+            const shield = this.player.shield - (this._aegisTrade() ? 5 : 0);
+            if (shield > 0) return 'Pyre costs 1 Shield before this Attack.';
+            return this.player.currentHp <= 1 ? 'Pyre can kill you. It costs 1 HP before this Attack.'
+                : 'Pyre costs 1 HP before this Attack.';
+        }
+        return '';
     },
 
     _dieCombatDescription(die, data, upgrade, target) {
@@ -16754,12 +16740,37 @@ async startTurn() {
         if (!Progress.has('annihilator',300) && type.startsWith('ANH_')) desc = desc.replace(/\+\d+ Heat\.|If Heat > 50, \+1 extra Mana\./ig, '');
         if (type === 'BLD_DEFEND' && !Progress.has('bloodstalker',300)) desc = desc.replace(/(?:Any )?overflow feeds the Blood Pool\./i, '');
         if (!Progress.has(this.player.classId, 1000) && data.slot === 'minion')
-            desc = desc.replace(', 30% Revive', '').replace(', 15 Shield on spawn', '').replace(', 15 DMG on death', '');
+            desc = desc.replace(', 30% Revive', '').replace(', 15 Shield on spawn', '');
         if (type === 'BLD_MANA' && this.player.currentHp <= 1) desc = desc.replace('Pay 1 HP.', 'No HP lost at 1 HP.');
-        const { effectiveCost } = this._dieCost(data);
+        const forge = this._forgeBonusText(type);
+        if (forge) desc += `\n<strong>${forge}</strong>`;
+        const { effectiveCost, usesEchoChamber, fizzle } = this._dieCost(data);
+        if (type === 'VOODOO' && this.player.moduleProgress) {
+            if (step(this.player, 'voodoo_doll') > 0) desc = desc.replace('3 turns', '2 turns');
+            if (target?.hasEffect?.('voodoo')) desc += '\nRecasting triggers the current curse immediately.';
+        }
+        if (type === 'RECKLESS_CHARGE' && this.player.moduleProgress) {
+            desc = desc.replace('next attack', 'next damaging die').replace('Next Attack', 'Next damaging die');
+            if (!upgrade) desc = desc.replace('Take x3', 'Take x' + ([3, 2, 1.5][step(this.player, 'reckless_drive')] ?? 3));
+        }
         if (effectiveCost !== data.cost) desc += `\nCost this play: ${effectiveCost} Mana.`;
+        if (usesEchoChamber && !fizzle && this.player.moduleProgress) desc += '\nEcho Chamber covers this skill.';
+        const warning = this._moduleWarning(die, fizzle);
+        if (warning) desc += '\n<strong>' + warning + '</strong>';
+        if (fizzle) return desc;
         if (data.isSkill && this.player.hasRelic('c_unstable_core')) {
-            desc += '\nUnstable Core gives this skill a 25% chance to fail.';
+            desc += this.player.moduleProgress ? '\nUnstable Core · skill ' + (1 + (this._moduleFight?.unstableSkills || 0) % 4) + ' of 4. The fourth fails.'
+                : '\nUnstable Core gives this skill a 25% chance to fail.';
+        }
+        const slot = this._dieSlot(type);
+        if (this.player.moduleProgress && die._tacticiansEye) {
+            const stat = { attack: 'damage', defend: 'Shield', minion: 'ally HP', mana: 'Mana' };
+            desc += "\nTactician's Eye +" + this._eyeBonus(slot) + ' ' + stat[slot] + '.';
+        }
+        if (this.player.moduleProgress && slot === 'defend' && !this.firstDefendUsedThisTurn) {
+            const lung = step(this.player, 'iron_lung');
+            if (lung >= 0) desc += '\nIron Lung +' + [5, 8, 10][lung] + ' Shield.' + (lung === 2 ? ' Defend an ally to gain 3 Shield yourself.' : '');
+            if (this.player.hasRelic('fusion_voltaic_bulwark')) desc += '\nVoltaic Bulwark +8 Shield and 1 reroll.';
         }
         const attack = this._dieSlot(type) === 'attack';
         const signature = type === 'SIGNATURE';
@@ -16784,16 +16795,33 @@ async startTurn() {
             if (chainHits > 1) desc = desc.replace(/at \d+ DMG each/, `at ${power} DMG each`);
             const valueLabel = chainHits > 1 ? `${power} per hit · up to ${chainHits} hits` : power;
             desc += `\n\n<strong style="color:#ffd700;">POWER · ${valueLabel}</strong>`;
-            if (glitch) desc += '\nGlitch Blade rolls a random ×1 to ×3 bonus.';
+            if (glitch && this.player.moduleProgress) {
+                const at = glitch => this.calculateCardDamage(base, type, target, { peek: true, die, upgraded: !!upgrade, glitch });
+                desc += '\nGlitch Blade rolls ×0.75 to ×2.25. Expect ' + at(.75) + ' to ' + at(2.25) + ' damage before random critical hits.';
+            } else if (glitch) desc += '\nGlitch Blade rolls a random ×1 to ×3 bonus.';
+            if (nextAttack && this.player.moduleProgress) {
+                const trade = this._aegisTrade();
+                if (trade) desc += '\nAegis Cycler trades 5 Shield for ' + trade + ' damage.';
+                const lens = this.player.hasRelic('fusion_tesla_lens') ? .25 : this._lensChance();
+                if (lens > 0) {
+                    const baseCrit = this._stagedOnboarding ? 0 : this.player.traits.critChance ?? .15;
+                    const regular = this._ascEffects?.doubleRollWorse ? baseCrit * baseCrit : baseCrit;
+                    const any = Math.round((1 - (1 - lens) * (1 - regular)) * 10000) / 100;
+                    desc += '\nLens · ' + Math.round(lens * 100) + '% double damage. ' + any + '% chance of any critical hit.';
+                }
+            }
             if (relentless) {
                 desc += '\n<strong>Relentless:</strong> Your next Attack deals triple damage.';
             }
             if (target?.minionRoster?.shouldGateBossDamage()) desc += '\nInvulnerable while its fragments live. Target fragments first.';
             else if (target?.shield > 0 && !(signature && this.player.classId === 'annihilator')) {
+                const pierce = Math.min(target.shield, this._strikeInfo(type, { peek: true }).ignoreShield || 0);
+                if (pierce) desc += '\nIgnores ' + pierce + ' Shield.';
                 if (variable || relentless || chainHits > 1 || target.kind === 'phase_shift' || target.kind === 'armored' || target.armorPlating > 0 || target.blindProtocol) {
                     desc += `\nTarget has ${target.shield} Shield. Armour or misses can change HP damage.`;
                 } else {
-                    desc += `\n${Math.max(0, power - target.shield)} HP damage after ${target.shield} Shield, before critical bonuses.`;
+                    const blocked = target.shield - pierce;
+                    desc += `\n${Math.max(0, power - blocked)} HP damage after ${blocked} Shield, before critical bonuses.`;
                 }
             }
             if (target?.kind === 'phase_shift') desc += '\n35% chance this attack misses entirely.';
@@ -16847,7 +16875,7 @@ async startTurn() {
             const upgradeData = DICE_UPGRADES[die.type];
 
             // Affordability: visually dim the die if player cannot pay (Phase 4c).
-            const { effectiveCost } = this._dieCost(data);
+            const { effectiveCost, fizzle } = this._dieCost(data);
             const unaffordable = !die.used && !die.archived && this.player.mana < effectiveCost;
 
             // Crescent arc slot
@@ -16905,8 +16933,18 @@ async startTurn() {
                     el.appendChild(cost);
                 }
                 const fullName = isUpgraded ? upgradeData.name : data.signatureName || data.name;
+                const forge = !die.used && !die.archived && this._forgeBonusText(die.type);
                 el.setAttribute('aria-label', !this._stagedOnboarding || die.type === 'EARTHQUAKE'
-                    ? `${label.textContent}, ${fullName}${bloodPrice ? ', costs 1 HP' : ''}` : label.textContent);
+                    ? `${label.textContent}, ${fullName}${bloodPrice ? ', costs 1 HP' : ''}${forge ? '. ' + forge : ''}` : label.textContent);
+                const warning = this._moduleWarning(die, fizzle);
+                if (warning) {
+                    label.textContent = fizzle ? 'FAIL' : label.textContent + '!';
+                    label.style.color = '#ff9977';
+                    el.setAttribute('aria-label', el.getAttribute('aria-label') + '. ' + warning);
+                } else if ((forge || (this.player.moduleProgress && die._tacticiansEye)) && display === openingLabel) {
+                    label.textContent += '+';
+                    label.style.color = COLORS.GOLD;
+                }
             }
             // Cost chip — number only, no voltage glyph. Styled small + bottom-right by CSS.
             if (this._stagedOnboarding && die.type === 'EARTHQUAKE') {
@@ -16916,7 +16954,8 @@ async startTurn() {
                 for (let i=0; i<2; i++) strip.append(document.createElement('i'));
                 el.append(strip);
             }
-            if (effectiveCost > 0) el.innerHTML += `<div class="die-cost">${effectiveCost}</div>`;
+            if (effectiveCost > 0 || (this.player.moduleProgress && data.cost))
+                el.innerHTML += `<div class="die-cost">${effectiveCost}</div>`;
 
             el.style.borderColor = data.color;
             el.style.color = data.color;
@@ -17061,6 +17100,8 @@ async startTurn() {
             });
             const enemyTurnActive = btnEnd.disabled;
             btnEnd.classList.toggle('no-moves-pulse', !playable && !enemyTurnActive);
+            btnEnd.setAttribute('aria-description', playable
+                ? 'Finish this turn and discard unused dice.' : 'No playable dice. Finish this turn.');
         }
 
     },
@@ -17095,7 +17136,8 @@ async startTurn() {
     },
 
     _manaCap(player = this.player) {
-        const extra = player === this.player && player.classId === 'arcanist' ? this.stackCount('flux_overload') : 0;
+        const extra = player === this.player && player.classId === 'arcanist'
+            ? (step(player, 'flux_overload') > 0 ? 2 : this.stackCount('flux_overload')) : 0;
         return player.maxMana || ((player.baseMana || 3) + 5 + extra);
     },
 
@@ -17132,9 +17174,10 @@ async startTurn() {
         // higher at 8/turn since the fusion's premise is sustain).
         if (actual > 0 && this.player.hasRelic('recycle_bin')) {
             this.recycleBinCount = this.recycleBinCount || 0;
-            if (this.recycleBinCount < 5) {
-                this.player.heal(1);
-                this.recycleBinCount++;
+            const heal = step(this.player, 'recycle_bin') > 0 ? 2 : 1;
+            if (this.recycleBinCount < (heal === 2 ? 6 : 5)) {
+                this.player.heal(heal);
+                this.recycleBinCount += heal;
                 ParticleSys.createFloatingText(this.player.x, this.player.y - 60, "RECYCLE", "#0f0");
             }
         }
@@ -17212,11 +17255,6 @@ async startTurn() {
             ParticleSys.createSparks(this.player.x, this.player.y - 40, '#ffd76a', 12);
             try { AudioMgr.playSound && AudioMgr.playSound('upgrade'); } catch (_) {}
         }
-        // First-ever Sparks grant → fire the introductory hint. Suppressed
-        // inside scripted tutorial combat so it doesn't fight tutorial UI.
-        if (firstEverGrant && this.currentState !== STATE.TUTORIAL_COMBAT) {
-            try { Hints && Hints.trigger && Hints.trigger('first_sparks'); } catch (_) {}
-        }
         // Unlock the SANCTUARY menu surface on the first Spark earned —
         // the menu button + ✦ pill stay hidden for fresh installs and
         // reveal the moment they become meaningful.
@@ -17264,6 +17302,17 @@ async startTurn() {
         if (!Progress.current()) return this._ownsCampaign();
         if (this._saveProblem || !Number.isSafeInteger(amount) || amount <= 0) return false;
         if ((this.sparks || 0) < amount) return false;
+        if (purchase.start_relic && bank()?.smith !== null) {
+            this.showHintToast?.('You already have a starter banked.', 2600);
+            return false;
+        }
+        const returning = this._returnRecord?.status === 'pending'
+            && (this.currentState === STATE.GAMEOVER || this._browsingReturn);
+        if (returning && !this._ownsReturn()) return false;
+        if (purchase.start_relic && this._returnRecord?.selected) {
+            this.showHintToast?.('Use your recovered module before buying a starter.', 2600);
+            return false;
+        }
         if (purchase.upgrades) {
             try {
                 const owned = JSON.parse(localStorage.getItem('mvm_upgrades') || '[]');
@@ -17274,9 +17323,19 @@ async startTurn() {
                 return this._showSaveProblem('Your upgrades could not be checked. Check storage and reload.');
             }
         }
+        if (returning && (purchase.upgrades || purchase.start_relic)) {
+            const next = { ...this._returnRecord };
+            if (purchase.upgrades) next.purchased = JSON.parse(purchase.upgrades).find(id => !this.isMetaOwned(id)) || null;
+            if (purchase.start_relic) {
+                next.bonuses = { ...next.bonuses, smith: purchase.start_relic };
+                next.offers = [];
+            }
+            purchase = { ...purchase, [RETURN_KEY]: JSON.stringify(next) };
+        }
         const balance = this.sparks - amount;
         const apply = () => {
             this.sparks = balance;
+            if (purchase[RETURN_KEY]) this._returnRecord = JSON.parse(purchase[RETURN_KEY]);
             if (purchase.upgrades) {
                 this.metaUpgrades = JSON.parse(purchase.upgrades);
                 Achievements.checkMeta(this);
@@ -17289,6 +17348,7 @@ async startTurn() {
                 apply();
                 if (purchase.start_relic) this.openSanctuaryNPC('smith');
                 else if (this.currentState === STATE.META) this.renderMeta();
+                else if (returning && this.currentState === STATE.GAMEOVER) this.showReturn();
             });
             return false;
         }
@@ -17353,9 +17413,13 @@ async startTurn() {
             }
         }
 
-        const { effectiveCost, usesEchoChamber, paradoxFree, discount } = this._dieCost(data);
+        const { effectiveCost, usesEchoChamber, paradoxFree, discount, extra, fizzle } = this._dieCost(data);
 
         if(effectiveCost > 0 && this.player.mana < effectiveCost) {
+            if (this.runStats && this.currentState === STATE.COMBAT && this._manaShortTurn !== this.turnCount) {
+                this._manaShortTurn = this.turnCount;
+                this.runStats.manaShort = (this.runStats.manaShort || 0) + 1;
+            }
             ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "NO MANA", "#ff0000");
             el.style.transform = 'translateX(5px)';
             setTimeout(() => el.style.transform = 'translateX(-5px)', 50);
@@ -17390,7 +17454,12 @@ async startTurn() {
             Hints.trigger && Hints.trigger('first_nullified_die');
             return;
         }
-        if (usesEchoChamber) {
+        const fight = this._moduleFight ??= {};
+        if (data.isSkill && step(this.player, 'c_unstable_core') >= 0) fight.unstableSkills = (fight.unstableSkills || 0) + 1;
+        if (extra && !fizzle) fight.hexSpent = true;
+        if (usesEchoChamber && !fizzle) {
+            fight.echoUses = (fight.echoUses || 0) + 1;
+            fight.echoThisTurn = true;
             this._echoChamberUsedThisCombat = true;
             ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "ECHO CHAMBER", COLORS.GOLD);
         } else if (paradoxFree && data.cost) {
@@ -17399,15 +17468,16 @@ async startTurn() {
             ParticleSys.createFloatingText(this.player.x, this.player.y - 120, `HEX -${discount}`, COLORS.PURPLE);
         }
 
-        if(effectiveCost > 0) {
+        if (effectiveCost > 0 && !fizzle) {
             this.player.mana -= effectiveCost;
             ClassAbility.refreshMana();
-            // OVERCHARGE VENT module — accumulate mana-spent so the
-            // +2 dmg perm-bonus tier check at next turn-start sees it.
-            this._manaSpentThisCombat = (this._manaSpentThisCombat || 0) + effectiveCost;
+            // Legacy Vent checks accumulated spend at the start of a turn.
+            if (!this.player.moduleProgress) this._manaSpentThisCombat = (this._manaSpentThisCombat || 0) + effectiveCost;
             Hints.trigger && Hints.trigger('first_mana_spent');
         }
         this.diceUsedThisTurn = (this.diceUsedThisTurn || 0) + 1;
+        if (this.runStats && this.currentState === STATE.COMBAT && !fizzle && this._dieSlot(die.type) === 'minion')
+            this.runStats.alliesPlayed = (this.runStats.alliesPlayed || 0) + 1;
         // Diag — count dice used + attacks for the diagnostic dump.
         // NOTE: `type` is declared later via `const type = die.type;` so
         // referencing the bare symbol here was a TDZ error. Read straight
@@ -17468,15 +17538,18 @@ async startTurn() {
         const finalEnemy = (target instanceof Enemy || (target instanceof Minion && !target.isPlayerSide)) ? target : this.enemy;
         const finalSelf = (target instanceof Player || (target instanceof Minion && target.isPlayerSide)) ? target : this.player;
 
-        // Roll once per paid or free cast, before consuming an
-        // attack multiplier. Starfall commits all of its waves together.
-        if (data.isSkill && this.player.hasRelic('c_unstable_core') && gameplayRandom() < 0.25) {
+        // Only legacy Unstable Core rolls chance. Failed skills never spend a damage multiplier.
+        if (fizzle || (!this.player.moduleProgress && data.isSkill && this.player.hasRelic('c_unstable_core') && gameplayRandom() < 0.25)) {
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "SKILL FAILED", "#ff8844");
             AudioMgr.playSound('defend');
             return;
         }
 
         const attack = this._isAttackSlot(type);
+        // Count actual Mana and discounts attributable to owned modules. A free
+        // Paradox opener earns nothing. This die never benefits from its own spend.
+        const ventSpend = !paradoxFree && data.isSkill && (usesEchoChamber || discount)
+            ? Math.max(effectiveCost, data.cost || 0) : effectiveCost;
         const resolveAction = () => {
             if (attack) {
                 this._rewardFirstDamageDie();
@@ -17492,31 +17565,26 @@ async startTurn() {
             }
             
             if (this._dieSlot(type) === 'attack' && this.enemy) {
+                const strikeInfo = this._strikeInfo(type);
+                const trade = this._aegisTrade();
+                const hadDebt = this.player._glassLensIncomingDebt > 0;
                 // Combo: FLURRY — first ATTACK of a flurry hand hits all enemies.
                 const flurryActive = !!this.comboFlurry;
                 // Combo: DOUBLE STRIKE — first ATTACK of a double-strike roll hits twice.
                 const doubleActive = !!this.comboDoubleStrike;
-                // Relic: DAWN PROTOCOL — first attack of combat deals +100%.
                 const bonuses = this._attackDieBonuses();
-                if (bonuses.dawn > 1) {
-                    ParticleSys.createFloatingText(this.player.x, this.player.y - 140, "DAWN 2×", COLORS.GOLD);
-                }
-                this.firstAttackDealt = true;
-                // Relic: DUSK PROTOCOL — after turn 5, +10% damage per turn beyond.
+                if (!this.player.moduleProgress) this.firstAttackDealt = true;
+                const firstDusk = bonuses.dusk > 1 && !this._duskPopThisTurn;
                 if (bonuses.dusk > 1 && !this._duskPopThisTurn) {
                     this._duskPopThisTurn = true;
                     const pct = Math.round((bonuses.dusk - 1) * 100);
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 140, `DUSK +${pct}%`, COLORS.ORANGE);
                 }
-                // Module: GLASS LENS — first attack each turn deals +50%.
-                // Consumes the per-turn flag (set in startTurn) and primes
-                // a pending +1 incoming-damage payload on the player so
-                // the next hit lands harder. The +1 is consumed by the
-                // entity.takeDamage block reading `_glassLensIncomingDebt`.
+                // Ranked Glass Lens has at most one outstanding penalty.
                 if (bonuses.lens > 1) {
                     this.player._glassLensActive = false;
-                    this.player._glassLensIncomingDebt = (this.player._glassLensIncomingDebt || 0) + 1;
-                    ParticleSys.createFloatingText(this.player.x, this.player.y - 160, "GLASS LENS +50%", '#88aaff');
+                    this.player._glassLensIncomingDebt = this.player.moduleProgress ? 1 : (this.player._glassLensIncomingDebt || 0) + 1;
+                    ParticleSys.createFloatingText(this.player.x, this.player.y - 160, 'GLASS LENS +' + Math.round((bonuses.lens - 1) * 100) + '%', '#88aaff');
                 }
                 // Momentum APEX — when the player has built to tier 6,
                 // the next attack deals 1.5× damage. Consumes the apex
@@ -17557,16 +17625,23 @@ async startTurn() {
                 // when the first logical hit is lethal.
                 if (doubleActive && !flurryActive) this.triggerVFX(_vfxKey, this.player, finalEnemy, null, { upgraded: isUpgraded });
                 
-                const strikeInfo = { critical: false, counted: false };
                 let dmg = this.calculateCardDamage(this._attackDieBaseDamage(type, isUpgraded), type, finalEnemy, { strikeInfo });
+                if (trade) {
+                    this.player.shield -= 5;
+                    dmg += trade;
+                    ParticleSys.createFloatingText(this.player.x, this.player.y - 100, 'AEGIS +' + trade, COLORS.GOLD);
+                }
+                if (this.attacksThisTurn === 1 && bonuses.lastStand > 1 && step(this.player, 'last_stand') === 2) {
+                    this.player.addShield(5);
+                }
                 // Module: TACTICIAN'S EYE — die rolled with a matching-slot
                 // peer adds +2 flat to its base effect. Flag set in
                 // _detectAndApplyCombos at roll time. Read here for ATK
                 // dice; analogous reads below for DEF (shield) and MANA.
                 if (die._tacticiansEye) {
-                    const eyeStacks = this.stackCount('tacticians_eye') || 1;
-                    dmg += 2 * eyeStacks;
-                    ParticleSys.createFloatingText(this.player.x, this.player.y - 110, `EYE +${2 * eyeStacks}`, "#00f3ff");
+                    const bonus = this._eyeBonus('attack');
+                    dmg += bonus;
+                    ParticleSys.createFloatingText(this.player.x, this.player.y - 110, 'EYE +' + bonus, '#00f3ff');
                 }
                 // Relic: AEGIS CYCLER — next-attack flat bonus from shield conversion.
                 if (this.player.nextAttackFlatBonus) {
@@ -17575,13 +17650,14 @@ async startTurn() {
                 }
                 // Corrupted: PYRE — +30% attack DMG, but +1 self DMG per attack.
                 if (bonuses.pyre > 1) {
-                    this.player.takeDamage(1);
+                    this.player.takeDamage(1, null, false, false, this.player.moduleProgress ? { cause: 'toll' } : null);
+                    if (this.player.currentHp <= 0) return;
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "PYRE", "#ff4400");
                 }
-                // Corrupted: GLITCH BLADE — random 1x to 3x base multiplier.
+                // One Glitch Blade roll per die, shared by all its hits.
                 let glitchMult = 1.0;
                 if (this.player.hasRelic('c_glitch_blade')) {
-                    glitchMult = 1 + gameplayRandom() * 2;
+                    glitchMult = this.player.moduleProgress ? 0.75 + gameplayRandom() * 1.5 : 1 + gameplayRandom() * 2;
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 140, `GLITCH x${glitchMult.toFixed(1)}`, "#ff00ff");
                 }
                 dmg = this._scaleAttackDie(dmg, bonuses, chargeMult, diePower, glitchMult);
@@ -17592,9 +17668,11 @@ async startTurn() {
                     ParticleSys.createFloatingText(finalEnemy.x, finalEnemy.y - 130, 'PREDATOR ×1.5', '#ff1a3a');
                 }
 
-                // Relic: Thorn Mail grants 2 Shield per stack.
+                // Pay Thorn Mail once per die, including Flurry and Double Strike.
                 if (this.player.hasRelic('thorn_mail')) {
-                    this.player.addShield(2 * this.stackCount('thorn_mail'));
+                    const bonus = step(this.player, 'thorn_mail') > 0 ? (this.attacksThisTurn === 3 ? 6 : 3)
+                        : 2 * this.stackCount('thorn_mail');
+                    this.player.addShield(bonus);
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "THORN MAIL", COLORS.SHIELD);
                 }
                 // FUSION: BRAMBLE CYCLE — +4 Block on damage dealt (was
@@ -17606,8 +17684,13 @@ async startTurn() {
                 }
 
                 if(this.player.hasRelic('crit_lens')) {
-                    const stacks = this.stackCount('crit_lens');
-                    if(gameplayRandom() < (0.15 * stacks)) {
+                    const chance = this._lensChance();
+                    const critical = chance >= 1 || gameplayRandom() < chance;
+                    if (step(this.player, 'crit_lens') === 2) {
+                        const fight = this._moduleFight ??= {};
+                        fight.critMisses = critical ? 0 : (fight.critMisses || 0) + 1;
+                    }
+                    if (critical) {
                         strikeInfo.critical = true;
                         dmg *= 2;
                     }
@@ -17656,6 +17739,7 @@ async startTurn() {
                 // despite the desc's "every hit" promise. Heal amount is
                 // independent of damage size; the delta check just gates that
                 // SOMETHING actually landed.
+                let titheHits = 0;
                 const applyLifesteal = (delta) => {
                     if (this.player.currentHp <= 0 || !this.player.traits.lifesteal || delta <= 0) return;
                     const lTier = this.player.bloodTier || 0;
@@ -17664,14 +17748,27 @@ async startTurn() {
                     // +2 HP per attack per stack on top of the base 2 +
                     // tier bonus. Lifesteal trait is bloodstalker-only,
                     // so the relic only fires for that class anyway.
-                    const titheStacks = (this.stackCount && this.stackCount('crimson_tithe')) || 0;
-                    const tithe = titheStacks * 2;
+                    const tithe = this._titheBonus(++titheHits);
                     const _amt = 2 + lBonus + tithe;
                     this.player.heal(_amt);
                     // Day 4 — recap chip "LIFESTEAL +N".
                     try { CombatStats.recordLifesteal(_amt); } catch (_) {}
                 };
 
+                let connected = false, primaryConnected = false, scoredKill = false;
+                const strikeDie = target => {
+                    if (target.currentHp <= 0) return true;
+                    const beforeHp = target.currentHp;
+                    strikeInfo.connected = false;
+                    const killed = target.takeDamage(dmg, this.player, false, false, strikeInfo);
+                    if (strikeInfo.connected) {
+                        connected = true;
+                        if (target === finalEnemy) primaryConnected = true;
+                    }
+                    scoredKill ||= killed;
+                    applyLifesteal(beforeHp - target.currentHp);
+                    return killed;
+                };
                 // The Flurry combo spreads the full strike to all enemies.
                 if (flurryActive) {
                     this.comboFlurry = false;
@@ -17680,9 +17777,7 @@ async startTurn() {
                     let bossDead = false;
                     targets.forEach(t => {
                         this.triggerVFX(_vfxKey, this.player, t, null, { upgraded: isUpgraded, simultaneous: true });
-                        const beforeHp = t.currentHp;
-                        const killed = t.takeDamage(dmg, this.player, false, false, strikeInfo);
-                        applyLifesteal(beforeHp - t.currentHp);
+                        const killed = strikeDie(t);
                         if (killed) {
                             if(t === this.enemy) bossDead = true;
                             else if (this.enemy) this.enemy.minions = this.enemy.minions.filter(m => m !== t);
@@ -17699,22 +17794,29 @@ async startTurn() {
                     for (let h = 0; h < hits; h++) {
                         if (!finalEnemy || finalEnemy.currentHp <= 0) break;
                         if (h) this._activeCombatPresentation?.impacts?.next();
-                        const beforeHp = finalEnemy.currentHp;
-                        const killed = finalEnemy.takeDamage(dmg, this.player, false, false, strikeInfo);
-                        applyLifesteal(beforeHp - finalEnemy.currentHp);
+                        const killed = strikeDie(finalEnemy);
                         if (killed) {
                             if (finalEnemy === this.enemy) { this.winCombat(); return; }
                             else {
                                 if (this.enemy) this.enemy.minions = this.enemy.minions.filter(m => m !== finalEnemy);
-                                if(this.player.hasRelic('brutalize') && !finalEnemy.isPlayerSide) {
-                                     this.triggerBrutalize(finalEnemy);
-                                }
                             }
                             break;
                         }
                     }
                 }
 
+                if (connected && bonuses.dawn > 1) {
+                    const fight = this._moduleFight ??= {};
+                    fight.dawnHits = (fight.dawnHits || 0) + 1;
+                    this.firstAttackDealt = true;
+                    ParticleSys.createFloatingText(this.player.x, this.player.y - 140, 'DAWN ' + bonuses.dawn + '×', COLORS.GOLD);
+                }
+                if (scoredKill && trade && step(this.player, 'aegis_cycler') === 3) this.player.addShield(5);
+                if (scoredKill && bonuses.lens > 1 && !hadDebt && step(this.player, 'glass_lens') > 0) {
+                    this.player._glassLensIncomingDebt = 0;
+                }
+                if (firstDusk && step(this.player, 'dusk_protocol') === 2 && this.player.currentHp > 0) this.gainMana(1);
+                if (this.player.currentHp <= 0) return;
                 // Secondary hits belong to the same settled action. A defeated
                 // primary minion does not cancel hits on other living targets.
                 const strike = (target, amount, label) => {
@@ -17729,7 +17831,9 @@ async startTurn() {
                     if (pool.length) strike(pool[Math.floor(gameplayRandom() * pool.length)], amount, label);
                 };
                 if (this.player.hasRelic('echo_round') && this.attacksThisTurn % 3 === 0) {
-                    chain(Math.max(1, Math.floor(dmg * 0.5)), 'ECHO');
+                    const rank = step(this.player, 'echo_round');
+                    if (rank >= 0 && !others().length) this.player.addShield([2, 3, 5][rank]);
+                    else chain(Math.max(1, Math.floor(dmg * ([50, 70, 100][rank] ?? 50) / 100)), 'ECHO');
                 }
                 if (this.player.hasRelic('fusion_toxic_coil')) chain(5, 'TOXIC');
                 if (isUpgraded && type === 'ANH_ATTACK' && !flurryActive && dmg > 0) {
@@ -17776,18 +17880,20 @@ async startTurn() {
                 }
 
                 // Relic: VENOM EDGE — attacks apply 1 stack of Poison (2 DMG/turn, 3 turns).
-                if (this.player.hasRelic('venom_edge') && finalEnemy && finalEnemy.currentHp > 0) {
-                    const stacks = this.stackCount('venom_edge');
-                    const poisonDmg = 2 * stacks;
-                    finalEnemy.addEffect('poison', 3, poisonDmg, '☠️', `Takes ${poisonDmg} DMG at end of turn.`, 'POISON');
-                    ParticleSys.createFloatingText(finalEnemy.x, finalEnemy.y - 110, `POISON ${poisonDmg}`, "#88ff00");
+                if (this.player.hasRelic('venom_edge') && finalEnemy?.currentHp > 0 && primaryConnected) {
+                    const rank = step(this.player, 'venom_edge');
+                    const poisonDmg = rank > 0 ? 3 : 2 * this.stackCount('venom_edge');
+                    if (finalEnemy.addPlayerPoison(3, poisonDmg, rank > 0)) this._cullEnemyMinions();
+                    if (this.player.currentHp <= 0 || this.enemy.currentHp <= 0) return;
                 }
 
                 // Relic: DERVISH MODE — 3 attacks in a turn → +2 Mana.
                 if (this.player.hasRelic('dervish_mode') && this.attacksThisTurn === 3) {
-                    const stacks = this.stackCount('dervish_mode');
-                    const manaGain = 2 * stacks;
+                    const rank = step(this.player, 'dervish_mode');
+                    const manaGain = rank > 0 ? 3 : 2 * this.stackCount('dervish_mode');
                     const got = this.gainMana(manaGain, { silent: true });
+                    if (this.player.currentHp <= 0) return;
+                    if (rank === 2 && got < manaGain) this.player.addShield((manaGain - got) * 2);
                     if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 160, `DERVISH +${got}`, "#ff4400");
                 }
 
@@ -17799,11 +17905,13 @@ async startTurn() {
                 if (type === 'SEN_DEFEND') shieldAmt = isUpgraded ? 10 : 6;
                 if (type === 'ARC_DEFEND') shieldAmt = (isUpgraded ? 5 : 3) + (this.player.mana || 0);
                 if (type === 'SUM_DEFEND') shieldAmt = isUpgraded ? 6 : 4;
+                // Sanguine Pact still heals. Only the selected target gains the bonus.
+                shieldAmt += this._forgeBonus(type);
                 // Module: TACTICIAN'S EYE — matching-slot peer = +2 shield per stack.
                 if (die._tacticiansEye) {
-                    const eyeStacks = this.stackCount('tacticians_eye') || 1;
-                    shieldAmt += 2 * eyeStacks;
-                    ParticleSys.createFloatingText(this.player.x, this.player.y - 110, `EYE +${2 * eyeStacks}`, "#00f3ff");
+                    const bonus = this._eyeBonus('defend');
+                    shieldAmt += bonus;
+                    ParticleSys.createFloatingText(this.player.x, this.player.y - 110, 'EYE +' + bonus, '#00f3ff');
                 }
                 // Combo: BULWARK doubles the first shield gained this roll.
                 if (this.comboBulwark && shieldAmt > 0) {
@@ -17815,18 +17923,18 @@ async startTurn() {
                 const firstDefend = !this.firstDefendUsedThisTurn;
                 this.firstDefendUsedThisTurn = true;
                 if (firstDefend && this.player.hasRelic('iron_lung')) {
-                    shieldAmt += 5;
-                    ParticleSys.createFloatingText(finalSelf.x, finalSelf.y - 140, "IRON LUNG +5", COLORS.SHIELD);
+                    const rank = step(this.player, 'iron_lung');
+                    const extra = [5, 8, 10][rank] ?? 5;
+                    shieldAmt += extra;
+                    if (rank === 2 && finalSelf !== this.player) this.player.addShield(3);
+                    ParticleSys.createFloatingText(finalSelf.x, finalSelf.y - 140, 'IRON LUNG +' + extra, COLORS.SHIELD);
                 }
-                // FUSION: VOLTAIC BULWARK (iron_lung × kinetic_battery).
-                // First defend each turn: +8 shield + 2 rerolls. Replaces
-                // both source relics' individual effects (they're spliced
-                // out at fusion pickup so neither hasRelic check above
-                // fires for a fused player).
+                // The first Defend bonus is separate from Shield conversion.
                 if (firstDefend && this.player.hasRelic('fusion_voltaic_bulwark')) {
                     shieldAmt += 8;
-                    this.rerolls = (this.rerolls || 0) + 2;
-                    ParticleSys.createFloatingText(finalSelf.x, finalSelf.y - 140, "VOLTAIC +8 SH +2 RR", '#ffd76a');
+                    const extra = this.player.moduleProgress ? 1 : 2;
+                    this.rerolls = (this.rerolls || 0) + extra;
+                    ParticleSys.createFloatingText(finalSelf.x, finalSelf.y - 140, 'VOLTAIC +8 SH +' + extra + ' RR', '#ffd76a');
                     if (this.updateHUD) this.updateHUD();
                 }
                 if (shieldAmt > 0) finalSelf.addShield(shieldAmt);
@@ -17918,9 +18026,9 @@ async startTurn() {
                 // 5-cap pool is way over-powered. Stacks scale by 1
                 // mana per stack (so 2x = +2, 3x = +3 — still tighter
                 // than the dmg/shield branches).
-                const eyeStacksMana = die._tacticiansEye ? (this.stackCount('tacticians_eye') || 1) : 0;
+                const eyeStacksMana = die._tacticiansEye ? this._eyeBonus('mana') : 0;
                 const manaBefore = this.player.mana;
-                let manaGain = (isUpgraded ? 2 : 1) + eyeStacksMana;
+                const manaGain = (isUpgraded ? 2 : 1) + eyeStacksMana + this._forgeBonus(type);
                 this.gainMana(manaGain);
                 // Mana-triggered healing can be inverted into lethal damage.
                 // Stop before Blood Price's ordinary one-HP self-cost floor.
@@ -18032,7 +18140,14 @@ async startTurn() {
                 }
 
             } else if (this._dieSlot(type) === 'minion') {
+                const bolster = ally => {
+                    if (!die._tacticiansEye) return;
+                    const amount = this._eyeBonus('minion');
+                    ally.maxHp += amount;
+                    ally.currentHp += amount;
+                };
                 if (target instanceof Minion && target.isPlayerSide) {
+                    bolster(target);
                     if (isUpgraded) {
                         target.maxHp += 10; target.currentHp += 10; target.dmg += 5; target.level++;
                         if (target.name.includes("Bomb")) {
@@ -18083,7 +18198,9 @@ async startTurn() {
                         // Relic: Minion Core Shield
                         if(this.player.hasRelic('minion_core')) m.addShield(5);
 
+                        bolster(m);
                         this.player.minions.push(m);
+                        this._swarmArrival(m);
                         this.triggerVFX('materialize', null, {x: this.player.x, y: this.player.y});
                         // Class-fantasy summon VFX — fires after updateMinionPositions
                         // so it anchors to the minion's real slot position.
@@ -18092,6 +18209,7 @@ async startTurn() {
                         if(this.player.minions.length > 0) {
                             const m = this.player.minions[Math.floor(gameplayRandom() * this.player.minions.length)];
                             m.upgrade();
+                            bolster(m);
                         }
                         // Minion die used while grove is full — the spawn was
                         // blocked by maxMinions but the intent to summon still
@@ -18106,6 +18224,7 @@ async startTurn() {
                 this.triggerVFX('earthquake', this.player, this.enemy);
                 {
                     const targets = [this.enemy, ...this._enemyMinions()];
+                    const hit = this._strikeInfo(type);
                     let deadEnemy = false;
                     targets.forEach(t => {
                         let dmg = this.calculateCardDamage(this._attackDieBaseDamage(type, isUpgraded), type);
@@ -18115,13 +18234,10 @@ async startTurn() {
                             t.addEffect('weak', 1, 0, '🦠', '50% less Dmg.', 'WEAK');
                         }
                         
-                        if (t.takeDamage(dmg, this.player)) {
+                        if (t.takeDamage(dmg, this.player, false, false, hit)) {
                             if (t === this.enemy) deadEnemy = true;
                             else {
                                 if (this.enemy) this.enemy.minions = this.enemy.minions.filter(m => m !== t);
-                                if(this.player.hasRelic('brutalize') && !t.isPlayerSide) {
-                                     this.triggerBrutalize(t);
-                                }
                             }
                         }
                     });
@@ -18136,14 +18252,11 @@ async startTurn() {
                         let dmg = this.calculateCardDamage(this._attackDieBaseDamage(type, false), type);
                         dmg = Math.floor(dmg * diePower * chargeMult);
 
-                        if (finalEnemy.takeDamage(dmg, this.player)) {
+                        if (finalEnemy.takeDamage(dmg, this.player, false, false, this._strikeInfo(type))) {
                             if (finalEnemy === this.enemy) {
                                 this.winCombat();
                             } else {
                                 if (this.enemy) this.enemy.minions = this.enemy.minions.filter(m => m !== finalEnemy);
-                                if(this.player.hasRelic('brutalize') && !finalEnemy.isPlayerSide) {
-                                     this.triggerBrutalize(finalEnemy);
-                                }
                             }
                         }
                     };
@@ -18165,7 +18278,14 @@ async startTurn() {
                  if (!isUpgraded) val = this.calculateCardDamage(150); // Skill: Void Curse Base 150
                  const name = isUpgraded ? "VOID CURSE" : "VOODOO";
                  const icon = isUpgraded ? DICE_UPGRADES.VOODOO.icon : DICE_TYPES.VOODOO.icon;
-                 finalEnemy.addEffect('voodoo', 3, val, icon, 'Doom incoming.', name);
+                 const previous = finalEnemy.hasEffect('voodoo');
+                 if (previous && this.player.moduleProgress) {
+                     finalEnemy.applyVoodooExpiry(previous);
+                     this._cullEnemyMinions();
+                     if (finalEnemy.currentHp <= 0 || this.enemy.currentHp <= 0 || this.player.currentHp <= 0) return;
+                 }
+                 const turns = step(this.player, 'voodoo_doll') > 0 ? 2 : 3;
+                 finalEnemy.addEffect('voodoo', turns, val, icon, 'Doom incoming.', name);
                  this.triggerVFX('logic_bomb', this.player, finalEnemy);
                  
             } else if (type === 'OVERCHARGE') {
@@ -18182,7 +18302,7 @@ async startTurn() {
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "VICIOUS CHARGE", "#ff0000");
                 } else {
                     this.player.nextAttackMult = 2;
-                    this.player.incomingDamageMult = 3;
+                    this.player.incomingDamageMult = [3, 2, 1.5][step(this.player, 'reckless_drive')] ?? 3;
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "RECKLESS CHARGE", "#ff4400");
                 }
                 this.triggerVFX('overheat', null, this.player);
@@ -18232,20 +18352,24 @@ async startTurn() {
                 this._rewardFirstDamageDie();
                 const charge = player.nextAttackMult || 1;
                 player.nextAttackMult = 1;
+                const hit = this._strikeInfo(type);
                 for (let i = 0; i < hits; i++) {
                     if (finalEnemy.currentHp <= 0 || player.currentHp <= 0 || enemy.currentHp <= 0) break;
                     if (i) this._activeCombatPresentation?.impacts?.next();
                     const damage = Math.floor(this.calculateCardDamage(base, type) * this._diePowerFactor() * charge);
-                    if (finalEnemy.takeDamage(damage, player) && finalEnemy !== enemy) {
+                    if (finalEnemy.takeDamage(damage, player, false, false, hit) && finalEnemy !== enemy) {
                         enemy.minions = enemy.minions.filter(m => m !== finalEnemy);
-                        if (player.hasRelic('brutalize') && !finalEnemy.isPlayerSide) this.triggerBrutalize(finalEnemy);
                     }
                 }
+                this._advanceVent(ventSpend);
             }, current => this._presentCombatHits('orbital_strike', player, finalEnemy, hits, current)).catch(recover);
         }
         const duration = type === 'SIGNATURE' ? this._signatureDuration() : this._combatDelay(1200);
-        return this._runCombatAction(resolveAction, null,
-            { waitForPresentation: attack, minimumPresentationMs: attack ? duration : 0 }).catch(recover);
+        const swarmShot = this._dieSlot(type) === 'minion' && !player.minions.length && step(player, 'swarm_beacon') > 0;
+        return this._runCombatAction(() => {
+            resolveAction();
+            this._advanceVent(ventSpend);
+        }, null, { waitForPresentation: attack || swarmShot, minimumPresentationMs: attack ? duration : 0 }).catch(recover);
     },
 
     // v1.9.35 — shared Tesseract Prime fragment spawn factory. Used by
@@ -18316,7 +18440,7 @@ async startTurn() {
         const base = this._signaturePower(tier);
         const applyDmg = (base, bypassShield = false) => {
             if (!finalEnemy || finalEnemy.currentHp <= 0) return false;
-            const strikeInfo = { critical: false, counted: false };
+            const strikeInfo = this._strikeInfo('SIGNATURE');
             let dmg = this.calculateCardDamage(base, 'SIGNATURE', finalEnemy, { strikeInfo });
             dmg = Math.floor(dmg * diePower * chargeMult);
             // Schedule the signature and its support effects on the same beat.
@@ -18340,8 +18464,7 @@ async startTurn() {
                 const lTier = this.player.bloodTier || 0;
                 const lBonus = (this.player.traits.bloodTierLifestealBonus || 0) * lTier;
                 // Crimson Tithe — see applyLifesteal helper above.
-                const titheStacks = (this.stackCount && this.stackCount('crimson_tithe')) || 0;
-                const _amt = 2 + lBonus + (titheStacks * 2);
+                const _amt = 2 + lBonus + this._titheBonus(1);
                 this.player.heal(_amt);
                 // Day 4 — recap chip.
                 try { CombatStats.recordLifesteal(_amt); } catch (_) {}
@@ -18435,7 +18558,8 @@ async startTurn() {
         if(!this.player.hasRelic('brutalize')) return;
         
         const stacks = this.stackCount('brutalize');
-        const dmg = 20 * stacks; // Updated to 20
+        const promoted = step(this.player, 'brutalize') > 0;
+        const dmg = promoted ? 25 : 20 * stacks;
         
         const targets = [];
         if (this.enemy && this.enemy !== source && this.enemy.currentHp > 0) targets.push(this.enemy);
@@ -18445,9 +18569,10 @@ async startTurn() {
 
         if(targets.length > 0) {
             ParticleSys.createFloatingText(source.x, source.y, `BRUTALIZE (${dmg})`, "#ff0000");
+            if (promoted && this.player.currentHp > 0) this.player.addShield(4);
             let bossDied = false;
             targets.forEach(t => {
-                if(t.takeDamage(dmg)) {
+                if (t.takeDamage(dmg, null, false, false, { playerOwned: true, explosion: true, brutalize: true })) {
                     if(t === this.enemy) bossDied = true;
                     else if (this.enemy) this.enemy.minions = this.enemy.minions.filter(min => min !== t);
                 }
@@ -18505,7 +18630,9 @@ async startTurn() {
         // Free or replacement costs do not require a banked reroll.
         const silentRerolls = this.hasPact('silence');
         const cachedReroll = !this.freeRerollUsedThisTurn && this.player.hasRelic('dice_cache');
-        const fracture = this.player.hasRelic('c_fracture');
+        const fracture = this.player.hasRelic('c_fracture')
+            && (!this.player.moduleProgress || (this.rerolls <= 0 && !this.player.rerollTokens));
+        if (this.player.moduleProgress && fracture && !silentRerolls && !cachedReroll && this.player.currentHp <= 2) return;
         const useStandardCost = !silentRerolls && !cachedReroll && !fracture;
         if (useStandardCost && this.rerolls <= 0 && !isAnnihilator && !this.player.rerollTokens) return;
 
@@ -18532,10 +18659,17 @@ async startTurn() {
             ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "SILENT REROLL", "#ff77aa");
         } else if (cachedReroll) {
             this.freeRerollUsedThisTurn = true;
+            if (step(this.player, 'dice_cache') > 0 && !this._moduleFight?.cacheUsed) {
+                (this._moduleFight ??= {}).cacheUsed = true;
+                this.gainMana(1);
+            }
             ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "DICE CACHE (free reroll)", COLORS.GOLD);
         } else if (fracture) {
-            this.player.takeDamage(2, null, false, /*bypassShield*/ true);
-            ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "FRACTURE -2HP", "#ff4444");
+            if (this.player.moduleProgress) this._payModuleHp(2, 'Fracture');
+            else {
+                this.player.takeDamage(2, null, false, /*bypassShield*/ true);
+                ParticleSys.createFloatingText(this.player.x, this.player.y - 120, "FRACTURE -2HP", "#ff4444");
+            }
         } else if (tokenSpent) {
             this.player.rerollTokens--;
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "REROLL TOKEN", "#ffcc00");
@@ -18559,13 +18693,16 @@ async startTurn() {
         // Only an accepted reroll may consume the first-reroll bonus.
         if (this.player.hasRelic('spark_battery') && !this._sparkBatteryUsed) {
             this._sparkBatteryUsed = true;
-            const got = this.gainMana(1, { silent: true });
+            const rank = step(this.player, 'spark_battery');
+            const amount = rank > 0 ? 2 : 1;
+            const got = this.gainMana(amount, { silent: true });
             if (this.player.currentHp <= 0) {
                 this._clearRerollIntervals();
                 this.gameOver();
                 return;
             }
-            if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 110, "SPARK +1 MANA", COLORS.MANA);
+            if (rank >= 2) this.player.addShield(rank === 2 ? 3 : 5 + 2 * (amount - got));
+            if (got > 0) ParticleSys.createFloatingText(this.player.x, this.player.y - 110, 'SPARK +' + got + ' MANA', COLORS.MANA);
         }
         // Diag — count rerolls for the diagnostic dump.
         try { Diag.event && Diag.event('reroll'); } catch (_) {}
@@ -18605,6 +18742,11 @@ async startTurn() {
         // plus a short pulse on the reroll button itself so the input reads.
         AudioMgr.playSound('reroll');
         if (this.runStats) this.runStats.rerollsUsed = (this.runStats.rerollsUsed || 0) + 1;
+        if (this.runStats && this.currentState === STATE.COMBAT && !this.rerolls && !this.player.rerollTokens
+            && this._lastRerollTurn !== this.turnCount) {
+            this._lastRerollTurn = this.turnCount;
+            this.runStats.rerollsEmpty = (this.runStats.rerollsEmpty || 0) + 1;
+        }
         if (this.haptic) this.haptic('die_use');
         if (this.player) ParticleSys.createSparks(this.player.x, this.player.y - 30, COLORS.GOLD, 12);
         const rerollBtn = document.getElementById('btn-reroll');
@@ -21275,7 +21417,8 @@ drawEffects(dt = 1 / 60) {
         ClassAbility.onTurnEnd();
         // Relic: TEMPO LOOP — count unused dice for next-turn shield bonus.
         if (this.player && this.player.hasRelic && this.player.hasRelic('tempo_loop')) {
-            this._carriedUnusedDice = (this.dicePool || []).filter(d => !d.used).length;
+            const unused = (this.dicePool || []).filter(d => !d.used).length;
+            this._carriedUnusedDice = this.player.moduleProgress ? Math.min(3, unused) : unused;
         }
         // Module: PRESSURE VALVE — at turn end, each unspent mana point
         // converts to 4 damage on a random enemy. Stacks add nothing
@@ -21287,7 +21430,7 @@ drawEffects(dt = 1 / 60) {
             if (unspent > 0 && this.enemy && this.enemy.currentHp > 0) {
                 const candidates = [this.enemy, ...this._enemyMinions()].filter(e => e && e.currentHp > 0);
                 if (candidates.length > 0) {
-                    const dmg = unspent * 4;
+                    const dmg = this._pressureDamage();
                     const target = candidates[Math.floor(gameplayRandom() * candidates.length)];
                     ParticleSys.createFloatingText(target.x, target.y - 100, `VALVE ${dmg}`, '#ff8800');
                     if (!await this._runCombatAction(() => {
@@ -21385,6 +21528,7 @@ drawEffects(dt = 1 / 60) {
             if (!stillLive()) return;
             if (!this.enemy || this.enemy.currentHp <= 0) break;
             if (!this.player.minions.includes(m) || m.currentHp <= 0) continue;
+            if (m.isDecoy) continue;
             if (!this._allyTarget()) break;
             // Snapshot the launch slot before spending a bomb's final charge.
             const launchX = m.x, launchY = m.y;
@@ -21412,6 +21556,7 @@ drawEffects(dt = 1 / 60) {
                     ParticleSys.createFloatingText(m.x, m.y - 60, 'HUNGER CONSUMES', '#ff77aa');
                     m.currentHp = 0;
                 });
+                if (this.player.moduleProgress) this._recordAllyLosses(expired);
                 this.player.minions = [];
                 AudioMgr.playSound('explosion');
             }
@@ -21560,6 +21705,10 @@ drawEffects(dt = 1 / 60) {
                     const boss = this.enemy;
                     const continued = await this._runCombatAction(() => {
                         this.player.minions.shift();
+                        if (this.player.moduleProgress) {
+                            snack.currentHp = 0;
+                            this._recordAllyLosses([snack]);
+                        }
                         const restored = Math.min(boss.maxHp - boss.currentHp, Math.floor(boss.maxHp * 0.3));
                         ParticleSys.createFloatingText(snack.x, snack.y, 'CONSUMED!', '#ff0000');
                         if (restored > 0) {
@@ -21808,12 +21957,6 @@ drawEffects(dt = 1 / 60) {
                 continue;
             }
             else if (intent.type === 'shield_strip_attack') {
-                // Null Priest: erase shield before landing the hit.
-                if (this.player.shield > 0) {
-                    this.player.shield = 0;
-                    ParticleSys.createFloatingText(this.player.x, this.player.y - 130, "SHIELD PURGED", "#ff66aa");
-                    ParticleSys.createShockwave(this.player.x, this.player.y, '#ff66aa', 32);
-                }
                 intent._originalIntent = 'shield_strip_attack';
                 intent.type = 'attack';
             }
@@ -21846,7 +21989,7 @@ drawEffects(dt = 1 / 60) {
                 // mis-targets to a random player-side entity (player or minion).
                 // Makes the boss feel genuinely 4-dimensional; sometimes the
                 // hit lands on a minion instead of the telegraphed target.
-                if (this.enemy && this.enemy.dimensionActive && gameplayRandom() < 0.3) {
+                if (!intent.intercepted && this.enemy && this.enemy.dimensionActive && gameplayRandom() < 0.3) {
                     const pool = [this.player, ...(this.player.minions || [])]
                         .filter(e => e && e.currentHp > 0);
                     if (pool.length > 1) {
@@ -21859,6 +22002,14 @@ drawEffects(dt = 1 / 60) {
                 }
 
                 const validTarget = (target.currentHp > 0) ? target : this.player;
+                if (intent.intercepted && validTarget.isDecoy && validTarget.interceptions > 0) {
+                    validTarget.interceptions--;
+                }
+                if (intent._originalIntent === 'shield_strip_attack' && validTarget.shield > 0) {
+                    validTarget.shield = 0;
+                    ParticleSys.createFloatingText(validTarget.x, validTarget.y - 130, 'SHIELD PURGED', '#ff66aa');
+                    ParticleSys.createShockwave(validTarget.x, validTarget.y, '#ff66aa', 32);
+                }
 
                 // Determine Hit Count (Multi-attack support)
                 let hits = (intent.type === 'multi_attack' && intent.hits) ? intent.hits : 1;
@@ -22130,6 +22281,7 @@ drawEffects(dt = 1 / 60) {
                     const continued = await this._runCombatAction(() => {
                         victim.currentHp = 0;
                         this.player.minions = this.player.minions.filter(ally => ally !== victim);
+                        if (this.player.moduleProgress) this._recordAllyLosses([victim]);
                         ParticleSys.createFloatingText(victim.x, victim.y, 'CONSUMED', '#bc13fe');
                         ParticleSys.createShockwave(victim.x, victim.y, '#1a0025', 40);
                         if (restored > 0) {
@@ -22227,6 +22379,11 @@ drawEffects(dt = 1 / 60) {
       }
     },
 
+    _pressureDamage() {
+        const points = this.player.mana || 0;
+        return 4 * (this.player.moduleProgress ? Math.min(5, points) : points);
+    },
+
     _rewardFirstDamageDie() {
         if (this._firstDamageDiePlayed || this.currentState !== STATE.COMBAT) return;
         this._firstDamageDiePlayed = true;
@@ -22236,7 +22393,11 @@ drawEffects(dt = 1 / 60) {
             ParticleSys.createFloatingText(player.x, player.y - 120, '+1 REROLL TOKEN', COLORS.GOLD);
             this.renderDiceUI();
         }
-        if (player.hasRelic('celestial_sync')) player.heal(3 * this.stackCount('celestial_sync'));
+        if (player.hasRelic('celestial_sync')) {
+            const boosted = step(player, 'celestial_sync') > 0;
+            const excess = player.heal(boosted ? 4 : 3 * this.stackCount('celestial_sync'));
+            if (boosted && excess > 0 && player.currentHp > 0) player.addShield(excess);
+        }
     },
 
     _recordFullBlock(block) {
@@ -22281,6 +22442,21 @@ drawEffects(dt = 1 / 60) {
         if (stats.rerollsUsed === 0) Achievements.unlock('BUILD_NO_REROLL_RUN');
         const elapsed = Date.now() - this.runStartedAt;
         if (this.runStartedAt > 0 && elapsed > 0 && elapsed < 15 * 60 * 1000) Achievements.unlock('FEAT_SPEEDRUN');
+    },
+
+    _presentFinalWin(enemy, sector, archive = false) {
+        // The ending is already saved. Only the caller can advance the campaign.
+        const host = document.getElementById('game-container');
+        if (!this.player?.moduleProgress || !host || typeof Path2D === 'undefined') {
+            return archive ? this.sleep(2200) : this.triggerSystemCrash();
+        }
+        AudioMgr.playVictoryMusic?.();
+        return new Promise(resolve => {
+            this._stopWin = playVictoryReveal(this, host, {
+                boss: true, sector, archive, finale: true, enemyName: enemy.name,
+                onFinish: resolve, onCancel: resolve
+            });
+        });
     },
 
     async winCombat() {
@@ -22458,7 +22634,11 @@ drawEffects(dt = 1 / 60) {
         const encounter = this._campaignCheckpoint?.type;
         const victoryType = ['combat', 'elite', 'boss'].includes(encounter) ? encounter
             : enemy.isBoss ? 'boss' : enemy.isElite ? 'elite' : 'combat';
-        if (this.currentState === STATE.COMBAT) this._lastClassAward = Progress.plan(this, victoryType);
+        if (this.currentState === STATE.COMBAT) {
+            // Restarts and revives retain the entry tune until the fight is won.
+            if (!this._practiceSession) this.forgeBoost = null;
+            this._lastClassAward = Progress.plan(this, victoryType);
+        }
         this._awardCombatFeats(true);
         if (this.currentState !== STATE.TUTORIAL_COMBAT && enemy.name) {
             if (this.runStats && !enemy._runKillRecorded) {
@@ -22485,7 +22665,11 @@ drawEffects(dt = 1 / 60) {
                 Achievements.unlock('FIRST_BOSS');
                 Unlocks.grant('intel', 'first_boss_defeated');
                 // Clear the assist streak for this sector on victory.
-                Assist.recordWin(this.sector);
+                const result = bossOutcome(this, true);
+                if (result?.wallet.boss_records_v1) {
+                    this._commitWallet({ ...result.wallet, sparks: String(this.sparks || 0) }, this.sparks || 0);
+                }
+                if (Assist.eligible(this)) Assist.recordWin(this.sector);
                 // Diag — boss kill event for the dump's gameplay log.
                 try { Diag.event('boss_kill', {
                     name: this.enemy.name, sector: this.sector,
@@ -22624,6 +22808,7 @@ drawEffects(dt = 1 / 60) {
                     if (classAch) {
                         const firstClassClear = !Achievements.isUnlocked(classAch);
                         Achievements.unlock(classAch);
+                        refreshMastery();
                         // First-of-class clear: +20 Sparks. Substantial since
                         // each class only fires once per save.
                         if (firstClassClear) this.grantSparks(20, 'first_class_clear_' + this.player.classId);
@@ -22721,7 +22906,7 @@ drawEffects(dt = 1 / 60) {
                 'ARCHIVIST SLAIN', '#ffd76a');
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH / 2, CONFIG.CANVAS_HEIGHT / 2 + 60,
                 '+500 FRAG · +1 FILE', '#ffd76a');
-            await this.sleep(2200);
+            await this._presentFinalWin(enemy,6,true);
             if (!continueWin()) return;
             this._showCampaignFinale();
             return;
@@ -22833,7 +23018,7 @@ drawEffects(dt = 1 / 60) {
                 this.map = { nodes: [], currentIdx: 'start' };
                 this.generateMap();
                 this.saveGame();
-                await this.triggerSystemCrash();
+                await this._presentFinalWin(enemy,5);
                 if (!continueWin()) return;
                 const sectorDisplayArch = document.getElementById('sector-display');
                 if (sectorDisplayArch) sectorDisplayArch.innerText = 'SECTOR X';
@@ -22850,7 +23035,7 @@ drawEffects(dt = 1 / 60) {
             this._settleCampaignFinale({ stage: wasChallenge ? 'victory' : 'ending', killName: enemy.name,
                 endless: !wasChallenge && !this._sharedGauntletStarted && this.hasMetaUpgrade('s_endless'),
                 achievement: this._shareTriggerPending?.label, url: shareUrl });
-            await this.triggerSystemCrash();
+            await this._presentFinalWin(enemy,5);
             if (!continueWin()) return;
             this._showCampaignFinale();
             return;
@@ -22878,7 +23063,7 @@ drawEffects(dt = 1 / 60) {
 
         // Data Miner: end combat at full HP → +20 fragments per stack.
         if (this.player.currentHp >= this.player.maxHp) {
-            const miners = this.stackCount('data_miner');
+            const miners = this.player.moduleProgress ? 0 : this.stackCount('data_miner');
             if (miners > 0) {
                 const bonus = 20 * miners;
                 frags += bonus;
@@ -22896,36 +23081,42 @@ drawEffects(dt = 1 / 60) {
             ParticleSys.createFloatingText(CONFIG.CANVAS_WIDTH/2, CONFIG.CANVAS_HEIGHT/2 + 50, "ENCRYPTED FILE ACQUIRED", COLORS.MANA);
         }
         
-        const lootBots = this.stackCount('loot_bot');
-        if (lootBots > 0) {
-            frags = Math.floor(frags * Math.pow(1.2, lootBots));
+        if (this.player.moduleProgress) {
+            this.player._glassLensIncomingDebt = 0;
+            frags = moduleIncome(this.player, frags, this.enemy.isElite, this._salvageKills || 0, this.hasMetaUpgrade('m_greed'));
+        } else {
+            const lootBots = this.stackCount('loot_bot');
+            if (lootBots > 0) {
+                frags = Math.floor(frags * Math.pow(1.2, lootBots));
+            }
+            if(this.hasMetaUpgrade('m_greed')) {
+                frags = Math.floor(frags * 1.2);
+            }
+            // Relic: LEYLINE CACHE — +50% Fragments from combat rewards.
+            const leylineStacks = this.stackCount('leyline_cache');
+            if (leylineStacks > 0) {
+                frags = Math.floor(frags * Math.pow(1.5, leylineStacks));
+            }
+            // Relic: SALVAGE PROTOCOL — +3 Fragments per enemy-minion kill this
+            // combat, plus the boss/regular kill that just ended combat. Works
+            // as a steady passive trickle for run-sustain builds.
+            if (this.player.hasRelic('salvage_protocol')) {
+                const salvageBonus = 3 * (1 + (this._salvageKills || 0));
+                frags += salvageBonus;
+                ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 120, `SALVAGE +${salvageBonus}`, COLORS.GOLD);
+            }
+            // Relic: SALVAGE ARM — elite kills drop +15 Fragments per stack.
+            if (this.enemy && this.enemy.isElite && this.player.hasRelic('salvage_arm')) {
+                const salvageStacks = this.stackCount('salvage_arm');
+                frags += 15 * salvageStacks;
+                ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 100, `SALVAGE +${15 * salvageStacks}`, COLORS.GOLD);
+            }
         }
-        if(this.hasMetaUpgrade('m_greed')) {
-            frags = Math.floor(frags * 1.2);
-        }
-        // Relic: LEYLINE CACHE — +50% Fragments from combat rewards.
-        const leylineStacks = this.stackCount('leyline_cache');
-        if (leylineStacks > 0) {
-            frags = Math.floor(frags * Math.pow(1.5, leylineStacks));
-        }
-        // Relic: SALVAGE PROTOCOL — +3 Fragments per enemy-minion kill this
-        // combat, plus the boss/regular kill that just ended combat. Works
-        // as a steady passive trickle for run-sustain builds.
-        if (this.player.hasRelic('salvage_protocol')) {
-            const salvageBonus = 3 * (1 + (this._salvageKills || 0));
-            frags += salvageBonus;
-            ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 120, `SALVAGE +${salvageBonus}`, COLORS.GOLD);
-        }
-        // Relic: SALVAGE ARM — elite kills drop +15 Fragments per stack.
-        if (this.enemy && this.enemy.isElite && this.player.hasRelic('salvage_arm')) {
-            const salvageStacks = this.stackCount('salvage_arm');
-            frags += 15 * salvageStacks;
-            ParticleSys.createFloatingText(this.enemy.x, this.enemy.y - 100, `SALVAGE +${15 * salvageStacks}`, COLORS.GOLD);
-        }
-
         const stimStacks = this.stackCount('stim_pack');
         if (stimStacks > 0) {
-            const healAmt = 5 * stimStacks;
+            const stim = step(this.player,'stim_pack');
+            const healAmt = [5,7,8][stim] ?? 5 * stimStacks;
+            if (stim === 2) this.player.moduleProgress.stimShield = Math.min(5, Math.max(0, this.player.currentHp + healAmt - this.player.maxHp));
             this.player.heal(healAmt);
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, "STIM PACK", COLORS.NATURE_LIGHT);
         }
@@ -22958,7 +23149,9 @@ drawEffects(dt = 1 / 60) {
         // satisfying counter-up beat the player can SEE earned.
 
         // Void Siphon pays once at combat victory, including fused stacks.
-        if (this.player.hasRelic('c_void_siphon')) {
+        if (this.player.hasRelic('c_void_siphon') && (this.player.moduleProgress?.voidWins || 0) < 3) {
+            const p = this.player.moduleProgress;
+            if (p) p.voidWins = (p.voidWins || 0) + 1;
             const stacks = this.stackCount('c_void_siphon');
             this.player.baseMana = (this.player.baseMana || 3) + stacks;
             ParticleSys.createFloatingText(this.player.x, this.player.y - 100, `VOID SIPHON +${stacks} BASE MANA`, "#aa00ff");
@@ -23024,9 +23217,16 @@ drawEffects(dt = 1 / 60) {
             if (skipReward) receipt.noChoiceReason = 'Dark Contract · No module drops';
             else if (!receipt.options.length) {
                 receipt.consolationApplied = true;
-                receipt.noChoiceReason = 'All modules owned · 25 extra Fragments';
-                this.techFragments += 25;
-                frags += 25;
+                const bonus = !player.moduleProgress ? 25 : hasModuleFuture(this,'shop') ? 20 : 0;
+                if (bonus) {
+                    receipt.noChoiceReason = 'All modules owned · ' + bonus + ' extra Fragments';
+                    this.techFragments += bonus;
+                    frags += bonus;
+                } else {
+                    const gain = fieldRepair(player);
+                    if (gain) player.heal(gain);
+                    receipt.noChoiceReason = gain ? 'Recovered ' + gain + ' HP' : 'All modules owned';
+                }
             }
             receipt.sparksAtEntry = sparksBefore;
             receipt.loot = { frags, sparks: Math.max(0, (this.sparksLifetime || 0) - sparksBefore), files: droppedFile ? 1 : 0, intel: this._newIntelCount || 0 };
@@ -23057,6 +23257,8 @@ drawEffects(dt = 1 / 60) {
         const offer = this.pendingReward;
         if (offer?.loot && Number.isSafeInteger(offer.sparksAtEntry)) {
             offer.loot.sparks = Math.max(0, (this.sparksLifetime || 0) - offer.sparksAtEntry);
+            offer.firstSparks = offer.sparksAtEntry === 0 && offer.loot.sparks > 0;
+            celebrateObjective(this.runStats, offer);
             delete offer.sparksAtEntry;
             if (this.saveGame() === false && this._saveProblem) return this._afterSaveRetry(show);
         }
@@ -23064,9 +23266,43 @@ drawEffects(dt = 1 / 60) {
     },
     showCombatWin() {
         if (this._saveProblem || !this.pendingReward) return;
-        AudioMgr.playSound(this._lastClassAward?.unlocks?.length ? 'unlock'
+        const offer = this.pendingReward;
+        const ranked = !!this.player?.moduleProgress;
+        if (!ranked) AudioMgr.playSound(this._lastClassAward?.unlocks?.length ? 'unlock'
             : this._lastClassAward?.before < 1400 ? 'xp-count' : 'victory');
         this.changeState(STATE.REWARD);
+        const host = document.getElementById('screen-reward');
+        if (!ranked || !host || this.pendingReward !== offer || this.currentState !== STATE.REWARD) return;
+        const boss = offer.encounterType === 'boss';
+        if (boss) AudioMgr.playVictoryMusic?.();
+        this._stopWin = playVictoryReveal(this, host, { boss, elite: offer.encounterType === 'elite',
+            sector: offer.sector, enemyName: offer.killName, classId: this.player.classId,
+            onFinish: () => {
+                if (this.pendingReward !== offer) return;
+                const earned = this._lastClassAward;
+                if (earned && [1400,2800].some(x => earned.before < x && earned.after >= x)) {
+                    AudioMgr.recoveryCue('mastery', earned.classId);
+                } else if (offer.firstSparks) AudioMgr.recoveryCue('sparks');
+                else victoryCue('xp');
+                host.querySelector('#reward-options')?.scrollTo?.(0,0);
+            }
+        });
+    },
+
+    replaceReward(offer,id) {
+        const progress=this.player?.moduleProgress;
+        if (this.pendingReward!==offer || offer.status!=='offered' || offer.replaced || offer.promote===id
+            || !offer.options.includes(id) || this._saveProblem || !this._ownsCampaign()
+            || step(this.player,'manifestor')!==1 || progress.replaceSector===this.sector
+            || MODULE_FUSIONS.some(recipe=>recipe.id===id)) return;
+        const pool=freshChoices(this).filter(m=>!offer.options.includes(m.id));
+        const [replacement]=pickRankedRewards(pool,1,offer.encounterType,gameplayRandom);
+        if (!replacement) return this.showHintToast?.('No other rewards available.');
+        progress.replaceSector=this.sector;
+        offer.replaced=true;
+        offer.options[offer.options.indexOf(id)]=replacement.id;
+        if (this.saveGame()===false) return this._afterSaveRetry(()=>this.generateRewards());
+        this.generateRewards();
     },
 
     generateRewards({ prepareOnly = false } = {}) {
@@ -23077,42 +23313,48 @@ drawEffects(dt = 1 / 60) {
         let options;
         let _fusionOnThisScreen = null;
         if (!this.pendingReward) {
-        let choices = 3;
-        if(this.player.hasRelic('manifestor')) choices = 4;
-        
-        const repair = recovery(this.player, 0.3);
-        const pool = UPGRADES_POOL.filter(item => (item.id !== 'repair' || repair.after > repair.before)
-            && isRegularModuleEligible(item, this.player.classId, this.player.relics, this._manaCap()));
-        pool.push(...eligibleCorruptedModules(this.player.relics, this._getRunCorruption()));
-        const starterChoices = firstCampaignReward ? pool.filter(item => Object.hasOwn(FIRST_CAMPAIGN_REWARDS, item.id)) : [];
-        const encounterType = this._rewardContext?.encounterType || (this.bossDefeated ? 'boss' : 'combat');
-        options = this._rewardContext?.skipReward ? [] : starterChoices.length ? starterChoices.slice(0, choices)
-            : pickRankedRewards(pool, choices, encounterType, gameplayRandom);
+        let promote;
+        if (this.player.moduleProgress && !this._rewardContext?.skipReward) {
+            ({options,promote} = rankedDraft(this, firstCampaignReward ? FIRST_CAMPAIGN_REWARDS : null,
+                this._rewardContext?.encounterType || (this.bossDefeated ? 'boss' : 'combat'), gameplayRandom));
+        } else {
+            let choices = 3;
+            if(this.player.hasRelic('manifestor')) choices = 4;
 
-        // ── MODULE FUSIONS (Hades-style Duos). When the player owns BOTH
-        // source modules of any unfired fusion, surface the fusion as
-        // an EXTRA option on top of the normal three. The player keeps
-        // their normal pick path; fusion is a bonus offer they can
-        // optionally take. Picking it consumes both source modules and
-        // installs the fusion (handled in the card.onclick below).
-        this.firedFusions = this.firedFusions || new Set();
-        if (!this._rewardContext?.skipReward && typeof MODULE_FUSIONS !== 'undefined') {
-            const ownedSet = new Set((this.player.relics || []).map(r => r.id));
-            for (const fusion of MODULE_FUSIONS) {
-                if (this.firedFusions.has(fusion.id)) continue;
-                if (!fusion.ids.every(id => ownedSet.has(id))) continue;
-                // Already installed? Skip — the player already took it.
-                if (ownedSet.has(fusion.id)) continue;
-                options.push({ ...fusion, _isFusion: true });
-                _fusionOnThisScreen = fusion;
-                break; // one fusion offer per reward screen so UX stays focused
+            const repair = recovery(this.player, 0.3);
+            const pool = UPGRADES_POOL.filter(item => (item.id !== 'repair' || repair.after > repair.before)
+                && isRegularModuleEligible(item, this.player.classId, this.player.relics, this._manaCap()));
+            pool.push(...eligibleCorruptedModules(this.player.relics, this._getRunCorruption()));
+            const starterChoices = firstCampaignReward ? pool.filter(item => Object.hasOwn(FIRST_CAMPAIGN_REWARDS, item.id)) : [];
+            const encounterType = this._rewardContext?.encounterType || (this.bossDefeated ? 'boss' : 'combat');
+            options = this._rewardContext?.skipReward ? [] : starterChoices.length ? starterChoices.slice(0, choices)
+                : pickRankedRewards(pool, choices, encounterType, gameplayRandom);
+
+            // ── MODULE FUSIONS (Hades-style Duos). When the player owns BOTH
+            // source modules of any unfired fusion, surface the fusion as
+            // an EXTRA option on top of the normal three. The player keeps
+            // their normal pick path; fusion is a bonus offer they can
+            // optionally take. Picking it consumes both source modules and
+            // installs the fusion (handled in the card.onclick below).
+            this.firedFusions = this.firedFusions || new Set();
+            if (!this._rewardContext?.skipReward && typeof MODULE_FUSIONS !== 'undefined') {
+                const ownedSet = new Set((this.player.relics || []).map(r => r.id));
+                for (const fusion of MODULE_FUSIONS) {
+                    if (this.firedFusions.has(fusion.id)) continue;
+                    if (!fusion.ids.every(id => ownedSet.has(id))) continue;
+                    // Already installed? Skip — the player already took it.
+                    if (ownedSet.has(fusion.id)) continue;
+                    options.push({ ...fusion, _isFusion: true });
+                    _fusionOnThisScreen = fusion;
+                    break; // one fusion offer per reward screen so UX stays focused
+                }
             }
         }
         const context = this._rewardContext || {};
         this.pendingReward = { v: 1, id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
             status: 'offered', payoutState: 'settled', sector: this.sector,
             nodeId: this.map.currentIdx, encounterType: context.encounterType || (this.bossDefeated ? 'boss' : 'combat'),
-            killName: context.killName || '', options: options.map(item => item.id),
+            killName: context.killName || '', options: options.map(item => item.id), ...(promote && {promote}),
             relicHpCost: this._ascEffects?.relicHpCost || 0,
             sectorCrossDamage: this._ascEffects?.sectorCrossDamage || 0,
             fragDrainPerSector: this._customFragDrainPerSector || 0 };
@@ -23129,8 +23371,11 @@ drawEffects(dt = 1 / 60) {
         }
         if (prepareOnly) return options;
         if (!this.pendingReward.loot && this.saveGame() === false && this._saveProblem) return;
-        renderClassReward(this.pendingReward, this._lastClassAward);
+        renderClassReward(this.pendingReward, this._lastClassAward, this._userReducedMotion);
         const offer = this.pendingReward;
+        const ranked = !!this.player.moduleProgress;
+        const cards = new Map();
+        if (ranked && !options.length && container) showRankedDraft(this, container, offer, cards);
         if (!options.length) {
             const proceed = document.createElement('button');
             proceed.type = 'button';
@@ -23207,11 +23452,18 @@ drawEffects(dt = 1 / 60) {
             };
             card.onpointerup = () => { contact = null; };
             card.onpointercancel = () => { contact = null; moved = true; };
-            card.onclick = event => {
+            const apply = (event,perk) => {
                 if (moved && event?.detail) return;
                 const receipt = this.pendingReward;
                 if (this._saveProblem || !receipt || receipt.status !== 'offered' || this.currentState !== STATE.REWARD
                     || receipt !== offer || !receipt.options.includes(item.id) || !this._ownsCampaign()) return;
+                if (ranked) {
+                    if (receipt.promote === item.id && (!canPromote(this.player,item.id)
+                        || (item.id === 'nano_shield' && step(this.player,item.id) === 2 && !['backlash','rebound'].includes(perk)))) return;
+                    if (item._isFusion && !item.ids.every(id => step(this.player,id) >= 0)) return;
+                    if (!item.instant && receipt.promote !== item.id && step(this.player,item.id) !== -1) return;
+                    if (perk) item = {...item,perk};
+                }
                 document.getElementById('class-award')?.remove();
                 this._newRunUpgrade = item;
                 receipt.status = 'committed';
@@ -23223,19 +23475,19 @@ drawEffects(dt = 1 / 60) {
                 }
                 const announcements = [];
                 const announce = effect => announcements.push(effect);
-                AudioMgr.playSound('click');
-                // Tier 5 acquired sting — upgrade chime layered on the click so
-                // the pick feels like adding something to your deck, not just
-                // dismissing a dialog. Volume trimmed so it doesn't shout.
-                AudioMgr.playSound('upgrade', { volume: 0.75 });
-
-                // Optimistic UI (P10): the picked card flies toward the relic strip
-                // before the actual state mutation happens. Visual feedback feels instant.
-                this.flyRewardToStrip(card, item);
+                if (!ranked) {
+                    AudioMgr.playSound('click');
+                    AudioMgr.playSound('upgrade', { volume: 0.75 });
+                    this.flyRewardToStrip(card, item);
+                } else {
+                    const rank = rankName(item,receipt.promote === item.id ? step(this.player,item.id) + 1 : 0);
+                    victoryCue(item._isFusion ? 'fusion' : rank === 'legendary' ? rank
+                        : receipt.promote === item.id ? 'promote' : rank === 'common' ? 'pick' : rank);
+                }
 
                 if (item.instant) {
                     if(item.id === 'repair') {
-                        const amt = Math.floor(this.player.maxHp * 0.3);
+                        const amt = ranked ? fieldRepair(this.player) : Math.floor(this.player.maxHp * 0.3);
                         this.player.heal(amt);
                     }
                     if(item.id === 'hull_plating') { this.player.maxHp += 10; this.player.currentHp += 10; }
@@ -23262,7 +23514,13 @@ drawEffects(dt = 1 / 60) {
                         for (const consumeId of item.ids) {
                             let idx = this.player.relics.findIndex(r => r.id === consumeId && !r.fused);
                             if (idx === -1) idx = this.player.relics.findIndex(r => r.id === consumeId);
-                            if (idx !== -1) this.player.relics.splice(idx, 1);
+                            if (idx !== -1) {
+                                const [used] = this.player.relics.splice(idx, 1);
+                                if (ranked) {
+                                    this.techFragments += refundFor(used);
+                                    if (this.player.moduleProgress.favourite === used.id) delete this.player.moduleProgress.favourite;
+                                }
+                            }
                         }
                         // v1.8.4 — addRelic below invalidates anyway, but
                         // a second invalidation right after the consume
@@ -23272,7 +23530,7 @@ drawEffects(dt = 1 / 60) {
                     }
                     this.player.addRelic({
                         id: item.id, name: item.name, desc: item.desc,
-                        icon: item.icon, rarity: item.rarity || 'red'
+                        icon: item.icon, rarity: item.rarity || 'red', ...(ranked && {assembled:true})
                     }, announce);
                     ParticleSys.createFloatingText(this.player.x, this.player.y - 200,
                         `FUSION → ${item.name.toUpperCase()}`, '#ff5577');
@@ -23285,7 +23543,7 @@ drawEffects(dt = 1 / 60) {
                     // the same install, both stay quiet after the first.
                     let firstFusionFired = null;
                     try { firstFusionFired = localStorage.getItem('mvm_first_fusion_picked'); } catch (_) {}
-                    if (!firstFusionFired) {
+                    if (!ranked && !firstFusionFired) {
                         announce(() => { try { localStorage.setItem('mvm_first_fusion_picked', '1'); } catch (_) {} });
                         if (typeof this.showPhaseBanner === 'function') {
                             // Reuse the boss-variant dramatic banner so
@@ -23315,14 +23573,17 @@ drawEffects(dt = 1 / 60) {
                     Analytics.emit('relic_picked', { id: item.id, rarity: getRewardTier(item) });
                     Hints.trigger('first_relic');
                 });
-                this._finishPendingReward(announcements);
+                const acquired = this.player.relics.find(m => m.id === item.id);
+                this._finishPendingReward(announcements, ranked && acquired && rankName(acquired) === 'legendary' ? acquired : null);
             };
-
+            if (ranked) cards.set(item.id, {item, card, apply, cancelled: () => moved});
+            else card.onclick = apply;
             container.appendChild(card);
         });
+        if (ranked) showRankedDraft(this, container, offer, cards);
     },
 
-    _finishPendingReward(announcements = []) {
+    _finishPendingReward(announcements = [], spotlight = null) {
         const receipt = this.pendingReward;
         if (!receipt || receipt.status !== 'committed') return false;
         // Save the destination once. Retrying must never apply the reward,
@@ -23353,6 +23614,12 @@ drawEffects(dt = 1 / 60) {
         this.pendingReward = null;
         const finish = () => {
             this.pendingReward = null;
+            if (spotlight) {
+                const item = spotlight;
+                spotlight = null;
+                rewardSpotlight(this, item, finish);
+                return;
+            }
             this._recordSpireDepth();
             this._showSavedMap();
             if (crossed) {
@@ -23470,12 +23737,16 @@ drawEffects(dt = 1 / 60) {
         // is available again. Checked BEFORE plain second_life so the
         // fused player gets the upgraded revive even though they no
         // longer own second_life proper (the source was spliced out).
-        const phoenixIdx = this.player.relics.findIndex(r => r.id === 'fusion_phoenix_protocol');
+        const progress = this.player.moduleProgress;
+        const phoenixIdx = progress?.phoenixSpent ? -1 : this.player.relics.findIndex(r => r.id === 'fusion_phoenix_protocol');
         if (phoenixIdx !== -1) {
             this.player.relics.splice(phoenixIdx, 1);
             this.player.currentHp = this.player.maxHp;
             this.player.effects = [];
-            this.player.relics.push({ ...UPGRADES_POOL.find(item => item.id === 'emergency_kit') });
+            if (progress) progress.phoenixSpent = true;
+            if (!progress || !this.player.hasRelic('emergency_kit')) {
+                this.player.relics.push({ ...UPGRADES_POOL.find(item => item.id === 'emergency_kit') });
+            }
             this.invalidateStackCache();
             ParticleSys.createFloatingText(this.player.x, this.player.y - 150, "PHOENIX PROTOCOL", '#ff5577');
             ParticleSys.createFloatingText(this.player.x, this.player.y - 110, "FULL HP · DEBUFFS CLEARED", COLORS.GOLD);
@@ -23488,8 +23759,9 @@ drawEffects(dt = 1 / 60) {
             this._scheduleReviveTurn({ restartEncounter: !!this._combatRecoveryRestart });
             return;
         }
-        const revive = this.player.relics.findIndex(r => r.id === 'second_life');
+        const revive = progress?.secondLifeSpent ? -1 : this.player.relics.findIndex(r => r.id === 'second_life');
         if(revive !== -1) {
+            if (progress) progress.secondLifeSpent = true;
             this.player.relics.splice(revive, 1);
             this.invalidateStackCache();
             this.player.currentHp = Math.max(1, Math.floor(this.player.maxHp * 0.5));
@@ -23549,8 +23821,8 @@ drawEffects(dt = 1 / 60) {
         // Defeat explains permanent currency inline, including on repeat visits.
         Hints.acknowledge('first_death');
         Unlocks.grant('daily', 'first_run_ended');
-        // Record loss for the sector the run ended in — feeds dynamic assist.
-        if (this.enemy && this.enemy.isBoss) {
+        // Only count attempts which could actually receive the boss reduction.
+        if (this.enemy?.isBoss && Assist.eligible(this)) {
             Assist.recordLoss(this.sector);
         }
         Analytics.emit('death', {
@@ -23566,7 +23838,16 @@ drawEffects(dt = 1 / 60) {
         });
         ClassAbility.endCombat();
         const firstDefeat = typeof Achievements !== 'undefined' && Achievements.unlock('GAMEOVER_FIRST');
-        this._rewardCampaignProgress();
+        // Freeze the outcome while the mode, combat highlights and currency
+        // still describe the defeated run. The return and support payment
+        // share one wallet journal, so a reload cannot award either twice.
+        const shareUrl = this._resultShareUrl?.();
+        this._lastRunFinalFrags = this.techFragments || 0;
+        try { this._checkSparkMilestone(); } catch (_) {}
+        const achievement = this._shareTriggerPending?.label
+            || (firstDefeat ? ACHIEVEMENTS.find(item => item.id === 'GAMEOVER_FIRST')?.name : null);
+        this._resultShareSummary = this._buildShareSummary({ win: false, url: shareUrl, achievement });
+        const record = this._rewardCampaignProgress(true);
         // RESET BOSS SILENCE
         AudioMgr.clearSectorMusic();
         AudioMgr.setBossMusic(null);
@@ -23587,7 +23868,6 @@ drawEffects(dt = 1 / 60) {
 
         // Challenge attempt ended in death — drop the active flag so the
         // menu chip + next start don't think the player is still in one.
-        const shareUrl = this._resultShareUrl?.();
         if (this.challengeMode) {
             Challenge.markActive(false);
             this.challengeMode = false;
@@ -23606,46 +23886,143 @@ drawEffects(dt = 1 / 60) {
         // Chronicle entry (Roadmap Part 27) — every loss logs.
         this._logRunHistory('loss', { defeatedBy: this.enemy ? this.enemy.name : 'unknown' });
 
-        // Snapshot the final run-frag count for the death card BEFORE
-        // wiping. The card surfaces "this run earned X fragments";
-        // after the wipe, techFragments is 0 and the line would read 0.
-        this._lastRunFinalFrags = this.techFragments || 0;
-        try { this._checkSparkMilestone(); } catch (_) {}
-        const achievement = this._shareTriggerPending?.label
-            || (firstDefeat ? ACHIEVEMENTS.find(item => item.id === 'GAMEOVER_FIRST')?.name : null);
-        this._resultShareSummary = this._buildShareSummary({ win: false, url: shareUrl, achievement });
         // Run-end currency wipe — fragments are run-only, so a death
         // zeroes them out before the death screen renders. Sparks
         // (persistent) are untouched.
         this._resetRunCurrency();
-        AudioMgr.playSound('defeat');
+        cleanupReturn();
+        if (record) AudioMgr.recoveryCue?.('defeat');
+        else AudioMgr.playSound('defeat');
         this.renderDeathCards();
         this.renderRunSummary('screen-gameover');
         this.changeState(STATE.GAMEOVER);
+        const screen = document.getElementById('screen-gameover');
+        if (!record || !screen) return;
+        screen.classList.add('return-departing');
+        screen.inert = true;
+        departReturn(this, record);
+        const gen = this._screenTransitionGen;
+        this.setTimer(() => {
+            if (this.currentState !== STATE.GAMEOVER || gen !== this._screenTransitionGen) return;
+            screen.classList.remove('return-departing');
+            screen.inert = false;
+            showReturn(this, record);
+        }, record.reduced ? 120 : record.first ? 1800 : 900);
     },
 
-    _rewardCampaignProgress() {
-        if (this._practiceSession || this._firstLaunchSession || this.challengeMode || this.archiveMode
-            || this._endlessActive || this.customRunModifiers?.size || !this.runStartedAt) return;
-        if (this._opening?.won) {
-            try { if (localStorage.getItem('mvm_first_loss_support_v1')) return; } catch (_) { return; }
-            const shortfall = Math.max(0, 5 - (this.sparksLifetime || 0));
-            const wallet = { first_loss_support_v1: '1' };
-            if (shortfall) this.grantSparks(shortfall, 'opening_support', { fixed: true, wallet });
-            else this._commitWallet({ ...wallet, sparks: String(this.sparks || 0) }, this.sparks || 0);
-        } else if (this.sector === 1 && !this.enemy?.isBoss && this.map?.nodes?.filter(node =>
+    _rewardCampaignProgress(terminal = false) {
+        if (!genuineCampaign(this)) return null;
+        const first = !(this._pendingWalletValue('first_loss_support_v1') || SaveSync.read('first_loss_support_v1'));
+        if (!first && !this._opening?.won && this.sector === 1 && !this.enemy?.isBoss && this.map?.nodes?.filter(node =>
             node.status === 'completed' && node.type === 'combat' && !node.teachDiceLabels).length >= 2) {
             this.grantSparks(1, 'sector_progress', { fixed: true });
         }
+        const shortfall = first ? Math.max(0, 5 - (this.sparksLifetime || 0)) : 0;
+        const result = terminal && bossOutcome(this, false);
+        const wallet = { ...result?.wallet };
+        if (first) wallet.first_loss_support_v1 = '1';
+        let record = null;
+        if (terminal) {
+            record = makeReturn(this, first, result?.boss || null);
+            record.earned += shortfall;
+            wallet[RETURN_KEY] = JSON.stringify(record);
+            this._returnRecord = record;
+        }
+        if (shortfall) this.grantSparks(shortfall, 'opening_support', { fixed: true, wallet, silent: true });
+        else if (terminal || first) this._commitWallet({ ...wallet, sparks: String(this.sparks || 0) }, this.sparks || 0);
+        return record;
+    },
+
+    _ownsReturn() {
+        if (this._saveProblem || !this._ownsCampaign()) return false;
+        const raw = SaveSync.read(RETURN_KEY);
+        if (raw === (this._returnRecord ? JSON.stringify(this._returnRecord) : null)) return true;
+        return this._showSaveProblem('Another tab changed your last run. Reload to use the latest rewards.');
+    },
+
+    _updateReturn(changes) {
+        if (!this._ownsReturn()) return false;
+        const next = { ...this._returnRecord, ...changes };
+        if (!validReturn(next)) return false;
+        if (!SaveSync.write(RETURN_KEY, next)) {
+            return this._saveFailure(() => this._updateReturn(changes));
+        }
+        this._returnRecord = next;
+        return true;
+    },
+
+    showReturn() {
+        const record = this._returnRecord ??= readReturn();
+        if (!record || record.status === 'claimed' || !this._ownsReturn()) return false;
+        // A crash between committing a terminal receipt and clearing the old
+        // campaign must never replay that fight or clear a newer campaign.
+        const existing = this._readSaveRaw();
+        if (existing) {
+            if (JSON.parse(existing).runStartedAt !== record.run) return false;
+            if (!this._clearSave()) return this._saveFailure(() => this.showReturn());
+        }
+        if (record.status === 'home' && !this._updateReturn({status:'pending'})) return false;
+        this._browsingReturn = false;
+        this._lastRunFinalFrags = record.fragments;
+        this._resultShareSummary = record.share;
+        this.runStats = record.stats;
+        this.sector = record.sector;
+        cleanupReturn();
+        this.renderDeathCards(record);
+        this.renderRunSummary('screen-gameover');
+        if (this.currentState !== STATE.GAMEOVER) this.changeState(STATE.GAMEOVER);
+        showReturn(this, this._returnRecord, { immediate: true });
+        return true;
+    },
+
+    buyReturnUpgrade(id) {
+        if (this.currentState !== STATE.GAMEOVER || this._returnRecord?.status !== 'pending'
+            || this._returnRecord.purchased || this.isMetaOwned(id) || !this._ownsReturn()) return false;
+        const upgrade = META_UPGRADES.find(u => u.id === id);
+        if (!upgrade || (upgrade.appliesToClass && upgrade.appliesToClass !== this._returnRecord.classId)) return false;
+        return this.spendSparks(upgrade.cost, 'meta_' + id, { upgrades: JSON.stringify([...this.metaUpgrades, id]) });
+    },
+
+    selectReturnModule(id) {
+        const record = this._returnRecord;
+        if (this.currentState !== STATE.GAMEOVER || record?.status !== 'pending' || !this._ownsReturn()) return false;
+        if (id !== null && (!record.offers.includes(id) || bank()?.smith !== null)) return false;
+        return id === record.selected || this._updateReturn({selected:id});
+    },
+
+    retryReturn(id = this._returnRecord?.selected) {
+        if (this.currentState !== STATE.GAMEOVER || this._saveProblem) return false;
+        if (this._returnRecord?.status !== 'pending') return this.retrySameClass();
+        if (!this.selectReturnModule(id)) return false;
+        const cls = PLAYER_CLASSES.find(c => c.id === this._returnRecord.classId);
+        this._skipClassicPrologue = true;
+        this.selectClass(cls);
+        return this.currentState === STATE.MAP;
+    },
+
+    leaveReturn() {
+        if (this.currentState !== STATE.GAMEOVER || this._saveProblem) return false;
+        if (this._returnRecord?.status === 'pending' && !this._updateReturn({ status: 'home' })) {
+            this._afterSaveRetry(() => this.changeState(STATE.MENU));
+            return false;
+        }
+        this.changeState(STATE.MENU);
+        return true;
+    },
+
+    browseReturnUpgrades() {
+        if (this.currentState !== STATE.GAMEOVER || this._saveProblem) return;
+        this._browsingReturn = this._returnRecord?.status === 'pending';
+        this.changeState(STATE.META);
     },
 
     // Rebuild the defeat screen from the current fight's highlights.
-    renderDeathCards() {
+    renderDeathCards(record = null) {
         const screen = document.getElementById('screen-gameover');
         if (!screen) return;
         if (screen.querySelector('#loss-details')) screen.querySelector('#loss-details').open = false;
         const wallet = this.sparks || 0;
-        const earned = Math.max(0, (this.sparksLifetime || 0) - (this._sparksAtStart || 0));
+        const earned = record?.earned ?? Math.max(0, (this.sparksLifetime || 0) - (this._sparksAtStart || 0));
         const options = META_UPGRADES.filter(item => !item.appliesToClass && !this.isMetaOwned(item.id))
             .sort((a, b) => a.cost - b.cost);
         const suggestion = options.find(item => item.id === 'm_life' && item.cost <= wallet) || options[0];
@@ -23660,8 +24037,8 @@ drawEffects(dt = 1 / 60) {
         // Defeated-by title + operator callsign.
         const title = document.getElementById('go-title');
         const desc = document.getElementById('go-desc');
-        const killer = (this.enemy && this.enemy.name) ? this.enemy.name : 'UNKNOWN';
-        const { finalHit: killingBlow, biggestBlow: biggest, bestPartyHit: bestDealt } = CombatStats.snapshotCombat();
+        const killer = record?.enemy || this.enemy?.name || 'UNKNOWN';
+        const { finalHit: killingBlow, biggestBlow: biggest, bestPartyHit: bestDealt } = record || CombatStats.snapshotCombat();
         const finalSource = killingBlow?.cause === 'reality_shift' ? 'Reality Shift'
             : killingBlow?.sourceName || 'Cause unconfirmed';
         const operator = (Onboarding.getName && Onboarding.getName()) || 'OPERATOR';
@@ -23712,7 +24089,7 @@ drawEffects(dt = 1 / 60) {
 
         const turnsCard = {
             title: 'TURNS SURVIVED',
-            body: String(this.turnCount || 0)
+            body: String(record?.turns ?? this.turnCount ?? 0)
         };
         const bestCard = bestDealt
             ? { title: 'BEST HIT', body: `${bestDealt.amount} on ${bestDealt.targetName}` }
@@ -23756,7 +24133,7 @@ drawEffects(dt = 1 / 60) {
         }
 
         const lesson = defeatDebrief({ killer, finalHit: killingBlow,
-            playerMaxHp: this.player?.maxHp, enemyName: this.enemy?.name });
+            playerMaxHp: record?.playerMaxHp ?? this.player?.maxHp, enemyName: killer });
         const detail = screen.querySelector('#defeat-debrief-detail');
         const response = screen.querySelector('#defeat-debrief-response');
         const rules = screen.querySelector('#btn-defeat-quick-rules');
@@ -24463,7 +24840,10 @@ drawEffects(dt = 1 / 60) {
             const h = this._fieldHeight;
             const die = Math.max(44, Math.min(56, (this._fieldWidth - 52) / 6));
             const room = (h - 115 - 2 * die) * CONFIG.CANVAS_HEIGHT / h;
-            hero.y = Math.max(870, Math.min(1080, room - 239));
+            // A boss needs space for its lower armour and the damage marker.
+            // The middle of the field stays free between the two side buttons.
+            hero.y = foe?.isBoss ? Math.max(870, Math.min(1120, room - 153))
+                : Math.max(870, Math.min(1080, room - 239));
         }
         // Keep the owner's centre, health and intent row clear. For a
         // full swarm, stagger the outer and inner columns so health text
@@ -24489,21 +24869,25 @@ drawEffects(dt = 1 / 60) {
         for (let i = 0; i < (hero?.minions?.length || 0); i++) {
             const m = hero.minions[i];
             if (!m) continue;
-            const side = i % 2 ? 1 : -1;
-            m.x = hero.x + (i < 2 ? side * 280 : i < 4 ? side * 201 : 0);
-            m.y = hero.y + (i < 2 ? 0 : i < 4 ? 155 : 245);
+            this._placePlayerMinion(hero, m, i);
         }
+    },
+
+    _placePlayerMinion(hero, m, i) {
+        const side = i % 2 ? 1 : -1;
+        m.x = hero.x + (i < 2 ? side * 280 : i < 4 ? side * 201 : 0);
+        m.y = hero.y + (i < 2 ? 0 : i < 4 ? 155 : 245);
     },
 
     _drawHealthLabel(ctx, entity, visible, x, y, width, height, hero, showMana, pct, lagPct) {
         if (hero) {
             // Backplate only under visible resources. Leave the space above
             // the life bar for Momentum and below it for the shield rim.
-            const left = x - (showMana ? 120 : 12);
+            const left = x - (showMana ? visible.mana >= 100 ? 146 : 120 : 12);
             const right = x + width + (visible.shield > 0 ? (visible.shield >= 100 ? 149 : 124) : 12);
-            ctx.fillStyle = '#08132cf2';
-            ctx.strokeStyle = '#81c5eb80';
-            ctx.lineWidth = 1.6;
+            ctx.fillStyle = '#050e20';
+            ctx.strokeStyle = '#76e9ffb3';
+            ctx.lineWidth = 2;
             ctx.beginPath();
             ctx.moveTo(left - 14, y + 11);
             ctx.lineTo(left, y - 10);
@@ -24576,7 +24960,7 @@ drawEffects(dt = 1 / 60) {
 
         // Border
         if (hero) {
-            const half = 5 + 12 * String(Math.floor(visible.currentHp)).length;
+            const half = 5 + 14 * String(Math.floor(visible.currentHp)).length;
             ctx.fillStyle = '#051727';
             ctx.beginPath();
             ctx.moveTo(entity.x - half - 9, y + 11);
@@ -24615,13 +24999,14 @@ drawEffects(dt = 1 / 60) {
             const off = useOffscreen ? new OffscreenCanvas(spriteW, spriteH) : document.createElement('canvas');
             if (!useOffscreen) { off.width = spriteW; off.height = spriteH; }
             const oc = off.getContext('2d');
-            oc.font = 'bold 33px "Orbitron"';
+            oc.font = hero ? 'bold 38px "Orbitron"' : 'bold 33px "Orbitron"';
             oc.textAlign = 'center';
             oc.textBaseline = 'middle';
-            oc.lineWidth = 4;
+            oc.lineWidth = 6;
+            oc.lineJoin = 'round';
             const cx = spriteW / 2, cy = spriteH / 2;
             if (hero) {
-                oc.fillStyle = '#f1fff8';
+                oc.fillStyle = '#fff';
                 oc.fillText(hpString, cx, cy);
             } else if (isPlayerSide) {
                 oc.strokeStyle = '#ffffff'; oc.strokeText(hpString, cx, cy);
@@ -24648,15 +25033,19 @@ drawEffects(dt = 1 / 60) {
 
         // --- SHIELD DISPLAY ---
         if (visible.shield > 0) {
-            const sx = x + width + 15;
-            const sy = y + height/2;
+            // Keep boss Shield above HP, away from Modules on small screens.
+            const sx = entity.isBoss ? entity.x - 57 : x + width + 15;
+            const sy = entity.isBoss ? y - 27 : y + height/2;
             // Canvas-native shield crest
             drawIntentIcon(ctx, 'shield', sx + 18, sy, 36, COLORS.SHIELD);
 
-            ctx.font = 'bold 33px "Orbitron"';
+            ctx.font = hero ? 'bold 36px "Orbitron"' : 'bold 33px "Orbitron"';
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
-            ctx.fillStyle = '#fff';
+            ctx.strokeStyle = '#03091a';
+            ctx.lineWidth = 7;
+            ctx.strokeText(visible.shield, sx + 45, sy);
+            ctx.fillStyle = '#e2faff';
             ctx.fillText(visible.shield, sx + 45, sy);
         }
 
@@ -24664,7 +25053,7 @@ drawEffects(dt = 1 / 60) {
         // Surfaces how many detonations the bomb has left so the player can
         // plan around the death payload instead of discovering it post-boom.
         if (entity instanceof Minion && entity.name && entity.name.includes('Bomb')
-            && typeof entity.charges === 'number' && entity.charges > 0) {
+            && typeof visible.charges === 'number' && visible.charges > 0) {
             const cx = x - 20;
             const cy = y + height/2;
             ctx.font = 'bold 33px "Orbitron"';
@@ -24672,9 +25061,9 @@ drawEffects(dt = 1 / 60) {
             ctx.textBaseline = 'middle';
             ctx.strokeStyle = '#000';
             ctx.lineWidth = 4;
-            ctx.strokeText(`×${entity.charges}`, cx, cy);
+            ctx.strokeText(`×${visible.charges}`, cx, cy);
             ctx.fillStyle = COLORS.ORANGE;
-            ctx.fillText(`×${entity.charges}`, cx, cy);
+            ctx.fillText(`×${visible.charges}`, cx, cy);
         }
 
         // --- MANA DISPLAY ---
@@ -24682,15 +25071,18 @@ drawEffects(dt = 1 / 60) {
             const mx = x - 20;
             const my = y + height/2;
 
-            ctx.font = 'bold 33px "Orbitron"';
+            ctx.font = 'bold 36px "Orbitron"';
             ctx.textAlign = 'right';
             ctx.textBaseline = 'middle';
-            ctx.fillStyle = '#fff';
+            ctx.strokeStyle = '#03091a';
+            ctx.lineWidth = 7;
+            ctx.strokeText(visible.mana, mx, my);
+            ctx.fillStyle = '#e2faff';
             ctx.fillText(visible.mana, mx, my);
 
             // Canvas-native mana diamond
             ctx.save();
-            ctx.translate(mx - 68, my);
+            ctx.translate(mx - (visible.mana >= 100 ? 98 : 72), my);
             ctx.fillStyle = COLORS.MANA;
             ctx.strokeStyle = COLORS.MANA;
             ctx.lineWidth = 2;
@@ -24728,11 +25120,16 @@ drawEffects(dt = 1 / 60) {
         const height = 22;
 
         const x = entity.x - width/2;
-        const y = entity.y - entity.radius - 50 + 4;
-        ParticleSys.reserveLabelSpace(entity.x, y + height / 2, width / 2 + 94, 42);
-
+        const y = healthBarTop(entity);
         const hero = entity instanceof Player;
         const showMana = hero && this._showMana(entity);
+        // Include adjacent counters even when the health sprite was cached.
+        // The boss crest sits above its ribbon, so reserve that row too.
+        const before = showMana ? 160 : entity.charges ? 100 : 16;
+        const after = visible.shield > 0 && !entity.isBoss ? 168 : 16;
+        ParticleSys.reserveLabelSpace(entity.x + (after - before) / 2, y + height / 2,
+            (width + before + after) / 2, 42);
+        if (entity.isBoss && visible.shield > 0) ParticleSys.reserveLabelSpace(entity.x, y - 27, 108, 25);
         // Calculate & Draw HP Fill
         const pct = Math.max(0, visible.currentHp / visible.maxHp);
 
@@ -26914,6 +27311,15 @@ drawEffects(dt = 1 / 60) {
                 return;
             }
             this._lastRenderTime += slots * this._targetFrameInterval;
+            // A nominal 60 Hz display can actually run a fraction faster. A
+            // fixed epoch eventually oscillates across the admission boundary,
+            // skipping frames even while the browser delivers every vsync.
+            // Track a matching cadence, retaining phase for 90/144 Hz panels.
+            if (Math.abs(timestamp - this._lastRenderTime) < .5) this._lastRenderTime = timestamp;
+        }
+
+        if (this.currentState === STATE.COMBAT && !document.hidden && !this._firstLaunchSession) {
+            Perf.sampleHighFrame(timestamp);
         }
 
         // Always collect totals. Detailed per-frame logging is opt-in.
@@ -27083,6 +27489,7 @@ drawEffects(dt = 1 / 60) {
                     }
                 }
 
+                // Draw escorts last so they stay visible across the boss's wings.
                 if (!escape) this.drawEntity(this.enemy, false, visualTicks);
                 const eMinions = this._visibleVitals(this.enemy).minions;
                 if (eMinions) {
@@ -27130,7 +27537,10 @@ drawEffects(dt = 1 / 60) {
                 if (result) {
                     const age = (this._sceneMs - result.at) * (this.combatPaceMult || 1);
                     if (result.gen !== this._combatGen || age >= 900) this._returnResult = null;
-                    else drawReturnResult(this.ctx, result, age);
+                    else {
+                        const badge = drawReturnResult(this.ctx, result, age);
+                        ParticleSys.reserveLabelSpace(badge.x, badge.y, badge.halfWidth, badge.halfHeight);
+                    }
                 }
             } else if (this.currentState === STATE.COMBAT_WIN && this.player) {
                 const reduced = this._isReducedMotion();
@@ -27778,7 +28188,7 @@ drawEffects(dt = 1 / 60) {
             const power = ClassAbility.getPose();
             const motion = {
                 ...(power?.classId === entity.classId ? power : null),
-                time: time * 1000, now, low: Perf.tier === 'low', mana: vitals.mana || 0,
+                time: time * 1000, now, combat: true, low: Perf.tier === 'low', mana: vitals.mana || 0,
                 victory: !still && this._winCombatRunning ? Math.min(1, (time * 1000 - (this._wonAt || 0)) / 550) : 0
             };
             if (!still && entity.classId === 'summoner' && !motion.low && vitals.minions?.length) {
@@ -28286,7 +28696,8 @@ drawEffects(dt = 1 / 60) {
         // 3. ENEMIES
         // ============================================================
         else if (design) {
-            paintEnemy(ctx, design, time, motion, portraitOnly ? 0 : vitals.minions?.length || 0, entity instanceof Minion);
+            paintEnemy(ctx, design, time, motion, entity instanceof Minion,
+                design.boss && !portraitOnly ? bossScaleY(this.canvas) : BOSS_SCALE);
             if (this.enemy?._markedDrone === entity && vitals.currentHp > 0 && this.enemy.showIntent !== false) {
                 ctx.save();
                 ctx.scale(1.55, 1.55);
@@ -30214,13 +30625,14 @@ drawEffects(dt = 1 / 60) {
             const containerRect = gameContainer.getBoundingClientRect();
             spotlight.classList.remove('hidden');
             
-            const relativeTop = targetRect.top - containerRect.top;
-            const relativeLeft = targetRect.left - containerRect.left;
+            const zoom = containerRect.width / gameContainer.offsetWidth || 1;
+            const relativeTop = (targetRect.top - containerRect.top) / zoom;
+            const relativeLeft = (targetRect.left - containerRect.left) / zoom;
 
             spotlight.style.top = `${relativeTop}px`;
             spotlight.style.left = `${relativeLeft}px`;
-            spotlight.style.width = `${targetRect.width}px`;
-            spotlight.style.height = `${targetRect.height}px`;
+            spotlight.style.width = `${targetRect.width / zoom}px`;
+            spotlight.style.height = `${targetRect.height / zoom}px`;
             spotlight.style.borderRadius = shape === 'circle' ? '50%' : '8px';
         };
 
@@ -30253,7 +30665,7 @@ drawEffects(dt = 1 / 60) {
             const height = 24; 
             
             const gameX = entity.x - width / 2;
-            const gameY = entity.y - entity.radius - 40;
+            const gameY = healthBarTop(entity) + 6;
             
             const screenLeft = rect.left + (gameX * scaleX);
             const screenTop = rect.top + (gameY * scaleY);

@@ -10,13 +10,14 @@ const tint = new Map(['tactician', 'sentinel', 'arcanist', 'bloodstalker', 'anni
 function render(entry, low) {
     const { ctx, canvas, id, radius, outcome, elapsed } = entry;
     if (canvas.id === 'select-portrait') return showClassDemo(entry, low);
-    const w = canvas.width, h = canvas.height;
+    const { w, h } = entry;
     const enter = Math.min(1, elapsed / 430);
     const lost = outcome === 'defeat' ? Math.min(1, elapsed / 760) : 0;
     const won = outcome === 'victory' ? Math.min(1, elapsed / 650) : 0;
-    ctx.clearRect(0, 0, w, h);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.save();
     try {
+        ctx.scale(canvas.width/w, canvas.height/h);
         ctx.translate(w / 2, h / 2);
         if (!outcome) {
             const rise = (1 - enter) ** 3;
@@ -33,18 +34,40 @@ function render(entry, low) {
             ctx.fillStyle = entry.glow;
             ctx.fillRect(-w / 2, -h / 2, w, h);
         }
-        paintOperator(ctx, id, 0, 0, radius, 0, 0, {
-            time: elapsed + 1, low, victory: won, defeat: lost
+        paintOperator(ctx, id, 0, canvas.previewStyle?.trail ? -radius * .12 : 0, radius, 0, 0, {
+            time: elapsed + 1, low, victory: won, defeat: lost, style:canvas.previewStyle
         });
     } finally {
         ctx.restore();
     }
 }
 
+// Portrait art is already drawn at double resolution. Preserve its coordinate
+// system across rotations and only increase backing pixels when necessary.
+let portraitZoom = 1;
+function sizePortrait({canvas, w, h}) {
+    if (!canvas.id || canvas.id.startsWith('rest-')) return;
+    const factor = Math.min(2, Math.max(1, portraitZoom * Math.min(window.devicePixelRatio || 1, 2) / 2));
+    if (canvas.width < Math.round(w * factor)) {
+        canvas.width = Math.round(w * factor);
+        canvas.height = Math.round(h * factor);
+        return true;
+    }
+}
+
+export function sizePortraits(zoom) {
+    portraitZoom = zoom;
+    for (const entry of portraits.values()) {
+        if (entry.canvas.isConnected && sizePortrait(entry)) render(entry, true);
+    }
+}
+
 export function bindPortrait(canvas, id, radius, outcome = '') {
     const ctx = canvas?.getContext('2d');
     if (!ctx?.clearRect) return;
-    const entry = { canvas, ctx, id, radius, outcome, elapsed: 0, interval: 0 };
+    const { w, h } = portraits.get(canvas) || { w:canvas.width, h:canvas.height };
+    const entry = { canvas, ctx, id, radius, outcome, w, h, elapsed: 0, interval: 0 };
+    sizePortrait(entry);
     portraits.set(canvas, entry);
     render(entry, true);
 }
@@ -85,7 +108,7 @@ export function outcomePortrait(host, id, outcome) {
 
 // The six introductions use the same native artwork as combat. Only the
 // selected portrait's clock advances. A new selection replaces its entry.
-function showClassDemo({ctx:g, id, elapsed}, low) {
+function showClassDemo({ctx:g, canvas, id, elapsed}, low) {
     const {sin,cos,PI,max,min,round,floor} = Math, tau = 2*PI;
     const sat = v => min(1, max(0,v));
     function smooth(v) { return sat(v)**2*(3-2*sat(v)); }
@@ -120,7 +143,7 @@ function showClassDemo({ctx:g, id, elapsed}, low) {
     function star(x,y,r,c,angle=0){local(x,y,angle,()=>poly([0,-r,r*.15,-r*.15,r*.82,0,r*.15,r*.15,0,r,-r*.15,r*.15,-r*.82,0,-r*.15,-r*.15],c))}
     function text(x,y,value,size,c,weight=700,font='"Segoe UI",Arial'){g.font=weight+' '+size+'px '+font+',sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillStyle=c;g.fillText(value,x,y)}
     function ring(x,y,r,n,z=0,ry=r){let p=[];positions(n,i=>{let a=i*tau/n+z;p.push(x+r*cos(a),y+ry*sin(a))});return p}
-       g.save();g.setTransform(2.2,0,0,2.2,0,0);g.clearRect(0,0,320,292);
+       g.save();g.setTransform(canvas.width/320,0,0,canvas.height/292,0,0);g.clearRect(0,0,320,292);
        g.globalAlpha=start;
        fog(160,174,154,143,'#090520',.96);fog(160,174,121,104,col,.16+pulse*.19);
        oval(160,249,104,13,alpha(col,.15),.65);oval(160,249,78,9,alpha(col,.5),.75);

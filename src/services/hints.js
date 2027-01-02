@@ -43,7 +43,7 @@ const HINTS = {
     first_shop:       { title: "SHOP",        body: "Trade Fragments for modules and heals." },
     first_reward:     { title: "REWARD",      body: "Pick one module for this run. Check its effect and synergies." },
     first_event:      { title: "EVENT",       body: "Read each choice and its cost before committing." },
-    first_rest:       { title: "REST",        body: "Recover HP, salvage 40 Fragments, upgrade a die or choose a module." },
+    first_rest:       { title: "REST",        body: "Each stop offers a different way to recover or prepare for the next fight." },
     first_boss:       { title: "BOSS AHEAD",  body: "Check their intents. Prepare shields." },
     first_death:      { title: "DEFEAT",      body: "Fragments reset. Sparks and permanent upgrades stay banked." },
     first_ascension:  { title: "ASCENSION",   body: "Harder runs. Better rewards." },
@@ -97,12 +97,8 @@ const HINTS = {
     // modules unlocks a prismatic-bordered combined relic. Audit
     // 2026-05 flagged that this system was launching silent.
     first_fusion:           { title: "FUSION OFFERED",   body: "Combine two modules into one stronger relic." },
-    // 30Hz / low-refresh device detection (Roadmap Bucket 6). Fires once
-    // when a sustained 60-frame sample after combat start averages well
-    // below 60fps, suggesting a 30Hz panel or browser throttle. Players
-    // should know visuals are running at half-rate so they don't read
-    // motion stutter as a game bug.
-    low_refresh:            { title: "LOW REFRESH",       body: "30Hz display detected. Visuals run at half-rate." }
+    // Older saves may still have this tip queued.
+    low_refresh:            { title: "GRAPHICS",          body: "Change graphics quality in Settings under Display." }
 };
 
 function readSeen() {

@@ -1,7 +1,5 @@
-// Performance tier detection.
-// Runs once at boot. Classifies the device as 'high' / 'mid' / 'low' using
-// hardware hints + a short frame-time probe. The tier is stored in
-// localStorage so we don't repeat the probe every launch.
+// High is the default. Only Automatic uses hardware hints, the cached
+// adaptive tier and the runtime quality monitor.
 //
 // Game code reads `Perf.tier` and `Perf.caps` to scale particles, shadow
 // blurs, background complexity, and animation budgets.
@@ -10,6 +8,7 @@ import { PerfTrace } from './perf-trace.js';
 
 const KEY_TIER = 'mvm_perf_tier';
 const KEY_OVERRIDE = 'mvm_perf_override'; // user setting to force a tier
+const KEY_AUTO = 'mvm_perf_auto'; // distinguish a choice from the old implicit default
 
 const CAPS = {
     high: {
@@ -109,17 +108,35 @@ function runFrameProbe(durationMs = 900) {
 export const Perf = {
     tier: 'high',
     caps: CAPS.high,
-    pinned: false,
+    pinned: true,
+    choice: 'high',
+    suggestQuality: false,
+    _watchHigh: false,
 
     detect() {
-        // Honour explicit user override first. localStorage may throw on
-        // certain Safari Private / corporate WebView profiles — treat any
-        // failure as "no override set" so the tier-detection path runs.
-        let override = null;
-        try { override = localStorage.getItem(KEY_OVERRIDE); } catch (_) {}
-        this.pinned = Object.hasOwn(CAPS, override);
+        let choice;
+        try {
+            const override = localStorage.getItem(KEY_OVERRIDE);
+            if (Object.hasOwn(CAPS, override)) choice = override;
+            else if (localStorage.getItem(KEY_AUTO) === '1') choice = 'auto';
+            else {
+                // Old builds also saved 'auto' after unrelated settings changes.
+                const saved = JSON.parse(localStorage.getItem('mvm_settings_v1'))?.perfTier;
+                if (Object.hasOwn(CAPS, saved) && saved !== 'high') choice = saved;
+            }
+        } catch (_) {}
+        this._applyChoice(choice);
+    },
+
+    _applyChoice(choice) {
+        this.stopMonitor();
+        this.choice = choice || 'high';
+        this.pinned = this.choice !== 'auto';
+        this._watchHigh = !choice;
+        this.suggestQuality = false;
+        this.resetCombatSample();
         if (this.pinned) {
-            this.setTier(override, { remember: false });
+            this.setTier(this.choice, { remember: false });
             return;
         }
 
@@ -128,10 +145,11 @@ export const Perf = {
         this.setTier(Object.hasOwn(CAPS, prior) ? prior : classify(hardwareScore()));
         // Background frame-rate probe — adjusts the tier downward if we're
         // hitting way under 60fps. Avoids tier-up on a laggy cold start.
+        const generation = this._autoGeneration;
         setTimeout(() => {
+            if (this.pinned || generation !== this._autoGeneration) return;
             runFrameProbe().then(fps => {
-                if (this.pinned) return;
-                try { if (Object.hasOwn(CAPS, localStorage.getItem(KEY_OVERRIDE))) return; } catch (_) {}
+                if (this.pinned || generation !== this._autoGeneration) return;
                 if (fps < 30 && this.tier !== 'low') {
                     this.setTier('low');
                 } else if (fps < 48 && this.tier === 'high') {
@@ -174,17 +192,44 @@ export const Perf = {
     },
 
     setOverride(tier) {
-        if (tier === 'auto') {
-            try { localStorage.removeItem(KEY_OVERRIDE); } catch (_) {}
-            this.detect();
-            this.startMonitor();
+        if (tier !== 'auto' && !Object.hasOwn(CAPS, tier)) return;
+        try {
+            if (tier === 'auto') {
+                localStorage.setItem(KEY_AUTO, '1');
+                localStorage.removeItem(KEY_OVERRIDE);
+            } else {
+                localStorage.setItem(KEY_OVERRIDE, tier);
+                localStorage.removeItem(KEY_AUTO);
+            }
+        } catch (_) {}
+        this._applyChoice(tier);
+        this.startMonitor();
+    },
+
+    resetCombatSample() {
+        this._lastFrame = null;
+        this._elapsed = this._frames = this._slowWindows = 0;
+    },
+
+    // Measure presented combat frames, rather than a high-refresh panel's
+    // raw callbacks. Two consecutive slow windows exclude isolated stalls.
+    sampleHighFrame(now) {
+        if (!this._watchHigh || this.suggestQuality) return;
+        const dt = this._lastFrame == null ? 0 : now - this._lastFrame;
+        this._lastFrame = now;
+        if (dt <= 0) return;
+        if (dt > 250) {
+            this.resetCombatSample();
             return;
         }
-        if (!Object.hasOwn(CAPS, tier)) return;
-        try { localStorage.setItem(KEY_OVERRIDE, tier); } catch (_) {}
-        this.pinned = true;
-        this.stopMonitor();
-        this.setTier(tier, { remember: false });
+        this._frames++;
+        this._elapsed += dt;
+        if (this._elapsed >= 6000) {
+            const fps = 1000 * this._frames / this._elapsed;
+            this._slowWindows = fps < 45 ? this._slowWindows + 1 : 0;
+            this._elapsed = this._frames = 0;
+            if (this._slowWindows >= 2) this.suggestQuality = true;
+        }
     },
 
     // Runtime FPS monitor with hysteresis. Samples the gap between rAF calls
@@ -195,13 +240,7 @@ export const Perf = {
     // compare and an integer tick per frame.
     _monitor: null,
     startMonitor() {
-        if (this._monitor) return; // idempotent
-        // User-pinned tier — skip the runtime monitor. Wrap localStorage
-        // since Safari Private mode throws on access; treat any failure
-        // as "no override" so the monitor still runs.
-        let pinned = null;
-        try { pinned = localStorage.getItem(KEY_OVERRIDE); } catch (_) {}
-        if (Object.hasOwn(CAPS, pinned)) return;
+        if (this.pinned || this._monitor != null) return;
         // v1.8.6 — stickier hysteresis. Diag dump from a 26-min run
         // revealed 7 auto-downgrades + 8 auto-upgrades despite frame
         // time being flat at avg 1.8ms / 100% 60fps. The 3s rolling
@@ -332,7 +371,8 @@ export const Perf = {
         this._monitor = requestAnimationFrame(tick);
     },
     stopMonitor() {
-        if (this._monitor) {
+        this._autoGeneration = (this._autoGeneration || 0) + 1;
+        if (this._monitor != null) {
             cancelAnimationFrame(this._monitor);
             this._monitor = null;
         }
@@ -354,40 +394,6 @@ export const Perf = {
     trace: PerfTrace,
     startTrace(opts) { PerfTrace.start(opts); },
     stopTrace()      { PerfTrace.stop(); },
-
-    // 30Hz / low-refresh probe. Samples the rAF gap over the next 60
-    // frames and resolves with the average dt in ms. Caller decides
-    // what to do with the result (typically: fire a hint if avg >= 28ms,
-    // i.e. <=36fps sustained from the panel). Idempotent via
-    // _lowRefreshChecked so a long session doesn't keep probing every
-    // combat. Returns null if a probe was already run.
-    _lowRefreshChecked: false,
-    probeRefreshOnce() {
-        if (this._lowRefreshChecked) return null;
-        this._lowRefreshChecked = true;
-        const FRAMES = 60;
-        return new Promise((resolve) => {
-            let last = performance.now();
-            let sum = 0;
-            let n = 0;
-            const tick = (now) => {
-                const dt = now - last;
-                last = now;
-                // Drop one-off stalls (tab-blur post-resume, GC pause)
-                // so the average reflects sustained refresh.
-                if (dt > 0 && dt < 250) {
-                    sum += dt;
-                    n++;
-                }
-                if (n < FRAMES) {
-                    requestAnimationFrame(tick);
-                    return;
-                }
-                resolve(sum / n);
-            };
-            requestAnimationFrame(tick);
-        });
-    },
 
     // Convenience getters for hot-path code.
     shadowBlur(base) {
